@@ -379,3 +379,49 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished(t *testing.T) {
 		t.Fatalf("活动已结束不应计入静默丢包, got %d", got)
 	}
 }
+
+// TestStUnionRitualRoutine_CachesNoFaction 验证未加入仙盟的角色在首次识别后
+// 缓存 12 小时，后续启动批次不再空跑跨服/城镇探测。
+func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
+	var infoCalls, fightCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDStUnionGodInfo:
+			// 上香面板无回包：模拟未加入仙盟时的跨服表现。
+		case protocol.ActionIDStUnionTaskInfo:
+			infoCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
+		case protocol.ActionIDStUnionTaskFight:
+			fightCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				[]byte{protocol.StUnionTaskNotInUnion, 0, 0, 0, 0, 0}))
+		}
+	})
+	restore := SetStUnionSessionOpenerForTest(func(_ context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+		return s, nil
+	})
+	defer restore()
+	restoreSect := SetStUnionSectSessionOpenerForTest(func(_ context.Context, _ *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("skip sect session in test")
+	})
+	defer restoreSect()
+	defer sess.Close()
+
+	// 首次执行：识别到「未加入仙盟」，写入负缓存。
+	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+	if fightCalls.Load() != 1 {
+		t.Fatalf("首次应发起 1 次魔神挑战, got %d", fightCalls.Load())
+	}
+	infoBefore, fightBefore := infoCalls.Load(), fightCalls.Load()
+
+	// 第二次执行：命中缓存，直接跳过且不再发任何协议。
+	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("second run err = %v, want ErrConditionNotMet", err)
+	}
+	if infoCalls.Load() != infoBefore || fightCalls.Load() != fightBefore {
+		t.Fatalf("缓存期内不应再发协议, info %d->%d fight %d->%d",
+			infoBefore, infoCalls.Load(), fightBefore, fightCalls.Load())
+	}
+}

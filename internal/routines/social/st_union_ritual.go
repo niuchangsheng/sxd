@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,16 @@ import (
 	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
+
+// stUnionNoFactionUntil 记录每个会话确认「未加入仙盟」的到期时间。
+//
+// 未加入仙盟的角色（如 s1）在该玩法上会经历「跨服上香无回包 → 城镇会话
+// 建立失败 → 337 返回 StUnionTaskNotInUnion」，单轮约 20 秒；成员关系在
+// 数小时内不会变化，缓存 12 小时可避免每个启动批次重复探测。
+var stUnionNoFactionUntil sync.Map // *client.RoleSession -> time.Time
+
+// stUnionNoFactionCache 未加入仙盟的负缓存时长。
+const stUnionNoFactionCache = 12 * time.Hour
 
 // stUnionIncenseOfferID 上香档位（1 为白色最底档：铜钱/免费；2、3 为元宝档，禁止）。
 const stUnionIncenseOfferID int32 = 1
@@ -213,6 +224,13 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 			if session == nil {
 				return client.ErrNotConnected
 			}
+			if until, ok := stUnionNoFactionUntil.Load(session); ok {
+				if t, _ := until.(time.Time); time.Now().Before(t) {
+					slog.Info("仙盟魔神挑战：此前确认未加入仙盟，缓存期内跳过",
+						"role_id", session.RoleID(), "retry_at", t.Format(time.RFC3339))
+					return scheduler.ErrConditionNotMet
+				}
+			}
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
@@ -374,6 +392,9 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 					continue
 				}
 				if code != protocol.StUnionTaskSuccess {
+					if code == protocol.StUnionTaskNotInUnion {
+						stUnionNoFactionUntil.Store(session, time.Now().Add(stUnionNoFactionCache))
+					}
 					slog.Info("仙盟魔神挑战结束", "role_id", session.RoleID(),
 						"fights", fights, "result", code,
 						"result_text", protocol.StUnionTaskResultText(code))
