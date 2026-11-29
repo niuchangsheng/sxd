@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
@@ -499,5 +500,21 @@ func TestDevilTeamSoulCapped(t *testing.T) {
 	fallback := &protocol.DevilMissionData{Refines: []protocol.DevilRefine{{RoleID: 12, Week: 20}}}
 	if !devilTeamSoulCapped(12, fallback, nil) {
 		t.Fatal("week_max 缺失时应按 20 兜底")
+	}
+}
+
+// TestDevilWithinOpenWindow 验证魔界远征活动窗口判定（周五/周六/周日开放）。
+func TestDevilWithinOpenWindow(t *testing.T) {
+	base := time.Date(2026, 11, 30, 1, 0, 0, 0, time.Local) // 周一
+	cases := map[time.Weekday]bool{
+		time.Monday: false, time.Tuesday: false, time.Wednesday: false, time.Thursday: false,
+		time.Friday: true, time.Saturday: true, time.Sunday: true,
+	}
+	for wd, want := range cases {
+		offset := (int(wd) - int(time.Monday) + 7) % 7
+		day := base.AddDate(0, 0, offset)
+		if got := devilWithinOpenWindow(day); got != want {
+			t.Fatalf("%s: devilWithinOpenWindow=%v, want %v", day.Weekday(), got, want)
+		}
 	}
 }

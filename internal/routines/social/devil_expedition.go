@@ -149,9 +149,20 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 					"role_id", session.RoleID(), "err", fErr)
 				return nil
 			} else if !open {
-				slog.Info("魔界远征功能未开放，本轮跳过",
-					"role_id", session.RoleID(), "function_id", protocol.FunctionIDDevilExpedition)
-				return nil
+				// 活动窗口（周五 00:05 ~ 周一 00:05）内未开放：可能是刚开放或服务端
+				// 延迟，按普通批次重试；窗口外（周一~周四）直接按下次开放时间唤醒，
+				// 避免每天 8 个批次都做无意义的 0/69 探测（routine-spec 第 6 条）。
+				if devilWithinOpenWindow(time.Now()) {
+					slog.Info("魔界远征功能未开放（活动窗口内），本轮跳过",
+						"role_id", session.RoleID(), "function_id", protocol.FunctionIDDevilExpedition)
+					return nil
+				}
+				wake := nextDevilOpenAt(time.Now())
+				slog.Info("魔界远征功能未开放，等待下次开放",
+					"role_id", session.RoleID(),
+					"function_id", protocol.FunctionIDDevilExpedition,
+					"wake_at", wake)
+				return scheduler.NewCooldown(time.Until(wake), "魔界远征功能未开放")
 			}
 
 			caller := kit.NewCaller(ctx, session, callTimeout)
@@ -607,6 +618,18 @@ func devilSortedTeams(ids []int32) []int32 {
 		}
 	}
 	return out
+}
+
+// devilWithinOpenWindow 判断当前是否处于魔界远征活动窗口（周五 00:05 ~ 周一 00:05，
+// 按星期近似：周五/周六/周日）。窗口内功能未开放按普通批次重试，窗口外按下次
+// 开放时间唤醒。
+func devilWithinOpenWindow(now time.Time) bool {
+	switch now.Weekday() {
+	case time.Friday, time.Saturday, time.Sunday:
+		return true
+	default:
+		return false
+	}
 }
 
 // nextDevilOpenAt 返回下一次魔界远征开放时刻（每周五 00:05，活动持续五六日）。
