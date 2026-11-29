@@ -245,7 +245,7 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 	}
 	slog.Info("临时命格背包有待领取命格",
 		"role_id", session.RoleID(), "count", len(fates))
-	for _, tf := range fates {
+	for idx, tf := range fates {
 		code, ok := pickupTempFate(ctx, session, callTimeout, tf.TempFateID)
 		if !ok {
 			slog.Info("领取临时命格无回包，剩余命格留待下次",
@@ -256,6 +256,15 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 		case code == protocol.FateHuntResultSuccess:
 			slog.Info("临时命格领取成功",
 				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID, "fate_id", tf.FateID)
+			// 首次领取后立即复核：命格背包无空位时服务端仍回 SUCCESS 但不入库，
+			// 此时无需把剩余临时命格逐个再发一遍（2026-11-29 实机）。
+			if idx == 0 {
+				if after, ok := fetchTempFates(ctx, session, callTimeout); ok && len(after) >= len(fates) {
+					slog.Warn("临时命格领取后仍未出库，命格背包无空位",
+						"role_id", session.RoleID(), "before", len(fates), "after", len(after))
+					return false, "命格背包已满，临时命格无法入库"
+				}
+			}
 		case fateBagFullResult(code):
 			slog.Warn("命格背包已满，无法领取临时命格",
 				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID,
