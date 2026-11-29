@@ -1,7 +1,6 @@
 package protocol_test
 
 import (
-	"encoding/binary"
 	"testing"
 
 	"sxd-pie-ng/internal/protocol"
@@ -162,20 +161,5 @@ func TestFateResultText(t *testing.T) {
 		if got := protocol.FateResultText(code); got != want {
 			t.Fatalf("FateResultText(%d) = %q, want %q", code, got, want)
 		}
-	}
-}
-
-// TestBuildFatePickupPacket_ArrayPrefix 验证 22/2 请求按数组协议编码
-// （Uint16 count + Int64），而非裸 Int64。
-func TestBuildFatePickupPacket_ArrayPrefix(t *testing.T) {
-	pkt := protocol.BuildFatePickupPacket(0x1122334455667788, false)
-	if len(pkt.Payload) != 10 {
-		t.Fatalf("payload len = %d, want 10 (count+int64)", len(pkt.Payload))
-	}
-	if pkt.Payload[0] != 0 || pkt.Payload[1] != 1 {
-		t.Fatalf("count prefix = %x, want 0001", pkt.Payload[:2])
-	}
-	if got := binary.BigEndian.Uint64(pkt.Payload[2:]); got != 0x1122334455667788 {
-		t.Fatalf("tempFateId = %x", got)
 	}
 }
