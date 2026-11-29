@@ -22,8 +22,13 @@ const (
 	ActionIDEndlessChallenge uint32 = 0x031D0017
 	// ActionIDEndlessBanList 禁选列表 (797/32)
 	ActionIDEndlessBanList uint32 = 0x031D0020
-	// ActionIDEndlessEnterNextLayer 进入下一层 (797/24)
-	ActionIDEndlessEnterNextLayer uint32 = 0x031D0018
+	// ActionIDEndlessEnterNextLayer 进入下一层 (797/30)
+	//
+	// 依据原版 com.protocols.Mod_EndlessExpedition_Base：endless_enter_next_layer
+	// 的 action 显式定义为 30。历史实现误用 797/24（实际是 endless_rank 排行榜），
+	// 排行榜回包首字节同样是 0，被误判为「进入下一层成功」，导致层号永远不推进、
+	// 每 5 分钟重复挑战同一层（2026-11-30 s1 实测 layer=1 长时间空转）。
+	ActionIDEndlessEnterNextLayer uint32 = 0x031D001E
 )
 
 // 797 结果码。
@@ -87,7 +92,7 @@ func BuildEndlessChallengePacket(layer int32) *Packet {
 	return endlessPrevPacket(ActionIDEndlessChallenge, layer, true)
 }
 
-// BuildEndlessEnterNextLayerPacket 构造进入下一层请求 (797/24，无参数)。
+// BuildEndlessEnterNextLayerPacket 构造进入下一层请求 (797/30，无参数)。
 // 客户端在通关本层（面板 pass_flag 为真）后通过地图传送门发送。
 func BuildEndlessEnterNextLayerPacket() *Packet {
 	return endlessPrevPacket(ActionIDEndlessEnterNextLayer, 0, false)

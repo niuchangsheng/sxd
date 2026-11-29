@@ -133,7 +133,7 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 			// 797/22 与 797/23 之前都按真实时刻复核，超窗则重建并重拉面板
 			// （层数可能已推进）。返回值 stop=true 表示本轮应结束，err 为结果。
 			challenges := 0
-			// triedNextLayer 保证每轮最多尝试一次 797/24，避免未通关时反复请求。
+			// triedNextLayer 保证每轮最多尝试一次 797/30，避免未通关时反复请求。
 			triedNextLayer := false
 			ensureFreshForChallenge := func() (bool, error) {
 				if !isSessionAged() {
@@ -294,9 +294,10 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 					slog.Info("无尽洞天本层继续挑战", "role_id", session.RoleID(),
 						"layer", layer, "challenges", challenges)
 					// 客户端在本层通关（面板 pass_flag）后通过传送门发送
-					// 797/24 进入下一层，之后层号才会变化。旧实现从不发送该
-					// 请求，导致层号长期停在 23。每轮最多尝试一次；未通关时
-					// 服务端会返回「未通关」，据此继续本层挑战。
+					// 797/30 进入下一层，之后层号才会变化。旧实现误发
+					// 797/24（排行榜）并因首字节 0 误判成功，层号因此长期
+					// 停在原层。每轮最多尝试一次；未通关时服务端返回
+					// NOT_PASS(8)，据此继续本层挑战。
 					if !triedNextLayer {
 						triedNextLayer = true
 						nlResp := resyncCall(protocol.BuildEndlessEnterNextLayerPacket(),
@@ -334,8 +335,8 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 									"from", layer, "to", np.Layer())
 								layer = np.Layer()
 							default:
-								// 797/24 返回成功但层号不变：大概率本层尚未
-								// 真正通关（服务端对未通关调用返回 0）。记录
+								// 797/30 返回成功但层号不变：服务端认为本层
+								// 已通关但下一层尚未开放，或面板更新滞后。记录
 								// 明确信息，便于按战力/进度判断。
 								slog.Info("无尽洞天进入下一层成功但层号未推进，本层仍需通关",
 									"role_id", session.RoleID(), "layer", layer)

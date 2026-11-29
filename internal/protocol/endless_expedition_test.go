@@ -47,3 +47,15 @@ func TestParseEndlessPanel(t *testing.T) {
 		t.Fatalf("面板不符: result=%d layer=%d", panel.Result, panel.Layer())
 	}
 }
+
+// TestBuildEndlessEnterNextLayerPacket_Action 守护 797/30 的线缆动作号。
+//
+// 原版 Mod_EndlessExpedition_Base 显式定义 endless_enter_next_layer.action=30；
+// 历史实现误用 797/24（endless_rank 排行榜），排行榜首字节同样为 0 被误判
+// 「进入下一层成功」，导致层号永不推进、每 5 分钟在同一层空转。
+func TestBuildEndlessEnterNextLayerPacket_Action(t *testing.T) {
+	pkt := protocol.BuildEndlessEnterNextLayerPacket()
+	if pkt.ActionID != 0x031D001E {
+		t.Fatalf("endless_enter_next_layer 动作号应为 797/30 (0x031D001E)，实际 0x%08X", pkt.ActionID)
+	}
+}
