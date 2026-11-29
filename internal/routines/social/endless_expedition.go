@@ -261,8 +261,14 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 					return nil
 				}
 				challenges++
+				// 797/23 的 result==0 只表示战斗被受理，真正的胜负在回包的
+				// [Byte battle_type, Int win] 中。记录 win 以区分「胜利推进」
+				// 与「战斗失败但结果码为 0」。
+				summary := protocol.ParseEndlessChallengeSummary(fightResp.Payload)
 				slog.Info("无尽洞天挑战成功", "role_id", session.RoleID(),
-					"layer", layer, "challenges", challenges)
+					"layer", layer, "challenges", challenges,
+					"battle_type", summary.BattleType, "win", summary.Win,
+					"payload_len", len(fightResp.Payload))
 
 				// 重新拉面板，服务端推进层数后继续。
 				refresh := resyncCall(protocol.BuildEndlessPanelPacket(),

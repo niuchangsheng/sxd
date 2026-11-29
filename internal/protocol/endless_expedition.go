@@ -110,6 +110,35 @@ func ParseEndlessResult(payload []byte) (uint8, error) {
 	return payload[0], nil
 }
 
+// EndlessChallengeSummary 是 797/23 回包头部摘要。
+//
+// 协议定义 (Mod_EndlessExpedition_Base.endless_challenge.response):
+// [UByte result, [Byte, Int, [WarData...]]]。result==0 时紧跟 [Byte battle_type,
+// Int win]。win 用于区分「战斗受理」与「战斗胜利」——旧实现只看 result==0，
+// 把失败也记成「挑战成功」。
+type EndlessChallengeSummary struct {
+	Result     uint8
+	BattleType uint8
+	Win        int32
+}
+
+// ParseEndlessChallengeSummary 解析 797/23 回包的 result/battle_type/win。
+// 解析失败时返回已读出的部分，由调用方按可用字段记录。
+func ParseEndlessChallengeSummary(payload []byte) *EndlessChallengeSummary {
+	p := DecompressPayloadIfNeeded(payload)
+	out := &EndlessChallengeSummary{}
+	if len(p) == 0 {
+		return out
+	}
+	out.Result = p[0]
+	if out.Result != 0 || len(p) < 6 {
+		return out
+	}
+	out.BattleType = p[1]
+	out.Win = int32(uint32(p[2])<<24 | uint32(p[3])<<16 | uint32(p[4])<<8 | uint32(p[5]))
+	return out
+}
+
 // ParseEndlessActivityState 解析 797/20 的 Int。
 func ParseEndlessActivityState(payload []byte) (int32, error) {
 	p := DecompressPayloadIfNeeded(payload)
