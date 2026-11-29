@@ -34,6 +34,15 @@ import (
 // devilTumoLingItemID 屠魔令道具编号 (Pieb.db item.id=6192)。
 const devilTumoLingItemID int32 = 6192
 
+// devilMonsterGodFightBudget 魔神伙伴（M5）单轮挑战预算：9 次平均分给三位
+// 魔神伙伴（帝俊等）。旧逻辑把全部预算压在排序第一的 boss 上，其余两只
+// 永远拿不到魔灵（2026-11-29 用户要求）。
+const devilMonsterGodFightBudget = 9
+
+// devilSoulWeekCapFallback 回包 week_max_soul/week_max 缺失时，单个魔神每周
+// 魔灵上限兜底（线上为 20）。
+const devilSoulWeekCapFallback = 20
+
 // devilTumoLingCost 每次 start_expedition_single 消耗的屠魔令数量。
 // 用户 2026-11-22 确认线上为 10（静态表描述为 5，以线上为准）。
 const devilTumoLingCost int32 = 10
@@ -388,11 +397,42 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 					continue
 				}
 				// 按队伍逐个尝试：当前队伍战斗失败后切换到下一个队伍。
+				//
+				// 魔神伙伴（M5）有三个 boss（如帝俊），每个 boss 每周最多 20 个魔灵：
+				// 单轮 9 次预算按队伍数量均分（9/3=3 次/只），某只周上限已满或配额
+				// 用尽即切到下一只，避免全部次数都压在排序第一的 boss 上。
+				budget := maxFights
+				perTeamQuota := 0
+				if missionType == protocol.DevilMissionMonsterGod {
+					budget = devilMonsterGodFightBudget
+					if len(teams) > 0 {
+						perTeamQuota = budget / len(teams)
+						if perTeamQuota == 0 {
+							perTeamQuota = 1
+						}
+					}
+				}
 				teamIdx := 0
 				fights := 0
+				teamFights := 0
 				consecutiveFailures := 0
-				for fights < maxFights && ctx.Err() == nil && teamIdx < len(teams) {
+				for fights < budget && ctx.Err() == nil && teamIdx < len(teams) {
 					teamID := teams[teamIdx]
+					if missionType == protocol.DevilMissionMonsterGod {
+						if devilTeamSoulCapped(teamID, data, panel) {
+							slog.Info("魔界远征该魔神本周魔灵已达上限，切换下一只",
+								"role_id", session.RoleID(), "mission", name,
+								"team_id", teamID, "team_fights", teamFights)
+							teamIdx++
+							teamFights = 0
+							continue
+						}
+						if perTeamQuota > 0 && teamFights >= perTeamQuota {
+							teamIdx++
+							teamFights = 0
+							continue
+						}
+					}
 					pos := devilTeamPos(missionType, teamID)
 					// 429/17 无回包（官方 response 为空），只发送不等待。
 					if sendErr := session.Send(protocol.BuildDevilMoveToPacket(pos[0], pos[1], pos[0], pos[1])); sendErr != nil {
@@ -426,12 +466,15 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 							break
 						}
 						teamIdx++
+						teamFights = 0
 						continue
 					}
 					consecutiveFailures = 0
 					fights++
+					teamFights++
 					slog.Info("魔界远征战斗成功", "role_id", session.RoleID(),
-						"mission", name, "fights", fights, "team_id", teamID)
+						"mission", name, "fights", fights, "team_id", teamID,
+						"team_fights", teamFights)
 
 					// 每场战斗后复查本周材料上限。
 					refresh := resyncCall(protocol.BuildDevilGetMissionDataPacket(missionType),
@@ -446,6 +489,7 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 					if rErr != nil {
 						break
 					}
+					data = refreshed
 					if devilRefinesCapped(refreshed.Refines) {
 						slog.Info("魔界远征本周材料已达上限，停止挑战",
 							"role_id", session.RoleID(), "mission", name, "fights", fights)
@@ -496,6 +540,52 @@ func devilMaterialCapped(panel *protocol.DevilMatchPanel, missionType uint8) (bo
 }
 
 // devilRefinesCapped 判断关卡内炼化进度是否全部达到本周上限。
+// devilRefineForTeam 在关卡 refines 中查找指定 boss 的周进度。
+func devilRefineForTeam(data *protocol.DevilMissionData, teamID int32) (protocol.DevilRefine, bool) {
+	if data == nil {
+		return protocol.DevilRefine{}, false
+	}
+	for _, r := range data.Refines {
+		if r.RoleID == teamID {
+			return r, true
+		}
+	}
+	return protocol.DevilRefine{}, false
+}
+
+// devilSoulForTeam 在匹配面板 soul_arr 中查找指定 boss 的周进度。
+func devilSoulForTeam(panel *protocol.DevilMatchPanel, teamID int32) (protocol.DevilSoul, bool) {
+	if panel == nil {
+		return protocol.DevilSoul{}, false
+	}
+	for _, s := range panel.Souls {
+		if s.RoleID == teamID {
+			return s, true
+		}
+	}
+	return protocol.DevilSoul{}, false
+}
+
+// devilTeamSoulCapped 判断某个魔神本周魔灵是否已达上限。
+// 优先使用关卡 refines（M5 带 RoleID），缺失时回退到面板 soul_arr。
+func devilTeamSoulCapped(teamID int32, data *protocol.DevilMissionData, panel *protocol.DevilMatchPanel) bool {
+	if r, ok := devilRefineForTeam(data, teamID); ok {
+		limit := r.WeekMax
+		if limit <= 0 {
+			limit = devilSoulWeekCapFallback
+		}
+		return r.Week >= limit
+	}
+	if s, ok := devilSoulForTeam(panel, teamID); ok {
+		limit := s.WeekMaxSoul
+		if limit <= 0 {
+			limit = devilSoulWeekCapFallback
+		}
+		return s.WeekSoul >= limit
+	}
+	return false
+}
+
 func devilRefinesCapped(refines []protocol.DevilRefine) bool {
 	if len(refines) == 0 {
 		return false

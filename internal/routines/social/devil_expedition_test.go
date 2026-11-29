@@ -2,11 +2,14 @@ package social
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
 )
@@ -345,5 +348,156 @@ func TestDevilExpeditionRoutine_InsufficientBagTumoling(t *testing.T) {
 	}
 	if startCalls.Load() != 0 {
 		t.Fatalf("屠魔令不足时不得发送 start 请求, start calls = %d", startCalls.Load())
+	}
+}
+
+// devilMonsterGodSession 构造只走「魔神伙伴」的 mock：面板三只魔神、战斗恒成功。
+// refines 由调用方提供，便于覆盖周上限分支。
+func devilMonsterGodSession(
+	t *testing.T,
+	refines []protocol.DevilRefine,
+	onFight func(teamID int32),
+) *client.RoleSession {
+	t.Helper()
+	souls := make([]protocol.DevilSoul, 0, len(refines))
+	for _, r := range refines {
+		souls = append(souls, protocol.DevilSoul{RoleID: r.RoleID, WeekSoul: r.Week, WeekMaxSoul: r.WeekMax})
+	}
+	return newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(
+				devilPanel(0, 0, souls)))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			if pkt.Payload[0] != protocol.DevilMissionMonsterGod {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultNotEnoughItem}))
+				return
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			w := protocol.NewWriter()
+			w.WriteInt32(5).WriteInt32(1).WriteInt32(1) // mission=5, town=1
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilEnterTown:
+			w := protocol.NewWriter().WriteUint8(protocol.DevilResultSuccess).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDDevilGetPlayers:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, protocol.NewWriter().WriteUint16(0).Bytes()))
+		case protocol.ActionIDDevilGetMissionDataM5:
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionDataResultPacket(
+				protocol.DevilMissionMonsterGod, protocol.DevilResultSuccess,
+				[]int32{3, 2, 1}, refines))
+		case protocol.ActionIDDevilMoveTo:
+			// 官方无回包
+		case protocol.ActionIDDevilFightMonsterM5:
+			teamID := int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
+			if onFight != nil {
+				onFight(teamID)
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilRejectBuyBox, protocol.ActionIDDevilCloseMatchPanel,
+			protocol.ActionIDDevilGetSkipWarInfo, protocol.ActionIDDevilGetDeployInfo,
+			protocol.ActionIDDevilGetTeamStatus, protocol.ActionIDDevilQuit:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		}
+	})
+}
+
+// TestDevilExpeditionRoutine_MonsterGodSplitsNineFightsEvenly 验证魔神伙伴的
+// 9 次挑战预算平均分给三只 boss（3/3/3），而不是全部压在排序第一的帝俊上。
+func TestDevilExpeditionRoutine_MonsterGodSplitsNineFightsEvenly(t *testing.T) {
+	var mu sync.Mutex
+	perTeam := map[int32]int{}
+	total := 0
+	refines := []protocol.DevilRefine{
+		{RoleID: 1, WeekMax: 20}, {RoleID: 2, WeekMax: 20}, {RoleID: 3, WeekMax: 20},
+	}
+	sess := devilMonsterGodSession(t, refines, func(teamID int32) {
+		mu.Lock()
+		perTeam[teamID]++
+		total++
+		mu.Unlock()
+	})
+	defer sess.Close()
+
+	if err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("devil expedition: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if total != 9 {
+		t.Fatalf("单轮应挑战 9 次, 实际 %d (perTeam=%v)", total, perTeam)
+	}
+	for _, team := range []int32{1, 2, 3} {
+		if perTeam[team] != 3 {
+			t.Fatalf("队伍 %d 应挑战 3 次, 实际 %d (perTeam=%v)", team, perTeam[team], perTeam)
+		}
+	}
+}
+
+// TestDevilExpeditionRoutine_MonsterGodSkipsCappedBoss 验证某只魔神本周魔灵
+// 达 20 上限后跳过它，只打其余 boss。
+func TestDevilExpeditionRoutine_MonsterGodSkipsCappedBoss(t *testing.T) {
+	var mu sync.Mutex
+	perTeam := map[int32]int{}
+	refines := []protocol.DevilRefine{
+		{RoleID: 1, Week: 20, WeekMax: 20}, // 帝俊已达上限
+		{RoleID: 2, WeekMax: 20},
+		{RoleID: 3, WeekMax: 20},
+	}
+	sess := devilMonsterGodSession(t, refines, func(teamID int32) {
+		mu.Lock()
+		perTeam[teamID]++
+		mu.Unlock()
+	})
+	defer sess.Close()
+
+	if err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("devil expedition: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if perTeam[1] != 0 {
+		t.Fatalf("已达周上限的魔神不应再被挑战: %v", perTeam)
+	}
+	if perTeam[2] != 3 || perTeam[3] != 3 {
+		t.Fatalf("其余魔神应各挑战 3 次: %v", perTeam)
+	}
+}
+
+// TestDevilTeamSoulCapped 验证单只魔神的周上限判定：refines 优先，缺失时回退
+// 面板 soul_arr，两者都缺省按 20 兜底。
+func TestDevilTeamSoulCapped(t *testing.T) {
+	data := &protocol.DevilMissionData{Refines: []protocol.DevilRefine{
+		{RoleID: 7, Week: 20, WeekMax: 20},
+		{RoleID: 8, Week: 19, WeekMax: 20},
+	}}
+	panel := &protocol.DevilMatchPanel{Souls: []protocol.DevilSoul{
+		{RoleID: 9, WeekSoul: 20, WeekMaxSoul: 20},
+		{RoleID: 10, WeekSoul: 0, WeekMaxSoul: 20},
+	}}
+	if !devilTeamSoulCapped(7, data, panel) {
+		t.Fatal("refines 达上限应判定为 capped")
+	}
+	if devilTeamSoulCapped(8, data, panel) {
+		t.Fatal("refines 未达上限不应判定为 capped")
+	}
+	if !devilTeamSoulCapped(9, data, panel) {
+		t.Fatal("refines 无该队伍时应回退面板 soul_arr 判定")
+	}
+	if devilTeamSoulCapped(10, data, panel) {
+		t.Fatal("面板未达上限不应判定为 capped")
+	}
+	if devilTeamSoulCapped(11, data, panel) {
+		t.Fatal("两处都无记录时不应误判 capped")
+	}
+	// week_max 缺失时按 20 兜底。
+	fallback := &protocol.DevilMissionData{Refines: []protocol.DevilRefine{{RoleID: 12, Week: 20}}}
+	if !devilTeamSoulCapped(12, fallback, nil) {
+		t.Fatal("week_max 缺失时应按 20 兜底")
 	}
 }

@@ -72,7 +72,11 @@ level_section, team_life, show_buy_tips(Int), boxes[]`
 3. `start_expedition_single` 返回 `10(NOT_ENOUGH_ITEM)` → 屠魔令不足，跳过该类型；
 4. 进入关卡后再次检查 refines；每场战斗后再查一次，达上限立即停止；
 5. 战斗结果非 `2`（失败/Boss 死亡/次数不足/怪物队伍已灭）即停止；
-6. 不购买宝箱（仅发送 reject_buy_box），不消耗元宝。
+6. **魔神伙伴（M5）轮转与周上限（2026-11-29 用户要求）**：单轮 9 次预算按队伍
+   数均分（三只 boss → 每只 3 次），不再把全部次数压在排序第一的帝俊上；每只
+   boss 每周最多 20 个魔灵，`refines` 的 `week_soul >= week_max_soul`（缺失时回退
+   面板 `soul_arr`，再缺失按 20 兜底）即跳过该 boss；
+7. 不购买宝箱（仅发送 reject_buy_box），不消耗元宝。
 
 ## 隐仙伙伴抓包（/tmp/mojieyuanzheng2.pcapng，2026-11-15 00:00）
 
