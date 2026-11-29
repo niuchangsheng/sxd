@@ -158,16 +158,20 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				return false, nil
 			}
 
+			infoRetried := false
 			for challenges < maxEndlessChallenges && ctx.Err() == nil {
 				if stop, err := ensureFreshForChallenge(); stop {
 					return err
 				}
 				// 禁选列表仅为客户端展示所需，实测该请求在多数状态下会被
 				// 服务端静默丢弃；直接跳过该请求，避免污染后续挑战链路。
-				// 怪物队伍信息同样用于客户端展示，部分时段会被静默丢弃；
-				// 无回包时仍尝试直接挑战，由 797/23 的结果决定。
+				// 797/22 怪物队伍是 797/23 的前置上下文：2026-11-28 13:55 与
+				// 2026-11-29 15:30 两次实测，797/22 无回包后紧接着的 797/23
+				// 也必定被静默丢弃。因此 797/22 丢包时重建会话、重拉面板并重试
+				// 本层一次，而不是盲目挑战后吃 1 小时熔断。
 				if infoResp := resyncCall(protocol.BuildEndlessMonsterTeamInfoPacket(layer),
 					protocol.ActionIDEndlessMonsterTeamInfo); infoResp != nil {
+					infoRetried = false
 					if code, iErr := protocol.ParseEndlessResult(infoResp.Payload); iErr != nil {
 						slog.Warn("无尽洞天怪物队伍解析失败", "role_id", session.RoleID(), "err", iErr)
 					} else if code != protocol.EndlessSuccess {
@@ -175,8 +179,41 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 							"layer", layer, "result", code, "result_text", protocol.EndlessResultText(code))
 						return nil
 					}
-				} else if abort := caller.AbortErr(); abort != nil {
-					return abort
+				} else {
+					if abort := caller.AbortErr(); abort != nil {
+						return abort
+					}
+					if infoRetried {
+						slog.Info("无尽洞天重建后怪物队伍仍无回包，稍后再试",
+							"role_id", session.RoleID(), "layer", layer)
+						return scheduler.NewCooldown(10*time.Minute, "无尽洞天怪物队伍无回包")
+					}
+					infoRetried = true
+					slog.Info("无尽洞天怪物队伍无回包，重建会话后重试本层",
+						"role_id", session.RoleID(), "layer", layer, "challenges", challenges)
+					if err := session.EnsureFreshConnection(ctx, 0); err != nil {
+						return err
+					}
+					refreshed := resyncCall(protocol.BuildEndlessPanelPacket(),
+						protocol.ActionIDEndlessPanel)
+					if refreshed == nil {
+						if abort := caller.AbortErr(); abort != nil {
+							return abort
+						}
+						return scheduler.NewCooldown(10*time.Minute, "无尽洞天重建后拉面板失败")
+					}
+					nextPanel, nErr := protocol.ParseEndlessPanel(refreshed.Payload)
+					if nErr != nil || nextPanel.Result != protocol.EndlessSuccess || nextPanel.Layer() <= 0 {
+						slog.Info("无尽洞天重建后不可挑战，结束本轮", "role_id", session.RoleID(),
+							"layer", layer, "err", nErr)
+						return nil
+					}
+					if nextPanel.Layer() != layer {
+						slog.Info("无尽洞天重建后层数变化", "role_id", session.RoleID(),
+							"from", layer, "to", nextPanel.Layer())
+						layer = nextPanel.Layer()
+					}
+					continue
 				}
 
 				// 797/22 的等待可能把会话推出健康窗口，挑战发送前必须再复核一次。
