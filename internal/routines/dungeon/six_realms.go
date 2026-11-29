@@ -308,22 +308,50 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 					}
 
 					if res.Result == protocol.TowerResultSuccess {
-						// 回包主体是战报，奖励字段偏移未校准（曾出现负数），
-						// 这里只记录胜负与层数，奖励以客户端资产变化为准。
-						slog.Info("六道轮回塔关卡挑战胜利",
+						// 32/2 的 result=0 只表示战斗被受理，并不等于通关：2026-11-29
+						// 实机 s1 在 raw=19 时对 20~25 层连续返回 0，面板仍停在 19。
+						// 以面板 sequence_war（已通关层数）是否前进来判定真实胜负。
+						afterCh, chErr := session.GetTowerInfo(ctx)
+						if chErr == nil && afterCh != nil && int(afterCh.SequenceWar) > int(info.SequenceWar) {
+							info = afterCh
+							slog.Info("六道轮回塔关卡挑战胜利",
+								"role_id", session.RoleID(),
+								"floor", floor,
+								"sequence_war", afterCh.SequenceWar,
+							)
+							floorWon = true
+							if floor == maxFloor {
+								slog.Info("恭喜通关六道轮回当前道全部层数！",
+									"role_id", session.RoleID(),
+									"layer", info.Layer,
+									"layer_name", protocol.TowerLayerName(info.Layer),
+								)
+							}
+							break
+						}
+						floorRetries++
+						afterSeq := int32(-1)
+						if afterCh != nil {
+							afterSeq = int32(afterCh.SequenceWar)
+						}
+						slog.Warn("六道轮回挑战已受理但层数未推进，按本层失败重试",
 							"role_id", session.RoleID(),
 							"floor", floor,
+							"before_seq", info.SequenceWar,
+							"after_seq", afterSeq,
+							"retry", floorRetries,
+							"max_retries", maxRetries,
+							"err", chErr,
 						)
-						info.SequenceWar = uint8(floor)
-						floorWon = true
-						if floor == maxFloor {
-							slog.Info("恭喜通关六道轮回当前道全部层数！",
+						if floorRetries >= maxRetries {
+							slog.Warn("六道轮回当前层挑战失败已达最大重试次数，终止爬塔",
 								"role_id", session.RoleID(),
-								"layer", info.Layer,
-								"layer_name", protocol.TowerLayerName(info.Layer),
+								"floor", floor,
+								"retries", floorRetries,
 							)
+							return nil
 						}
-						break
+						continue
 					}
 
 					// 检查不可重试的硬终止条件

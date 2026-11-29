@@ -3075,3 +3075,46 @@ func TestSixRealmsRoutine_MidLayerDoesNotReset(t *testing.T) {
 		t.Fatalf("下一场应挑战第 2 层, 实际 warIdx=%d", firstFloor)
 	}
 }
+
+// TestSixRealmsRoutine_AcceptedButNotAdvancedIsRetried 回归：32/2 返回 0（受理）
+// 但面板 sequence_war 未前进时不得计为胜利；应按本层失败重试到上限后退出。
+func TestSixRealmsRoutine_AcceptedButNotAdvancedIsRetried(t *testing.T) {
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var challenges atomic.Int32
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerGetInfo:
+			w := protocol.NewWriter()
+			w.WriteUint8(19) // SequenceMax
+			w.WriteUint8(6)  // Layer
+			w.WriteUint8(19) // SequenceWar: 永远停在 19
+			w.WriteUint8(20) // BagNum
+			w.WriteUint8(0)  // ResetNum
+			w.WriteUint16(0) // ResetIngot
+			w.WriteUint8(0)  // HideID
+			w.WriteInt32(0)  // HighStone
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
+		case protocol.ActionIDPlayerGetWarCdTime:
+			_ = protocol.WritePacket(srvConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
+			return true
+		case protocol.ActionIDTowerStartChallenge:
+			challenges.Add(1)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID,
+				[]byte{protocol.TowerResultSuccess}))
+			return true
+		}
+		return false
+	})
+
+	routine := dungeon.NewSixRealmsRoutine(dungeon.DefaultSixRealmsConfig())
+	if err := routine.Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("six realms: %v", err)
+	}
+	if got := challenges.Load(); got != 3 {
+		t.Fatalf("层数未推进应按 max_retries=3 重试后退出, 实际挑战 %d 次", got)
+	}
+}
