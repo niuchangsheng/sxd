@@ -21,11 +21,11 @@ func TestStoryMissionBreaker_HoldAfterStrikes(t *testing.T) {
 		t.Fatal("初始不应处于暂停")
 	}
 	for i := 1; i <= 2; i++ {
-		if until := b.noteDisconnect(key); !until.IsZero() {
+		if until := b.noteFailure(key); !until.IsZero() {
 			t.Fatalf("第 %d 次断链不应触发暂停", i)
 		}
 	}
-	until := b.noteDisconnect(key)
+	until := b.noteFailure(key)
 	if until.IsZero() {
 		t.Fatal("第 3 次断链应触发暂停")
 	}
@@ -42,12 +42,12 @@ func TestStoryMissionBreaker_HoldAfterStrikes(t *testing.T) {
 	}
 
 	// 成功受理会清零计数：reset 后需重新累计满 3 次才暂停。
-	b.noteDisconnect(key)
-	b.noteDisconnect(key)
+	b.noteFailure(key)
+	b.noteFailure(key)
 	b.reset(key)
-	b.noteDisconnect(key)
-	b.noteDisconnect(key)
-	if until := b.noteDisconnect(key); until.IsZero() {
+	b.noteFailure(key)
+	b.noteFailure(key)
+	if until := b.noteFailure(key); until.IsZero() {
 		t.Fatal("reset 后应重新累计满 3 次才触发暂停")
 	}
 }

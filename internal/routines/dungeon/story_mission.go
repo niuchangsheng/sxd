@@ -68,8 +68,9 @@ func (b *storyMissionBreaker) holdUntil(key string) (time.Time, bool) {
 	return until, true
 }
 
-// noteDisconnect 记录一次在途断链；达到阈值时写入 6 小时暂停并返回截止时间。
-func (b *storyMissionBreaker) noteDisconnect(key string) time.Time {
+// noteFailure 记录一次失败（在途断链或 enter/fight 静默超时）；达到阈值时
+// 写入 6 小时暂停并返回截止时间。
+func (b *storyMissionBreaker) noteFailure(key string) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.strikes[key]++
@@ -936,6 +937,16 @@ func challengeStoryMission(
 			// quest_cycle 统一重连一次再继续，避免逐关卡盲打。
 			// 2026-11-26 实测：单轮 8~9 个关卡各空等 8 秒（107 次/19.5h）。
 			questContextBad.Store(session, true)
+			// 同一关卡反复 enter 失败（如 2026-11-30 mission 664 每轮 8 秒超时）
+			// 与战斗断链同源：连续 3 次后暂停该关 6 小时，避免每轮固定空等。
+			if until := storyMissionGuard.noteFailure(missionKey); !until.IsZero() {
+				slog.Warn("剧情关卡连续失败达到上限，暂停 6 小时后再试",
+					"role_id", session.RoleID(),
+					"mission_id", m.ID,
+					"name", m.Name,
+					"retry_at", until.Format(time.RFC3339),
+				)
+			}
 		}
 		slog.Warn("进入剧情副本未收到有效响应",
 			"role_id", session.RoleID(),
@@ -1090,7 +1101,7 @@ func challengeStoryMission(
 
 		if fightErr != nil || fightResp == nil || len(fightResp.Payload) == 0 {
 			if errors.Is(fightErr, client.ErrConnectionLost) {
-				if until := storyMissionGuard.noteDisconnect(missionKey); !until.IsZero() {
+				if until := storyMissionGuard.noteFailure(missionKey); !until.IsZero() {
 					slog.Warn("剧情关卡连续断链达到上限，暂停 6 小时后再试",
 						"role_id", session.RoleID(),
 						"mission_id", m.ID,
