@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
 )
@@ -93,6 +94,7 @@ func TestMemoryZoneRoutine_SuccessPcapngFlow(t *testing.T) {
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, btGolden))
 		}
 	})
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
 	defer sess.Close()
 
 	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
@@ -147,6 +149,7 @@ func TestMemoryZoneRoutine_AlreadyUsedTodayOrCostsIngot(t *testing.T) {
 					backtrackCalls.Add(1)
 				}
 			})
+			sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
 			defer sess.Close()
 
 			err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
@@ -180,6 +183,7 @@ func TestMemoryZoneRoutine_AllPartnersOwned(t *testing.T) {
 			backtrackCalls.Add(1)
 		}
 	})
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
 	defer sess.Close()
 
 	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
@@ -201,6 +205,7 @@ func TestMemoryZoneRoutine_FunctionNotOpen(t *testing.T) {
 			mainCalls.Add(1)
 		}
 	})
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
 	defer sess.Close()
 
 	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
@@ -272,6 +277,7 @@ func TestMemoryZoneRoutine_BacktrackResultCodes(t *testing.T) {
 					_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{tc.code}))
 				}
 			})
+			sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
 			defer sess.Close()
 
 			err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
@@ -279,5 +285,27 @@ func TestMemoryZoneRoutine_BacktrackResultCodes(t *testing.T) {
 				t.Fatalf("result=%d got err=%v", tc.code, err)
 			}
 		})
+	}
+}
+
+// TestMemoryZoneRoutine_SkipsBelowOpenLevel 验证角色未达主体开放等级 (405) 时
+// 直接跳过，不再发送 0/69 探测（服务端对该编号会静默丢弃）。
+func TestMemoryZoneRoutine_SkipsBelowOpenLevel(t *testing.T) {
+	var probes atomic.Int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {
+			probes.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+		}
+	})
+	defer sess.Close()
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 300 })
+
+	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("未达等级应返回 ErrConditionNotMet, got %v", err)
+	}
+	if probes.Load() != 0 {
+		t.Fatalf("未达等级不应发送功能探测, got %d 次", probes.Load())
 	}
 }

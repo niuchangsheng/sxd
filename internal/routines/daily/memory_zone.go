@@ -31,6 +31,10 @@ import (
 const (
 	memoryZoneRoutineID = "memory_zone"
 	memoryZoneTimeout   = 8 * time.Second
+	// MemoryZoneRequiredLevel 回忆之境主体开放等级（数据字典 functions 表
+	// id=216 / sign=MemoryZone / open_level=405）。未达等级时该功能编号尚未
+	// 进入服务端功能列表，0/69 探测会被静默丢弃，必须直接跳过。
+	MemoryZoneRequiredLevel int32 = 405
 )
 
 func formatMemoryZoneAwards(awards []protocol.MemoryZoneAward) string {
@@ -240,6 +244,7 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 			return scheduler.ErrConditionNotMet
 		},
 		scheduler.WithFunctionID(protocol.FunctionIDMemoryZone),
+		scheduler.WithMinLevel(MemoryZoneRequiredLevel),
 	)
 }
 

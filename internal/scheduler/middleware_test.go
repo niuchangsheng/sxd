@@ -347,3 +347,40 @@ func TestPhasePriority_Ordering(t *testing.T) {
 		t.Fatal("phase priority hierarchy violated")
 	}
 }
+
+// TestBaseRoutine_MinLevelGate 验证主体开放等级门槛：未达等级时不发送 0/69
+// 探测，直接返回 ErrConditionNotMet。
+func TestBaseRoutine_MinLevelGate(t *testing.T) {
+	var probes atomic.Int32
+	sess := newMockPipeSession(t, "role-mw-min-level", func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {
+			probes.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+		}
+	})
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 300 })
+
+	var ran atomic.Bool
+	r := scheduler.NewBaseRoutine(
+		"guarded_min_level",
+		"farming",
+		scheduler.ScheduleCron,
+		scheduler.PriorityNormal,
+		0,
+		func(ctx context.Context, s *client.RoleSession, j *scheduler.Jitter) error {
+			ran.Store(true)
+			return nil
+		},
+		scheduler.WithFunctionID(216),
+		scheduler.WithMinLevel(405),
+	)
+	if err := r.Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("err = %v, want ErrConditionNotMet", err)
+	}
+	if ran.Load() {
+		t.Fatal("未达等级不应执行业务逻辑")
+	}
+	if probes.Load() != 0 {
+		t.Fatalf("未达等级不应发送功能探测, got %d 次", probes.Load())
+	}
+}

@@ -219,6 +219,17 @@ func WithFunctionID(funcID int32) RoutineOption {
 	}
 }
 
+// WithMinLevel 声明该玩法的主体开放等级门槛（数据字典 functions.open_level）。
+//
+// 低于门槛时不再发送 check_function_open 探测：服务端对尚未出现在功能列表里的
+// 玩法编号会静默丢弃 0/69（2026-11-29 回忆之境实测：open_level=405，s0/s1 均
+// 未达标，重同步重试后仍无回包），只会白白消耗探测与丢包熔断配额。
+func WithMinLevel(level int32) RoutineOption {
+	return func(b *BaseRoutine) {
+		b.minLevel = level
+	}
+}
+
 // WithSilentDropPolicy 声明该玩法在返回 context.DeadlineExceeded 时的连续丢包退避策略。
 func WithSilentDropPolicy(threshold int, retry time.Duration) RoutineOption {
 	return func(b *BaseRoutine) {
@@ -239,6 +250,7 @@ type BaseRoutine struct {
 	returnToTown        bool
 	returnToTownTimeout time.Duration
 	functionID          int32
+	minLevel            int32
 	dropThreshold       int
 	dropRetry           time.Duration
 }
@@ -320,6 +332,20 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 		// 返回 ErrNotConnected 而不是 nil：nil 会被调度器当成“本轮成功”，
 		// Cron/30 分钟循环要等下一个周期才重试；ErrNotConnected 走 90 秒短重试。
 		return client.ErrNotConnected
+	}
+
+	// 主体开放等级门槛：未达等级时功能编号尚未进入服务端功能列表，0/69 会被
+	// 静默丢弃，不探测直接跳过（数据字典 functions.open_level）。
+	if b.minLevel > 0 && session != nil {
+		if lv := int32(session.GetPlayerState().Level); lv > 0 && lv < b.minLevel {
+			slog.Info("角色等级未达玩法主体开放门槛，跳过",
+				"role_id", session.RoleID(),
+				"routine", b.id,
+				"player_level", lv,
+				"required_level", b.minLevel,
+			)
+			return ErrConditionNotMet
+		}
 	}
 
 	// 横切前置守卫：原生功能开放探测 (Mod_Player_Base.check_function_open)
