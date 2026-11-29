@@ -2,11 +2,15 @@ package daily
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 func TestFateHuntRoutine_AppointsUnlockedHunterAndExchanges(t *testing.T) {
@@ -27,6 +31,8 @@ func TestFateHuntRoutine_AppointsUnlockedHunterAndExchanges(t *testing.T) {
 				},
 				Tail: 100,
 			}))
+		case protocol.ActionIDFateTempList:
+			_ = protocol.WritePacket(conn, protocol.BuildFateTempListResultPacket(nil))
 		case protocol.ActionIDFateAppointNPC:
 			appointCalls.Add(1)
 			npcID := pkt.Payload[0]
@@ -119,5 +125,139 @@ func TestFateHuntRoutine_StopsWhenNotEnoughCoin(t *testing.T) {
 	}
 	if got := exchangeCalls.Load(); got != 1 {
 		t.Fatalf("exchange calls = %d, want 1", got)
+	}
+}
+
+// fateHuntBaseMock 构造免费猎命任务面板与猎命师列表的公共 mock 分支。
+func fateHuntBaseMock(conn net.Conn, pkt *protocol.Packet, tempFates []protocol.TempFate) bool {
+	switch pkt.ActionID {
+	case protocol.ActionIDGameAssistantInfo:
+		_ = protocol.WritePacket(conn, protocol.BuildGameAssistantInfoResultPacket([]protocol.DailyActivityTask{
+			{TaskID: DailyTaskFreeFate, CurTimes: 0, MaxTimes: 1, PerActiveAdd: 5},
+		}))
+	case protocol.ActionIDFateGetNPC:
+		_ = protocol.WritePacket(conn, protocol.BuildFateHunterPanelResultPacket(protocol.FateHunterPanel{
+			FreeAppointTimes: 1,
+			Hunters:          []protocol.FateHunter{{NpcID: 1, Status: 1}},
+			Tail:             100,
+		}))
+	case protocol.ActionIDFateTempList:
+		_ = protocol.WritePacket(conn, protocol.BuildFateTempListResultPacket(tempFates))
+	default:
+		return false
+	}
+	return true
+}
+
+// TestFateHuntRoutine_PicksUpTempFateAfterSuccess 验证猎命成功后立即领取临时命格，
+// 避免临时背包累积到 FULL_TEMP_BAG(13)。
+func TestFateHuntRoutine_PicksUpTempFateAfterSuccess(t *testing.T) {
+	var pickedID atomic.Int64
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, nil) {
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFateAppointNPC:
+			_ = protocol.WritePacket(conn, protocol.BuildFateAppointResultPacket(protocol.AppointFateResult{
+				Result: protocol.FateHuntResultSuccess, FateID: 8, NpcID: 1, TempFateID: 77,
+			}))
+		case protocol.ActionIDFatePickup:
+			if len(pkt.Payload) >= 8 {
+				pickedID.Store(int64(binary.BigEndian.Uint64(pkt.Payload[:8])))
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
+				Result: protocol.FateHuntResultSuccess, ItemIDs: []int64{8801},
+			}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewFateHuntRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("fate hunt: %v", err)
+	}
+	if got := pickedID.Load(); got != 77 {
+		t.Fatalf("应领取临时命格 77, got %d", got)
+	}
+}
+
+// TestFateHuntRoutine_ClearsFullTempBagThenRetries 验证 appoint 返回
+// FULL_TEMP_BAG(13) 时先领取临时命格，再重试同一猎命师并成功。
+func TestFateHuntRoutine_ClearsFullTempBagThenRetries(t *testing.T) {
+	var mu sync.Mutex
+	var sequence []string
+	appointCalls := 0
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, []protocol.TempFate{{TempFateID: 55, FateID: 3}}) {
+			if pkt.ActionID == protocol.ActionIDFateTempList {
+				mu.Lock()
+				sequence = append(sequence, "temp_list")
+				mu.Unlock()
+			}
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFatePickup:
+			mu.Lock()
+			sequence = append(sequence, "pickup")
+			mu.Unlock()
+			_ = protocol.WritePacket(conn, protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
+				Result: protocol.FateHuntResultSuccess,
+			}))
+		case protocol.ActionIDFateAppointNPC:
+			appointCalls++
+			code := protocol.FateHuntResultFullTempBag
+			tempID := int64(0)
+			if appointCalls > 1 {
+				code = protocol.FateHuntResultSuccess
+				tempID = 99
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildFateAppointResultPacket(protocol.AppointFateResult{
+				Result: code, NpcID: 1, TempFateID: tempID,
+			}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewFateHuntRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("fate hunt: %v", err)
+	}
+	if appointCalls != 2 {
+		t.Fatalf("appoint calls = %d, want 2（13 后清理重试一次）", appointCalls)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// 预期顺序：清理临时背包（列表+领取）→ appoint 13 → 再次清理 → appoint 成功 → 领取新临时命格
+	if len(sequence) < 2 || sequence[0] != "temp_list" || sequence[1] != "pickup" {
+		t.Fatalf("应先清理临时背包再猎命, 实际序列 %v", sequence)
+	}
+}
+
+// TestFateHuntRoutine_TempBagBlockedByFatePackFull 验证命格背包已满时领取临时命格
+// 返回 33，任务进入 2 小时冷却而不是继续空转。
+func TestFateHuntRoutine_TempBagBlockedByFatePackFull(t *testing.T) {
+	var appointCalls atomic.Int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, []protocol.TempFate{{TempFateID: 55, FateID: 3}}) {
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFatePickup:
+			_ = protocol.WritePacket(conn, protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
+				Result: protocol.FateHuntResultFatePackFull,
+			}))
+		case protocol.ActionIDFateAppointNPC:
+			appointCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewFateHuntRoutine().Execute(context.Background(), sess, nil)
+	var cdErr *scheduler.CooldownError
+	if !errors.As(err, &cdErr) {
+		t.Fatalf("命格背包已满应返回冷却错误, got %v", err)
+	}
+	if appointCalls.Load() != 0 {
+		t.Fatalf("临时命格无法领取时不应发起猎命, appoint calls = %d", appointCalls.Load())
 	}
 }

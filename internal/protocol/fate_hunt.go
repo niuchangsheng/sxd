@@ -19,6 +19,12 @@ import "fmt"
 const (
 	// ActionIDFateGetNPC 查询猎命师列表 (Module 22, Action 0 -> 0x00160000)
 	ActionIDFateGetNPC uint32 = 0x00160000
+	// ActionIDFateTempList 查询临时命格背包 (Module 22, Action 1 -> 0x00160001)
+	ActionIDFateTempList uint32 = 0x00160001
+	// ActionIDFatePickup 领取临时命格 (Module 22, Action 2 -> 0x00160002)
+	ActionIDFatePickup uint32 = 0x00160002
+	// ActionIDFateSellTemp 出售临时命格 (Module 22, Action 3 -> 0x00160003)
+	ActionIDFateSellTemp uint32 = 0x00160003
 	// ActionIDFateAppointNPC 指定猎命师 (Module 22, Action 9 -> 0x00160009)
 	ActionIDFateAppointNPC uint32 = 0x00160009
 	// ActionIDFateMingGongInfo 查询命宫信息 (Module 22, Action 31 -> 0x0016001F)
@@ -31,10 +37,18 @@ const (
 const (
 	// FateHuntResultSuccess 成功
 	FateHuntResultSuccess uint8 = 0
+	// FateHuntResultBagFull 命格背包已满
+	FateHuntResultBagFull uint8 = 1
 	// FateHuntResultNotEnoughCoin 铜钱不足
 	FateHuntResultNotEnoughCoin uint8 = 14
 	// FateHuntResultInvalidFateNPCID 猎命师编号无效/未解锁
 	FateHuntResultInvalidFateNPCID uint8 = 12
+	// FateHuntResultFullTempBag 猎命临时背包已满 (需先领取临时命格)
+	FateHuntResultFullTempBag uint8 = 13
+	// FateHuntResultNoEnoughBags 命格格子不足
+	FateHuntResultNoEnoughBags uint8 = 30
+	// FateHuntResultFatePackFull 命格背包已满
+	FateHuntResultFatePackFull uint8 = 33
 	// FateHuntResultLimitNum 兑换次数已达上限
 	FateHuntResultLimitNum uint8 = 42
 )
@@ -75,6 +89,22 @@ type AppointFateResult struct {
 	TempFateID int64
 }
 
+// TempFate 表示临时命格背包中的一件命格 (22/1 回包条目)。
+type TempFate struct {
+	// TempFateID 临时命格唯一编号 (22/2 领取时使用)
+	TempFateID int64
+	// FateID 命格字典编号
+	FateID int16
+}
+
+// FatePickupResult 表示领取临时命格的结算结果 (22/2)。
+type FatePickupResult struct {
+	// Result 结果码 (0=成功；1/30/33=命格背包已满)
+	Result uint8
+	// ItemIDs 领取后服务端返回的命格实例编号列表
+	ItemIDs []int64
+}
+
 // MingGongInfo 表示命宫信息。
 type MingGongInfo struct {
 	// MingGong 当前命宫等级
@@ -106,6 +136,81 @@ func BuildFateGetNPCPacket() *Packet {
 // BuildFateAppointNPCPacket 构造指定猎命师封包 (仅 1 字节 npc_id)。
 func BuildFateAppointNPCPacket(npcID uint8) *Packet {
 	return NewPacket(ActionIDFateAppointNPC, []byte{npcID})
+}
+
+// BuildFateTempListPacket 构造临时命格背包查询封包 (22/1)。
+// 官方请求为空载荷；本服对 22 模块各动作的尾链要求不一致，调用方在无回包时
+// 可改用 BuildFateTempListPacketRaw 的无尾链形态重试。
+func BuildFateTempListPacket() *Packet {
+	pkt := NewPacket(ActionIDFateTempList, []byte{0, 0, 0, 0})
+	pkt.HasPrevAct = true
+	return pkt
+}
+
+// BuildFateTempListPacketRaw 构造不带 PrevAct 尾链的临时命格查询 (22/1)。
+func BuildFateTempListPacketRaw() *Packet {
+	return NewPacket(ActionIDFateTempList, nil)
+}
+
+// BuildFatePickupPacket 构造领取临时命格封包 (22/2)。
+//
+// 官方请求为 [Long tempFateID]；本服对 22 模块各动作的尾链要求不一致
+// （appoint_fate_npc 追加 PrevAct 会被丢弃），调用方在无回包时可切换
+// withPrevAct 变体重试一次。
+func BuildFatePickupPacket(tempFateID int64, withPrevAct bool) *Packet {
+	w := NewWriter()
+	w.WriteInt64(tempFateID)
+	if withPrevAct {
+		return NewPacketWithAutoPrevAct(ActionIDFatePickup, w.Bytes())
+	}
+	return NewPacket(ActionIDFatePickup, w.Bytes())
+}
+
+// ParseFateTempList 解析临时命格背包回包 (22/1)。
+// 官方线格式: Uint16 count, 随后 count × [Int64 tempFateId][Int16 fateId]。
+func ParseFateTempList(payload []byte) ([]TempFate, error) {
+	r := NewReader(payload)
+	n, err := r.ReadUint16()
+	if err != nil {
+		return nil, fmt.Errorf("临时命格数量读取失败: %w", err)
+	}
+	out := make([]TempFate, 0, n)
+	for i := 0; i < int(n); i++ {
+		var tf TempFate
+		if tf.TempFateID, err = r.ReadInt64(); err != nil {
+			return nil, fmt.Errorf("临时命格[%d]编号读取失败: %w", i, err)
+		}
+		if tf.FateID, err = r.ReadInt16(); err != nil {
+			return nil, fmt.Errorf("临时命格[%d]命格编号读取失败: %w", i, err)
+		}
+		out = append(out, tf)
+	}
+	return out, nil
+}
+
+// ParseFatePickupResult 解析领取临时命格回包 (22/2)。
+// 官方线格式: Uint8 result, 可选 [Uint16 count + count × Int64 命格实例编号]。
+func ParseFatePickupResult(payload []byte) (*FatePickupResult, error) {
+	r := NewReader(payload)
+	res := &FatePickupResult{}
+	var err error
+	if res.Result, err = r.ReadUint8(); err != nil {
+		return nil, fmt.Errorf("领取临时命格结果码读取失败: %w", err)
+	}
+	if r.Remaining() >= 2 {
+		n, cErr := r.ReadUint16()
+		if cErr != nil {
+			return nil, fmt.Errorf("领取临时命格实例数量读取失败: %w", cErr)
+		}
+		for i := 0; i < int(n); i++ {
+			id, idErr := r.ReadInt64()
+			if idErr != nil {
+				return nil, fmt.Errorf("领取临时命格实例[%d]读取失败: %w", i, idErr)
+			}
+			res.ItemIDs = append(res.ItemIDs, id)
+		}
+	}
+	return res, nil
 }
 
 // BuildFateMingGongInfoPacket 构造命宫信息查询封包 (需携带 PrevAct)。
@@ -254,4 +359,48 @@ func BuildFateMingGongExchangeResultPacket(res MingGongExchangeResult) *Packet {
 	w.WriteUint8(res.Result)
 	w.WriteInt32(res.Scrap)
 	return NewPacket(ActionIDFateExchangeMingGongScrap, w.Bytes())
+}
+
+// BuildFateTempListResultPacket 构造临时命格背包回包，供离线 mock 与单测使用。
+func BuildFateTempListResultPacket(fates []TempFate) *Packet {
+	w := NewWriter()
+	w.WriteUint16(uint16(len(fates)))
+	for _, tf := range fates {
+		w.WriteInt64(tf.TempFateID)
+		w.WriteInt16(tf.FateID)
+	}
+	return NewPacket(ActionIDFateTempList, w.Bytes())
+}
+
+// BuildFatePickupResultPacket 构造领取临时命格回包，供离线 mock 与单测使用。
+func BuildFatePickupResultPacket(res FatePickupResult) *Packet {
+	w := NewWriter()
+	w.WriteUint8(res.Result)
+	w.WriteUint16(uint16(len(res.ItemIDs)))
+	for _, id := range res.ItemIDs {
+		w.WriteInt64(id)
+	}
+	return NewPacket(ActionIDFatePickup, w.Bytes())
+}
+
+// FateResultText 返回猎命业务结果码文本 (仅常用码)。
+func FateResultText(code uint8) string {
+	switch code {
+	case FateHuntResultSuccess:
+		return "成功"
+	case FateHuntResultBagFull, FateHuntResultFatePackFull:
+		return "命格背包已满"
+	case FateHuntResultNoEnoughBags:
+		return "命格格子不足"
+	case FateHuntResultFullTempBag:
+		return "临时命格背包已满"
+	case FateHuntResultInvalidFateNPCID:
+		return "猎命师编号无效"
+	case FateHuntResultNotEnoughCoin:
+		return "铜钱不足"
+	case FateHuntResultLimitNum:
+		return "次数已达上限"
+	default:
+		return "未知结果码"
+	}
 }

@@ -115,3 +115,51 @@ func TestFatePacketBuilders(t *testing.T) {
 		t.Fatalf("exchange packet = %+v", exPkt)
 	}
 }
+
+// TestFateTempListRoundTrip 验证临时命格列表 (22/1) 编解码。
+func TestFateTempListRoundTrip(t *testing.T) {
+	pkt := protocol.BuildFateTempListResultPacket([]protocol.TempFate{
+		{TempFateID: 7001, FateID: 8},
+		{TempFateID: 7002, FateID: 21},
+	})
+	got, err := protocol.ParseFateTempList(pkt.Payload)
+	if err != nil {
+		t.Fatalf("parse temp list: %v", err)
+	}
+	if len(got) != 2 || got[0].TempFateID != 7001 || got[1].FateID != 21 {
+		t.Fatalf("unexpected temp list: %+v", got)
+	}
+}
+
+// TestParseFatePickupResult 验证领取临时命格 (22/2) 的两种回包形态。
+func TestParseFatePickupResult(t *testing.T) {
+	full := protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
+		Result: protocol.FateHuntResultSuccess, ItemIDs: []int64{9001},
+	})
+	got, err := protocol.ParseFatePickupResult(full.Payload)
+	if err != nil || got.Result != protocol.FateHuntResultSuccess || len(got.ItemIDs) != 1 || got.ItemIDs[0] != 9001 {
+		t.Fatalf("full payload: %+v err=%v", got, err)
+	}
+
+	// 失败回包可能只有 1 字节结果码。
+	short, err := protocol.ParseFatePickupResult([]byte{protocol.FateHuntResultFatePackFull})
+	if err != nil || short.Result != protocol.FateHuntResultFatePackFull || len(short.ItemIDs) != 0 {
+		t.Fatalf("short payload: %+v err=%v", short, err)
+	}
+}
+
+// TestFateResultText 验证常用结果码文本。
+func TestFateResultText(t *testing.T) {
+	cases := map[uint8]string{
+		protocol.FateHuntResultSuccess:          "成功",
+		protocol.FateHuntResultBagFull:          "命格背包已满",
+		protocol.FateHuntResultFullTempBag:      "临时命格背包已满",
+		protocol.FateHuntResultFatePackFull:     "命格背包已满",
+		protocol.FateHuntResultInvalidFateNPCID: "猎命师编号无效",
+	}
+	for code, want := range cases {
+		if got := protocol.FateResultText(code); got != want {
+			t.Fatalf("FateResultText(%d) = %q, want %q", code, got, want)
+		}
+	}
+}

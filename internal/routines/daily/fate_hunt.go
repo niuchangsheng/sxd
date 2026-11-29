@@ -10,6 +10,7 @@ package daily
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -59,42 +60,61 @@ func NewFateHuntRoutine() scheduler.ActivityRoutine {
 				return err
 			}
 
-			if panel.RemainingTimesFor(DailyTaskFreeFate) > 0 {
-				runFreeFateAppoint(ctx, session, callTimeout)
-			} else {
-				slog.Info("免费猎命活跃度已完成，跳过", "role_id", session.RoleID())
-			}
-
 			if panel.RemainingTimesFor(DailyTaskBuyMingGongScrap) > 0 {
 				runMingGongScrapExchange(ctx, session, callTimeout)
 			} else {
 				slog.Info("命宫碎片购买活跃度已完成，跳过", "role_id", session.RoleID())
 			}
+
+			if panel.RemainingTimesFor(DailyTaskFreeFate) > 0 {
+				return runFreeFateAppoint(ctx, session, callTimeout)
+			}
+			slog.Info("免费猎命活跃度已完成，跳过", "role_id", session.RoleID())
 			return nil
 		},
 	)
+}
+
+// fateBagFullResult 判断结果码是否为「命格背包/格子不足」。
+func fateBagFullResult(code uint8) bool {
+	switch code {
+	case protocol.FateHuntResultBagFull,
+		protocol.FateHuntResultNoEnoughBags,
+		protocol.FateHuntResultFatePackFull:
+		return true
+	default:
+		return false
+	}
 }
 
 // runFreeFateAppoint 查询猎命师列表并逐个尝试免费指定。
 //
 // 线上只有当前已解锁的猎命师可被指定，其余编号返回 INVALID_FATE_NPC_ID(12)；
 // 因此按列表顺序尝试，直到出现 SUCCESS 或遇到次数/资源类失败为止。
-func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) {
+//
+// 临时命格背包：猎命产出先进入临时背包（22/1 get_temp_fate 可见），必须用
+// 22/2 pickup_fate 领取才会进入命格背包。旧实现猎命成功后不领取，临时背包
+// 累积满后 appoint 一律返回 FULL_TEMP_BAG(13)——2026-11-29 日志中 12 天内
+// 出现 11 次，导致每日免费猎命长期拿不到奖励。现在：
+//   - 猎命前先清空临时背包；
+//   - 成功产出后立即领取本次临时命格；
+//   - 命格背包已满（1/30/33）无法领取时，按 2 小时冷却退避并明确上报。
+func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) error {
 	cCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	resp, err := session.Call(cCtx, protocol.BuildFateGetNPCPacket(), protocol.ActionIDFateGetNPC)
 	cancel()
 	if err != nil || resp == nil {
 		slog.Info("查询猎命师列表失败，跳过免费猎命", "role_id", session.RoleID(), "err", err)
-		return
+		return nil
 	}
 	panel, err := protocol.ParseFateHunterPanel(resp.Payload)
 	if err != nil {
 		slog.Warn("解析猎命师列表失败，跳过免费猎命", "role_id", session.RoleID(), "err", err)
-		return
+		return nil
 	}
 	if len(panel.Hunters) == 0 {
 		slog.Info("猎命师列表为空，跳过免费猎命", "role_id", session.RoleID())
-		return
+		return nil
 	}
 
 	// 已激活的猎命师优先，其次按列表顺序。
@@ -115,42 +135,219 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 		"free_appoint_times", panel.FreeAppointTimes,
 		"hunters", len(panel.Hunters))
 
+	// 猎命前先清空临时命格背包，否则 accumulate 满后 appoint 永远返回 13。
+	if ok, reason := clearTempFates(ctx, session, callTimeout); !ok {
+		slog.Warn("猎命临时命格无法清空，跳过免费猎命",
+			"role_id", session.RoleID(), "reason", reason)
+		return scheduler.NewCooldown(2*time.Hour, "猎命临时命格无法领取（命格背包已满）")
+	}
+
+	appointOnce := func(npcID uint8) (*protocol.AppointFateResult, error) {
+		aCtx, aCancel := context.WithTimeout(ctx, callTimeout)
+		apptResp, aErr := session.Call(aCtx, protocol.BuildFateAppointNPCPacket(npcID), protocol.ActionIDFateAppointNPC)
+		aCancel()
+		if aErr != nil || apptResp == nil {
+			return nil, aErr
+		}
+		return protocol.ParseFateAppointResult(apptResp.Payload)
+	}
+
 	for _, npcID := range ordered {
 		if ctx.Err() != nil {
-			return
+			return nil
 		}
-		aCtx, cancel := context.WithTimeout(ctx, callTimeout)
-		apptResp, aErr := session.Call(aCtx, protocol.BuildFateAppointNPCPacket(npcID), protocol.ActionIDFateAppointNPC)
-		cancel()
-		if aErr != nil || apptResp == nil {
-			slog.Info("指定猎命师无回包", "role_id", session.RoleID(), "npc_id", npcID, "err", aErr)
-			return
+		result, aErr := appointOnce(npcID)
+		if result == nil {
+			if aErr != nil {
+				slog.Info("指定猎命师无回包", "role_id", session.RoleID(), "npc_id", npcID, "err", aErr)
+			} else {
+				slog.Warn("解析猎命结果失败", "role_id", session.RoleID(), "npc_id", npcID)
+			}
+			return nil
 		}
-		result, pErr := protocol.ParseFateAppointResult(apptResp.Payload)
-		if pErr != nil {
-			slog.Warn("解析猎命结果失败", "role_id", session.RoleID(), "npc_id", npcID, "err", pErr)
-			return
+
+		// 临时背包仍满（极端情况：清空后立刻又被占满）：清理后重试同一猎命师一次。
+		if result.Result == protocol.FateHuntResultFullTempBag {
+			slog.Info("猎命临时背包已满，领取后重试当前猎命师",
+				"role_id", session.RoleID(), "npc_id", npcID)
+			if ok, reason := clearTempFates(ctx, session, callTimeout); !ok {
+				return scheduler.NewCooldown(2*time.Hour, reason)
+			}
+			result, aErr = appointOnce(npcID)
+			if result == nil {
+				slog.Info("临时命格领取后重试猎命仍无有效回包",
+					"role_id", session.RoleID(), "npc_id", npcID, "err", aErr)
+				return nil
+			}
 		}
+
 		switch result.Result {
 		case protocol.FateHuntResultSuccess:
 			slog.Info("免费猎命成功",
 				"role_id", session.RoleID(),
 				"npc_id", result.NpcID,
-				"fate_id", result.FateID)
-			return
+				"fate_id", result.FateID,
+				"temp_fate_id", result.TempFateID)
+			// 立即领取本次临时命格，避免临时背包累积到满。
+			if result.TempFateID != 0 {
+				code, ok := pickupTempFate(ctx, session, callTimeout, result.TempFateID)
+				if !ok {
+					slog.Info("本次临时命格领取无回包，留待下次清理",
+						"role_id", session.RoleID(), "temp_fate_id", result.TempFateID)
+				} else if code == protocol.FateHuntResultSuccess {
+					slog.Info("临时命格领取成功",
+						"role_id", session.RoleID(), "temp_fate_id", result.TempFateID)
+				} else if fateBagFullResult(code) {
+					slog.Warn("命格背包已满，临时命格未能领取",
+						"role_id", session.RoleID(),
+						"temp_fate_id", result.TempFateID,
+						"result", code, "result_text", protocol.FateResultText(code))
+					return scheduler.NewCooldown(2*time.Hour, "命格背包已满，临时命格未能领取")
+				} else {
+					slog.Info("临时命格领取未成功",
+						"role_id", session.RoleID(),
+						"temp_fate_id", result.TempFateID,
+						"result", code, "result_text", protocol.FateResultText(code))
+				}
+			}
+			return nil
 		case protocol.FateHuntResultInvalidFateNPCID:
 			slog.Info("猎命师未解锁，尝试下一位", "role_id", session.RoleID(), "npc_id", npcID)
 			continue
 		case protocol.FateHuntResultNotEnoughCoin:
 			slog.Info("铜钱不足，停止免费猎命", "role_id", session.RoleID(), "npc_id", npcID)
-			return
+			return nil
 		default:
 			slog.Info("免费猎命未成功，停止",
-				"role_id", session.RoleID(), "npc_id", npcID, "result", result.Result)
-			return
+				"role_id", session.RoleID(), "npc_id", npcID,
+				"result", result.Result, "result_text", protocol.FateResultText(result.Result))
+			return nil
 		}
 	}
 	slog.Info("猎命师列表中无可指定目标", "role_id", session.RoleID())
+	return nil
+}
+
+// clearTempFates 领取临时命格背包中的全部临时命格，返回是否已清空。
+//
+// 临时命格必须先领取进命格背包（22/2）；命格背包已满时领取会返回
+// 1/30/33，此时无法通过重试解决，需要玩家或其它玩法先整理命格背包。
+func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) (bool, string) {
+	fates, ok := fetchTempFates(ctx, session, callTimeout)
+	if !ok {
+		// 临时背包查询无回包：不阻塞猎命（服务端可能对该查询静默丢弃），
+		// 交给 appoint 的结果码判断是否需要清理。
+		slog.Info("临时命格列表无回包，跳过清理", "role_id", session.RoleID())
+		return true, ""
+	}
+	if len(fates) == 0 {
+		return true, ""
+	}
+	slog.Info("临时命格背包有待领取命格",
+		"role_id", session.RoleID(), "count", len(fates))
+	for _, tf := range fates {
+		code, ok := pickupTempFate(ctx, session, callTimeout, tf.TempFateID)
+		if !ok {
+			slog.Info("领取临时命格无回包，剩余命格留待下次",
+				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID)
+			return false, "领取临时命格无回包"
+		}
+		switch {
+		case code == protocol.FateHuntResultSuccess:
+			slog.Info("临时命格领取成功",
+				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID, "fate_id", tf.FateID)
+		case fateBagFullResult(code):
+			slog.Warn("命格背包已满，无法领取临时命格",
+				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID,
+				"result", code, "result_text", protocol.FateResultText(code))
+			return false, "命格背包已满"
+		default:
+			slog.Info("领取临时命格未成功",
+				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID,
+				"result", code, "result_text", protocol.FateResultText(code))
+			return false, "领取临时命格被拒绝"
+		}
+	}
+	return true, ""
+}
+
+// fateTempListPrevActMode 记录每个会话上 22/1 临时命格列表可用的尾链形态。
+var fateTempListPrevActMode sync.Map // *client.RoleSession -> bool
+
+// fetchTempFates 拉取临时命格背包；带尾链无回包时切换无尾链形态重试一次。
+func fetchTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) ([]protocol.TempFate, bool) {
+	withPrevAct := true
+	if v, ok := fateTempListPrevActMode.Load(session); ok {
+		withPrevAct = v.(bool)
+	}
+	call := func(usePrevAct bool) ([]protocol.TempFate, error) {
+		pkt := protocol.BuildFateTempListPacket()
+		if !usePrevAct {
+			pkt = protocol.BuildFateTempListPacketRaw()
+		}
+		lCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		resp, err := session.Call(lCtx, pkt, protocol.ActionIDFateTempList)
+		if err != nil || resp == nil {
+			return nil, err
+		}
+		return protocol.ParseFateTempList(resp.Payload)
+	}
+
+	fates, err := call(withPrevAct)
+	if err != nil && withPrevAct {
+		fates, err = call(false)
+		if err == nil {
+			fateTempListPrevActMode.Store(session, false)
+			return fates, true
+		}
+		return nil, false
+	}
+	if err != nil {
+		slog.Warn("解析临时命格列表失败", "role_id", session.RoleID(), "err", err)
+		return nil, false
+	}
+	fateTempListPrevActMode.Store(session, withPrevAct)
+	return fates, true
+}
+
+// fatePickupPrevActMode 记录每个会话上 22/2 领取临时命格可用的尾链形态。
+// 本服 22 模块对尾链要求不一致（appoint_fate_npc 追加 PrevAct 会被静默丢弃），
+// 首次调用按「带尾链」尝试，无回包时切换「不带尾链」并记忆结果。
+var fatePickupPrevActMode sync.Map // *client.RoleSession -> bool
+
+// pickupTempFate 领取一件临时命格，返回结果码与是否收到有效回包。
+func pickupTempFate(ctx context.Context, session *client.RoleSession, callTimeout time.Duration, tempFateID int64) (uint8, bool) {
+	withPrevAct := true
+	if v, ok := fatePickupPrevActMode.Load(session); ok {
+		withPrevAct = v.(bool)
+	}
+	call := func(usePrevAct bool) (*protocol.FatePickupResult, error) {
+		pCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		resp, err := session.Call(pCtx,
+			protocol.BuildFatePickupPacket(tempFateID, usePrevAct),
+			protocol.ActionIDFatePickup)
+		if err != nil || resp == nil {
+			return nil, err
+		}
+		return protocol.ParseFatePickupResult(resp.Payload)
+	}
+
+	res, _ := call(withPrevAct)
+	if res == nil && withPrevAct {
+		// 带尾链被静默丢弃：改用不带尾链的官方形态重试一次。
+		res, _ = call(false)
+		if res != nil {
+			fatePickupPrevActMode.Store(session, false)
+		}
+	} else if res != nil {
+		fatePickupPrevActMode.Store(session, withPrevAct)
+	}
+	if res == nil {
+		return 0, false
+	}
+	return res.Result, true
 }
 
 // runMingGongScrapExchange 用铜钱兑换 1 次命宫碎片。
