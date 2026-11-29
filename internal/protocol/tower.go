@@ -340,8 +340,8 @@ func ParseTowerChallengeResponse(payload []byte) (*TowerChallengeResult, error) 
 		return res, nil
 	}
 
-	// 成功状态下，后续可能包含战斗数据体或奖励字段
-	// 按照 AS3 TowerData.start_challenge 解析奖励
+	// 成功状态下，后续首先是变长战报主体；下列奖励字段偏移未经抓包校准
+	// （实测会出现负数），仅作粗略参考，不要用于业务判断/展示。
 	if r.Remaining() >= 16 {
 		// 尝试跳过变长战报主体或读取紧随战报的数据
 		// 容错读取奖励

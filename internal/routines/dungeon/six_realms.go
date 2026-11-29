@@ -308,13 +308,11 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 					}
 
 					if res.Result == protocol.TowerResultSuccess {
+						// 回包主体是战报，奖励字段偏移未校准（曾出现负数），
+						// 这里只记录胜负与层数，奖励以客户端资产变化为准。
 						slog.Info("六道轮回塔关卡挑战胜利",
 							"role_id", session.RoleID(),
 							"floor", floor,
-							"gain_exp", res.WarExp,
-							"gain_fame", res.WarFame,
-							"gain_coin", res.WarCoin,
-							"soul_id", res.WarSoulID,
 						)
 						info.SequenceWar = uint8(floor)
 						floorWon = true
