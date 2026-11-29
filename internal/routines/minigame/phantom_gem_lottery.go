@@ -63,6 +63,15 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 				}
 			}
 
+			// 694/0、694/1 与 0/6 功能探测在本账号的老会话上会被服务端静默
+			// 丢弃（2026-11-29 15:43 实测 4 分钟会话上 694/1 超时）。入口先
+			// 确保会话不超过 30 秒，避免一次丢包把本日寻宝推迟 6 小时。
+			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
+				if err := session.EnsureFreshConnection(ctx, 30*time.Second); err != nil {
+					return err
+				}
+			}
+
 			mountainID, ok := protocol.ParsePhantomGemMountain(cfg.Mountain)
 			if !ok {
 				slog.Warn("多宝山普通寻宝配置的目标宝山无效，回退默认灵玉",
@@ -85,11 +94,15 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 				if abortErr, isAbort := kit.IsAbortErr(fErr); isAbort {
 					return abortErr
 				}
-				slog.Info("多宝山普通寻宝功能开放状态查询失败，跳过",
+				// 0/6 探测被静默丢弃时不能返回 nil：Cron 任务的 nil 会被调度器
+				// 视为本轮成功，直接推迟到次日，白白损失当天寻宝次数。按静默
+				// 丢包退避（30 分钟）重试。
+				slog.Info("多宝山普通寻宝功能开放状态查询失败，稍后重试",
 					"role_id", session.RoleID(),
 					"err", fErr,
 				)
-				return nil
+				return scheduler.HandleSilentDropCtx(ctx, session, phantomGemLotteryRoutineName, 3,
+					30*time.Minute, fmt.Sprintf("多宝山功能开放探测无回包: %v", fErr))
 			}
 			if !open {
 				slog.Info("山海幻兽功能未开放，跳过多宝山普通寻宝",
@@ -119,7 +132,7 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 					return abortErr
 				}
 				if errors.Is(err, context.DeadlineExceeded) {
-					return scheduler.HandleSilentDropCtx(ctx, session, phantomGemLotteryRoutineName, 3, 6*time.Hour,
+					return scheduler.HandleSilentDropCtx(ctx, session, phantomGemLotteryRoutineName, 3, 30*time.Minute,
 						fmt.Sprintf("多宝山面板 694/0 超时: %v", err))
 				}
 				slog.Warn("多宝山面板获取/解析失败，跳过本轮",
@@ -173,7 +186,7 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 						return abortErr
 					}
 					if errors.Is(fErr, context.DeadlineExceeded) || resp == nil {
-						return scheduler.HandleSilentDropCtx(ctx, session, phantomGemLotteryRoutineName, 3, 6*time.Hour,
+						return scheduler.HandleSilentDropCtx(ctx, session, phantomGemLotteryRoutineName, 3, 30*time.Minute,
 							fmt.Sprintf("多宝山普通寻宝 694/1 超时: %v", fErr))
 					}
 					slog.Warn("多宝山普通寻宝请求失败",
