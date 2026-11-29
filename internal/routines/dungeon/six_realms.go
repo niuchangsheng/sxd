@@ -5,6 +5,7 @@ package dungeon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -13,6 +14,13 @@ import (
 	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
+
+// towerFreshSessionAge 六道轮回挑战要求的会话年龄窗口。
+//
+// 2026-11-29 探针 (probe_tower_challenge_live)：1.7 秒新会话上 32/2 成功并
+// 推进 sequence_war 0→1；批次内 5~10 分钟的老会话上 0/41(type=19) 与 32/2
+// 均被服务端静默丢弃。挑战前按 30 秒窗口重建。
+const towerFreshSessionAge = 30 * time.Second
 
 // towerWarCDQueryTimeout 六道轮回战斗冷却查询超时 (只读诊断；变量形式便于单测缩短)。
 var towerWarCDQueryTimeout = 4 * time.Second
@@ -114,6 +122,16 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 				_ = jitter.Wait(ctx)
 			}
 			slog.Info("正在执行副本任务: 六道轮回爬塔与灵件自动处理", "role_id", session.RoleID())
+
+			// 0. 32/2 挑战在 5~10 分钟的老会话上会被服务端静默丢弃：2026-11-29
+			//    探针对照（probe_tower_challenge_live）——1.7 秒新会话上挑战成功且
+			//    sequence_war 0→1；30 秒健康窗口内重建，再读取面板/挑战。
+			if err := session.EnsureFreshConnection(ctx, towerFreshSessionAge); err != nil {
+				if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
+					return client.ErrNotConnected
+				}
+				return err
+			}
 
 			// 1. 获取当前六道轮回塔面板与进度信息
 			info, err := session.GetTowerInfo(ctx)
