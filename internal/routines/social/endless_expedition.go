@@ -107,7 +107,10 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 			layer := panel.Layer()
-			slog.Info("无尽洞天当前层", "role_id", session.RoleID(), "layer", layer)
+			// 同时打印 11 个面板字段：层号之外可能还有本层进度，
+			// 用于判断「挑战成功但层数不变」是进度累积还是面板未推进。
+			slog.Info("无尽洞天当前层", "role_id", session.RoleID(), "layer", layer,
+				"values", panel.Values)
 			if layer <= 0 {
 				return nil
 			}
