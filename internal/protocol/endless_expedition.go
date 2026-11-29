@@ -22,6 +22,8 @@ const (
 	ActionIDEndlessChallenge uint32 = 0x031D0017
 	// ActionIDEndlessBanList 禁选列表 (797/32)
 	ActionIDEndlessBanList uint32 = 0x031D0020
+	// ActionIDEndlessEnterNextLayer 进入下一层 (797/24)
+	ActionIDEndlessEnterNextLayer uint32 = 0x031D0018
 )
 
 // 797 结果码。
@@ -83,6 +85,12 @@ func BuildEndlessMonsterTeamInfoPacket(layer int32) *Packet {
 // BuildEndlessChallengePacket 构造挑战请求 (797/23)。
 func BuildEndlessChallengePacket(layer int32) *Packet {
 	return endlessPrevPacket(ActionIDEndlessChallenge, layer, true)
+}
+
+// BuildEndlessEnterNextLayerPacket 构造进入下一层请求 (797/24，无参数)。
+// 客户端在通关本层（面板 pass_flag 为真）后通过地图传送门发送。
+func BuildEndlessEnterNextLayerPacket() *Packet {
+	return endlessPrevPacket(ActionIDEndlessEnterNextLayer, 0, false)
 }
 
 // ParseEndlessPanel 解析 797/21。

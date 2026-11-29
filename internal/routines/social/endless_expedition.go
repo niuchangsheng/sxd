@@ -133,6 +133,8 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 			// 797/22 与 797/23 之前都按真实时刻复核，超窗则重建并重拉面板
 			// （层数可能已推进）。返回值 stop=true 表示本轮应结束，err 为结果。
 			challenges := 0
+			// triedNextLayer 保证每轮最多尝试一次 797/24，避免未通关时反复请求。
+			triedNextLayer := false
 			ensureFreshForChallenge := func() (bool, error) {
 				if !isSessionAged() {
 					return false, nil
@@ -291,6 +293,38 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				if next.Layer() == layer {
 					slog.Info("无尽洞天本层继续挑战", "role_id", session.RoleID(),
 						"layer", layer, "challenges", challenges)
+					// 客户端在本层通关（面板 pass_flag）后通过传送门发送
+					// 797/24 进入下一层，之后层号才会变化。旧实现从不发送该
+					// 请求，导致层号长期停在 23。每轮最多尝试一次；未通关时
+					// 服务端会返回「未通关」，据此继续本层挑战。
+					if !triedNextLayer {
+						triedNextLayer = true
+						nlResp := resyncCall(protocol.BuildEndlessEnterNextLayerPacket(),
+							protocol.ActionIDEndlessEnterNextLayer)
+						if nlResp == nil {
+							if abort := caller.AbortErr(); abort != nil {
+								return abort
+							}
+							slog.Info("无尽洞天进入下一层无回包，保留本层挑战", "role_id", session.RoleID())
+						} else if code, nErr := protocol.ParseEndlessResult(nlResp.Payload); nErr != nil {
+							slog.Warn("无尽洞天进入下一层回包解析失败", "role_id", session.RoleID(), "err", nErr)
+						} else if code != protocol.EndlessSuccess {
+							slog.Info("无尽洞天本层尚未通关，继续挑战", "role_id", session.RoleID(),
+								"layer", layer, "result", code,
+								"result_text", protocol.EndlessResultText(code))
+						} else {
+							slog.Info("无尽洞天进入下一层成功，重新读取面板", "role_id", session.RoleID(), "layer", layer)
+							if resumed := resyncCall(protocol.BuildEndlessPanelPacket(),
+								protocol.ActionIDEndlessPanel); resumed != nil {
+								if np, npErr := protocol.ParseEndlessPanel(resumed.Payload); npErr == nil &&
+									np.Result == protocol.EndlessSuccess && np.Layer() > 0 && np.Layer() != layer {
+									slog.Info("无尽洞天层数推进", "role_id", session.RoleID(),
+										"from", layer, "to", np.Layer())
+									layer = np.Layer()
+								}
+							}
+						}
+					}
 					continue
 				}
 				slog.Info("无尽洞天进入下一层", "role_id", session.RoleID(),
