@@ -197,7 +197,23 @@ func packItemQuantity(it protocol.ItemRecord) int32 {
 }
 
 // fetchPackItemList 拉取当前主背包物品列表。
+//
+// 读操作：若在发包前恰逢会话重连（ErrNotConnected，非在途断链），等待状态机
+// 恢复后重试一次，避免扫荡收尾/兜底出售因一次重连窗口整轮跳过。
 func fetchPackItemList(ctx context.Context, session *client.RoleSession) (*protocol.PackItemListResponse, error) {
+	pack, err := fetchPackItemListOnce(ctx, session)
+	if err == nil {
+		return pack, nil
+	}
+	if errors.Is(err, client.ErrNotConnected) && !errors.Is(err, client.ErrConnectionLost) &&
+		session.State().IsRecovering() && awaitSessionActive(ctx, session) {
+		return fetchPackItemListOnce(ctx, session)
+	}
+	return nil, err
+}
+
+// fetchPackItemListOnce 单次拉取背包列表。
+func fetchPackItemListOnce(ctx context.Context, session *client.RoleSession) (*protocol.PackItemListResponse, error) {
 	pkt := protocol.BuildGetPackItemListPacket()
 	c, cancel := context.WithTimeout(ctx, 8*time.Second)
 	resp, err := session.Call(c, pkt, protocol.ActionIDItemGetPackList)
