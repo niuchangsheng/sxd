@@ -123,16 +123,6 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 			}
 			slog.Info("正在执行副本任务: 六道轮回爬塔与灵件自动处理", "role_id", session.RoleID())
 
-			// 0. 32/2 挑战在 5~10 分钟的老会话上会被服务端静默丢弃：2026-11-29
-			//    探针对照（probe_tower_challenge_live）——1.7 秒新会话上挑战成功且
-			//    sequence_war 0→1；30 秒健康窗口内重建，再读取面板/挑战。
-			if err := session.EnsureFreshConnection(ctx, towerFreshSessionAge); err != nil {
-				if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
-					return client.ErrNotConnected
-				}
-				return err
-			}
-
 			// 1. 获取当前六道轮回塔面板与进度信息
 			info, err := session.GetTowerInfo(ctx)
 			if err != nil {
@@ -229,6 +219,21 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 					)
 					return nil
 				}
+			}
+
+			// 4.5 32/2 挑战在 5~10 分钟的老会话上会被服务端静默丢弃：2026-11-29
+			//     探针对照（probe_tower_challenge_live）——1.7 秒新会话上挑战成功且
+			//     sequence_war 0→1。仅在确有待挑战层时按 30 秒窗口刷新会话，
+			//     已全通/已通关的账号不做无谓重建；重建后重读面板取最新进度。
+			if err := session.EnsureFreshConnection(ctx, towerFreshSessionAge); err != nil {
+				if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
+					return client.ErrNotConnected
+				}
+				return err
+			}
+			if fresh, fErr := session.GetTowerInfo(ctx); fErr == nil && fresh != nil &&
+				fresh.Layer > 0 {
+				info = fresh
 			}
 
 			// 5. 循环推进挑战未通关层数 (SequenceWar .. 25)
