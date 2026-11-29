@@ -50,15 +50,19 @@ func NewWanguShenxuRoutine() scheduler.ActivityRoutine {
 				}
 				return resp
 			}
+			// 膜拜是场景写操作：2026-11-30 01:17 实测 82 秒会话上仍被静默
+			// 丢弃（重建后立即成功）。与飞升/五行/无尽统一收紧到 30 秒，
+			// 避免按 3 分钟健康窗放行后吃 1 小时退避。
+			const wanguFreshSessionAge = 30 * time.Second
 			isSessionAged := func() bool {
 				since := session.ConnectionSince()
-				return !since.IsZero() && time.Since(since) > client.HealthySessionAge
+				return !since.IsZero() && time.Since(since) > wanguFreshSessionAge
 			}
 
 			// 1. 先查询主面板：若今日已全部膜拜且无可领铜钱，不平白重建健康会话。
 			panelResp := call(protocol.BuildWanguShenxuMainInfoPacket())
 			if panelResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+				if err := session.EnsureFreshConnection(ctx, wanguFreshSessionAge); err != nil {
 					return err
 				}
 				panelResp = call(protocol.BuildWanguShenxuMainInfoPacket())
@@ -96,7 +100,7 @@ func NewWanguShenxuRoutine() scheduler.ActivityRoutine {
 
 			// 存在可膜拜目标或可领铜钱时，若会话已超窗再按需重建并重拉面板。
 			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+				if err := session.EnsureFreshConnection(ctx, wanguFreshSessionAge); err != nil {
 					return err
 				}
 				_ = call(protocol.BuildWanguShenxuMainInfoPacket())
