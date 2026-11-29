@@ -44,7 +44,10 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
-			const endlessFreshSessionAge = 60 * time.Second
+			// 797/22 的前置窗口比其它读请求更短：2026-11-29 实测 53 秒会话
+			// 上仍被静默丢弃（重连后立即恢复），因此与飞升/五行统一收紧到
+			// 30 秒，入场即重建而不是先丢一次再补重建。
+			const endlessFreshSessionAge = 30 * time.Second
 			caller := kit.NewCaller(ctx, session, callTimeout)
 			resyncCall := func(pkt *protocol.Packet, act uint32, timeout ...time.Duration) *protocol.Packet {
 				resp, err := caller.CallResync(pkt, act, timeout...)
