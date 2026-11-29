@@ -187,8 +187,17 @@ func TestFateHuntRoutine_ClearsFullTempBagThenRetries(t *testing.T) {
 	var mu sync.Mutex
 	var sequence []string
 	appointCalls := 0
+	tempListCalls := 0
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
-		if fateHuntBaseMock(conn, pkt, []protocol.TempFate{{TempFateID: 55, FateID: 3}}) {
+		// 首次列表返回 1 个临时命格，领取并复核后应变为空。
+		var tempFates []protocol.TempFate
+		if pkt.ActionID == protocol.ActionIDFateTempList {
+			tempListCalls++
+			if tempListCalls == 1 {
+				tempFates = []protocol.TempFate{{TempFateID: 55, FateID: 3}}
+			}
+		}
+		if fateHuntBaseMock(conn, pkt, tempFates) {
 			if pkt.ActionID == protocol.ActionIDFateTempList {
 				mu.Lock()
 				sequence = append(sequence, "temp_list")
@@ -259,5 +268,41 @@ func TestFateHuntRoutine_TempBagBlockedByFatePackFull(t *testing.T) {
 	}
 	if appointCalls.Load() != 0 {
 		t.Fatalf("临时命格无法领取时不应发起猎命, appoint calls = %d", appointCalls.Load())
+	}
+}
+
+// TestFateHuntRoutine_TempPickupIneffectiveBacksOff 验证「领取回包 SUCCESS 但
+// 临时背包条目原样保留」（命格背包无空位）时，任务不再继续猎命，而是明确
+// 熔断并退避，避免每轮空发几十条领取请求。
+func TestFateHuntRoutine_TempPickupIneffectiveBacksOff(t *testing.T) {
+	var appointCalls, pickupCalls atomic.Int32
+	tempFates := []protocol.TempFate{{TempFateID: 55, FateID: 3}, {TempFateID: 56, FateID: 4}}
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, tempFates) {
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFatePickup:
+			pickupCalls.Add(1)
+			// 服务端返回 SUCCESS，但命格背包无空位，实际上没有出库。
+			_ = protocol.WritePacket(conn, protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
+				Result: protocol.FateHuntResultSuccess,
+			}))
+		case protocol.ActionIDFateAppointNPC:
+			appointCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewFateHuntRoutine().Execute(context.Background(), sess, nil)
+	var cdErr *scheduler.CooldownError
+	if !errors.As(err, &cdErr) {
+		t.Fatalf("临时命格无法出库时应返回冷却错误, got %v", err)
+	}
+	if appointCalls.Load() != 0 {
+		t.Fatalf("无法清空临时背包时不应发起猎命, appoint calls = %d", appointCalls.Load())
+	}
+	if got := pickupCalls.Load(); got > 2 {
+		t.Fatalf("应只尝试领取一轮（%d 个），实际 %d 次", len(tempFates), got)
 	}
 }
