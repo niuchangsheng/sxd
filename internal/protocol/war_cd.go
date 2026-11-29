@@ -7,6 +7,9 @@
 //
 // 官方客户端在发起摘仙桃/get_peach 前会先查询 WarCdTimeType.Peach (17)，
 // 剩余秒数 > 0 时等待冷却结束再发起战斗。
+//
+// 全部类型号取自官方 Main.swf 反编译 com.assist.server.WarCdTimeType
+// （2026-11-29 用 ffdec 导出核对：Mission=13 / Peach=17 / Tower=19 / Zodiac=20 …）。
 package protocol
 
 import "fmt"
@@ -22,6 +25,26 @@ const (
 	WarCdTypePeach int32 = 17
 	// WarCdTypeTower 爬塔战斗
 	WarCdTypeTower int32 = 19
+	// WarCdTypeZodiac 生肖挑战
+	WarCdTypeZodiac int32 = 20
+	// WarCdTypeHeroesWar 英雄战
+	WarCdTypeHeroesWar int32 = 23
+	// WarCdTypeFactionMonsterWar 帮派魔神战
+	WarCdTypeFactionMonsterWar int32 = 24
+	// WarCdTypeUnLockPartner 解锁伙伴战
+	WarCdTypeUnLockPartner int32 = 28
+	// WarCdTypeCircleWarWar 轮回战场
+	WarCdTypeCircleWarWar int32 = 29
+	// WarCdTypeTriplePartner 三伙伴战
+	WarCdTypeTriplePartner int32 = 30
+	// WarCdTypeForbiddenArea 禁地
+	WarCdTypeForbiddenArea int32 = 38
+	// WarCdTypeMiracleFightersPVE 奇门遁甲试炼
+	WarCdTypeMiracleFightersPVE int32 = 42
+	// WarCdTypeSaArena 圣域竞技场
+	WarCdTypeSaArena int32 = 45
+	// WarCdTypeSaDragonArea 圣域无尽龙域
+	WarCdTypeSaDragonArea int32 = 51
 )
 
 // BuildPlayerGetWarCdTimePacket 构造战斗冷却查询封包。
