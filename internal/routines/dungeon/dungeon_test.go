@@ -2432,6 +2432,14 @@ func TestQiMenRoutine_UsesMiracleFightersModules(t *testing.T) {
 			w.WriteInt32(1)
 			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
 			return true
+		case protocol.ActionIDMiracleFightersDetailInfo:
+			// 修炼/突破条目编号来自 detail_info，而不是面板里的 6 个整数。
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt32(77)
+			w.WriteInt32(3)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
 		case protocol.ActionIDMiracleFightersOneKey:
 			oneKeyCalls.Add(1)
 			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.MiracleFightersResultSuccess}))
@@ -2899,5 +2907,61 @@ func TestDungeonRoutine_NotActiveReturnsErrNotConnected(t *testing.T) {
 	err := dungeon.NewDungeonRoutine(nil).Execute(context.Background(), sess, nil)
 	if !errors.Is(err, client.ErrNotConnected) {
 		t.Fatalf("非激活会话应返回 ErrNotConnected, got %v", err)
+	}
+}
+
+// TestQiMenRoutine_EmptyDetailSkipsPractice 验证 detail_info 为空时不再用面板
+// 的 6 个整数当条目编号盲发修炼/突破（历史上导致整日 FAILED(2) 空转）。
+func TestQiMenRoutine_EmptyDetailSkipsPractice(t *testing.T) {
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var oneKeyCalls, breakCalls atomic.Int32
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDMiracleFightersPveFight, protocol.ActionIDMiracleFightersPveTwoFight:
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.MiraclePveCompleteAll}))
+			return true
+		case protocol.ActionIDMiracleFightersInfo:
+			w := protocol.NewWriter()
+			w.WriteUint8(protocol.MiracleFightersResultSuccess)
+			w.WriteInt32(1)
+			w.WriteUint8(0)
+			w.WriteUint16(6)
+			for i := 0; i < 6; i++ {
+				w.WriteInt32(int32(100 + i))
+			}
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
+		case protocol.ActionIDMiracleFightersDetailInfo:
+			_ = protocol.WritePacket(srvConn, protocol.BuildMiracleFightersDetailInfoResultPacket(pkt.ActionID, nil))
+			return true
+		case protocol.ActionIDMiracleFightersOneKey:
+			oneKeyCalls.Add(1)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.MiracleFightersResultSuccess}))
+			return true
+		case protocol.ActionIDMiracleFightersBreakThru:
+			breakCalls.Add(1)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.MiracleFightersResultSuccess}))
+			return true
+		case protocol.ActionIDMiracleFightersTwoInfo:
+			w := protocol.NewWriter()
+			w.WriteUint8(protocol.MiracleFightersResultFuncUnopen)
+			w.WriteInt32(0)
+			w.WriteUint8(0)
+			w.WriteUint16(0)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
+		}
+		return false
+	})
+
+	if err := dungeon.NewQiMenRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("qimen: %v", err)
+	}
+	if oneKeyCalls.Load() != 0 || breakCalls.Load() != 0 {
+		t.Fatalf("详情为空时不应发起修炼/突破, 实际 oneKey=%d break=%d",
+			oneKeyCalls.Load(), breakCalls.Load())
 	}
 }

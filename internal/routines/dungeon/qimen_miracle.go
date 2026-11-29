@@ -17,6 +17,7 @@ import (
 type miracleFightersIDs struct {
 	label     string
 	info      uint32
+	detail    uint32
 	practice  uint32
 	breakThru uint32
 	oneKey    uint32
@@ -26,6 +27,7 @@ var (
 	miracleFightersOneIDs = miracleFightersIDs{
 		label:     "奇门遁甲一",
 		info:      protocol.ActionIDMiracleFightersInfo,
+		detail:    protocol.ActionIDMiracleFightersDetailInfo,
 		practice:  protocol.ActionIDMiracleFightersPractice,
 		breakThru: protocol.ActionIDMiracleFightersBreakThru,
 		oneKey:    protocol.ActionIDMiracleFightersOneKey,
@@ -33,14 +35,12 @@ var (
 	miracleFightersTwoIDs = miracleFightersIDs{
 		label:     "奇门遁甲二",
 		info:      protocol.ActionIDMiracleFightersTwoInfo,
+		detail:    protocol.ActionIDMiracleFightersTwoDetailInfo,
 		practice:  protocol.ActionIDMiracleFightersTwoPractice,
 		breakThru: protocol.ActionIDMiracleFightersTwoBreakThru,
 		oneKey:    protocol.ActionIDMiracleFightersTwoOneKey,
 	}
 )
-
-// 审计文档中历史探针使用过的 6 个条目编号；面板返回条目为空时作为兜底。
-var miracleFightersFallbackEntries = []int32{587, 371, 2420, 73, 4059, 784}
 
 func newQiMenMiracleRoutine() scheduler.ActivityRoutine {
 	const callTimeout = 10 * time.Second
@@ -129,9 +129,28 @@ func runMiracleFightersModule(
 		return
 	}
 
-	entries := info.Entries
+	// 面板第 4 字段的 6 个整数不是条目编号（实测为 [587 128 8 10000 1 1035439]
+	// 之类的数值），真正的条目必须从 detail_info 获取，否则一键修炼一律返回
+	// FAILED(2)/LEVEL_UNOPEN(8)，整日空转。
+	detailResp := call(protocol.BuildMiracleFightersDetailInfoPacket(ids.detail), ids.detail)
+	if detailResp == nil {
+		slog.Info(ids.label+" 详情列表无回包，跳过修炼", "role_id", session.RoleID())
+		return
+	}
+	detail, dErr := protocol.ParseMiracleFightersDetailInfo(detailResp.Payload)
+	if dErr != nil {
+		slog.Warn(ids.label+" 详情列表解析失败", "role_id", session.RoleID(), "err", dErr)
+		return
+	}
+	entries := make([]int32, 0, len(detail))
+	for _, e := range detail {
+		entries = append(entries, e.ID)
+	}
+	slog.Info(ids.label+" 详情条目",
+		"role_id", session.RoleID(), "count", len(entries), "ids", entries)
 	if len(entries) == 0 {
-		entries = miracleFightersFallbackEntries
+		slog.Info(ids.label+" 详情列表为空，跳过修炼", "role_id", session.RoleID())
+		return
 	}
 
 	// 每个模块只尝试一个条目的一次一键修炼 + 一次突破，避免重复刷请求；

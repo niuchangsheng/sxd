@@ -63,8 +63,46 @@ type MiracleFightersInfo struct {
 	Result uint8
 	Value  int32
 	Flag   uint8
-	// Entries 面板给出的 6 个条目编号；修炼/突破均以该编号为参数。
+	// Entries 面板第 4 字段的 6 个整数（官方 schema 为固定 6 个 Int）。
+	// 实测这些不是条目编号（如 [587 128 8 10000 1 1035439]），不能用于修炼；
+	// 真正的修炼/突破条目编号来自 detail_info (251/5、392/5)。
 	Entries []int32
+}
+
+// MiracleFightersEntry 表示 detail_info 返回的可修炼条目。
+type MiracleFightersEntry struct {
+	// ID 条目编号（一键修炼/突破的参数）
+	ID int32
+	// Value 条目数值（等级/进度，服务端定义）
+	Value int32
+}
+
+// BuildMiracleFightersDetailInfoPacket 构造详情列表查询封包 (251/5、392/5)。
+func BuildMiracleFightersDetailInfoPacket(actionID uint32) *Packet {
+	pkt := NewPacket(actionID, []byte{0, 0, 0, 0})
+	pkt.HasPrevAct = true
+	return pkt
+}
+
+// ParseMiracleFightersDetailInfo 解析详情列表回包：Uint16 count + count × (Int id, Int value)。
+func ParseMiracleFightersDetailInfo(payload []byte) ([]MiracleFightersEntry, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	count, err := r.ReadUint16()
+	if err != nil {
+		return nil, fmt.Errorf("奇门遁甲详情条目数量读取失败: %w", err)
+	}
+	out := make([]MiracleFightersEntry, 0, count)
+	for i := 0; i < int(count); i++ {
+		var e MiracleFightersEntry
+		if e.ID, err = r.ReadInt32(); err != nil {
+			return nil, fmt.Errorf("奇门遁甲详情条目[%d]编号读取失败: %w", i, err)
+		}
+		if e.Value, err = r.ReadInt32(); err != nil {
+			return nil, fmt.Errorf("奇门遁甲详情条目[%d]数值读取失败: %w", i, err)
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // BuildMiracleFightersInfoPacket 构造面板查询封包。
@@ -185,3 +223,14 @@ const (
 	MiraclePveCompleteAll uint8 = 3
 	MiraclePveCDTime      uint8 = 4
 )
+
+// BuildMiracleFightersDetailInfoResultPacket 构造详情列表回包，供离线 mock 与单测使用。
+func BuildMiracleFightersDetailInfoResultPacket(actionID uint32, entries []MiracleFightersEntry) *Packet {
+	w := NewWriter()
+	w.WriteUint16(uint16(len(entries)))
+	for _, e := range entries {
+		w.WriteInt32(e.ID)
+		w.WriteInt32(e.Value)
+	}
+	return NewPacket(actionID, w.Bytes())
+}
