@@ -313,8 +313,16 @@ func NewCrossServerLadderRoutine() scheduler.ActivityRoutine {
 				}
 				switch result {
 				case protocol.WorldPkResultSuccess:
+					// 记录回包长度与头部：若为 1 字节，则 countdown 是解析
+					// 默认值 0，需按客户端 1 秒轮询 join 的节奏重新等待战报。
+					head := joinResp.Payload
+					if len(head) > 16 {
+						head = head[:16]
+					}
 					slog.Info("跨服PK匹配成功，等待战斗结算", "role_id", session.RoleID(),
-						"attempt", i+1, "countdown", countdown)
+						"attempt", i+1, "countdown", countdown,
+						"payload_len", len(joinResp.Payload),
+						"payload_head", fmt.Sprintf("%X", head))
 					if !waitWorldPk(ctx, worldPkBattleWait) {
 						return nil
 					}
