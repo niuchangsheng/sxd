@@ -14,8 +14,14 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-// towerWarCDQueryTimeout 六道轮回战斗冷却查询超时 (只读诊断)。
-const towerWarCDQueryTimeout = 4 * time.Second
+// towerWarCDQueryTimeout 六道轮回战斗冷却查询超时 (只读诊断；变量形式便于单测缩短)。
+var towerWarCDQueryTimeout = 4 * time.Second
+
+// TowerWarCDQueryTimeoutForTest 返回当前冷却查询超时（仅供单测读取）。
+func TowerWarCDQueryTimeoutForTest() time.Duration { return towerWarCDQueryTimeout }
+
+// SetTowerWarCDQueryTimeoutForTest 调整冷却查询超时（仅供单测缩短等待）。
+func SetTowerWarCDQueryTimeoutForTest(d time.Duration) { towerWarCDQueryTimeout = d }
 
 // maxTowerWarCDWait 可原地等待的战斗冷却上限；超过则结束本轮由调度器冷却唤醒。
 const maxTowerWarCDWait = 15 * time.Second
@@ -26,9 +32,8 @@ const maxTowerWarCDWait = 15 * time.Second
 // 返回 false 表示冷却过长或上下文取消，应结束本轮。
 func waitTowerWarCD(ctx context.Context, session *client.RoleSession) bool {
 	query := func() (int32, bool) {
-		cCtx, cancel := context.WithTimeout(ctx, towerWarCDQueryTimeout)
-		defer cancel()
-		resp, err := session.Call(cCtx,
+		// 与其它只读探测一致：首包被静默丢弃时换重同步锚点在同一代连接重试一次。
+		resp, err := session.CallWithPrevActResync(ctx, towerWarCDQueryTimeout,
 			protocol.BuildPlayerGetWarCdTimePacket(protocol.WarCdTypeTower, 0),
 			protocol.ActionIDPlayerGetWarCdTime)
 		if err != nil || resp == nil {
@@ -43,9 +48,12 @@ func waitTowerWarCD(ctx context.Context, session *client.RoleSession) bool {
 
 	cd, ok := query()
 	if !ok {
-		// 冷却查询本身被静默丢弃：不把诊断失败当成挑战失败，直接按原流程尝试。
-		slog.Info("六道轮回战斗冷却查询无回包，直接尝试挑战", "role_id", session.RoleID())
-		return true
+		// 官方 TowerView.start_challenge 只有在 checkWarCdTime 回调成功后才发包；
+		// 冷却未确认时盲发 32/2 会被服务端静默丢弃（2026-11-29 s1 连续实测），
+		// 这里与官方流程对齐：查询无响应即结束本轮，不空发挑战。
+		slog.Info("六道轮回战斗冷却查询无回包，按官方流程结束本轮（不盲发挑战）",
+			"role_id", session.RoleID())
+		return false
 	}
 	if cd <= 0 {
 		return true

@@ -2965,3 +2965,48 @@ func TestQiMenRoutine_EmptyDetailSkipsPractice(t *testing.T) {
 			oneKeyCalls.Load(), breakCalls.Load())
 	}
 }
+
+// TestSixRealmsRoutine_NoWarCDSkipsChallenge 验证 Tower 战斗冷却查询无回包时
+// 不再盲发 32/2 挑战（对齐官方 client 的 checkWarCdTime 前置流程）。
+func TestSixRealmsRoutine_NoWarCDSkipsChallenge(t *testing.T) {
+	prevTimeout := dungeon.TowerWarCDQueryTimeoutForTest()
+	dungeon.SetTowerWarCDQueryTimeoutForTest(50 * time.Millisecond)
+	t.Cleanup(func() { dungeon.SetTowerWarCDQueryTimeoutForTest(prevTimeout) })
+
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var challenges atomic.Int32
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerGetInfo:
+			w := protocol.NewWriter()
+			w.WriteUint8(25) // SequenceMax
+			w.WriteUint8(1)  // Layer
+			w.WriteUint8(1)  // SequenceWar
+			w.WriteUint8(5)  // BagNum
+			w.WriteUint8(1)  // ResetNum
+			w.WriteUint16(0)
+			w.WriteUint8(0)
+			w.WriteInt32(20)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
+		case protocol.ActionIDPlayerGetWarCdTime:
+			// 故意不回包：冷却状态无法确认。
+			return true
+		case protocol.ActionIDTowerStartChallenge:
+			challenges.Add(1)
+			return true
+		}
+		return false
+	})
+
+	routine := dungeon.NewSixRealmsRoutine(dungeon.DefaultSixRealmsConfig())
+	if err := routine.Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("six realms: %v", err)
+	}
+	if challenges.Load() != 0 {
+		t.Fatalf("冷却查询无回包时不应盲发挑战, got %d 次", challenges.Load())
+	}
+}
