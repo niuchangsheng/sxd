@@ -1102,6 +1102,9 @@ func TestSixRealmsRoutine_ExecutionFlow(t *testing.T) {
 				w.WriteInt32(20)                        // HighStone
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDTowerGetInfo, w.Bytes()))
 
+			case protocol.ActionIDPlayerGetWarCdTime:
+				// 六道轮回挑战前会先查询 Tower 战斗冷却 (对齐官方 checkWarCdTime)。
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
 			case protocol.ActionIDTowerStartChallenge:
 				sequenceWar.Add(1)
 				cw := protocol.NewWriter()
@@ -1650,6 +1653,9 @@ func TestSixRealmsRoutine_PerFloorRetry(t *testing.T) {
 				w.WriteInt32(20) // HighStone
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDTowerGetInfo, w.Bytes()))
 
+			case protocol.ActionIDPlayerGetWarCdTime:
+				// 六道轮回挑战前会先查询 Tower 战斗冷却 (对齐官方 checkWarCdTime)。
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
 			case protocol.ActionIDTowerStartChallenge:
 				attempts.Add(1)
 				// 模拟挑战失败 (非 0 状态码，如 99 战败)
@@ -2362,6 +2368,9 @@ func TestSixRealmsRoutine_BagNum20DoesNotBlock(t *testing.T) {
 				w.WriteUint8(0)  // HideID
 				w.WriteInt32(20) // HighStone
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDTowerGetInfo, w.Bytes()))
+			case protocol.ActionIDPlayerGetWarCdTime:
+				// 六道轮回挑战前会先查询 Tower 战斗冷却 (对齐官方 checkWarCdTime)。
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
 			case protocol.ActionIDTowerStartChallenge:
 				challengeCalls.Add(1)
 				cw := protocol.NewWriter()
@@ -2488,6 +2497,9 @@ func TestSixRealmsRoutine_ClearedAtSequenceMaxSkips(t *testing.T) {
 				w.WriteUint8(0)  // HideID
 				w.WriteInt32(0)  // HighStone
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPlayerGetWarCdTime:
+				// 六道轮回挑战前会先查询 Tower 战斗冷却 (对齐官方 checkWarCdTime)。
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
 			case protocol.ActionIDTowerStartChallenge:
 				challenges.Add(1)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID,
@@ -2548,6 +2560,9 @@ func TestSixRealmsRoutine_InvalidLayerStopsImmediately(t *testing.T) {
 				w.WriteUint8(0)
 				w.WriteInt32(0)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPlayerGetWarCdTime:
+				// 六道轮回挑战前会先查询 Tower 战斗冷却 (对齐官方 checkWarCdTime)。
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
 			case protocol.ActionIDTowerStartChallenge:
 				challenges.Add(1)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID,

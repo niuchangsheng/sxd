@@ -14,6 +14,60 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
+// towerWarCDQueryTimeout 六道轮回战斗冷却查询超时 (只读诊断)。
+const towerWarCDQueryTimeout = 4 * time.Second
+
+// maxTowerWarCDWait 可原地等待的战斗冷却上限；超过则结束本轮由调度器冷却唤醒。
+const maxTowerWarCDWait = 15 * time.Second
+
+// waitTowerWarCD 对齐官方 TowerView.start_challenge 前置的
+// toolbar.checkWarCdTime(WarCdTimeType.Tower)：冷却未结束时官方客户端不会发包，
+// 本服对冷却期内的 32/2 直接静默丢弃（2026-11-29 s1 连续 3 次无回包）。
+// 返回 false 表示冷却过长或上下文取消，应结束本轮。
+func waitTowerWarCD(ctx context.Context, session *client.RoleSession) bool {
+	query := func() (int32, bool) {
+		cCtx, cancel := context.WithTimeout(ctx, towerWarCDQueryTimeout)
+		defer cancel()
+		resp, err := session.Call(cCtx,
+			protocol.BuildPlayerGetWarCdTimePacket(protocol.WarCdTypeTower, 0),
+			protocol.ActionIDPlayerGetWarCdTime)
+		if err != nil || resp == nil {
+			return 0, false
+		}
+		cd, pErr := protocol.ParsePlayerGetWarCdTimeResult(resp.Payload)
+		if pErr != nil {
+			return 0, false
+		}
+		return cd, true
+	}
+
+	cd, ok := query()
+	if !ok {
+		// 冷却查询本身被静默丢弃：不把诊断失败当成挑战失败，直接按原流程尝试。
+		slog.Info("六道轮回战斗冷却查询无回包，直接尝试挑战", "role_id", session.RoleID())
+		return true
+	}
+	if cd <= 0 {
+		return true
+	}
+	wait := time.Duration(cd)*time.Second + 300*time.Millisecond
+	if wait > maxTowerWarCDWait {
+		slog.Info("六道轮回战斗冷却较长，结束本轮",
+			"role_id", session.RoleID(), "cd_seconds", cd)
+		return false
+	}
+	slog.Info("六道轮回等待战斗冷却", "role_id", session.RoleID(), "cd_seconds", cd)
+	if !kit.Sleep(ctx, wait) {
+		return false
+	}
+	if remain, ok := query(); ok && remain > 0 {
+		slog.Info("六道轮回战斗冷却仍未结束，结束本轮",
+			"role_id", session.RoleID(), "cd_seconds", remain)
+		return false
+	}
+	return true
+}
+
 // SixRealmsConfig 六道轮回挑战与灵件处理策略配置。
 type SixRealmsConfig struct {
 	AutoReset       bool `yaml:"auto_reset" json:"auto_reset"`               // 通关后是否自动消耗每日免费重置次数
@@ -177,6 +231,11 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 
 					// 服务端连续战斗存在冷却保护 (对齐官方客户端 CommonConstant.DelayTimeToWar，需留足间隔)
 					kit.Sleep(ctx, 1500*time.Millisecond)
+					// 官方客户端在 start_challenge 前先查询 Tower 战斗冷却，
+					// 冷却期内不发送挑战（本服会静默丢弃）。
+					if !waitTowerWarCD(ctx, session) {
+						return nil
+					}
 
 					slog.Info("正在挑战六道轮回塔关卡",
 						"role_id", session.RoleID(),
