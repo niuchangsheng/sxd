@@ -332,6 +332,19 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 			if errors.Is(err, context.Canceled) {
 				return err
 			}
+			// 0/69 探测与其它读请求一样，在本账号的老会话上会被服务端静默
+			// 丢弃（2026-11-29 15:21 回忆之境实测 5 分钟会话无回包）。会话
+			// 超过短健康窗时重建一次再探，避免一次探测失败把整轮玩法推迟
+			// 30 分钟。
+			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
+				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr == nil {
+					open, err = session.CheckFunctionOpen(ctx, b.functionID)
+				} else {
+					err = fErr
+				}
+			}
+		}
+		if err != nil {
 			slog.Warn("功能开放前置探测失败，本轮跳过",
 				"role_id", session.RoleID(),
 				"routine", b.id,
