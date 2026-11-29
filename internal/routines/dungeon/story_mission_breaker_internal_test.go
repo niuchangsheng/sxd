@@ -1,6 +1,8 @@
 package dungeon
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -49,5 +51,42 @@ func TestStoryMissionBreaker_HoldAfterStrikes(t *testing.T) {
 	b.noteFailure(key)
 	if until := b.noteFailure(key); until.IsZero() {
 		t.Fatal("reset 后应重新累计满 3 次才触发暂停")
+	}
+}
+
+// TestStoryMissionSweepPath_CountsStrikesAndPauses 验证 Mod 25 扫荡链路
+// （状态查询/发起/加速）的网络超时同样计入失败熔断：连续 3 次后进入 6 小时
+// 暂停，且暂停窗口内 practiceMission 直接短路返回，不再发起任何请求。
+func TestStoryMissionSweepPath_CountsStrikesAndPauses(t *testing.T) {
+	sess := client.NewRoleSession(client.SessionConfig{RoleID: "s1-sweep-strike", ServerAddr: "mock"})
+	key := storyMissionGuardKey(sess, 664)
+	t.Cleanup(func() {
+		storyMissionGuard.mu.Lock()
+		delete(storyMissionGuard.strikes, key)
+		delete(storyMissionGuard.holds, key)
+		storyMissionGuard.mu.Unlock()
+	})
+
+	for i := 1; i <= 2; i++ {
+		noteStoryMissionNetworkFailure(sess, 664, "quick")
+		if _, held := storyMissionGuard.holdUntil(key); held {
+			t.Fatalf("第 %d 次扫荡超时不应触发暂停", i)
+		}
+	}
+	noteStoryMissionNetworkFailure(sess, 664, "quick")
+	if _, held := storyMissionGuard.holdUntil(key); !held {
+		t.Fatal("第 3 次扫荡超时应触发 6 小时暂停")
+	}
+
+	checkedStamina := false
+	ensureStamina := func() bool {
+		checkedStamina = true
+		return true
+	}
+	if _, _, err := practiceMission(context.Background(), sess, 664, 1, ensureStamina, nil, nil, nil); !errors.Is(err, errStoryMissionPaused) {
+		t.Fatalf("暂停窗口内 practiceMission 应返回 errStoryMissionPaused，得到 %v", err)
+	}
+	if checkedStamina {
+		t.Fatal("暂停窗口内不应继续检查/恢复体力")
 	}
 }

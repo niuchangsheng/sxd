@@ -44,6 +44,10 @@ const (
 	storyMissionHoldFor     = 6 * time.Hour
 )
 
+// errStoryMissionPaused 表示该关卡处于连续失败后的暂停窗口内，本轮不应再发起
+// 任何扫荡/入场/战斗请求，避免每轮固定空等。
+var errStoryMissionPaused = errors.New("剧情关卡处于暂停窗口")
+
 var storyMissionGuard = &storyMissionBreaker{
 	strikes: make(map[string]int),
 	holds:   make(map[string]time.Time),
@@ -88,6 +92,16 @@ func (b *storyMissionBreaker) reset(key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	delete(b.strikes, key)
+}
+
+// noteStoryMissionNetworkFailure 记录一次 Mod 25 扫荡链路的网络超时，达到阈值时
+// 输出暂停告警。Mod 25 三连超时与 enter/fight 超时共用同一资格键的计数。
+func noteStoryMissionNetworkFailure(session *client.RoleSession, missionID int32, stage string) {
+	if until := storyMissionGuard.noteFailure(storyMissionGuardKey(session, int(missionID))); !until.IsZero() {
+		slog.Warn("剧情关卡连续失败达到上限，暂停 6 小时后再试",
+			"role_id", session.RoleID(), "mission_id", missionID,
+			"stage", stage, "retry_at", until.Format(time.RFC3339))
+	}
 }
 
 // advanceQuestMission 推进指定任务的关联剧情关卡（包含自动清理同章节前置未通关小关与秒扫荡闭环）。
@@ -285,6 +299,10 @@ func advanceQuestMission(
 			// 不匹配（2026-11-27 已修复），不再需要绕行剧情副本。
 			practiced, _, pErr = practiceMission(ctx, session, int32(targetMission.ID), batchCount, ensureStamina, totalCostStamina, totalGainExp, totalGainCoins)
 			if pErr != nil {
+				if errors.Is(pErr, errStoryMissionPaused) {
+					// 关卡处于 6 小时暂停窗口：本轮不再尝试剧情战斗，直接结束。
+					return clearedPrereq || lastCount > initialCount
+				}
 				if errors.Is(pErr, scheduler.ErrStaminaDepleted) || errors.Is(pErr, scheduler.ErrBagFull) {
 					return clearedPrereq || lastCount > initialCount
 				}
@@ -451,6 +469,14 @@ func practiceMission(
 	if session == nil {
 		return false, 0, client.ErrNotConnected
 	}
+	// 连续失败后的暂停窗口内不再扫荡：扫荡与剧情战斗共用同一资格键，
+	// 否则 25/0→25/1→25/3 每轮仍会空等超时。
+	if until, held := storyMissionGuard.holdUntil(storyMissionGuardKey(session, int(missionID))); held {
+		slog.Info("剧情关卡处于暂停窗口，跳过本轮扫荡",
+			"role_id", session.RoleID(), "mission_id", missionID,
+			"retry_at", until.Format(time.RFC3339))
+		return false, 0, errStoryMissionPaused
+	}
 	if session.GetBaseStamina() < 5 && !ensureStamina() {
 		return false, 0, scheduler.ErrStaminaDepleted
 	}
@@ -480,6 +506,7 @@ func practiceMission(
 			// 网络超时说明本会话的 Mod 4/25 上下文已不可用：标记后由
 			// quest_cycle 统一重连，避免回退到同样会失败的剧情战斗。
 			questContextBad.Store(session, true)
+			noteStoryMissionNetworkFailure(session, missionID, "status")
 		}
 		slog.Warn("Module 25 扫荡状态查询无回包，跳过本次扫荡",
 			"role_id", session.RoleID(), "mission_id", missionID, "err", statusErr)
@@ -501,6 +528,7 @@ func practiceMission(
 	if callErr != nil || respPkt == nil {
 		if callErr != nil {
 			questContextBad.Store(session, true)
+			noteStoryMissionNetworkFailure(session, missionID, "start")
 		}
 		slog.Warn("Module 25 扫荡请求未收到响应", "role_id", session.RoleID(), "mission_id", missionID, "err", callErr)
 		return false, 0, callErr
@@ -530,6 +558,7 @@ func practiceMission(
 			if quickErr != nil {
 				// 加速步骤网络超时 = 本会话 Mod 4/25 上下文已失效。
 				questContextBad.Store(session, true)
+				noteStoryMissionNetworkFailure(session, missionID, "quick")
 			}
 			slog.Warn("Module 25 扫荡加速无回包，不扣体力也不加奖励",
 				"role_id", session.RoleID(), "mission_id", missionID, "err", quickErr)
@@ -570,6 +599,7 @@ func practiceMission(
 		if totalGainCoins != nil {
 			*totalGainCoins += gainCoins
 		}
+		storyMissionGuard.reset(storyMissionGuardKey(session, int(missionID)))
 		return true, actualRounds, nil
 
 	case protocol.PracticeResultNotEnoughPower:
