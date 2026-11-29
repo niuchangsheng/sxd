@@ -117,6 +117,53 @@ func TestBaseRoutine_WithFunctionIDGuard(t *testing.T) {
 		}
 	})
 
+	t.Run("silent probe retries on same transport without rebuild", func(t *testing.T) {
+		var probes atomic.Int32
+		sess := newMockPipeSession(t, "role-mw-fn-resync", func(conn net.Conn, pkt *protocol.Packet) {
+			switch pkt.ActionID {
+			case 0x00020029: // 先制造 lastRx 锚点
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
+			case protocol.ActionIDPlayerCheckFunctionOpen:
+				// 首次探测被服务端静默丢弃，重同步重试时回复已开放。
+				if probes.Add(1) >= 2 {
+					_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+				}
+			}
+		})
+		if _, err := sess.Call(context.Background(),
+			protocol.NewPacket(0x00020029, []byte{0, 0, 0, 0}), 0x00020029); err != nil {
+			t.Fatalf("seed call: %v", err)
+		}
+		gen := sess.ConnectionGeneration()
+
+		var ran atomic.Bool
+		r := scheduler.NewBaseRoutine(
+			"guarded_resync",
+			"farming",
+			scheduler.ScheduleCron,
+			scheduler.PriorityNormal,
+			0,
+			func(ctx context.Context, s *client.RoleSession, j *scheduler.Jitter) error {
+				ran.Store(true)
+				return nil
+			},
+			scheduler.WithFunctionID(testFuncID),
+		)
+		if err := r.Execute(context.Background(), sess, nil); err != nil {
+			t.Fatalf("Execute err = %v, want nil", err)
+		}
+		if !ran.Load() {
+			t.Fatal("重同步探测成功后业务应执行")
+		}
+		if probes.Load() < 2 {
+			t.Fatalf("应至少发送 2 次探测, got %d", probes.Load())
+		}
+		// 新会话设计：探测重试不得拆毁连接（禁止 EnsureFreshConnection）。
+		if sess.ConnectionGeneration() != gen {
+			t.Fatalf("功能探测重试不应重建连接, gen %d -> %d", gen, sess.ConnectionGeneration())
+		}
+	})
+
 	t.Run("open function executes business logic", func(t *testing.T) {
 		sess := newMockPipeSession(t, "role-mw-fn-open", func(conn net.Conn, pkt *protocol.Packet) {
 			if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,5 +92,73 @@ func TestRoleSession_CallAppliesDefaultDeadline(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Fatalf("Call 未按兜底超时退出, 耗时 %v", elapsed)
+	}
+}
+
+// TestCheckFunctionOpenResync_RetriesWithoutTearingConnection 验证首个 0/69 探测被
+// 静默丢弃时，用重同步锚点在同一代连接上重试成功，且不重建连接
+// （新会话设计：避免用 EnsureFreshConnection 拆毁健康 transport）。
+func TestCheckFunctionOpenResync_RetriesWithoutTearingConnection(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = serverConn.Close()
+		_ = clientConn.Close()
+	})
+	var probes atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case 0x00020029: // 先制造一个有效 lastRx 锚点
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, []byte{0}))
+			case protocol.ActionIDPlayerCheckFunctionOpen:
+				if probes.Add(1) >= 2 {
+					_ = protocol.WritePacket(serverConn,
+						protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+				}
+				// 首次探测静默丢弃
+			}
+		}
+	}()
+
+	s := NewRoleSession(SessionConfig{
+		ServerAddr: "mock",
+		RoleID:     "role-resync-probe",
+		Dialer: func(context.Context, string, string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		Authenticator: func(*RoleSession) error { return nil },
+	})
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	t.Cleanup(s.Close)
+	deadline := time.Now().Add(2 * time.Second)
+	for s.State() != StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.State() != StateActive {
+		t.Fatalf("session not active: %s", s.State())
+	}
+
+	// 建立 lastRx 锚点。
+	if _, err := s.Call(context.Background(),
+		protocol.NewPacket(0x00020029, []byte{0, 0, 0, 0}), 0x00020029); err != nil {
+		t.Fatalf("seed call: %v", err)
+	}
+	gen := s.ConnectionGeneration()
+
+	open, err := s.CheckFunctionOpenResync(context.Background(), protocol.FunctionIDMemoryZone)
+	if err != nil || !open {
+		t.Fatalf("重同步探测应成功: open=%v err=%v", open, err)
+	}
+	if got := probes.Load(); got < 2 {
+		t.Fatalf("应至少发送 2 次探测, got %d", got)
+	}
+	if s.ConnectionGeneration() != gen {
+		t.Fatalf("探测重试不应重建连接, gen %d -> %d", gen, s.ConnectionGeneration())
 	}
 }

@@ -324,24 +324,16 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 
 	// 横切前置守卫：原生功能开放探测 (Mod_Player_Base.check_function_open)
 	if b.functionID > 0 && session != nil {
-		open, err := session.CheckFunctionOpen(ctx, b.functionID)
+		// 0/69 探测被静默丢弃多为 PrevAct 链失步（2026-11-29 回忆之境实测），
+		// 新会话设计下不再用 EnsureFreshConnection 拆毁健康 transport：改用重
+		// 同步锚点在同一代连接上重试一次，仍失败则按断线/丢包语义交回调度器。
+		open, err := session.CheckFunctionOpenResync(ctx, b.functionID)
 		if err != nil {
 			if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
 				return client.ErrNotConnected
 			}
 			if errors.Is(err, context.Canceled) {
 				return err
-			}
-			// 0/69 探测与其它读请求一样，在本账号的老会话上会被服务端静默
-			// 丢弃（2026-11-29 15:21 回忆之境实测 5 分钟会话无回包）。会话
-			// 超过短健康窗时重建一次再探，避免一次探测失败把整轮玩法推迟
-			// 30 分钟。
-			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
-				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr == nil {
-					open, err = session.CheckFunctionOpen(ctx, b.functionID)
-				} else {
-					err = fErr
-				}
 			}
 		}
 		if err != nil {
