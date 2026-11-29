@@ -26,6 +26,69 @@ import (
 // 变量形式便于单测缩短；生产保持 8 秒。
 var storyMissionCallTimeout = 8 * time.Second
 
+// 剧情关卡断链熔断。
+//
+// 4/2 fight_monster 的第一个 Int 是服务端场景模板里的怪物 ID（见
+// MissionMapView: _view.war.monsterTeamId = _mInfo.id），不是字典 Missions.monsters。
+// 传错时服务端直接断链：2026-11-29 mission 663（字典 1573）每轮一次
+// connection lost，把主会话反复踢下线。在拿到正确场景 ID 之前，同一关卡
+// 连续 3 次在途断链后暂停 6 小时，避免整轮调度被反复打断。
+type storyMissionBreaker struct {
+	mu      sync.Mutex
+	strikes map[string]int
+	holds   map[string]time.Time
+}
+
+const (
+	storyMissionStrikeLimit = 3
+	storyMissionHoldFor     = 6 * time.Hour
+)
+
+var storyMissionGuard = &storyMissionBreaker{
+	strikes: make(map[string]int),
+	holds:   make(map[string]time.Time),
+}
+
+func storyMissionGuardKey(session *client.RoleSession, missionID int) string {
+	return session.RoleID() + "|" + strconv.Itoa(missionID)
+}
+
+// holdUntil 返回该关卡的暂停截止时间；已过期则清除并返回未暂停。
+func (b *storyMissionBreaker) holdUntil(key string) (time.Time, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	until, ok := b.holds[key]
+	if !ok {
+		return time.Time{}, false
+	}
+	if time.Now().After(until) {
+		delete(b.holds, key)
+		return time.Time{}, false
+	}
+	return until, true
+}
+
+// noteDisconnect 记录一次在途断链；达到阈值时写入 6 小时暂停并返回截止时间。
+func (b *storyMissionBreaker) noteDisconnect(key string) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.strikes[key]++
+	if b.strikes[key] < storyMissionStrikeLimit {
+		return time.Time{}
+	}
+	until := time.Now().Add(storyMissionHoldFor)
+	b.holds[key] = until
+	b.strikes[key] = 0
+	return until
+}
+
+// reset 在关卡战斗成功受理后清零断链计数。
+func (b *storyMissionBreaker) reset(key string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.strikes, key)
+}
+
 // advanceQuestMission 推进指定任务的关联剧情关卡（包含自动清理同章节前置未通关小关与秒扫荡闭环）。
 func advanceQuestMission(
 	ctx context.Context,
@@ -766,6 +829,17 @@ func challengeStoryMission(
 		return false
 	}
 
+	missionKey := storyMissionGuardKey(session, m.ID)
+	if until, held := storyMissionGuard.holdUntil(missionKey); held {
+		slog.Info("剧情关卡因连续断链暂停挑战，跳过本关",
+			"role_id", session.RoleID(),
+			"mission_id", m.ID,
+			"name", m.Name,
+			"retry_at", until.Format(time.RFC3339),
+		)
+		return false
+	}
+
 	playerLevel := session.GetPlayerState().Level
 	requiredLevel := missionRequiredLevel(m.MissionLock)
 	if missionLevelLocked(m.MissionLock, playerLevel) {
@@ -1015,6 +1089,17 @@ func challengeStoryMission(
 		fightCancel()
 
 		if fightErr != nil || fightResp == nil || len(fightResp.Payload) == 0 {
+			if errors.Is(fightErr, client.ErrConnectionLost) {
+				if until := storyMissionGuard.noteDisconnect(missionKey); !until.IsZero() {
+					slog.Warn("剧情关卡连续断链达到上限，暂停 6 小时后再试",
+						"role_id", session.RoleID(),
+						"mission_id", m.ID,
+						"name", m.Name,
+						"monster_team_id", mtID,
+						"retry_at", until.Format(time.RFC3339),
+					)
+				}
+			}
 			if errSessionTerminated(ctx, fightErr) {
 				return anyWaveSuccess
 			}
@@ -1032,6 +1117,7 @@ func challengeStoryMission(
 			return false
 		}
 
+		storyMissionGuard.reset(missionKey)
 		// 4/2 回包是整场战斗日志（官方抓包 14KB，整包 zlib），首/末字节不是简单结果码；
 		// 收到回包即说明服务端已执行战斗。胜负与奖励以结算 4/3 与任务进度同步为准。
 		headLen := len(fightResp.Payload)
