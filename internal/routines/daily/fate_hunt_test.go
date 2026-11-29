@@ -163,8 +163,9 @@ func TestFateHuntRoutine_PicksUpTempFateAfterSuccess(t *testing.T) {
 				Result: protocol.FateHuntResultSuccess, FateID: 8, NpcID: 1, TempFateID: 77,
 			}))
 		case protocol.ActionIDFatePickup:
-			if len(pkt.Payload) >= 8 {
-				pickedID.Store(int64(binary.BigEndian.Uint64(pkt.Payload[:8])))
+			// 数组前缀: Uint16 count + Int64 tempFateId
+			if len(pkt.Payload) >= 10 && binary.BigEndian.Uint16(pkt.Payload[:2]) == 1 {
+				pickedID.Store(int64(binary.BigEndian.Uint64(pkt.Payload[2:10])))
 			}
 			_ = protocol.WritePacket(conn, protocol.BuildFatePickupResultPacket(protocol.FatePickupResult{
 				Result: protocol.FateHuntResultSuccess, ItemIDs: []int64{8801},

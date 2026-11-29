@@ -154,11 +154,13 @@ func BuildFateTempListPacketRaw() *Packet {
 
 // BuildFatePickupPacket 构造领取临时命格封包 (22/2)。
 //
-// 官方请求为 [Long tempFateID]；本服对 22 模块各动作的尾链要求不一致
-// （appoint_fate_npc 追加 PrevAct 会被丢弃），调用方在无回包时可切换
-// withPrevAct 变体重试一次。
+// 官方 schema 为 request=[[Long tempFateID]]：字段是「Long 数组」，按协议
+// 2.3 节数组编码为 Uint16 count + count × Int64（一次领取 1 个即 02 字节前缀）。
+// 本服对 22 模块各动作的尾链要求不一致（appoint_fate_npc 追加 PrevAct 会被
+// 丢弃），调用方在无回包时可切换 withPrevAct 变体重试一次。
 func BuildFatePickupPacket(tempFateID int64, withPrevAct bool) *Packet {
 	w := NewWriter()
+	w.WriteUint16(1)
 	w.WriteInt64(tempFateID)
 	if withPrevAct {
 		return NewPacketWithAutoPrevAct(ActionIDFatePickup, w.Bytes())
