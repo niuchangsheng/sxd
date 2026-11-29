@@ -3010,3 +3010,68 @@ func TestSixRealmsRoutine_NoWarCDSkipsChallenge(t *testing.T) {
 		t.Fatalf("冷却查询无回包时不应盲发挑战, got %d 次", challenges.Load())
 	}
 }
+
+// TestSixRealmsRoutine_MidLayerDoesNotReset 回归：原始 sequence_war 是「已通关
+// 层数」（客户端当前层 = raw+1），只通关第 1 层（raw=1, max=1）时不能误判
+// 本道全通去消耗免费重置；下一场应挑战第 2 层。
+func TestSixRealmsRoutine_MidLayerDoesNotReset(t *testing.T) {
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var mu sync.Mutex
+	var resets, challenges int
+	var firstFloor int
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerGetInfo:
+			w := protocol.NewWriter()
+			w.WriteUint8(1)  // SequenceMax: 今日最高通关层 raw=1
+			w.WriteUint8(2)  // Layer: 饿鬼道
+			w.WriteUint8(1)  // SequenceWar: 已通关 1 层
+			w.WriteUint8(5)  // BagNum
+			w.WriteUint8(1)  // ResetNum
+			w.WriteUint16(0) // ResetIngot
+			w.WriteUint8(0)  // HideID
+			w.WriteInt32(20) // HighStone
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			return true
+		case protocol.ActionIDPlayerGetWarCdTime:
+			_ = protocol.WritePacket(srvConn, protocol.BuildPlayerGetWarCdTimeResultPacket(0))
+			return true
+		case protocol.ActionIDTowerStartChallenge:
+			mu.Lock()
+			challenges++
+			n := challenges
+			if n == 1 && len(pkt.Payload) > 0 {
+				firstFloor = int(pkt.Payload[0])
+			}
+			mu.Unlock()
+			code := protocol.TowerResultSuccess
+			if n > 1 {
+				code = protocol.TowerResultInvalidLayer // 第二场起立即收束，避免跑满 25 层
+			}
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{code}))
+			return true
+		case protocol.ActionIDTowerResetLayer:
+			mu.Lock()
+			resets++
+			mu.Unlock()
+			return true
+		}
+		return false
+	})
+
+	routine := dungeon.NewSixRealmsRoutine(dungeon.DefaultSixRealmsConfig())
+	if err := routine.Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("six realms: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if resets != 0 {
+		t.Fatalf("仅通关 1 层不应触发重置, resets=%d", resets)
+	}
+	if firstFloor != 2 {
+		t.Fatalf("下一场应挑战第 2 层, 实际 warIdx=%d", firstFloor)
+	}
+}

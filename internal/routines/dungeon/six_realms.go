@@ -22,6 +22,9 @@ import (
 // 均被服务端静默丢弃。挑战前按 30 秒窗口重建。
 const towerFreshSessionAge = 30 * time.Second
 
+// towerFloorsPerLayer 每一道的固定层数（原始 sequence_war 达到该值即本道全通）。
+const towerFloorsPerLayer = 25
+
 // towerWarCDQueryTimeout 六道轮回战斗冷却查询超时 (只读诊断；变量形式便于单测缩短)。
 var towerWarCDQueryTimeout = 4 * time.Second
 
@@ -162,12 +165,14 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 			slog.Debug("六道轮回面板背包字段（仅诊断，不作为门禁）",
 				"role_id", session.RoleID(), "bag_num", info.BagNum)
 
-			// 4. 判断是否需要重置: SequenceWar 表示当前待挑战层 (1..SequenceMax)，
-			// 线上实测全通时返回 SequenceWar == SequenceMax（而非 >），因此必须用 >=。
-			maxFloor := int(info.SequenceMax)
-			if maxFloor <= 0 {
-				maxFloor = 25
-			}
+			// 4. 判断是否需要重置。
+			//
+			// 线上原始字段是 0 基：客户端 TowerData 里 sequenceWar = raw + 1（当前层），
+			// sequenceMax = raw（今日已通关的最高层）。每道固定 25 层，raw 达到 25
+			// 才是「本道全通」。旧实现用 raw >= SequenceMax 判定，导致每赢一层
+			// （raw 与 max 同步 +1）就误判全通并消耗免费重置——s1 因此长期卡在
+			// 第 1 层反复重置（2026-11-29 18:28 实机）。
+			maxFloor := towerFloorsPerLayer
 			if int(info.SequenceWar) >= maxFloor {
 				// 仙·天道(12) 为最终道：全通后服务端不再允许重置（2026-11-10 用户确认，
 				// 且实测重置请求被静默丢弃）。直接结束，避免每 30 分钟无意义重试。
@@ -236,11 +241,14 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 				info = fresh
 			}
 
-			// 5. 循环推进挑战未通关层数 (SequenceWar .. 25)
-			// 注意: info.SequenceWar 是当前待挑战层数 (1~25)
-			startFloor := int(info.SequenceWar)
+			// 5. 循环推进挑战未通关层数。
+			// 原始 sequence_war 是「已通关层数」，客户端待挑战层 = raw + 1。
+			startFloor := int(info.SequenceWar) + 1
 			if startFloor <= 0 {
 				startFloor = 1
+			}
+			if startFloor > towerFloorsPerLayer {
+				startFloor = towerFloorsPerLayer
 			}
 
 			maxRetries := cfg.MaxFloorRetries
@@ -308,7 +316,7 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 							"gain_coin", res.WarCoin,
 							"soul_id", res.WarSoulID,
 						)
-						info.SequenceWar = uint8(floor + 1)
+						info.SequenceWar = uint8(floor)
 						floorWon = true
 						if floor == maxFloor {
 							slog.Info("恭喜通关六道轮回当前道全部层数！",
