@@ -47,8 +47,20 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 			// 866/10 挑战是场景写操作，执行前复位城镇，避免上下文污染。
+			// 2026-11-30 01:34 实测：复位失败后探索/事件正常，但紧接着的
+			// 866/10 挑战被静默丢弃。复位失败时重建会话再复位一次（与五行
+			// 天宫一致），确保后续写操作落在干净的场景上下文里。
 			if !session.ReturnToTown(ctx, 3*time.Second) {
-				slog.Info("造化秘境执行前返回城镇失败，继续尝试", "role_id", session.RoleID())
+				slog.Info("造化秘境执行前返回城镇失败，重建连接后重试", "role_id", session.RoleID())
+				if fErr := session.EnsureFreshConnection(ctx, 0); fErr != nil {
+					if abortErr, ok := kit.IsAbortErr(fErr); ok {
+						return abortErr
+					}
+					return fErr
+				}
+				if !session.ReturnToTown(ctx, 3*time.Second) {
+					slog.Info("造化秘境重建后返回城镇仍失败，继续尝试", "role_id", session.RoleID())
+				}
 			}
 			caller := kit.NewCaller(ctx, session, callTimeout)
 			refreshedOnce := false
@@ -57,9 +69,11 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 				if err != nil {
 					slog.Info("造化秘境协议无回包", "role_id", session.RoleID(), "action", act, "err", err)
 					if !refreshedOnce && caller.AbortErr() == nil {
-						if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+						// 866 写请求在 45 秒会话上已被实测丢弃，按 30 秒
+						// 窗口重建重试，而不是等待全局 3 分钟健康窗。
+						if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
 							refreshedOnce = true
-							if rErr := session.EnsureFreshConnection(ctx, client.HealthySessionAge); rErr == nil {
+							if rErr := session.EnsureFreshConnection(ctx, 30*time.Second); rErr == nil {
 								_ = session.ReturnToTown(ctx, 3*time.Second)
 								if act == protocol.ActionIDEraCreationFight {
 									_ = func() *protocol.Packet {
