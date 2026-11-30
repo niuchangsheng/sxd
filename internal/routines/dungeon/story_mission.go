@@ -491,6 +491,19 @@ func practiceMission(
 		return false, 0, scheduler.ErrStaminaDepleted
 	}
 
+	// 0.0 官方抓包 (/tmp/story_repeat.pcapng)：扫荡前与进入副本一样先发 4/25
+	//     场景准备（4 字节 PrevAct）。缺失该步时 25/1 仍会被受理，但 25/3
+	//     加速请求会被服务端静默丢弃（2026-11-30 s1 实测 14 次扫荡仅 2 次
+	//     加速成功），因此作为扫荡固定前置。
+	plotPrepCtx, plotPrepCancel := context.WithTimeout(ctx, 4*time.Second)
+	_, plotPrepErr := session.Call(plotPrepCtx,
+		protocol.BuildMissionPlotPrepPacket(), protocol.ActionIDMissionPlotPrep)
+	plotPrepCancel()
+	if plotPrepErr != nil {
+		slog.Info("扫荡前场景准备 4/25 无回包，继续尝试扫荡",
+			"role_id", session.RoleID(), "mission_id", missionID, "err", plotPrepErr)
+	}
+
 	// 0. 先查询扫荡状态 (25/0)。官方抓包 (/tmp/story_repeat.pcapng)：
 	//    25/1 的尾链必须是 25/0 (0x00190000)；本会话从未发过 25/0 时，
 	//    服务端会因尾链不匹配而静默丢弃 25/1（历史上“25/1 会被丢弃”的根因）。

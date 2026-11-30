@@ -248,10 +248,11 @@ func TestChallengeStoryMission_OfficialFightSequence(t *testing.T) {
 }
 
 // TestPracticeMission_QueriesStatusBeforeStart 对齐官方扫荡序列
-// (/tmp/story_repeat.pcapng)：25/0 状态查询 → 25/1 开始扫荡 → 25/3 快速完成。
+// (/tmp/story_repeat.pcapng)：4/25 场景准备 → 25/0 状态查询 → 25/1 开始扫荡
+// → 25/3 快速完成。
 //
-// 关键断言：25/1 的尾链必须为 25/0 (0x00190000)，25/3 的尾链为 25/1 (0x00190001)。
-// 旧实现跳过 25/0 直接发 25/1，服务端因尾链不匹配静默丢弃。
+// 关键断言：4/25 是扫荡前置（缺失时 25/3 几乎必被丢弃）；25/1 的尾链必须为
+// 25/0 (0x00190000)，25/3 的尾链为 25/1 (0x00190001)。
 func TestPracticeMission_QueriesStatusBeforeStart(t *testing.T) {
 	type rec struct {
 		act  uint32
@@ -291,19 +292,20 @@ func TestPracticeMission_QueriesStatusBeforeStart(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) < 3 {
-		t.Fatalf("扫荡请求数 = %d, want >=3 (%+v)", len(got), got)
+	if len(got) < 4 {
+		t.Fatalf("扫荡请求数 = %d, want >=4 (%+v)", len(got), got)
 	}
-	if got[0].act != protocol.ActionIDPracticeGetStatus ||
-		got[1].act != protocol.ActionIDPracticeStart ||
-		got[2].act != protocol.ActionIDPracticeQuickly {
+	if got[0].act != protocol.ActionIDMissionPlotPrep ||
+		got[1].act != protocol.ActionIDPracticeGetStatus ||
+		got[2].act != protocol.ActionIDPracticeStart ||
+		got[3].act != protocol.ActionIDPracticeQuickly {
 		t.Fatalf("扫荡顺序不符: %+v", got)
 	}
-	start := got[1].body
+	start := got[2].body
 	if len(start) != 22 || start[len(start)-8:] != "00190000" {
 		t.Fatalf("25/1 载荷 = %s, 尾链应为 00190000", start)
 	}
-	quick := got[2].body
+	quick := got[3].body
 	if len(quick) != 12 || quick[len(quick)-8:] != "00190001" {
 		t.Fatalf("25/3 载荷 = %s, 尾链应为 00190001", quick)
 	}
