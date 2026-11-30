@@ -290,3 +290,81 @@ func TestAwaitActive_WakesOnClose(t *testing.T) {
 		t.Fatal("Close 未唤醒 AwaitActive")
 	}
 }
+
+// TestEnsureFreshConnection_WaitsForInflightReconnect 验证换票期间旧连接
+// 自然断线、自愈管道正在握手时，EnsureFreshConnection 只等待新连接激活，
+// 不再 ReconnectNow 拆掉握手中的连接（否则会报 connection closed during
+// login handshake，2026-11-30 12:26 实测 3 次约 26 秒）。
+func TestEnsureFreshConnection_WaitsForInflightReconnect(t *testing.T) {
+	pipe0c, pipe0s := net.Pipe()
+	pipe1c, pipe1s := net.Pipe()
+	defer pipe0c.Close()
+	defer pipe0s.Close()
+	defer pipe1c.Close()
+	defer pipe1s.Close()
+
+	dials := 0
+	secondDial := make(chan struct{})
+	release := make(chan struct{})
+	s := NewRoleSession(SessionConfig{
+		RoleID:     "role-inflight",
+		ServerAddr: "mock-pipe",
+		Dialer: func(context.Context, string, string) (net.Conn, error) {
+			dials++
+			if dials == 1 {
+				return pipe0c, nil
+			}
+			close(secondDial)
+			<-release
+			return pipe1c, nil
+		},
+		Authenticator: func(*RoleSession) error { return nil },
+		RefreshCredentials: func(context.Context, *SessionConfig) error {
+			// 换票期间旧连接被服务端关闭，自愈管道开始重建；等它真正
+			// 拨号（握手中）后再返回，确保下面的状态检查落在重建窗口内。
+			_ = pipe0s.Close()
+			select {
+			case <-secondDial:
+			case <-time.After(3 * time.Second):
+			}
+			return nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer s.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.State() != StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.State() != StateActive {
+		t.Fatalf("session not active: %s", s.State())
+	}
+
+	gen := s.ConnectionGeneration()
+	s.connSince.Store(time.Now().Add(-10 * time.Minute).UnixNano())
+	// 自愈拨号一旦开始就卡在握手前 100ms，让 EnsureFreshConnection 在
+	// 「重建中」的状态下决策。
+	go func() {
+		select {
+		case <-secondDial:
+		case <-time.After(3 * time.Second):
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+		close(release)
+	}()
+
+	if err := s.EnsureFreshConnection(ctx, HealthySessionAge); err != nil {
+		t.Fatalf("应等待自愈重建完成而不是报错: %v", err)
+	}
+	if got := s.ConnectionGeneration(); got != gen+1 {
+		t.Fatalf("应只发生一次自愈重建, generation %d -> %d", gen, got)
+	}
+	if s.State() != StateActive {
+		t.Fatalf("重建后应 Active, got %s", s.State())
+	}
+}

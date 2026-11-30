@@ -871,6 +871,30 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 		return nil
 	}
 
+	// 换票期间旧连接可能已自然断线（EOF），自愈管道正在拨号/握手；此时
+	// 再 ReconnectNow 会取消正在握手的新连接，报 "connection closed during
+	// login handshake: client: session is not active"（2026-11-30 12:26
+	// 实测：换票后 3 次握手失败约 26 秒）。连接代际只有在 Active 后才递增，
+	// 上面的代际判断覆盖不到握手中的连接，这里按状态机再兜底一次。
+	if st := s.State(); st != StateActive {
+		if !st.IsRecovering() {
+			return ErrNotConnected
+		}
+		waitCtx, waitCancel := context.WithTimeout(ctx, sessionActiveWait)
+		waitErr := s.AwaitActive(waitCtx)
+		waitCancel()
+		if waitErr != nil {
+			if errors.Is(waitErr, context.DeadlineExceeded) && ctx.Err() == nil {
+				return ErrNotConnected
+			}
+			return waitErr
+		}
+		if maxAge == 0 {
+			s.lastForceRebuild.Store(time.Now().UnixNano())
+		}
+		return nil
+	}
+
 	gen := s.ConnectionGeneration()
 	s.ReconnectNow()
 
