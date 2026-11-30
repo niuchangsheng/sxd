@@ -13,6 +13,8 @@ import (
 	"context"
 	"encoding/hex"
 	"log/slog"
+	"strconv"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -23,6 +25,40 @@ import (
 
 // maxEndlessChallenges 单轮最多挑战层数。
 const maxEndlessChallenges = 6
+
+const (
+	// endlessLayerFailLimit 同一层连续「797/30 返回 NOT_PASS」的次数上限。
+	// 达到后按战力不足暂停；否则每 5 分钟战斗冷却结束后都会再打一次，
+	// 整天空转（2026-11-30 s1 在 layer=1 实测）。
+	endlessLayerFailLimit = 3
+	endlessLayerFailHold  = 6 * time.Hour
+)
+
+// endlessLayerFailures 记录 角色|层 的连续未通关次数（跨轮次保留）。
+var endlessLayerFailures sync.Map
+
+func endlessLayerFailKey(session *client.RoleSession, layer int32) string {
+	return session.RoleID() + "|" + strconv.FormatInt(int64(layer), 10)
+}
+
+// noteEndlessLayerFailure 记录本层一次「未通关」；连续达到上限时返回 6 小时冷却。
+func noteEndlessLayerFailure(session *client.RoleSession, layer int32) error {
+	key := endlessLayerFailKey(session, layer)
+	n := 1
+	if v, ok := endlessLayerFailures.Load(key); ok {
+		if prev, ok := v.(int); ok {
+			n = prev + 1
+		}
+	}
+	endlessLayerFailures.Store(key, n)
+	if n < endlessLayerFailLimit {
+		return nil
+	}
+	endlessLayerFailures.Delete(key)
+	slog.Warn("无尽洞天本层连续未通关，战力不足，6 小时后再试",
+		"role_id", session.RoleID(), "layer", layer, "failures", n)
+	return scheduler.NewCooldown(endlessLayerFailHold, "无尽洞天本层连续未通关")
+}
 
 // NewEndlessExpeditionRoutine 构造无尽洞天挑战任务。
 func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
@@ -133,6 +169,8 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 			// 797/22 与 797/23 之前都按真实时刻复核，超窗则重建并重拉面板
 			// （层数可能已推进）。返回值 stop=true 表示本轮应结束，err 为结果。
 			challenges := 0
+			// advances 单独统计本轮层数推进次数，避免进层消耗战斗预算。
+			advances := 0
 			// triedNextLayer 保证每轮最多尝试一次 797/30，避免未通关时反复请求。
 			triedNextLayer := false
 			ensureFreshForChallenge := func() (bool, error) {
@@ -166,8 +204,74 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				return false, nil
 			}
 
+			// tryEnterNextLayer 发送 797/30 进入下一层并按返回码刷新层号。
+			//   advanced: 面板层号已推进（layer 已更新）
+			//   notPass:  服务端明确返回 NOT_PASS(8)，即本层战斗未通关
+			//   stop:     本轮应结束（无回包/解析失败/进层成功但层号未变）
+			tryEnterNextLayer := func() (advanced bool, notPass bool, stop bool, err error) {
+				nlResp := resyncCall(protocol.BuildEndlessEnterNextLayerPacket(),
+					protocol.ActionIDEndlessEnterNextLayer)
+				if nlResp == nil {
+					if abort := caller.AbortErr(); abort != nil {
+						return false, false, true, abort
+					}
+					slog.Info("无尽洞天进入下一层无回包，保留本层挑战",
+						"role_id", session.RoleID(), "layer", layer)
+					return false, false, false, nil
+				}
+				code, nErr := protocol.ParseEndlessResult(nlResp.Payload)
+				if nErr != nil {
+					slog.Warn("无尽洞天进入下一层回包解析失败", "role_id", session.RoleID(), "err", nErr)
+					return false, false, true, nil
+				}
+				if code == protocol.EndlessNotPass {
+					slog.Info("无尽洞天本层尚未通关", "role_id", session.RoleID(),
+						"layer", layer, "result", code,
+						"result_text", protocol.EndlessResultText(code))
+					return false, true, false, nil
+				}
+				if code != protocol.EndlessSuccess {
+					slog.Info("无尽洞天进入下一层未成功", "role_id", session.RoleID(),
+						"layer", layer, "result", code,
+						"result_text", protocol.EndlessResultText(code))
+					return false, false, true, nil
+				}
+				slog.Info("无尽洞天进入下一层成功，重新读取面板",
+					"role_id", session.RoleID(), "layer", layer)
+				// 对齐官方客户端：enter_next_layer 回调后先查
+				// get_activity_state(797/20)，再拉面板。
+				_ = resyncCall(protocol.BuildEndlessActivityStatePacket(),
+					protocol.ActionIDEndlessActivityState)
+				var np *protocol.EndlessPanel
+				if resumed := resyncCall(protocol.BuildEndlessPanelPacket(),
+					protocol.ActionIDEndlessPanel); resumed != nil {
+					if parsed, npErr := protocol.ParseEndlessPanel(resumed.Payload); npErr == nil &&
+						parsed.Result == protocol.EndlessSuccess && parsed.Layer() > 0 {
+						np = parsed
+					}
+				}
+				oldLayer := layer
+				switch {
+				case np == nil:
+					slog.Info("无尽洞天进入下一层后拉面板失败", "role_id", session.RoleID())
+					return false, false, true, nil
+				case np.Layer() != oldLayer:
+					slog.Info("无尽洞天层数推进", "role_id", session.RoleID(),
+						"from", oldLayer, "to", np.Layer())
+					layer = np.Layer()
+					endlessLayerFailures.Delete(endlessLayerFailKey(session, oldLayer))
+					return true, false, false, nil
+				default:
+					// 797/30 返回成功但层号不变：服务端认为本层已通关但
+					// 下一层尚未开放，或面板更新滞后。记录后结束本轮。
+					slog.Info("无尽洞天进入下一层成功但层号未推进，本层仍需通关",
+						"role_id", session.RoleID(), "layer", layer)
+					return false, false, true, nil
+				}
+			}
+
 			infoRetried := false
-			for challenges < maxEndlessChallenges && ctx.Err() == nil {
+			for challenges < maxEndlessChallenges && advances < maxEndlessChallenges && ctx.Err() == nil {
 				if stop, err := ensureFreshForChallenge(); stop {
 					return err
 				}
@@ -182,6 +286,27 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 					infoRetried = false
 					if code, iErr := protocol.ParseEndlessResult(infoResp.Payload); iErr != nil {
 						slog.Warn("无尽洞天怪物队伍解析失败", "role_id", session.RoleID(), "err", iErr)
+					} else if code == protocol.EndlessFailed {
+						// 本层没有可挑战怪物：客户端此时只会显示传送门，
+						// 由玩家走入传送门触发 797/30。例程直接尝试进入
+						// 下一层；若服务端返回 NOT_PASS 则本层确实尚未通关。
+						slog.Info("无尽洞天当前层无怪物可挑战，尝试进入下一层",
+							"role_id", session.RoleID(), "layer", layer,
+							"result", code, "result_text", protocol.EndlessResultText(code))
+						advanced, notPass, _, aErr := tryEnterNextLayer()
+						if aErr != nil {
+							return aErr
+						}
+						if advanced {
+							advances++
+							continue
+						}
+						if notPass {
+							if fErr := noteEndlessLayerFailure(session, layer); fErr != nil {
+								return fErr
+							}
+						}
+						return nil
 					} else if code != protocol.EndlessSuccess {
 						slog.Info("无尽洞天当前层不可挑战，结束本轮", "role_id", session.RoleID(),
 							"layer", layer, "result", code, "result_text", protocol.EndlessResultText(code))
@@ -297,56 +422,30 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 					// 797/30 进入下一层，之后层号才会变化。旧实现误发
 					// 797/24（排行榜）并因首字节 0 误判成功，层号因此长期
 					// 停在原层。每轮最多尝试一次；未通关时服务端返回
-					// NOT_PASS(8)，据此继续本层挑战。
+					// NOT_PASS(8)，计入本层连续未通关熔断。
 					if !triedNextLayer {
 						triedNextLayer = true
-						nlResp := resyncCall(protocol.BuildEndlessEnterNextLayerPacket(),
-							protocol.ActionIDEndlessEnterNextLayer)
-						if nlResp == nil {
-							if abort := caller.AbortErr(); abort != nil {
-								return abort
+						advanced, notPass, stop, aErr := tryEnterNextLayer()
+						if aErr != nil {
+							return aErr
+						}
+						if notPass {
+							if fErr := noteEndlessLayerFailure(session, layer); fErr != nil {
+								return fErr
 							}
-							slog.Info("无尽洞天进入下一层无回包，保留本层挑战", "role_id", session.RoleID())
-						} else if code, nErr := protocol.ParseEndlessResult(nlResp.Payload); nErr != nil {
-							slog.Warn("无尽洞天进入下一层回包解析失败", "role_id", session.RoleID(), "err", nErr)
-						} else if code != protocol.EndlessSuccess {
-							slog.Info("无尽洞天本层尚未通关，继续挑战", "role_id", session.RoleID(),
-								"layer", layer, "result", code,
-								"result_text", protocol.EndlessResultText(code))
-						} else {
-							slog.Info("无尽洞天进入下一层成功，重新读取面板", "role_id", session.RoleID(), "layer", layer)
-							// 对齐官方客户端：enter_next_layer 回调后先查
-							// get_activity_state(797/20)，再拉面板。
-							_ = resyncCall(protocol.BuildEndlessActivityStatePacket(),
-								protocol.ActionIDEndlessActivityState)
-							var np *protocol.EndlessPanel
-							if resumed := resyncCall(protocol.BuildEndlessPanelPacket(),
-								protocol.ActionIDEndlessPanel); resumed != nil {
-								if parsed, npErr := protocol.ParseEndlessPanel(resumed.Payload); npErr == nil &&
-									parsed.Result == protocol.EndlessSuccess && parsed.Layer() > 0 {
-									np = parsed
-								}
-							}
-							switch {
-							case np == nil:
-								slog.Info("无尽洞天进入下一层后拉面板失败", "role_id", session.RoleID())
-							case np.Layer() != layer:
-								slog.Info("无尽洞天层数推进", "role_id", session.RoleID(),
-									"from", layer, "to", np.Layer())
-								layer = np.Layer()
-							default:
-								// 797/30 返回成功但层号不变：服务端认为本层
-								// 已通关但下一层尚未开放，或面板更新滞后。记录
-								// 明确信息，便于按战力/进度判断。
-								slog.Info("无尽洞天进入下一层成功但层号未推进，本层仍需通关",
-									"role_id", session.RoleID(), "layer", layer)
-							}
+						}
+						if stop {
+							return nil
+						}
+						if advanced {
+							advances++
 						}
 					}
 					continue
 				}
 				slog.Info("无尽洞天进入下一层", "role_id", session.RoleID(),
 					"from", layer, "to", next.Layer())
+				endlessLayerFailures.Delete(endlessLayerFailKey(session, layer))
 				layer = next.Layer()
 			}
 			slog.Info("无尽洞天本轮完成", "role_id", session.RoleID(), "challenges", challenges)
