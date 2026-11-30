@@ -90,3 +90,26 @@ func TestStoryMissionSweepPath_CountsStrikesAndPauses(t *testing.T) {
 		t.Fatal("暂停窗口内不应继续检查/恢复体力")
 	}
 }
+
+// TestStoryMissionBreaker_PauseNow 验证字典回退编队踢线可立即暂停关卡：
+// pauseNow 写入 6 小时暂停并清零已有计数，不依赖累计 3 次。
+func TestStoryMissionBreaker_PauseNow(t *testing.T) {
+	b := &storyMissionBreaker{
+		strikes: make(map[string]int),
+		holds:   make(map[string]time.Time),
+	}
+	key := "s1-pause-now|666"
+	b.noteFailure(key)
+	b.noteFailure(key)
+
+	until := b.pauseNow(key)
+	if until.IsZero() {
+		t.Fatal("pauseNow 应返回暂停截止时间")
+	}
+	if got, held := b.holdUntil(key); !held || !got.Equal(until) {
+		t.Fatalf("pauseNow 后应立即处于暂停: held=%v got=%v want=%v", held, got, until)
+	}
+	if next := b.noteFailure(key); !next.IsZero() {
+		t.Fatal("pauseNow 应清零计数，单次失败不应再次熔断")
+	}
+}

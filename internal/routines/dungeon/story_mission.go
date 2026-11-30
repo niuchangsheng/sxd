@@ -72,6 +72,17 @@ func (b *storyMissionBreaker) holdUntil(key string) (time.Time, bool) {
 	return until, true
 }
 
+// pauseNow 立即为该关卡写入 6 小时暂停并清零计数（用于字典回退编队踢线
+// 这类重试必然重复失败的场景）。
+func (b *storyMissionBreaker) pauseNow(key string) time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	until := time.Now().Add(storyMissionHoldFor)
+	b.holds[key] = until
+	b.strikes[key] = 0
+	return until
+}
+
 // noteFailure 记录一次失败（在途断链或 enter/fight 静默超时）；达到阈值时
 // 写入 6 小时暂停并返回截止时间。
 func (b *storyMissionBreaker) noteFailure(key string) time.Time {
@@ -1099,6 +1110,9 @@ func challengeStoryMission(
 			}
 		}
 	}
+	// enter_mission 未下发编队时回退字典配置；该回退对 mission 666 这类特殊
+	// 场景关卡是错误来源，4/2 会直接把连接 reset（2026-11-30 三次实测）。
+	usedDictionaryFallback := len(activeMonsterTeams) == 0 && len(monsterTeams) > 0
 	if len(activeMonsterTeams) > 0 {
 		monsterTeams = activeMonsterTeams
 	}
@@ -1152,7 +1166,19 @@ func challengeStoryMission(
 
 		if fightErr != nil || fightResp == nil || len(fightResp.Payload) == 0 {
 			if errors.Is(fightErr, client.ErrConnectionLost) {
-				if until := storyMissionGuard.noteFailure(missionKey); !until.IsZero() {
+				if usedDictionaryFallback {
+					// 字典回退编队不是官方客户端的真实编队：服务端直接 reset
+					// 连接，重试只会重复踢线并强制重登。首次即暂停 6 小时，
+					// 待客户端 templet/mission 数据补齐后再放开。
+					until := storyMissionGuard.pauseNow(missionKey)
+					slog.Warn("剧情副本使用字典回退编队触发断链，暂停该关卡 6 小时",
+						"role_id", session.RoleID(),
+						"mission_id", m.ID,
+						"name", m.Name,
+						"monster_team_id", mtID,
+						"retry_at", until.Format(time.RFC3339),
+					)
+				} else if until := storyMissionGuard.noteFailure(missionKey); !until.IsZero() {
 					slog.Warn("剧情关卡连续断链达到上限，暂停 6 小时后再试",
 						"role_id", session.RoleID(),
 						"mission_id", m.ID,
