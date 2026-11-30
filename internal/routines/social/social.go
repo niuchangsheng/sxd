@@ -491,6 +491,14 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 使用免费供品 (白檀香) 上香，直到次数耗尽或失败。
+			// 上香是场景写操作，老会话上会被静默丢弃（2026-12-01 00:08
+			// 实测 4 分 40 秒会话无应答并退避 10 分钟）。写之前按 30 秒
+			// 窗口重建一次，与飞升/五行等重型玩法一致。
+			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
+				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr != nil {
+					return fErr
+				}
+			}
 			done := int32(0)
 			dropped := false
 			for done < remain {
