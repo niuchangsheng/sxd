@@ -260,9 +260,12 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 			// 此时无需把剩余临时命格逐个再发一遍（2026-11-29 实机）。
 			if idx == 0 {
 				if after, ok := fetchTempFates(ctx, session, callTimeout); ok && len(after) >= len(fates) {
-					slog.Warn("临时命格领取后仍未出库，命格背包无空位",
+					// 2026-12-01 盘点：命格背包实际 5/20，并非容量不足；服务端对
+					// 22/2 返回 SUCCESS 但 gridList 为空、临时背包不减少，属协议
+					// 形态/上下文问题。日志按事实描述，避免误导为「背包已满」。
+					slog.Warn("临时命格领取未生效（服务端成功但临时背包未减少）",
 						"role_id", session.RoleID(), "before", len(fates), "after", len(after))
-					return false, "命格背包已满，临时命格无法入库"
+					return false, "临时命格领取未生效"
 				}
 			}
 		case fateBagFullResult(code):
@@ -284,9 +287,10 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 	// 必须复核一次，否则会每个周期空发几十条领取请求。
 	after, ok := fetchTempFates(ctx, session, callTimeout)
 	if ok && len(after) >= len(fates) {
-		slog.Warn("临时命格领取后仍未出库，命格背包无空位",
+		// 同上：命格背包未必已满（2026-12-01 实测 5/20），此处是 22/2 未生效。
+		slog.Warn("临时命格领取未生效（服务端成功但临时背包未减少）",
 			"role_id", session.RoleID(), "before", len(fates), "after", len(after))
-		return false, "命格背包已满，临时命格无法入库"
+		return false, "临时命格领取未生效"
 	}
 	return true, ""
 }

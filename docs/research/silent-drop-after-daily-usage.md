@@ -119,3 +119,19 @@ rank=0、rank_perc=0、era_zone=1。账号进度已到 mission_level=15，
     玩家可 `select_ban_type(797/31)` 禁掉敌方部分类型/道具。本自动化为规避
     历史丢包直接跳过 797/32，等于不设禁选，Boss 以满强度迎战——后续若要从
     战力层面突破 21 层，需要先摸清 797/32/31 的请求与回包格式。
+
+### 猎命临时命格领取（22/2）2026-12-01 实测
+
+- 只读盘点（probe_fate_bag_inventory_live）：命格背包 **5/20**（容量 20，已用 5），
+  并非「背包已满」；临时命格背包 15 个（20 上限）。
+- 22/2 pickup_fate 变体实测（probe_fate_pickup_verify_live）：
+  - 裸 Int64：回包 `000000`（SUCCESS + gridList 为空），临时背包不减少；
+  - `[Uint16 count][Int64]`：无回包；
+  - `[Uint8 count][Int64]`：无回包；
+  - `[Int32 count][Int64]`（含显式 PrevAct=22/1）：回包 SUCCESS + 空 gridList，
+    仍不生效；
+  - `[Uint16 count][Int64] + PrevAct`：服务端直接 reset 连接。
+- 结论：22/2 的线格式/上下文仍与官方不一致，现有抓包里没有官方客户端的
+  领取请求可供对照。临时背包已累积 15 个，appoint_fate_npc 因 FULL_TEMP_BAG(13)
+  无法继续免费猎命；需要一份官方客户端「猎命界面领取临时命格」的抓包来定版。
+- 例程日志已改为「临时命格领取未生效」，不再误报为背包已满。
