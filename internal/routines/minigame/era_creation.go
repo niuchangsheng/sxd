@@ -47,20 +47,12 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 			// 866/10 挑战是场景写操作，执行前复位城镇，避免上下文污染。
-			// 2026-11-30 01:34 实测：复位失败后探索/事件正常，但紧接着的
-			// 866/10 挑战被静默丢弃。复位失败时重建会话再复位一次（与五行
-			// 天宫一致），确保后续写操作落在干净的场景上下文里。
-			if !session.ReturnToTown(ctx, 3*time.Second) {
-				slog.Info("造化秘境执行前返回城镇失败，重建连接后重试", "role_id", session.RoleID())
-				if fErr := session.EnsureFreshConnection(ctx, 0); fErr != nil {
-					if abortErr, ok := kit.IsAbortErr(fErr); ok {
-						return abortErr
-					}
-					return fErr
-				}
-				if !session.ReturnToTown(ctx, 3*time.Second) {
-					slog.Info("造化秘境重建后返回城镇仍失败，继续尝试", "role_id", session.RoleID())
-				}
+			// 这里只做一次复位尝试：多数轮次没有可挑战事件，若因复位失败
+			// 就在入口重建会话，会白白触发网关会话释放窗口（2026-12-01
+			// 00:32 实测重建后无事件）。真正的重建放到挑战前按需执行。
+			townResetOK := session.ReturnToTown(ctx, 3*time.Second)
+			if !townResetOK {
+				slog.Info("造化秘境执行前返回城镇失败，挑战前将按需重建", "role_id", session.RoleID())
 			}
 			caller := kit.NewCaller(ctx, session, callTimeout)
 			refreshedOnce := false
@@ -160,6 +152,24 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 逐个挑战事件。
+			// 确认有事件可打后才按需重建：复位失败或会话超 30 秒时重建并
+			// 重新复位、重拉事件列表，避免「无事件轮次」也触发重建。
+			if len(events.IDs) > 0 &&
+				(!townResetOK || session.ConnectionSince().Before(time.Now().Add(-30*time.Second))) {
+				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr != nil {
+					if abortErr, ok := kit.IsAbortErr(fErr); ok {
+						return abortErr
+					}
+					return fErr
+				}
+				townResetOK = session.ReturnToTown(ctx, 3*time.Second)
+				if refreshed := call(protocol.BuildEraCreationFightEventPacket(), protocol.ActionIDEraCreationFightEvent); refreshed != nil {
+					if parsed, pErr := protocol.ParseEraCreationFightEvent(refreshed.Payload); pErr == nil && parsed.Result == protocol.EraCreationSuccess {
+						events = parsed
+						slog.Info("造化秘境重建后事件列表", "role_id", session.RoleID(), "event_ids", events.IDs)
+					}
+				}
+			}
 			fights := 0
 			for _, eventID := range events.IDs {
 				if ctx.Err() != nil || fights >= maxEraCreationFights {

@@ -143,20 +143,11 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 			// 518/15 是场景写操作：前面的战斗玩法会污染上下文，导致面板查询
 			// 正常而选择炼化被静默丢弃。执行前先复位到城镇场景；仅当写请求在老会话上
 			// 真正发生丢包时再按需重建连接，避免炼化/魔兽均冷却时平白断连。
-			// 与造化秘境/五行天宫一致：复位失败说明场景上下文不可靠，
-			// 重建会话后再复位一次，避免随后的 518/15 写请求被静默丢弃
-			// （2026-11-30 01:34 造化秘境、01:17 万古神墟均为此类）。
+			// 这里只做一次复位尝试：炼化与守护魔兽经常同时冷却，绝大多数轮次
+			// 不会有写请求，入口重建只会白白触发网关会话释放窗口（2026-12-01
+			// 00:33 实测）。真正的丢包由下面 call 的 30 秒窗口重建兜底。
 			if !session.ReturnToTown(ctx, 3*time.Second) {
-				slog.Info("法相执行前返回城镇失败，重建连接后重试", "role_id", session.RoleID())
-				if fErr := session.EnsureFreshConnection(ctx, 0); fErr != nil {
-					if abortErr, ok := kit.IsAbortErr(fErr); ok {
-						return abortErr
-					}
-					return fErr
-				}
-				if !session.ReturnToTown(ctx, 3*time.Second) {
-					slog.Info("法相重建后返回城镇仍失败，继续尝试", "role_id", session.RoleID())
-				}
+				slog.Info("法相执行前返回城镇失败，写请求将按需重建", "role_id", session.RoleID())
 			}
 			caller := kit.NewCaller(ctx, session, faxiangCallTimeout)
 			refreshedOnce := false
