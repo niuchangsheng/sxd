@@ -282,6 +282,7 @@ func TestPracticeMission_QueriesStatusBeforeStart(t *testing.T) {
 		return true
 	})
 
+	sess.SetStamina(20)
 	var cost int
 	var exp, coins int64
 	ok, rounds, err := practiceMission(context.Background(), sess, 625, 1,
@@ -304,6 +305,10 @@ func TestPracticeMission_QueriesStatusBeforeStart(t *testing.T) {
 	start := got[2].body
 	if len(start) != 22 || start[len(start)-8:] != "00190000" {
 		t.Fatalf("25/1 载荷 = %s, 尾链应为 00190000", start)
+	}
+	// 本服 25/3 仅在 count>=2 时被受理，调用方传 1 也应被抬到 2。
+	if start[8:12] != "0002" {
+		t.Fatalf("25/1 请求轮数应至少为 2，载荷 = %s", start)
 	}
 	quick := got[3].body
 	if len(quick) != 12 || quick[len(quick)-8:] != "00190001" {

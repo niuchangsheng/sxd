@@ -477,17 +477,23 @@ func practiceMission(
 			"retry_at", until.Format(time.RFC3339))
 		return false, 0, errStoryMissionPaused
 	}
-	if session.GetBaseStamina() < 5 && !ensureStamina() {
+	// 2026-11-30 探针 (probe_story_sweep_order_live) 实测本服扫荡规则：
+	//   - 每次 25/1 按次固定消耗 5 点体力（与请求轮数无关），体力从总体力扣除；
+	//   - 服务端把轮数钳制到自身上限（请求 4/10 分别返回 3/6）；
+	//   - 25/3 加速仅在 count>=2 时被受理，count=1 会被静默丢弃且扫荡不执行
+	//     （此前 14 次扫荡仅 2 次成功，就是因为低体力下 count 恒为 1）。
+	// 因此用总体力判断可用次数，并保证每轮至少请求 2 连扫。
+	if session.GetStamina() < 10 && !ensureStamina() {
 		return false, 0, scheduler.ErrStaminaDepleted
 	}
-	if count <= 0 {
-		count = 1
+	if count < 2 {
+		count = 2
 	}
-	maxAvail := uint16(session.GetBaseStamina() / 5)
+	maxAvail := uint16(session.GetStamina() / 5)
 	if count > maxAvail {
 		count = maxAvail
 	}
-	if count == 0 {
+	if count < 2 {
 		return false, 0, scheduler.ErrStaminaDepleted
 	}
 
@@ -598,7 +604,9 @@ func practiceMission(
 		} else if m25Res.Count > 0 && int(m25Res.Count) <= actualRounds {
 			actualRounds = int(m25Res.Count)
 		}
-		cost := actualRounds * 5
+		// 本服按次固定扣 5 点体力（探针实测：请求 2/4/10 连扫均只扣 5），
+		// 不再按轮数估算，避免本地体力被高估后连续触发 NotEnoughPower。
+		cost := 5
 		_, _ = session.ConsumeStamina(cost)
 		gainExp := int64(actualRounds) * 2500
 		gainCoins := int64(actualRounds) * 12000
