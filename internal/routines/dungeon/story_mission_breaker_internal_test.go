@@ -123,3 +123,22 @@ func TestStoryMissionBreaker_PauseNow(t *testing.T) {
 		t.Fatal("pauseNow 应清零计数，单次失败不应再次熔断")
 	}
 }
+
+// TestBossFallbackUntrusted 验证「Boss 关卡 + 服务端未下发编队」才跳过字典回退：
+// 普通关（如 576）字典编队可用，Boss 关（666/688/691/695）字典编队会断链。
+func TestBossFallbackUntrusted(t *testing.T) {
+	cases := []struct {
+		boss   bool
+		teams  int
+		expect bool
+	}{
+		{true, 0, true},   // Boss 关且服务端未下发编队：不可信
+		{true, 3, false},  // 服务端已下发编队：使用服务端编队
+		{false, 0, false}, // 普通关：沿用字典回退（576 实测可用）
+	}
+	for _, c := range cases {
+		if got := bossFallbackUntrusted(c.boss, c.teams); got != c.expect {
+			t.Fatalf("boss=%v teams=%d: got %v, want %v", c.boss, c.teams, got, c.expect)
+		}
+	}
+}

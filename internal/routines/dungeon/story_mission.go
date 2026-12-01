@@ -748,6 +748,12 @@ func missionLevelLocked(missionLock, playerLevel int) bool {
 	return missionRequiredLevel(missionLock) > playerLevel
 }
 
+// bossFallbackUntrusted 判断该关卡是否属于「服务端不下发编队、字典编队不可信」
+// 的 Boss 关卡：Boss 关卡的真实编队来自客户端 templet/mission，字典值是错误来源。
+func bossFallbackUntrusted(isBoss bool, serverTeams int) bool {
+	return isBoss && serverTeams == 0
+}
+
 // challengeStoryMission 使用 Module 4 (Mod_Mission_Base) 完整五步状态机通关指定剧情关卡：
 // enter_mission (0x00040001) -> fight_monster (0x00040002) -> rank_mission (0x00040003) -> open_box (0x00040004) -> pickup_award (0x00040005)。
 // fetchMissionSections 拉取章节关卡列表，带一次快速重试。
@@ -1185,6 +1191,20 @@ func challengeStoryMission(
 	usedDictionaryFallback := len(activeMonsterTeams) == 0 && len(monsterTeams) > 0
 	if len(activeMonsterTeams) > 0 {
 		monsterTeams = activeMonsterTeams
+	}
+	// Boss 关卡的字典编队不可信：实测 576（普通关，isBossMission=0）字典编队
+	// 可用，而 666/688/691/695（Boss 关）一律被服务端 reset。这里在发送 4/2
+	// 之前就暂停该关卡，完全避免踢线与重登。
+	if bossFallbackUntrusted(m.IsBoss, len(activeMonsterTeams)) {
+		until := storyMissionGuard.pauseNow(missionKey)
+		slog.Warn("Boss 关卡未下发编队，字典回退编队不可信，暂停该关卡 6 小时（不发起战斗）",
+			"role_id", session.RoleID(),
+			"mission_id", m.ID,
+			"name", m.Name,
+			"retry_at", until.Format(time.RFC3339),
+		)
+		resetTownScene(session)
+		return false
 	}
 
 	// 官方抓包：enter 成功后发送 4/24 战斗场景准备（8 字节业务参数，无 PrevAct 尾链）。
