@@ -199,6 +199,21 @@ func main() {
 		}
 	}
 
+	// P: 流水线形态——22/31 不等回包（Send），50ms 后立即发 22/2 数组+prev31。
+	// 官方抓包中 22/2 先于 22/31 的回包发出（062261 vs 062291）。
+	_ = sess.Send(protocol.BuildFateMingGongInfoPacket())
+	time.Sleep(50 * time.Millisecond)
+	if r := call("22/2-P-pipeline", protocol.NewPacket(protocol.ActionIDFatePickup,
+		array(protocol.ActionIDFateMingGongInfo)), protocol.ActionIDFatePickup, 8*time.Second); r != nil {
+		if res, pErr := protocol.ParseFatePickupResult(r.Payload); pErr == nil {
+			slog.Info("22/2 流水线结果", "result", res.Result, "items", res.ItemIDs)
+		}
+	}
+	if n := list("22/1-after-P"); n >= 0 && n < before {
+		slog.Info("领取成功", "variant", "P-pipeline", "before", before, "after", n)
+		return
+	}
+
 	// L: count=1 有效 ID，长等待 25 秒，排除服务端延迟回包。
 	wL := protocol.NewWriter()
 	wL.WriteUint16(1)
