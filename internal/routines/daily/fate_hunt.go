@@ -139,7 +139,7 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 	if ok, reason := clearTempFates(ctx, session, callTimeout); !ok {
 		slog.Warn("猎命临时命格无法清空，跳过免费猎命",
 			"role_id", session.RoleID(), "reason", reason)
-		return scheduler.NewCooldown(6*time.Hour, "猎命临时命格无法领取（命格背包已满）")
+		return scheduler.NewCooldown(6*time.Hour, "猎命临时命格无法领取（"+reason+"）")
 	}
 
 	appointOnce := func(npcID uint8) (*protocol.AppointFateResult, error) {
