@@ -135,3 +135,19 @@ rank=0、rank_perc=0、era_zone=1。账号进度已到 mission_level=15，
   领取请求可供对照。临时背包已累积 15 个，appoint_fate_npc 因 FULL_TEMP_BAG(13)
   无法继续免费猎命；需要一份官方客户端「猎命界面领取临时命格」的抓包来定版。
 - 例程日志已改为「临时命格领取未生效」，不再误报为背包已满。
+
+### 22/2 / 22/3 官方抓包定版（/tmp/fate.pcapng，2026-12-01）
+
+用户提供的官方客户端抓包（一键猎命/一键拾取/一键卖出）给出确定线格式：
+
+- **22/2 一键拾取**：`[Uint16 count][count × Int64 tempFateId][Uint32 PrevAct]`，
+  抓包中 count=7、PrevAct=`0x0016001F`（22/31 get_ming_gong_info 锚点）；
+  回包 `[UByte msg][Uint16 count][count × Int64 入库实例]`，成功时 msg=0、
+  count=7（此前我方言「成功但空列表」是漏了 Uint16 前缀，ID 高 16 位被当
+  count=0）。
+- **22/3 一键卖出**：同一数组形态 `[Uint16 count][count × Int64][PrevAct]`，
+  回包单字节 result。
+- 22/2 之前客户端会先完成 22/31（命宫信息），领取报文的尾链即该动作锚点；
+  例程现按相同顺序先发 22/31 再批量领取全部临时命格。
+- 已加 golden 单测：`TestBuildFatePickupIDsPacket_GoldenCapture` 用抓包原字节
+  守护 22/2 载荷。

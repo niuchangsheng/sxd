@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"encoding/hex"
 	"testing"
 
 	"sxd-pie-ng/internal/protocol"
@@ -161,5 +162,27 @@ func TestFateResultText(t *testing.T) {
 		if got := protocol.FateResultText(code); got != want {
 			t.Fatalf("FateResultText(%d) = %q, want %q", code, got, want)
 		}
+	}
+}
+
+// TestBuildFatePickupIDsPacket_GoldenCapture 对齐官方抓包 (/tmp/fate.pcapng)
+// 的 22/2 批量领取报文：
+//
+//	[Uint16 count][count × Int64][Uint32 PrevAct=0x0016001F]
+//
+// 历史实现发送裸 Int64，服务端把 ID 高 16 位当 count=0，回 SUCCESS + 空
+// gridList 而不领取；本测试用抓包原样字节守护线格式。
+func TestBuildFatePickupIDsPacket_GoldenCapture(t *testing.T) {
+	ids := []int64{
+		0x3bbfc519, 0x3bc014f4, 0x3bc01558, 0x3bc0bf77,
+		0x3bc0c259, 0x3bc24967, 0x3bc33153,
+	}
+	pkt := protocol.BuildFatePickupIDsPacket(ids, protocol.ActionIDFateMingGongInfo)
+	const want = "0007000000003bbfc519000000003bc014f4000000003bc01558000000003bc0bf77000000003bc0c259000000003bc24967000000003bc331530016001f"
+	if got := hex.EncodeToString(pkt.Payload); got != want {
+		t.Fatalf("22/2 载荷与官方抓包不一致\n got=%s\nwant=%s", got, want)
+	}
+	if pkt.ActionID != protocol.ActionIDFatePickup {
+		t.Fatalf("动作号不符: 0x%08X", pkt.ActionID)
 	}
 }

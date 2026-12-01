@@ -245,40 +245,32 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 	}
 	slog.Info("临时命格背包有待领取命格",
 		"role_id", session.RoleID(), "count", len(fates))
-	for idx, tf := range fates {
-		code, ok := pickupTempFate(ctx, session, callTimeout, tf.TempFateID)
-		if !ok {
-			slog.Info("领取临时命格无回包，剩余命格留待下次",
-				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID)
-			return false, "领取临时命格无回包"
-		}
-		switch {
-		case code == protocol.FateHuntResultSuccess:
-			slog.Info("临时命格领取成功",
-				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID, "fate_id", tf.FateID)
-			// 首次领取后立即复核：命格背包无空位时服务端仍回 SUCCESS 但不入库，
-			// 此时无需把剩余临时命格逐个再发一遍（2026-11-29 实机）。
-			if idx == 0 {
-				if after, ok := fetchTempFates(ctx, session, callTimeout); ok && len(after) >= len(fates) {
-					// 2026-12-01 盘点：命格背包实际 5/20，并非容量不足；服务端对
-					// 22/2 返回 SUCCESS 但 gridList 为空、临时背包不减少，属协议
-					// 形态/上下文问题。日志按事实描述，避免误导为「背包已满」。
-					slog.Warn("临时命格领取未生效（服务端成功但临时背包未减少）",
-						"role_id", session.RoleID(), "before", len(fates), "after", len(after))
-					return false, "临时命格领取未生效"
-				}
-			}
-		case fateBagFullResult(code):
-			slog.Warn("命格背包已满，无法领取临时命格",
-				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID,
-				"result", code, "result_text", protocol.FateResultText(code))
-			return false, "命格背包已满"
-		default:
-			slog.Info("领取临时命格未成功",
-				"role_id", session.RoleID(), "temp_fate_id", tf.TempFateID,
-				"result", code, "result_text", protocol.FateResultText(code))
-			return false, "领取临时命格被拒绝"
-		}
+	ids := make([]int64, 0, len(fates))
+	for _, tf := range fates {
+		ids = append(ids, tf.TempFateID)
+	}
+	// 官方抓包 (/tmp/fate.pcapng)：22/2 是批量数组形态，客户端一次领取全部
+	// 临时命格，回包 [UByte msg][Uint16 count][count × Int64 入库实例]。
+	res, ok := pickupTempFates(ctx, session, callTimeout, ids)
+	if !ok {
+		slog.Info("批量领取临时命格无回包，留待下次清理",
+			"role_id", session.RoleID(), "count", len(ids))
+		return false, "领取临时命格无回包"
+	}
+	switch {
+	case res.Result == protocol.FateHuntResultSuccess:
+		slog.Info("临时命格批量领取回包",
+			"role_id", session.RoleID(), "requested", len(ids), "received", len(res.ItemIDs))
+	case fateBagFullResult(res.Result):
+		slog.Warn("命格背包已满，无法领取临时命格",
+			"role_id", session.RoleID(), "count", len(ids),
+			"result", res.Result, "result_text", protocol.FateResultText(res.Result))
+		return false, "命格背包已满"
+	default:
+		slog.Info("领取临时命格未成功",
+			"role_id", session.RoleID(), "count", len(ids),
+			"result", res.Result, "result_text", protocol.FateResultText(res.Result))
+		return false, "领取临时命格被拒绝"
 	}
 
 	// 领取回包 SUCCESS 不代表命格已入库：命格背包无空位时服务端仍返回
@@ -340,27 +332,36 @@ func fetchTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 // 首次调用按「带尾链」尝试，无回包时切换「不带尾链」并记忆结果。
 var fatePickupPrevActMode sync.Map // *client.RoleSession -> bool
 
-// pickupTempFate 领取一件临时命格，返回结果码与是否收到有效回包。
-func pickupTempFate(ctx context.Context, session *client.RoleSession, callTimeout time.Duration, tempFateID int64) (uint8, bool) {
+// pickupTempFates 批量领取临时命格，返回回包结果与是否收到有效回包。
+func pickupTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration, ids []int64) (*protocol.FatePickupResult, bool) {
 	withPrevAct := true
 	if v, ok := fatePickupPrevActMode.Load(session); ok {
 		withPrevAct = v.(bool)
 	}
 	call := func(usePrevAct bool) (*protocol.FatePickupResult, error) {
+		prev := uint32(0)
+		if usePrevAct {
+			prev = protocol.ActionIDFateMingGongInfo
+			// 官方抓包：领取前客户端刚完成一次 22/31 get_ming_gong_info，
+			// 22/2 的 PrevAct 正是该动作锚点。这里按同样顺序建立锚点，
+			// 失败不阻塞领取（无尾链形态仍可回退）。
+			aCtx, aCancel := context.WithTimeout(ctx, 2*time.Second)
+			_, _ = session.Call(aCtx, protocol.BuildFateMingGongInfoPacket(), protocol.ActionIDFateMingGongInfo)
+			aCancel()
+		}
 		pCtx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
 		resp, err := session.Call(pCtx,
-			protocol.BuildFatePickupPacket(tempFateID, usePrevAct),
+			protocol.BuildFatePickupIDsPacket(ids, prev),
 			protocol.ActionIDFatePickup)
 		if err != nil || resp == nil {
 			return nil, err
 		}
 		return protocol.ParseFatePickupResult(resp.Payload)
 	}
-
 	res, _ := call(withPrevAct)
 	if res == nil && withPrevAct {
-		// 带尾链被静默丢弃：改用不带尾链的官方形态重试一次。
+		// 带尾链被静默丢弃：改用不带尾链的形态重试一次。
 		res, _ = call(false)
 		if res != nil {
 			fatePickupPrevActMode.Store(session, false)
@@ -369,6 +370,15 @@ func pickupTempFate(ctx context.Context, session *client.RoleSession, callTimeou
 		fatePickupPrevActMode.Store(session, withPrevAct)
 	}
 	if res == nil {
+		return nil, false
+	}
+	return res, true
+}
+
+// pickupTempFate 领取一件临时命格，返回结果码与是否收到有效回包。
+func pickupTempFate(ctx context.Context, session *client.RoleSession, callTimeout time.Duration, tempFateID int64) (uint8, bool) {
+	res, ok := pickupTempFates(ctx, session, callTimeout, []int64{tempFateID})
+	if !ok {
 		return 0, false
 	}
 	return res.Result, true

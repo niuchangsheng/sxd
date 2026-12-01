@@ -152,18 +152,34 @@ func BuildFateTempListPacketRaw() *Packet {
 	return NewPacket(ActionIDFateTempList, nil)
 }
 
-// BuildFatePickupPacket 构造领取临时命格封包 (22/2)。
+// BuildFatePickupIDsPacket 构造批量领取临时命格封包 (22/2)。
 //
-// 官方请求为 [Long tempFateID]；本服对 22 模块各动作的尾链要求不一致
-// （appoint_fate_npc 追加 PrevAct 会被丢弃），调用方在无回包时可切换
-// withPrevAct 变体重试一次。
-func BuildFatePickupPacket(tempFateID int64, withPrevAct bool) *Packet {
+// 官方抓包 (/tmp/fate.pcapng)：
+//
+//	[Uint16 count][count × Int64 tempFateId][Uint32 PrevAct]
+//
+// PrevAct 为最近一次 22/31 get_ming_gong_info 的响应锚点 (0x0016001F)。
+// 历史实现漏掉 Uint16 前缀时，服务端把 ID 高 16 位当成 count=0，返回
+// SUCCESS + 空 gridList 且不领取；数组前缀但无尾链则被静默丢弃。
+func BuildFatePickupIDsPacket(ids []int64, prevAct uint32) *Packet {
 	w := NewWriter()
-	w.WriteInt64(tempFateID)
-	if withPrevAct {
-		return NewPacketWithAutoPrevAct(ActionIDFatePickup, w.Bytes())
+	w.WriteUint16(uint16(len(ids)))
+	for _, id := range ids {
+		w.WriteInt64(id)
 	}
-	return NewPacket(ActionIDFatePickup, w.Bytes())
+	if prevAct == 0 {
+		return NewPacket(ActionIDFatePickup, w.Bytes())
+	}
+	return NewPacketWithExplicitPrevAct(ActionIDFatePickup, w.Bytes(), prevAct)
+}
+
+// BuildFatePickupPacket 单条领取入口；22/2 的线格式是数组，单条同样带 count 前缀。
+func BuildFatePickupPacket(tempFateID int64, withPrevAct bool) *Packet {
+	prev := uint32(0)
+	if withPrevAct {
+		prev = ActionIDFateMingGongInfo
+	}
+	return BuildFatePickupIDsPacket([]int64{tempFateID}, prev)
 }
 
 // ParseFateTempList 解析临时命格背包回包 (22/1)。
