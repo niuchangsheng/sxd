@@ -444,8 +444,10 @@ var (
 	// worldPkIdleJoinsLimit 连续多少次匹配未产生新战报即判定战斗次数已用尽。
 	worldPkIdleJoinsLimit = 3
 	// worldPkIdleGrace 窗口开启后的等待对手入队宽限：这段时间内的空闲
-	// join 不计入「次数用尽」判定（2026-12-01 12:00 误判实测）。
-	worldPkIdleGrace = 5 * time.Minute
+	// join 不计入「次数用尽」判定（2026-12-01 12:00 误判实测：开窗 9 秒
+	// 开始 join，30 秒内 3 次空闲即跳过整个窗口；11-30 12:06 才出现首个
+	// 可战斗匹配）。取 10 分钟覆盖对手陆续入队的过程。
+	worldPkIdleGrace = 10 * time.Minute
 	// worldPkTestMaxJoins 仅供单测限制循环次数（>0 生效）。
 	worldPkTestMaxJoins = 0
 )
