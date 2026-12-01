@@ -125,6 +125,10 @@ func main() {
 		slog.Info("临时命格", "tag", tag, "count", len(fates), "ids", ids)
 		return len(fates)
 	}
+	// 官方打开猎命界面的前置：262/0 MainRoleSaint.get_info → 22/30
+	// get_fate_inn_upgrade_flag[playerId] → 22/0 → 22/1 → 22/20 → 22/31。
+	call("262/0", rawPrev(0x01060000), 0x01060000, 5*time.Second)
+	call("22/30", protocol.NewPacket(0x0016001E, int32Bytes(sess.PlayerID())), 0x0016001E, 5*time.Second)
 	call("22/0", protocol.BuildFateGetNPCPacket(), protocol.ActionIDFateGetNPC, 5*time.Second)
 	call("22/20", rawPrev(actionFateScrapAmount), actionFateScrapAmount, 5*time.Second)
 	call("22/31", protocol.BuildFateMingGongInfoPacket(), protocol.ActionIDFateMingGongInfo, 5*time.Second)
@@ -258,5 +262,14 @@ func int64Bytes(v int64) []byte {
 	for i := 0; i < 8; i++ {
 		b[i] = byte(v >> (56 - 8*i))
 	}
+	return b
+}
+
+func int32Bytes(v int32) []byte {
+	b := make([]byte, 4)
+	b[0] = byte(v >> 24)
+	b[1] = byte(v >> 16)
+	b[2] = byte(v >> 8)
+	b[3] = byte(v)
 	return b
 }
