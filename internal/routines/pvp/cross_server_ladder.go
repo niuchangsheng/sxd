@@ -329,6 +329,16 @@ func NewCrossServerLadderRoutine() scheduler.ActivityRoutine {
 					if total, _ := warStats.snapshot(); total > lastWarTotal {
 						lastWarTotal = total
 						idleJoins = 0
+					} else if ws := worldPkWindowStart(worldPkNow()); !ws.IsZero() && worldPkNow().Sub(ws) < worldPkIdleGrace {
+						// 窗口刚开启的前几分钟通常还没有对手入队：服务端对
+						// join 返回 SUCCESS 但不产生战报。若此时按「连续空闲」
+						// 计数会误判次数用尽（2026-12-01 12:00 实测：开窗 9 秒
+						// 开始 join，30 秒内 3 次空闲就把整个窗口跳过）。
+						slog.Info("跨服PK窗口开启初期暂无战报，继续等待对手入队",
+							"role_id", session.RoleID(),
+							"window_open", ws.Format("15:04"),
+							"attempt", i+1,
+							"war_reports", lastWarTotal)
 					} else {
 						idleJoins++
 						if idleJoins >= worldPkIdleJoinsLimit {
@@ -401,6 +411,20 @@ func inWorldPkWindow(now time.Time) bool {
 	return false
 }
 
+// worldPkNow 便于单测固定当前时刻（默认为 time.Now）。
+var worldPkNow = func() time.Time { return time.Now() }
+
+// worldPkWindowStart 返回当前所处阶位赛窗口的开始时刻；不在窗口内返回零值。
+func worldPkWindowStart(now time.Time) time.Time {
+	for _, h := range worldPkOpenHours {
+		open := worldPkOpenAt(now, h)
+		if !now.Before(open) && now.Before(open.Add(worldPkWindow)) {
+			return open
+		}
+	}
+	return time.Time{}
+}
+
 // nextWorldPkOpenAt 返回下一次阶位赛开放时刻：当天未过的 12:00/20:00，
 // 都已过则次日 12:00。
 func nextWorldPkOpenAt(now time.Time) time.Time {
@@ -419,6 +443,9 @@ var (
 	worldPkRunBudget = 20 * time.Minute
 	// worldPkIdleJoinsLimit 连续多少次匹配未产生新战报即判定战斗次数已用尽。
 	worldPkIdleJoinsLimit = 3
+	// worldPkIdleGrace 窗口开启后的等待对手入队宽限：这段时间内的空闲
+	// join 不计入「次数用尽」判定（2026-12-01 12:00 误判实测）。
+	worldPkIdleGrace = 5 * time.Minute
 	// worldPkTestMaxJoins 仅供单测限制循环次数（>0 生效）。
 	worldPkTestMaxJoins = 0
 )

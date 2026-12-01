@@ -128,10 +128,12 @@ func TestCrossServerLadderRoutine_OffSkipsRewards(t *testing.T) {
 // TestCrossServerLadderRoutine_IdleJoinsStopEarly 验证匹配持续返回 SUCCESS 但不再产生
 // 战报（跳过战斗次数用尽）时，例程不会空转到 20 分钟预算，而是 3 次无战报后等待下次开放。
 func TestCrossServerLadderRoutine_IdleJoinsStopEarly(t *testing.T) {
-	oldBattle, oldCD, oldMax := worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins
+	oldBattle, oldCD, oldMax, oldNow := worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins, worldPkNow
 	worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins = 0, 0, 0
+	// 固定在窗口开启 1 小时后（超出宽限），确保空闲计数逻辑生效且不随时钟漂移。
+	worldPkNow = func() time.Time { return time.Date(2026, 11, 14, 13, 0, 0, 0, time.Local) }
 	t.Cleanup(func() {
-		worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins = oldBattle, oldCD, oldMax
+		worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins, worldPkNow = oldBattle, oldCD, oldMax, oldNow
 	})
 	orig := openLadderRewardSession
 	openLadderRewardSession = func(ctx context.Context, s *client.RoleSession) (*client.RoleSession, error) {
@@ -190,5 +192,50 @@ func TestNextWorldPkOpenAt(t *testing.T) {
 	middayClosed := time.Date(2026, 11, 14, 13, 30, 0, 0, loc)
 	if got, want := nextWorldPkOpenAt(middayClosed), time.Date(2026, 11, 14, 20, 0, 0, 0, loc); !got.Equal(want) {
 		t.Fatalf("午后应指向当晚 20:00, got %v want %v", got, want)
+	}
+}
+
+// TestCrossServerLadderRoutine_WindowGraceIgnoresIdleJoins 验证窗口刚开启的
+// 5 分钟宽限内，连续 SUCCESS 但无战报不会误判「次数用尽」而退出；
+// 2026-12-01 12:00 实测开窗 9 秒开始 join，30 秒内 3 次空闲就跳过了整个窗口。
+func TestCrossServerLadderRoutine_WindowGraceIgnoresIdleJoins(t *testing.T) {
+	oldBattle, oldCD, oldMax, oldNow := worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins, worldPkNow
+	worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins = 0, 0, 5
+	worldPkNow = func() time.Time { return time.Date(2026, 11, 14, 12, 3, 0, 0, time.Local) }
+	t.Cleanup(func() {
+		worldPkBattleWait, worldPkCDWait, worldPkTestMaxJoins, worldPkNow = oldBattle, oldCD, oldMax, oldNow
+	})
+	orig := openLadderRewardSession
+	openLadderRewardSession = func(ctx context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+		return s, nil
+	}
+	defer func() { openLadderRewardSession = orig }()
+
+	var joinCalls atomic.Int32
+	sess := newPvPMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDWorldPkStatus:
+			_ = protocol.WritePacket(conn, protocol.BuildWorldPkStatusResultPacket(protocol.WorldPkStatusOn))
+		case protocol.ActionIDWorldPkJoin:
+			joinCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildWorldPkJoinResultPacket(protocol.WorldPkResultSuccess))
+		case protocol.ActionIDWorldPkSetAutoMatch, protocol.ActionIDWorldPkSetSkipWar:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.WorldPkRewardSuccess}))
+		case protocol.ActionIDWorldPkOpenTaskPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, ladderTaskPanelPayload(7)))
+		case protocol.ActionIDWorldPkTaskAward, protocol.ActionIDWorldPkReceiveSpecial,
+			protocol.ActionIDWorldPkAwardPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.WorldPkRewardSuccess}))
+		}
+	})
+	defer sess.Close()
+
+	err := NewCrossServerLadderRoutine().Execute(context.Background(), sess, nil)
+	var cdErr *scheduler.CooldownError
+	if errors.As(err, &cdErr) {
+		t.Fatalf("窗口宽限期内不应判定次数用尽, got %v", err)
+	}
+	if got := joinCalls.Load(); got != int32(worldPkTestMaxJoins) {
+		t.Fatalf("宽限期内应继续匹配至测试上限, join calls = %d", got)
 	}
 }
