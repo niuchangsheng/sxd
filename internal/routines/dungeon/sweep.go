@@ -705,6 +705,13 @@ func sweepEliteMissionsWithoutTown(
 			continue
 		}
 
+		// 体力不足时服务端会静默丢弃 25/1（而不是返回业务错误码）：
+	// 2026-12-01 18:20/18:39 两次实测，体力耗尽后连续 start 无回包，
+	// 例程误把后续副本各暂停 6 小时。这里先按本地体力直接熔断到体力
+	// 恢复，避免污染副本暂停列表（调度器对 ErrStaminaDepleted 挂起 30 分钟）。
+		if session.GetStamina() <= 0 {
+			return swept, scheduler.ErrStaminaDepleted
+		}
 		// 25/1 仅接受裸 7 字节业务字段；带 PrevAct 会被静默丢弃（2026-11-14 实测）。
 		startPkt, bErr := protocol.BuildStartPracticeBarePacket(protocol.StartPracticeRequest{
 			MissionID: best.MissionID,
@@ -718,6 +725,13 @@ func sweepEliteMissionsWithoutTown(
 		startResp, stErr := session.Call(pCtx, startPkt, protocol.ActionIDPracticeStart)
 		pCancel()
 		if stErr != nil || startResp == nil {
+			// 丢包后复核体力：若已耗尽，说明是体力导致的静默丢弃，
+			// 直接按体力熔断，不能把副本暂停 6 小时。
+			if session.GetStamina() <= 0 {
+				slog.Info("精英副本扫荡因体力耗尽被服务端丢弃，挂起至体力恢复",
+					"role_id", session.RoleID(), "dungeon_id", dungeonID, "swept", swept)
+				return swept, scheduler.ErrStaminaDepleted
+			}
 			startDropStreak++
 			eliteSweepBlocked.Store(blockKey, time.Now().Add(6*time.Hour))
 			slog.Info("精英副本扫荡开始无回包，暂停该副本 6 小时",
