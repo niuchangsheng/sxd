@@ -54,7 +54,12 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 				_ = jitter.Wait(ctx)
 			}
 
-			target, town, townErr := openSaUnionWorshipSession(ctx, session)
+			// 注意：仙盟城镇会话的**生命周期**绑定在传入 ctx 上，ctx 一旦取消
+			// 子会话立即关闭，因此超时 ctx 必须覆盖整轮任务（不能建完就 cancel，
+			// 2026-12-02 04:47 实测：面板请求直接返回 "session is closed"）。
+			townCtx, townCancel := context.WithTimeout(ctx, saUnionWorshipTownTimeout)
+			defer townCancel()
+			target, town, townErr := openSaUnionWorshipSession(townCtx, session)
 			if town != nil {
 				defer town.Close()
 			}
@@ -170,11 +175,10 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 }
 
 // openSaUnionWorshipSession 选择圣盟膜拜执行会话：优先仙盟城镇会话，
-// 建立失败时回退主服会话。返回值 town 非 nil 时由调用方负责 Close。
+// 建立失败时回退主服会话。返回值 town 非 nil 时由调用方负责 Close；
+// ctx 同时作为子会话生命周期，调用方必须保证它在使用期间不被取消。
 func openSaUnionWorshipSession(ctx context.Context, session *client.RoleSession) (target, town *client.RoleSession, err error) {
-	townCtx, cancel := context.WithTimeout(ctx, saUnionWorshipTownTimeout)
-	defer cancel()
-	town, tErr := openSaUnionWorshipTownSession(townCtx, session)
+	town, tErr := openSaUnionWorshipTownSession(ctx, session)
 	if tErr != nil {
 		return session, nil, tErr
 	}

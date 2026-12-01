@@ -181,7 +181,14 @@ func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
 		}
 	})
 	defer town.Close()
-	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+	// 模拟真实子会话：生命周期绑定在传入 ctx 上，ctx 取消即关闭。
+	// 若例行任务把建会话用的短期 ctx 提前 cancel，这里会立刻关闭，
+	// 面板请求将返回 "session is closed"。
+	stubSaUnionWorshipTown(t, func(ctx context.Context, _ *client.RoleSession) (*client.RoleSession, error) {
+		go func() {
+			<-ctx.Done()
+			town.Close()
+		}()
 		return town, nil
 	})
 
