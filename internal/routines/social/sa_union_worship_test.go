@@ -109,8 +109,8 @@ func TestSaUnionWorshipRoutine_Success(t *testing.T) {
 	}
 }
 
-// TestSaUnionWorshipRoutine_ActivityClosed 面板总次数为 0（主服会话的实测形态）
-// 表示当前场景活动未开放：不发送必然失败（FAILED=8）的膜拜写请求，直接 6 小时冷却。
+// TestSaUnionWorshipRoutine_ActivityClosed 面板总次数为 0 且角色未加入圣盟：
+// 不发送必然失败（FAILED=8）的膜拜写请求，12 小时后复查。
 func TestSaUnionWorshipRoutine_ActivityClosed(t *testing.T) {
 	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
 		return nil, errors.New("未加入仙盟")
@@ -121,6 +121,55 @@ func TestSaUnionWorshipRoutine_ActivityClosed(t *testing.T) {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
 				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+		case protocol.ActionIDSaUnionPlayerInfo:
+			w := protocol.NewWriter()
+			w.WriteInt32(0)
+			w.WriteString("")
+			w.WriteInt16(0)
+			w.WriteInt16(0)
+			w.WriteInt16(0)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionPlayerInfo, w.Bytes()))
+		case protocol.ActionIDSaUnionWorship:
+			worshipCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewSaUnionWorshipRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("活动未开放应返回 CooldownError, 实际: %v", err)
+	}
+	if d := time.Until(cd.Until); d < 11*time.Hour || d > 13*time.Hour {
+		t.Fatalf("未加入圣盟应冷却约 12 小时, 实际: %v", d)
+	}
+	if n := worshipCalls.Load(); n != 0 {
+		t.Fatalf("活动未开放时不应发送膜拜请求, got %d 次", n)
+	}
+}
+
+// TestSaUnionWorshipRoutine_ActivityClosedJoinedUnion 面板总次数为 0 但已加入圣盟：
+// 说明祭祀当前时段未开放，6 小时后重试。
+func TestSaUnionWorshipRoutine_ActivityClosedJoinedUnion(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
+	var worshipCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+		case protocol.ActionIDSaUnionPlayerInfo:
+			w := protocol.NewWriter()
+			w.WriteInt32(88)
+			w.WriteString("烟雨圣盟")
+			w.WriteInt16(3)
+			w.WriteInt16(7)
+			w.WriteInt16(42)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionPlayerInfo, w.Bytes()))
 		case protocol.ActionIDSaUnionWorship:
 			worshipCalls.Add(1)
 		}
@@ -133,7 +182,7 @@ func TestSaUnionWorshipRoutine_ActivityClosed(t *testing.T) {
 		t.Fatalf("活动未开放应返回 CooldownError, 实际: %v", err)
 	}
 	if d := time.Until(cd.Until); d < 5*time.Hour || d > 7*time.Hour {
-		t.Fatalf("活动未开放应冷却约 6 小时, 实际: %v", d)
+		t.Fatalf("已入圣盟但祭祀未开放应冷却约 6 小时, 实际: %v", d)
 	}
 	if n := worshipCalls.Load(); n != 0 {
 		t.Fatalf("活动未开放时不应发送膜拜请求, got %d 次", n)

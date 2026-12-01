@@ -105,6 +105,18 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			// 不再发送必然失败的膜拜写请求。
 			if len(vals) >= 3 {
 				if vals[2] <= 0 {
+					// 面板总次数为 0 时再区分两种原因：未加入圣盟（永远不可用）
+					// 与当前时段祭祀未开放。前者 12 小时复查一次即可。
+					if info := querySaUnionMembership(target, call); info != nil {
+						slog.Info("圣盟信息", "role_id", session.RoleID(),
+							"sa_union_id", info.SaUnionID, "name", info.Name,
+							"level", info.Level, "member_count", info.MemberCount)
+						if info.SaUnionID <= 0 {
+							slog.Info("当前角色未加入圣盟，圣盟膜拜不可用，12 小时后复查",
+								"role_id", session.RoleID(), "session", sessionKind(usingTown))
+							return scheduler.NewCooldown(12*time.Hour, "未加入圣盟")
+						}
+					}
 					slog.Info("圣盟膜拜活动未开放（面板总次数为 0），6 小时后重试",
 						"role_id", session.RoleID(), "session", sessionKind(usingTown))
 					return scheduler.NewCooldown(6*time.Hour, "圣盟膜拜活动未开放")
@@ -172,6 +184,23 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			return nil
 		},
 	)
+}
+
+// querySaUnionMembership 只读查询 413/4，用于区分「未加入圣盟」与「祭祀未开放」。
+// 无回包或解析失败时返回 nil，调用方按活动未开放处理。
+func querySaUnionMembership(target *client.RoleSession,
+	call func(*protocol.Packet, uint32) *protocol.Packet) *protocol.SaUnionPlayerInfo {
+	resp := call(protocol.BuildSaUnionPlayerInfoPacket(target.LastActionID()),
+		protocol.ActionIDSaUnionPlayerInfo)
+	if resp == nil {
+		return nil
+	}
+	info, err := protocol.ParseSaUnionPlayerInfo(resp.Payload)
+	if err != nil {
+		slog.Info("圣盟信息解析失败", "role_id", target.RoleID(), "err", err)
+		return nil
+	}
+	return info
 }
 
 // openSaUnionWorshipSession 选择圣盟膜拜执行会话：优先仙盟城镇会话，
