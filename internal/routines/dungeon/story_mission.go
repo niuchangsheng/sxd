@@ -7,9 +7,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,12 +56,67 @@ var storyMissionGuard = &storyMissionBreaker{
 	holds:   make(map[string]time.Time),
 }
 
+// storyMissionHoldFile 持久化关卡暂停窗口，使 6 小时冷却跨进程重启仍生效，
+// 避免每次部署后对 666/688/695 这类回退编队关卡重复踢线重登。
+// 空字符串禁用持久化（单测使用）。
+var storyMissionHoldFile = filepath.Join("data", "story_mission_holds.json")
+
+var storyMissionHoldLoadOnce sync.Once
+
+// loadHoldsLocked 从磁盘恢复未过期的暂停窗口（调用方需持锁）。
+func (b *storyMissionBreaker) loadHoldsLocked() {
+	if storyMissionHoldFile == "" {
+		return
+	}
+	data, err := os.ReadFile(storyMissionHoldFile)
+	if err != nil {
+		return
+	}
+	var raw map[string]string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return
+	}
+	now := time.Now()
+	for key, val := range raw {
+		if until, e := time.Parse(time.RFC3339, val); e == nil && until.After(now) {
+			b.holds[key] = until
+		}
+	}
+}
+
+// saveHoldsLocked 持久化未过期的暂停窗口（调用方需持锁；写失败不影响业务）。
+func (b *storyMissionBreaker) saveHoldsLocked() {
+	if storyMissionHoldFile == "" {
+		return
+	}
+	now := time.Now()
+	out := make(map[string]string, len(b.holds))
+	for key, until := range b.holds {
+		if until.After(now) {
+			out[key] = until.Format(time.RFC3339)
+		}
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(storyMissionHoldFile), 0o755)
+	if err := os.WriteFile(storyMissionHoldFile, data, 0o644); err != nil {
+		slog.Debug("保存剧情暂停窗口失败", "err", err)
+	}
+}
+
 func storyMissionGuardKey(session *client.RoleSession, missionID int) string {
 	return session.RoleID() + "|" + strconv.Itoa(missionID)
 }
 
 // holdUntil 返回该关卡的暂停截止时间；已过期则清除并返回未暂停。
 func (b *storyMissionBreaker) holdUntil(key string) (time.Time, bool) {
+	storyMissionHoldLoadOnce.Do(func() {
+		b.mu.Lock()
+		b.loadHoldsLocked()
+		b.mu.Unlock()
+	})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	until, ok := b.holds[key]
@@ -75,17 +133,28 @@ func (b *storyMissionBreaker) holdUntil(key string) (time.Time, bool) {
 // pauseNow 立即为该关卡写入 6 小时暂停并清零计数（用于字典回退编队踢线
 // 这类重试必然重复失败的场景）。
 func (b *storyMissionBreaker) pauseNow(key string) time.Time {
+	storyMissionHoldLoadOnce.Do(func() {
+		b.mu.Lock()
+		b.loadHoldsLocked()
+		b.mu.Unlock()
+	})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	until := time.Now().Add(storyMissionHoldFor)
 	b.holds[key] = until
 	b.strikes[key] = 0
+	b.saveHoldsLocked()
 	return until
 }
 
 // noteFailure 记录一次失败（在途断链或 enter/fight 静默超时）；达到阈值时
 // 写入 6 小时暂停并返回截止时间。
 func (b *storyMissionBreaker) noteFailure(key string) time.Time {
+	storyMissionHoldLoadOnce.Do(func() {
+		b.mu.Lock()
+		b.loadHoldsLocked()
+		b.mu.Unlock()
+	})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.strikes[key]++
@@ -95,6 +164,7 @@ func (b *storyMissionBreaker) noteFailure(key string) time.Time {
 	until := time.Now().Add(storyMissionHoldFor)
 	b.holds[key] = until
 	b.strikes[key] = 0
+	b.saveHoldsLocked()
 	return until
 }
 

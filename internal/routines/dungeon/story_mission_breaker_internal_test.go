@@ -11,7 +11,15 @@ import (
 
 // TestStoryMissionBreaker_HoldAfterStrikes 验证同一关卡连续 3 次在途断链后
 // 进入 6 小时暂停，成功受理后计数清零。
+func disableStoryHoldFile(t *testing.T) {
+	t.Helper()
+	old := storyMissionHoldFile
+	storyMissionHoldFile = ""
+	t.Cleanup(func() { storyMissionHoldFile = old })
+}
+
 func TestStoryMissionBreaker_HoldAfterStrikes(t *testing.T) {
+	disableStoryHoldFile(t)
 	b := &storyMissionBreaker{
 		strikes: make(map[string]int),
 		holds:   make(map[string]time.Time),
@@ -58,6 +66,7 @@ func TestStoryMissionBreaker_HoldAfterStrikes(t *testing.T) {
 // （状态查询/发起/加速）的网络超时同样计入失败熔断：连续 3 次后进入 6 小时
 // 暂停，且暂停窗口内 practiceMission 直接短路返回，不再发起任何请求。
 func TestStoryMissionSweepPath_CountsStrikesAndPauses(t *testing.T) {
+	disableStoryHoldFile(t)
 	sess := client.NewRoleSession(client.SessionConfig{RoleID: "s1-sweep-strike", ServerAddr: "mock"})
 	key := storyMissionGuardKey(sess, 664)
 	t.Cleanup(func() {
@@ -94,6 +103,7 @@ func TestStoryMissionSweepPath_CountsStrikesAndPauses(t *testing.T) {
 // TestStoryMissionBreaker_PauseNow 验证字典回退编队踢线可立即暂停关卡：
 // pauseNow 写入 6 小时暂停并清零已有计数，不依赖累计 3 次。
 func TestStoryMissionBreaker_PauseNow(t *testing.T) {
+	disableStoryHoldFile(t)
 	b := &storyMissionBreaker{
 		strikes: make(map[string]int),
 		holds:   make(map[string]time.Time),
