@@ -1,10 +1,25 @@
-// 本文件实现圣盟膜拜 (Mod_SaUnionWorship_Base, Module 419)。
+// 本文件实现圣盟膜拜/圣盟祭祀灵兽 (Mod_SaUnionWorship_Base, Module 419)。
 //
-// 仅使用 COIN=0 铜钱/免费档；INGOT=1 元宝档永久禁用。
+// 官方流程 (Main.swf 反编译对齐)：
+//
+//	open_panel 419/1 request=[] response=[Int×11]：
+//	  left_coin_times, left_ingot_times, total_times,
+//	  coin_cost, ingot_cost, coin_add_times, ingot_add_times,
+//	  coin_exp, ingot_exp, coin_contribute, ingot_contribute
+//	worship    419/2 request=[UByte type] response=[UByte result, [Int,Int]]
+//
+// 仅使用 type=0 铜钱/免费档；元宝档永久禁用。
+//
+// 场景：圣盟祭祀灵兽是圣盟场景写操作，客户端从仙盟城镇打开面板。主服会话上
+// open_panel 恒返回全 0、worship 恒返回 FAILED(8)（2026-12-02 00:27-04:28
+// 每小时实测 5 次）。与 179/11 仙盟上香一致，改为在仙盟城镇会话执行，城镇
+// 会话不可用时回退主服会话（保留旧行为，避免整体失效）。
 package social
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -14,7 +29,15 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-// NewSaUnionWorshipRoutine 构造万古神墟膜拜任务。
+// saUnionWorshipTownTimeout 仙盟城镇会话建立预算（含凭据查询与登录）。
+const saUnionWorshipTownTimeout = 25 * time.Second
+
+// openSaUnionWorshipTownSession 建立仙盟城镇会话；单测可替换。
+var openSaUnionWorshipTownSession = func(ctx context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+	return s.OpenSectTownSession(ctx)
+}
+
+// NewSaUnionWorshipRoutine 构造圣盟膜拜任务。
 func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 	const callTimeout = 8 * time.Second
 	return scheduler.NewBaseRoutine(
@@ -30,40 +53,81 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
-			caller := kit.NewCaller(ctx, session, callTimeout)
+
+			target, town, townErr := openSaUnionWorshipSession(ctx, session)
+			if town != nil {
+				defer town.Close()
+			}
+			usingTown := town != nil
+			if townErr != nil {
+				slog.Info("圣盟膜拜仙盟城镇会话不可用，回退主服会话",
+					"role_id", session.RoleID(), "err", townErr)
+			} else {
+				slog.Info("圣盟膜拜使用仙盟城镇会话", "role_id", target.RoleID())
+			}
+
+			caller := kit.NewCaller(ctx, target, callTimeout)
 			call := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
 				resp, err := caller.Call(pkt, act)
 				if err != nil {
-					slog.Info("圣盟膜拜协议无回包", "role_id", session.RoleID(), "action", act, "err", err)
+					slog.Info("圣盟膜拜协议无回包", "role_id", session.RoleID(),
+						"action", act, "session", sessionKind(usingTown), "err", err)
 					return nil
 				}
 				return resp
 			}
 
-			if panelResp := call(protocol.BuildSaUnionWorshipPanelPacketWithPrev(session.LastActionID()), protocol.ActionIDSaUnionWorshipPanel); panelResp != nil {
-				if vals, vErr := protocol.ParseSaUnionWorshipPanel(panelResp.Payload); vErr != nil {
-					slog.Warn("解析圣盟膜拜面板失败", "role_id", session.RoleID(), "err", vErr)
-				} else {
-					slog.Info("圣盟膜拜面板", "role_id", session.RoleID(),
-						"payload_len", len(panelResp.Payload), "values", vals)
+			panelResp := call(protocol.BuildSaUnionWorshipPanelPacketWithPrev(target.LastActionID()),
+				protocol.ActionIDSaUnionWorshipPanel)
+			if panelResp == nil {
+				if abort := caller.AbortErr(); abort != nil {
+					return abort
 				}
-			} else if abort := caller.AbortErr(); abort != nil {
-				return abort
+				return scheduler.NewCooldown(30*time.Minute, "圣盟膜拜面板无回包")
 			}
-			// 与仙盟上香/万古膜拜相同的场景写操作：先复位城镇再膜拜；
-			// 仅当写请求在老会话上被静默丢弃时按需重建一次，避免今日已膜拜时平白断连。
-			if !session.ReturnToTown(ctx, 5*time.Second) {
+			vals, vErr := protocol.ParseSaUnionWorshipPanel(panelResp.Payload)
+			if vErr != nil {
+				slog.Warn("解析圣盟膜拜面板失败", "role_id", session.RoleID(),
+					"session", sessionKind(usingTown), "err", vErr)
+				return scheduler.NewCooldown(30*time.Minute, "圣盟膜拜面板解析失败")
+			}
+			slog.Info("圣盟膜拜面板", "role_id", session.RoleID(),
+				"session", sessionKind(usingTown),
+				"payload_len", len(panelResp.Payload), "values", vals)
+			// 面板字段顺序与客户端 SaUnionWorshipData.open_panel 一致：
+			// [0]=铜钱剩余次数, [1]=元宝剩余次数, [2]=总次数。
+			// 总次数为 0 说明当前场景下活动未开放（主服会话恒为 0），
+			// 不再发送必然失败的膜拜写请求。
+			if len(vals) >= 3 {
+				if vals[2] <= 0 {
+					slog.Info("圣盟膜拜活动未开放（面板总次数为 0），6 小时后重试",
+						"role_id", session.RoleID(), "session", sessionKind(usingTown))
+					return scheduler.NewCooldown(6*time.Hour, "圣盟膜拜活动未开放")
+				}
+				if vals[0] <= 0 {
+					slog.Info("圣盟膜拜铜钱次数已用完，等待次日刷新",
+						"role_id", session.RoleID(), "session", sessionKind(usingTown))
+					return nil
+				}
+			}
+
+			// 写操作：主服会话需先复位城镇；仙盟城镇会话本身已在城镇内。
+			if !usingTown && !target.ReturnToTown(ctx, 5*time.Second) {
 				slog.Info("圣盟膜拜前返回城镇失败，继续尝试", "role_id", session.RoleID())
 			}
-			resp := call(protocol.BuildSaUnionWorshipPacket(protocol.SaUnionWorshipUseCoin), protocol.ActionIDSaUnionWorship)
-			if resp == nil && caller.AbortErr() == nil {
-				if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
-					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+			resp := call(protocol.BuildSaUnionWorshipPacket(protocol.SaUnionWorshipUseCoin),
+				protocol.ActionIDSaUnionWorship)
+			if resp == nil && caller.AbortErr() == nil && !usingTown {
+				// 主服老会话静默丢包时按需重建一次。
+				if since := target.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+					if err := target.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
 						return err
 					}
-					_ = call(protocol.BuildSaUnionWorshipPanelPacketWithPrev(session.LastActionID()), protocol.ActionIDSaUnionWorshipPanel)
-					_ = session.ReturnToTown(ctx, 5*time.Second)
-					resp = call(protocol.BuildSaUnionWorshipPacket(protocol.SaUnionWorshipUseCoin), protocol.ActionIDSaUnionWorship)
+					_ = call(protocol.BuildSaUnionWorshipPanelPacketWithPrev(target.LastActionID()),
+						protocol.ActionIDSaUnionWorshipPanel)
+					_ = target.ReturnToTown(ctx, 5*time.Second)
+					resp = call(protocol.BuildSaUnionWorshipPacket(protocol.SaUnionWorshipUseCoin),
+						protocol.ActionIDSaUnionWorship)
 				}
 			}
 			if resp == nil {
@@ -80,22 +144,50 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			switch code {
 			case protocol.SaUnionWorshipResultSuccess:
 				scheduler.ResetSilentDropsCtx(ctx, session, "sa_union_worship")
-				slog.Info("圣盟膜拜成功", "role_id", session.RoleID())
+				slog.Info("圣盟膜拜成功", "role_id", session.RoleID(),
+					"session", sessionKind(usingTown),
+					"payload_hex", hex.EncodeToString(resp.Payload))
 			case protocol.SaUnionWorshipResultPackFull:
 				return scheduler.ErrBagFull
 			case protocol.SaUnionWorshipResultJoinToday, protocol.SaUnionWorshipResultIsVoted,
 				protocol.SaUnionWorshipResultNoTime:
 				scheduler.ResetSilentDropsCtx(ctx, session, "sa_union_worship")
 				slog.Info("圣盟膜拜今日已完成", "role_id", session.RoleID(),
+					"session", sessionKind(usingTown),
 					"result", code, "result_text", protocol.SaUnionWorshipResultText(code))
 			default:
-				// 有明确结果码说明请求已被受理，属业务失败（如当前无膜拜目标），
-				// 不能计入静默丢包退避。
+				// 有明确结果码说明请求已被受理，属业务失败（如当前无可膜拜目标），
+				// 不能计入静默丢包退避。主服会话恒返回 FAILED(8)，已由面板总次数
+				// 为 0 的场景判断提前拦截；到这里说明城镇会话也拒绝，放缓重试。
 				slog.Info("圣盟膜拜未成功，稍后重试", "role_id", session.RoleID(),
+					"session", sessionKind(usingTown),
 					"result", code, "result_text", protocol.SaUnionWorshipResultText(code))
-				return scheduler.NewCooldown(time.Hour, "圣盟膜拜业务失败")
+				return scheduler.NewCooldown(6*time.Hour, "圣盟膜拜业务失败")
 			}
 			return nil
 		},
 	)
+}
+
+// openSaUnionWorshipSession 选择圣盟膜拜执行会话：优先仙盟城镇会话，
+// 建立失败时回退主服会话。返回值 town 非 nil 时由调用方负责 Close。
+func openSaUnionWorshipSession(ctx context.Context, session *client.RoleSession) (target, town *client.RoleSession, err error) {
+	townCtx, cancel := context.WithTimeout(ctx, saUnionWorshipTownTimeout)
+	defer cancel()
+	town, tErr := openSaUnionWorshipTownSession(townCtx, session)
+	if tErr != nil {
+		return session, nil, tErr
+	}
+	if town == nil {
+		return session, nil, errors.New("client: 仙盟城镇会话为空")
+	}
+	return town, town, nil
+}
+
+// sessionKind 返回日志用的会话类型标签。
+func sessionKind(usingTown bool) string {
+	if usingTown {
+		return "sect_town"
+	}
+	return "main"
 }

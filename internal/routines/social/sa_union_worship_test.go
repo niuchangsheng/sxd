@@ -4,18 +4,46 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
 )
 
+// saWorshipPanelPayload 构造 419/1 面板回包（11 个 Int）。
+// 字段顺序：left_coin_times, left_ingot_times, total_times, 其余为消耗/收益。
+func saWorshipPanelPayload(leftCoin, leftIngot, total int32) []byte {
+	w := protocol.NewWriter()
+	w.WriteInt32(leftCoin)
+	w.WriteInt32(leftIngot)
+	w.WriteInt32(total)
+	for i := 3; i < 11; i++ {
+		w.WriteInt32(0)
+	}
+	return w.Bytes()
+}
+
+// stubSaUnionWorshipTown 替换仙盟城镇会话构造器，并在用例结束时恢复。
+func stubSaUnionWorshipTown(t *testing.T,
+	opener func(context.Context, *client.RoleSession) (*client.RoleSession, error)) {
+	t.Helper()
+	prev := openSaUnionWorshipTownSession
+	openSaUnionWorshipTownSession = opener
+	t.Cleanup(func() { openSaUnionWorshipTownSession = prev })
+}
+
 func TestSaUnionWorshipRoutine_FailureCooldown(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
-				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+				protocol.ActionIDSaUnionWorshipPanel, saWorshipPanelPayload(1, 0, 1)))
 		case protocol.ActionIDSaUnionWorship:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
 				protocol.ActionIDSaUnionWorship, []byte{protocol.SaUnionWorshipResultFailed, 0, 0}))
@@ -31,13 +59,16 @@ func TestSaUnionWorshipRoutine_FailureCooldown(t *testing.T) {
 }
 
 // TestSaUnionWorshipRoutine_BusinessFailureNotCounted 验证服务端返回明确结果码
-// 时属于业务失败，不应计入静默丢包退避（改为 1 小时普通冷却）。
+// 时属于业务失败，不应计入静默丢包退避。
 func TestSaUnionWorshipRoutine_BusinessFailureNotCounted(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
-				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+				protocol.ActionIDSaUnionWorshipPanel, saWorshipPanelPayload(1, 0, 1)))
 		case protocol.ActionIDSaUnionWorship:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
 				protocol.ActionIDSaUnionWorship, []byte{protocol.SaUnionWorshipResultFailed, 0, 0}))
@@ -58,11 +89,14 @@ func TestSaUnionWorshipRoutine_BusinessFailureNotCounted(t *testing.T) {
 }
 
 func TestSaUnionWorshipRoutine_Success(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
-				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+				protocol.ActionIDSaUnionWorshipPanel, saWorshipPanelPayload(1, 0, 1)))
 		case protocol.ActionIDSaUnionWorship:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
 				protocol.ActionIDSaUnionWorship, []byte{protocol.SaUnionWorshipResultSuccess, 0, 0}))
@@ -72,5 +106,104 @@ func TestSaUnionWorshipRoutine_Success(t *testing.T) {
 
 	if err := NewSaUnionWorshipRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("膜拜成功不应报错: %v", err)
+	}
+}
+
+// TestSaUnionWorshipRoutine_ActivityClosed 面板总次数为 0（主服会话的实测形态）
+// 表示当前场景活动未开放：不发送必然失败（FAILED=8）的膜拜写请求，直接 6 小时冷却。
+func TestSaUnionWorshipRoutine_ActivityClosed(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
+	var worshipCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+		case protocol.ActionIDSaUnionWorship:
+			worshipCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewSaUnionWorshipRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("活动未开放应返回 CooldownError, 实际: %v", err)
+	}
+	if d := time.Until(cd.Until); d < 5*time.Hour || d > 7*time.Hour {
+		t.Fatalf("活动未开放应冷却约 6 小时, 实际: %v", d)
+	}
+	if n := worshipCalls.Load(); n != 0 {
+		t.Fatalf("活动未开放时不应发送膜拜请求, got %d 次", n)
+	}
+}
+
+// TestSaUnionWorshipRoutine_NoCoinTimes 铜钱次数已用完：不发膜拜请求，等次日刷新。
+func TestSaUnionWorshipRoutine_NoCoinTimes(t *testing.T) {
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return nil, errors.New("未加入仙盟")
+	})
+	var worshipCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, saWorshipPanelPayload(0, 0, 3)))
+		case protocol.ActionIDSaUnionWorship:
+			worshipCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	if err := NewSaUnionWorshipRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("次数用完应正常结束: %v", err)
+	}
+	if n := worshipCalls.Load(); n != 0 {
+		t.Fatalf("次数用完不应发送膜拜请求, got %d 次", n)
+	}
+}
+
+// TestSaUnionWorshipRoutine_UsesSectTownSession 仙盟城镇会话可用时，面板与膜拜
+// 都走城镇会话；主服会话不应再收到膜拜写请求。
+func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
+	var townWorshipCalls atomic.Int32
+	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, saWorshipPanelPayload(2, 0, 3)))
+		case protocol.ActionIDSaUnionWorship:
+			townWorshipCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorship, []byte{protocol.SaUnionWorshipResultSuccess, 0, 0}))
+		}
+	})
+	defer town.Close()
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return town, nil
+	})
+
+	var mainWorshipCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+		case protocol.ActionIDSaUnionWorship:
+			mainWorshipCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	if err := NewSaUnionWorshipRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("城镇会话膜拜成功不应报错: %v", err)
+	}
+	if n := townWorshipCalls.Load(); n != 1 {
+		t.Fatalf("应通过仙盟城镇会话膜拜 1 次, got %d", n)
+	}
+	if n := mainWorshipCalls.Load(); n != 0 {
+		t.Fatalf("主服会话不应发送膜拜请求, got %d", n)
 	}
 }
