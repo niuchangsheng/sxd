@@ -2673,6 +2673,169 @@ func TestDungeonSweep_GlobalElite(t *testing.T) {
 	}
 }
 
+// TestDungeonSweep_GlobalElite_StartDropAfterSuccessTreatedAsStamina 验证本轮已成功
+// 扫荡过副本后，后续 25/1 开始请求被静默丢弃时按「服务端体力耗尽、客户端体力值
+// 滞后」处理：返回 ErrStaminaDepleted 让调度器 30 分钟后重试，而不是把后续副本
+// 逐个暂停 6 小时（2026-12-02 18:35 实测 312~316 连续被误暂停）。
+func TestDungeonSweep_GlobalElite_StartDropAfterSuccessTreatedAsStamina(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	var statusCalls, startCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionHeroMissionList:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				w.WriteInt8(0)
+				w.WriteInt8(0)
+				w.WriteInt16(0)
+				w.WriteInt32(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeGetStatus:
+				statusCalls.Add(1)
+				w := protocol.NewWriter()
+				w.WriteBytes([]byte("FP"))
+				w.WriteUint16(1)
+				w.WriteInt32(448)
+				w.WriteInt16(31)
+				w.WriteInt8(1)
+				w.WriteUint8(0)
+				w.WriteUint32(100)
+				w.WriteUint32(200)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeStart:
+				if startCalls.Add(1) == 1 {
+					w := protocol.NewWriter()
+					w.WriteUint8(protocol.PracticeResultSuccess)
+					w.WriteInt32(448)
+					w.WriteInt16(1)
+					_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+					continue
+				}
+				// 第二次开始请求静默丢弃（模拟服务端体力耗尽）。
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:     "role-global-elite-stamina",
+		RoleName:   "全局扫荡体力测试",
+		ServerAddr: "mock-pipe",
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	_ = sess.Start(context.Background())
+	defer sess.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// 客户端体力仍显示充足（滞后），与服务端实际耗尽不一致。
+	sess.SetStamina(100)
+
+	repo := &mockQuestDungeonRepo{
+		eliteIDs: []int{166, 167},
+		missions: map[int]*dictionary.Mission{448: {ID: 448, MapID: 13}},
+	}
+	cfg := dungeon.DefaultSweepConfig()
+	cfg.Sweep.Enabled = true
+	cfg.Sweep.GlobalElite = true
+	cfg.Sweep.SellSweptItems = false
+
+	err := dungeon.NewDungeonSweepRoutine(repo, cfg).Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrStaminaDepleted) {
+		t.Fatalf("成功后开始无回包应按体力耗尽挂起, 实际: %v", err)
+	}
+	if got := startCalls.Load(); got != 2 {
+		t.Fatalf("应只尝试 2 次开始（1 成功 + 1 丢包即挂起）, 实际 start=%d", got)
+	}
+}
+
+// TestDungeonSweep_GlobalElite_StartDropFirstDungeonKeepsPause 验证第一座副本
+// 就无回包（swept=0）时仍按副本级暂停处理，不误判为体力耗尽。
+func TestDungeonSweep_GlobalElite_StartDropFirstDungeonKeepsPause(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	var startCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionHeroMissionList:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				w.WriteInt8(0)
+				w.WriteInt8(0)
+				w.WriteInt16(0)
+				w.WriteInt32(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeGetStatus:
+				w := protocol.NewWriter()
+				w.WriteBytes([]byte("FP"))
+				w.WriteUint16(1)
+				w.WriteInt32(448)
+				w.WriteInt16(31)
+				w.WriteInt8(1)
+				w.WriteUint8(0)
+				w.WriteUint32(100)
+				w.WriteUint32(200)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeStart:
+				startCalls.Add(1)
+				// 静默丢弃。
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:     "role-global-elite-firstdrop",
+		RoleName:   "全局扫荡首副本丢包测试",
+		ServerAddr: "mock-pipe",
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	_ = sess.Start(context.Background())
+	defer sess.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	sess.SetStamina(100)
+
+	repo := &mockQuestDungeonRepo{
+		eliteIDs: []int{166},
+		missions: map[int]*dictionary.Mission{448: {ID: 448, MapID: 13}},
+	}
+	cfg := dungeon.DefaultSweepConfig()
+	cfg.Sweep.Enabled = true
+	cfg.Sweep.GlobalElite = true
+	cfg.Sweep.SellSweptItems = false
+
+	err := dungeon.NewDungeonSweepRoutine(repo, cfg).Execute(context.Background(), sess, nil)
+	if errors.Is(err, scheduler.ErrStaminaDepleted) {
+		t.Fatalf("首座副本丢包不应按体力耗尽处理, got %v", err)
+	}
+	if got := startCalls.Load(); got != 1 {
+		t.Fatalf("应尝试 1 次开始, 实际 %d", got)
+	}
+}
+
 // 仙·天道(12) 全通后服务端不再允许重置：例程不得发送重置请求，直接收尾。
 func TestSixRealmsRoutine_FinalPathNoReset(t *testing.T) {
 	clientConn, serverConn := net.Pipe()

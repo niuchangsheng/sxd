@@ -732,6 +732,16 @@ func sweepEliteMissionsWithoutTown(
 					"role_id", session.RoleID(), "dungeon_id", dungeonID, "swept", swept)
 				return swept, scheduler.ErrStaminaDepleted
 			}
+			// 本轮已成功扫荡过副本后出现的连续静默丢弃，基本都是服务端体力
+			// 已耗尽而客户端体力值仍滞后（GetStamina 仍 >0）：此时若逐个暂停
+			// 副本 6 小时，会把正常副本错误拉黑（2026-12-02 18:35 实测 312~316
+			// 连续 5 个副本被暂停）。按体力耗尽挂起，30 分钟后重试。
+			if swept > 0 {
+				slog.Info("精英副本扫荡中途开始无回包，判断为体力耗尽，挂起至体力恢复",
+					"role_id", session.RoleID(), "dungeon_id", dungeonID,
+					"mission_id", best.MissionID, "swept", swept, "err", stErr)
+				return swept, scheduler.ErrStaminaDepleted
+			}
 			startDropStreak++
 			eliteSweepBlocked.Store(blockKey, time.Now().Add(6*time.Hour))
 			slog.Info("精英副本扫荡开始无回包，暂停该副本 6 小时",
