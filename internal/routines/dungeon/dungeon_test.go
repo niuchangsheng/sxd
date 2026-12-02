@@ -2760,8 +2760,89 @@ func TestDungeonSweep_GlobalElite_StartDropAfterSuccessTreatedAsStamina(t *testi
 	}
 }
 
-// TestDungeonSweep_GlobalElite_StartDropFirstDungeonKeepsPause 验证第一座副本
-// 就无回包（swept=0）时仍按副本级暂停处理，不误判为体力耗尽。
+// TestDungeonSweep_GlobalElite_StartConnectionLossDoesNotPause 验证请求进行中
+// 连接被服务端重置时（session is not active / connection lost in flight）按会话
+// 层问题中止本轮，而不是把该副本暂停 6 小时（2026-12-03 00:07 实测副本 166）。
+func TestDungeonSweep_GlobalElite_StartConnectionLossDoesNotPause(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+
+	var startCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionHeroMissionList:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				w.WriteInt8(0)
+				w.WriteInt8(0)
+				w.WriteInt16(0)
+				w.WriteInt32(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeGetStatus:
+				w := protocol.NewWriter()
+				w.WriteBytes([]byte("FP"))
+				w.WriteUint16(1)
+				w.WriteInt32(448)
+				w.WriteInt16(31)
+				w.WriteInt8(1)
+				w.WriteUint8(0)
+				w.WriteUint32(100)
+				w.WriteUint32(200)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDPracticeStart:
+				startCalls.Add(1)
+				// 模拟连接在请求途中被服务端重置。
+				_ = serverConn.Close()
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:               "role-global-elite-connloss",
+		RoleName:             "全局扫荡断链测试",
+		ServerAddr:           "mock-pipe",
+		MaxReconnectAttempts: 1,
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	_ = sess.Start(context.Background())
+	defer sess.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	sess.SetStamina(100)
+
+	repo := &mockQuestDungeonRepo{
+		eliteIDs: []int{166},
+		missions: map[int]*dictionary.Mission{448: {ID: 448, MapID: 13}},
+	}
+	cfg := dungeon.DefaultSweepConfig()
+	cfg.Sweep.Enabled = true
+	cfg.Sweep.GlobalElite = true
+	cfg.Sweep.SellSweptItems = false
+
+	err := dungeon.NewDungeonSweepRoutine(repo, cfg).Execute(context.Background(), sess, nil)
+	if err == nil {
+		t.Fatal("连接中断应返回错误中止本轮")
+	}
+	if errors.Is(err, scheduler.ErrStaminaDepleted) {
+		t.Fatalf("连接中断不应按体力耗尽处理: %v", err)
+	}
+	if !errors.Is(err, client.ErrNotConnected) {
+		t.Fatalf("连接中断应返回 ErrNotConnected, got %v", err)
+	}
+	if got := startCalls.Load(); got != 1 {
+		t.Fatalf("应只尝试 1 次开始, 实际 %d", got)
+	}
+	_ = clientConn.Close()
+}
 func TestDungeonSweep_GlobalElite_StartDropFirstDungeonKeepsPause(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()

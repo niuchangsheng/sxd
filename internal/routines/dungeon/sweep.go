@@ -725,6 +725,15 @@ func sweepEliteMissionsWithoutTown(
 		startResp, stErr := session.Call(pCtx, startPkt, protocol.ActionIDPracticeStart)
 		pCancel()
 		if stErr != nil || startResp == nil {
+			// 连接在请求发出后中断（connection reset / session closed）属于会话
+			// 层问题，不是该副本不可扫：直接中止本轮等待重连，避免把正常副本
+			// 暂停 6 小时（2026-12-03 00:07 实测副本 166 被连接中断误暂停）。
+			if abortErr, ok := kit.IsAbortErr(stErr); ok {
+				slog.Info("精英副本扫荡因连接中断中止本轮，不暂停副本",
+					"role_id", session.RoleID(), "dungeon_id", dungeonID,
+					"mission_id", best.MissionID, "swept", swept, "err", stErr)
+				return swept, abortErr
+			}
 			// 丢包后复核体力：若已耗尽，说明是体力导致的静默丢弃，
 			// 直接按体力熔断，不能把副本暂停 6 小时。
 			if session.GetStamina() <= 0 {
