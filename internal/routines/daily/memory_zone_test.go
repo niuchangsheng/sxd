@@ -288,24 +288,25 @@ func TestMemoryZoneRoutine_BacktrackResultCodes(t *testing.T) {
 	}
 }
 
-// TestMemoryZoneRoutine_SkipsBelowOpenLevel 验证角色未达主体开放等级 (405) 时
-// 直接跳过，不再发送 0/69 探测（服务端对该编号会静默丢弃）。
-func TestMemoryZoneRoutine_SkipsBelowOpenLevel(t *testing.T) {
+// TestMemoryZoneRoutine_SkipsWhenFunctionClosed 验证开放判据只看 0/69：
+// 服务端返回 FALSE 时跳过；不再使用数据字典 functions.open_level（405）做
+// 等级门槛（2026-12-03 探针：s1 123 级 0/69 返回 TRUE(119)，526/1 正常回包）。
+func TestMemoryZoneRoutine_SkipsWhenFunctionClosed(t *testing.T) {
 	var probes atomic.Int32
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {
 			probes.Add(1)
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenFalse}))
 		}
 	})
 	defer sess.Close()
-	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 300 })
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 123 })
 
 	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
 	if !errors.Is(err, scheduler.ErrConditionNotMet) {
-		t.Fatalf("未达等级应返回 ErrConditionNotMet, got %v", err)
+		t.Fatalf("功能未开放应返回 ErrConditionNotMet, got %v", err)
 	}
-	if probes.Load() != 0 {
-		t.Fatalf("未达等级不应发送功能探测, got %d 次", probes.Load())
+	if probes.Load() == 0 {
+		t.Fatal("应通过 0/69 判断功能是否开放")
 	}
 }

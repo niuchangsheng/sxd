@@ -31,10 +31,6 @@ import (
 const (
 	memoryZoneRoutineID = "memory_zone"
 	memoryZoneTimeout   = 8 * time.Second
-	// MemoryZoneRequiredLevel 回忆之境主体开放等级（数据字典 functions 表
-	// id=216 / sign=MemoryZone / open_level=405）。未达等级时该功能编号尚未
-	// 进入服务端功能列表，0/69 探测会被静默丢弃，必须直接跳过。
-	MemoryZoneRequiredLevel int32 = 405
 )
 
 func formatMemoryZoneAwards(awards []protocol.MemoryZoneAward) string {
@@ -243,8 +239,11 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 			slog.Info("回忆之境暂无可回忆的未拥有伙伴，跳过本轮", "role_id", session.RoleID())
 			return scheduler.ErrConditionNotMet
 		},
+		// 开放判据只用 0/69 check_function_open(216)：2026-12-03 探针实测
+		// s1(123 级) 返回 TRUE(119) 且 526/1 主面板正常回包。数据字典
+		// functions.open_level=405 并非玩家等级门槛，按它做 WithMinLevel 会
+		// 把能玩的账号全部跳过（回忆之境“没有生效”的根因）。
 		scheduler.WithFunctionID(protocol.FunctionIDMemoryZone),
-		scheduler.WithMinLevel(MemoryZoneRequiredLevel),
 	)
 }
 
