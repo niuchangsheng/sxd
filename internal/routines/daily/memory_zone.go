@@ -118,7 +118,11 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 				return scheduler.ErrConditionNotMet
 			}
 
-			// 2. 按分区 Type 降序（优先 Type=3 三个魔神）查询详情，找到第一个未拥有伙伴。
+			// 2. 按分区 Type 降序遍历：每个分区（魔神伙伴/活动伙伴/活动伙伴轮）
+			//    各有独立的每日免费回溯次数，应各用一次，不能只回溯第一个分区就整体结束。
+			doneBacktracks := 0
+			freeExhausted := true
+			usableFreeLeft := false
 			for _, cat := range categories {
 				if jitter != nil {
 					_ = jitter.Wait(ctx)
@@ -148,16 +152,18 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 					return handleMemoryZoneResultError(ctx, session, protocol.ActionIDMemoryZoneBackPanel, backPanel.Result, 0)
 				}
 
-				// 严格 0 元宝约束：免费次数已用完或需消耗元宝时，直接熔断至次日重置。
+				// 严格 0 元宝约束：该分区免费次数已用完或需消耗元宝时，
+				// 跳过本分区，继续检查其它分区（每个分区有独立的免费次数）。
 				if !backPanel.HasFreeBacktrack() {
-					slog.Info("回忆之境今日免费次数已用尽，熔断至次日重置",
+					slog.Info("回忆之境当前分区免费次数已用尽，检查下一分区",
 						"role_id", session.RoleID(),
 						"zone_type", cat.Type,
 						"today_back_times", backPanel.TodayBackTimes,
 						"daily_free_times", backPanel.DailyFreeTimes,
 						"cost_ingot", backPanel.CostIngot)
-					return scheduler.ErrAttemptsExhausted
+					continue
 				}
+				freeExhausted = false
 
 				target, ok := selectFirstUnownedPartner(backPanel.Partners)
 				if !ok {
@@ -229,13 +235,29 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 					"today_back_times", bt.TodayBackTimes,
 					"next_cost_ingot", bt.CostIngot)
 
-				// 每日免费次数用尽（默认每日 1 次，执行后 next_cost_ingot > 0）立即熔断至次日重置。
-				if bt.TodayBackTimes >= backPanel.DailyFreeTimes || bt.CostIngot > 0 {
-					return scheduler.ErrAttemptsExhausted
+				// 本分区免费次数已用完（或下次需元宝）：继续处理下一个分区，
+				// 不要整体熔断——魔神/活动/活动伙伴轮各自有独立免费次数。
+				doneBacktracks++
+				if bt.CostIngot == 0 && bt.TodayBackTimes < backPanel.DailyFreeTimes {
+					usableFreeLeft = true
 				}
-				return nil
 			}
 
+			if usableFreeLeft {
+				slog.Info("回忆之境仍有可用免费回溯，下一轮继续",
+					"role_id", session.RoleID(), "backtracks", doneBacktracks)
+				return nil
+			}
+			if doneBacktracks > 0 {
+				slog.Info("回忆之境本轮免费回溯完成，熔断至次日重置",
+					"role_id", session.RoleID(), "backtracks", doneBacktracks)
+				return scheduler.ErrAttemptsExhausted
+			}
+			if freeExhausted {
+				slog.Info("回忆之境所有分区今日免费次数已用尽，熔断至次日重置",
+					"role_id", session.RoleID())
+				return scheduler.ErrAttemptsExhausted
+			}
 			slog.Info("回忆之境暂无可回忆的未拥有伙伴，跳过本轮", "role_id", session.RoleID())
 			return scheduler.ErrConditionNotMet
 		},

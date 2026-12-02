@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -62,53 +63,157 @@ func encodeMemoryZoneMainPanel(res uint8, cats []protocol.MemoryZoneCategory, da
 	return w.Bytes()
 }
 
-func TestMemoryZoneRoutine_SuccessPcapngFlow(t *testing.T) {
-	// 完整复现 huiyizhijing.pcapng 真实交互：
-	// type=1 (6/6), type=2 (5/5), type=3 (1/3) -> 进入 type=3 ->
-	// 486 (500/500 已拥有), 487 (11/500 未拥有), 488 (0/500 未拥有) ->
-	// 自动选择第一个未拥有伙伴 487 回忆成功，获得 8273×1，进度 11->12，今日次数 1/1，下次 20 元宝。
-	mainGolden := mustHex(t, "000003000000010000000600000006000000010000000200000005000000050000000100000003000000010000000300000001000000c8")
-	backGolden := mustHex(t, "000003000001e6000001f4000001f4000001e70000000b000001f4000001e800000000000001f400000000000000010000000900000000")
-	btGolden := mustHex(t, "00000100002051000000010001000001e70000000c000001f40000000100000014")
+func encodeMemoryZoneBacktrack(res uint8, awards []protocol.MemoryZoneAward, partners []protocol.MemoryZonePartner, today, cost int32) []byte {
+	w := protocol.NewWriter()
+	w.WriteUint8(res)
+	if res != protocol.MemoryZoneResultSuccess {
+		return w.Bytes()
+	}
+	w.WriteUint16(uint16(len(awards)))
+	for _, a := range awards {
+		w.WriteInt32(a.ItemID)
+		w.WriteInt32(a.ItemNum)
+	}
+	w.WriteUint16(uint16(len(partners)))
+	for _, p := range partners {
+		w.WriteInt32(p.RoleID)
+		w.WriteInt32(p.HaveScrap)
+		w.WriteInt32(p.NeedScrap)
+	}
+	w.WriteInt32(today)
+	w.WriteInt32(cost)
+	return w.Bytes()
+}
 
-	var requestedZone atomic.Int32
-	var backtrackedRole atomic.Int32
-	var backtrackCalls atomic.Int32
+// TestMemoryZoneRoutine_BacktracksEveryZoneOnce 对齐真实面板结构：
+// 忆之境有三个分区（type=1 活动伙伴轮 / type=2 活动伙伴 / type=3 魔神伙伴），
+// 每个分区各有独立的每日免费回溯次数。例程应对每个“有免费次数且存在未拥有
+// 伙伴”的分区各回溯一次，然后进入次日冷却；不能只回溯第一个分区就结束。
+func TestMemoryZoneRoutine_BacktracksEveryZoneOnce(t *testing.T) {
+	mainPayload := encodeMemoryZoneMainPanel(protocol.MemoryZoneResultSuccess, []protocol.MemoryZoneCategory{
+		{Type: 1, HaveNum: 0, MaxNum: 6, GetAward: 1},
+		{Type: 2, HaveNum: 0, MaxNum: 5, GetAward: 1},
+		{Type: 3, HaveNum: 0, MaxNum: 3, GetAward: 1},
+	}, 200)
+	backGolden := mustHex(t, "000003000001e6000001f4000001f4000001e70000000b000001f4000001e800000000000001f400000000000000010000000900000000")
+
+	var mu sync.Mutex
+	var zones []int32
+	var roles []int32
 
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDPlayerCheckFunctionOpen:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
 		case protocol.ActionIDMemoryZoneMainPanel:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, mainGolden))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, mainPayload))
 		case protocol.ActionIDMemoryZoneBackPanel:
 			r := protocol.NewReader(pkt.Payload)
 			zoneType, _ := r.ReadInt32()
-			requestedZone.Store(zoneType)
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, backGolden))
+			mu.Lock()
+			zones = append(zones, zoneType)
+			mu.Unlock()
+			var body []byte
+			switch zoneType {
+			case 3:
+				body = backGolden
+			case 2:
+				body = encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZonePartner{{RoleID: 324, HaveScrap: 0, NeedScrap: 500}, {RoleID: 366, HaveScrap: 0, NeedScrap: 500}},
+					0, 1, 9, 0)
+			case 1:
+				body = encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZonePartner{{RoleID: 130, HaveScrap: 0, NeedScrap: 500}},
+					0, 1, 9, 0)
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, body))
 		case protocol.ActionIDMemoryZoneBacktrack:
 			r := protocol.NewReader(pkt.Payload)
 			roleID, _ := r.ReadInt32()
-			backtrackedRole.Store(roleID)
-			backtrackCalls.Add(1)
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, btGolden))
+			mu.Lock()
+			roles = append(roles, roleID)
+			mu.Unlock()
+			cost := int32(4)
+			if roleID == 487 {
+				cost = 20
+			}
+			body := encodeMemoryZoneBacktrack(protocol.MemoryZoneResultSuccess,
+				[]protocol.MemoryZoneAward{{ItemID: 8273, ItemNum: 1}},
+				[]protocol.MemoryZonePartner{{RoleID: roleID, HaveScrap: 1, NeedScrap: 500}},
+				1, cost)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, body))
 		}
 	})
-	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 }) // 回忆之境 open_level=405
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 })
 	defer sess.Close()
 
 	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
 	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
-		t.Fatalf("完成每日唯一免费回溯后应返回 ErrAttemptsExhausted, got %v", err)
+		t.Fatalf("三个分区免费次数用尽后应返回 ErrAttemptsExhausted, got %v", err)
 	}
-	if requestedZone.Load() != 3 {
-		t.Fatalf("应查询魔神专区 type=3, got %d", requestedZone.Load())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(roles) != 3 {
+		t.Fatalf("应对三个分区各回溯一次, got %v", roles)
 	}
-	if backtrackedRole.Load() != 487 {
-		t.Fatalf("应跳过已拥有的 486 并选择第一个未拥有伙伴 487, got %d", backtrackedRole.Load())
+	if roles[0] != 487 || roles[1] != 324 || roles[2] != 130 {
+		t.Fatalf("回溯顺序应为魔神(487)→活动(324)→活动轮(130), got %v", roles)
 	}
-	if backtrackCalls.Load() != 1 {
-		t.Fatalf("每日仅应回溯 1 次, got %d", backtrackCalls.Load())
+	if len(zones) != 3 || zones[0] != 3 || zones[1] != 2 || zones[2] != 1 {
+		t.Fatalf("分区查询顺序应为 3→2→1, got %v", zones)
+	}
+}
+
+// TestMemoryZoneRoutine_SkipsZoneWithAllOwnedPartners 验证某分区伙伴已全部
+// 拥有时（活动伙伴已集齐），不会为其浪费回溯次数，只处理其余可用分区。
+func TestMemoryZoneRoutine_SkipsZoneWithAllOwnedPartners(t *testing.T) {
+	mainPayload := encodeMemoryZoneMainPanel(protocol.MemoryZoneResultSuccess, []protocol.MemoryZoneCategory{
+		{Type: 1, HaveNum: 0, MaxNum: 6, GetAward: 0},
+		{Type: 2, HaveNum: 0, MaxNum: 5, GetAward: 0},
+		{Type: 3, HaveNum: 0, MaxNum: 3, GetAward: 0},
+	}, 200)
+
+	var roles []int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerCheckFunctionOpen:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+		case protocol.ActionIDMemoryZoneMainPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, mainPayload))
+		case protocol.ActionIDMemoryZoneBackPanel:
+			r := protocol.NewReader(pkt.Payload)
+			zoneType, _ := r.ReadInt32()
+			var body []byte
+			switch zoneType {
+			case 3: // 魔神伙伴已全部拥有
+				body = encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZonePartner{{RoleID: 486, HaveScrap: 500, NeedScrap: 500}},
+					0, 1, 9, 0)
+			default:
+				body = encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZonePartner{{RoleID: int32(300 + zoneType), HaveScrap: 0, NeedScrap: 500}},
+					0, 1, 9, 0)
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, body))
+		case protocol.ActionIDMemoryZoneBacktrack:
+			r := protocol.NewReader(pkt.Payload)
+			roleID, _ := r.ReadInt32()
+			roles = append(roles, roleID)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				encodeMemoryZoneBacktrack(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZoneAward{{ItemID: 8273, ItemNum: 1}},
+					[]protocol.MemoryZonePartner{{RoleID: roleID, HaveScrap: 1, NeedScrap: 500}}, 1, 4)))
+		}
+	})
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 })
+	defer sess.Close()
+
+	err := NewMemoryZoneRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("免费次数用尽后应返回 ErrAttemptsExhausted, got %v", err)
+	}
+	if len(roles) != 2 || roles[0] != 302 || roles[1] != 301 {
+		t.Fatalf("已集齐分区不应回溯，仅处理 302/301, got %v", roles)
 	}
 }
 

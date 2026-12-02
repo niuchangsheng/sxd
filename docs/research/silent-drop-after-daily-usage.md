@@ -200,3 +200,14 @@ rank=0、rank_perc=0、era_zone=1。账号进度已到 mission_level=15，
   s1(123) 回溯成功 zone_type=3 partner=486 scrap 2→3/500，奖励 8272×1；
   s0(300) 回溯成功 scrap 10→11/500。两者均以
   `scheduler: daily attempts exhausted` 结束（next_cost_ingot=20，不再花元宝）。
+
+### 回忆之境分区回溯语义（2026-12-03 用户确认）
+
+- 回忆之境按分区各有一次独立免费回溯：type=3 魔神伙伴、type=2 活动伙伴、
+  type=1 活动伙伴轮；每个分区的 today_back_times/daily_free_times/cost_ingot
+  独立。
+- 旧例程在第一个分区成功回溯后就用 `TodayBackTimes >= DailyFreeTimes` 整体
+  熔断，只点了一次（用户实测“活动伙伴没选择”）。
+- 修复：逐分区循环，每个“有免费次数且存在未拥有伙伴”的分区各回溯一次；
+  某分区伙伴已集齐时跳过、不浪费次数；全部可用免费次数用尽后才进入次日冷却。
+  新增多分区与“分区已集齐跳过”两个单测。
