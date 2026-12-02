@@ -196,3 +196,7 @@ rank=0、rank_perc=0、era_zone=1。账号进度已到 mission_level=15，
   （55 字节）。
 - 修复：移除 `WithMinLevel`，只保留 `WithFunctionID(216)` 的 0/69 判据；
   单测改为验证 0/69 返回 FALSE 时跳过。
+- 端到端验证（2026-12-03 00:22，probe_memory_zone_run_live）：
+  s1(123) 回溯成功 zone_type=3 partner=486 scrap 2→3/500，奖励 8272×1；
+  s0(300) 回溯成功 scrap 10→11/500。两者均以
+  `scheduler: daily attempts exhausted` 结束（next_cost_ingot=20，不再花元宝）。
