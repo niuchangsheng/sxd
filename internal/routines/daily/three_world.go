@@ -15,6 +15,24 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
+// threeWorldWaitUntil 判断三界状态是否处于“等待期”，并返回服务端给出的开放时间点。
+//
+// 529 get_status 的布局为 [UByte state][UByte sub][Int32 v1][Int32 v2][Int32 v3]。
+// 2026-12-03 实测 s0: state=0 sub=4 values=[7 1797177600 0]，其中 v1=7 对应
+// ThreeWorldWait，v2=1797177600 为 2026-12-14 00:00:00 的 Unix 秒。该状态下
+// 人界 start(531/13) 始终返回 result=1(失败)，此前例程每 2 小时盲目重试一次。
+// 仅当时间点在未来 1 分钟至 30 天内时才采用，避免把历史时间戳误当开放时间。
+func threeWorldWaitUntil(st *protocol.ThreeWorldStatus, now time.Time) (time.Time, bool) {
+	if st == nil || st.V1 != int32(protocol.ThreeWorldWait) || st.V2 <= 0 {
+		return time.Time{}, false
+	}
+	until := time.Unix(int64(st.V2), 0)
+	if until.Before(now.Add(time.Minute)) || until.After(now.Add(30*24*time.Hour)) {
+		return time.Time{}, false
+	}
+	return until, true
+}
+
 // NewThreeWorldRoutine 构造三界修炼日常任务。
 func NewThreeWorldRoutine() scheduler.ActivityRoutine {
 	const callTimeout = 8 * time.Second
@@ -51,6 +69,13 @@ func NewThreeWorldRoutine() scheduler.ActivityRoutine {
 					threeWorldSub = int32(st.Sub)
 					slog.Info("三界修炼状态", "role_id", session.RoleID(),
 						"state", st.State, "sub", st.Sub, "values", []int32{st.V1, st.V2, st.V3})
+					// 等待期：服务端给出开放时间点（V2 Unix 秒），直接睡到开放时刻，
+					// 避免整段时间每 2 小时盲目 start 一次并固定失败。
+					if until, ok := threeWorldWaitUntil(st, time.Now()); ok {
+						slog.Info("三界修炼处于等待期，按服务端开放时间唤醒",
+							"role_id", session.RoleID(), "wake_at", until.Format(time.RFC3339))
+						return scheduler.NewCooldownUntil(until, "三界修炼等待期（按服务端开放时间唤醒）")
+					}
 				}
 			} else if abort := caller.AbortErr(); abort != nil {
 				return abort
