@@ -219,6 +219,20 @@ func WithFunctionID(funcID int32) RoutineOption {
 	}
 }
 
+// WithFunctionIDBestEffort 与 WithFunctionID 相同，但把「探测本身无回包」视为
+// 探测失败而非玩法失败：记录告警后继续执行业务闭包，由业务首包（只读面板）
+// 判断真实开放状态。
+//
+// 仅适用于业务首包就是只读面板、且面板回包足以区分开放/未开放的玩法（如回忆
+// 之境 526/1）。2026-12-03 实测 0/69 会被服务端间歇性静默丢弃，普通模式下单次
+// 探测失败就会跳过本轮并累计丢包熔断，导致整个玩法整天不执行。
+func WithFunctionIDBestEffort(funcID int32) RoutineOption {
+	return func(b *BaseRoutine) {
+		b.functionID = funcID
+		b.functionIDBestEffort = true
+	}
+}
+
 // WithMinLevel 声明该玩法的主体开放等级门槛（数据字典 functions.open_level）。
 //
 // 低于门槛时不再发送 check_function_open 探测：服务端对尚未出现在功能列表里的
@@ -247,12 +261,13 @@ type BaseRoutine struct {
 	interval  time.Duration
 	fn        func(ctx context.Context, session *client.RoleSession, jitter *Jitter) error
 
-	returnToTown        bool
-	returnToTownTimeout time.Duration
-	functionID          int32
-	minLevel            int32
-	dropThreshold       int
-	dropRetry           time.Duration
+	returnToTown         bool
+	returnToTownTimeout  time.Duration
+	functionID           int32
+	functionIDBestEffort bool
+	minLevel             int32
+	dropThreshold        int
+	dropRetry            time.Duration
 }
 
 // NewBaseRoutine 构造新的标准化 BaseRoutine 实例，可选挂载横切生命周期选项。
@@ -353,6 +368,7 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 		// 0/69 探测被静默丢弃多为 PrevAct 链失步（2026-11-29 回忆之境实测），
 		// 新会话设计下不再用 EnsureFreshConnection 拆毁健康 transport：改用重
 		// 同步锚点在同一代连接上重试一次，仍失败则按断线/丢包语义交回调度器。
+		probeInconclusive := false
 		open, err := session.CheckFunctionOpenResync(ctx, b.functionID)
 		if err != nil {
 			if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
@@ -363,15 +379,27 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 			}
 		}
 		if err != nil {
-			slog.Warn("功能开放前置探测失败，本轮跳过",
-				"role_id", session.RoleID(),
-				"routine", b.id,
-				"function_id", b.functionID,
-				"err", err,
-			)
-			return err
+			if b.functionIDBestEffort {
+				// 探测无回包不等于玩法不可用：继续执行业务，让只读面板自己
+				// 判断开放状态，避免整日被单次探测丢包拦下。
+				slog.Warn("功能开放前置探测无回包，按尽力模式继续执行",
+					"role_id", session.RoleID(),
+					"routine", b.id,
+					"function_id", b.functionID,
+					"err", err,
+				)
+				probeInconclusive = true
+			} else {
+				slog.Warn("功能开放前置探测失败，本轮跳过",
+					"role_id", session.RoleID(),
+					"routine", b.id,
+					"function_id", b.functionID,
+					"err", err,
+				)
+				return err
+			}
 		}
-		if !open {
+		if !probeInconclusive && !open {
 			slog.Info("功能尚未开放，本轮跳过",
 				"role_id", session.RoleID(),
 				"routine", b.id,

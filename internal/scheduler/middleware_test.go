@@ -192,6 +192,69 @@ func TestBaseRoutine_WithFunctionIDGuard(t *testing.T) {
 	})
 }
 
+func TestBaseRoutine_WithFunctionIDBestEffort(t *testing.T) {
+	const testFuncID int32 = 216
+
+	t.Run("probe silent drop still runs business", func(t *testing.T) {
+		var probes atomic.Int32
+		sess := newMockPipeSession(t, "role-mw-fn-besteffort", func(conn net.Conn, pkt *protocol.Packet) {
+			if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {
+				// 模拟服务端繁忙时 0/69 静默丢弃：不回包。
+				probes.Add(1)
+			}
+		})
+		var ran atomic.Bool
+		r := scheduler.NewBaseRoutine(
+			"guarded_besteffort",
+			"daily",
+			scheduler.ScheduleCron,
+			scheduler.PriorityNormal,
+			0,
+			func(ctx context.Context, s *client.RoleSession, j *scheduler.Jitter) error {
+				ran.Store(true)
+				return nil
+			},
+			scheduler.WithFunctionIDBestEffort(testFuncID),
+		)
+		if err := r.Execute(context.Background(), sess, nil); err != nil {
+			t.Fatalf("Execute err = %v, want nil（探测丢包不应拦截业务）", err)
+		}
+		if !ran.Load() {
+			t.Fatal("探测无回包时业务仍应执行")
+		}
+		if probes.Load() == 0 {
+			t.Fatal("应至少发送过一次 0/69 探测")
+		}
+	})
+
+	t.Run("explicit closed still skips business", func(t *testing.T) {
+		sess := newMockPipeSession(t, "role-mw-fn-besteffort-closed", func(conn net.Conn, pkt *protocol.Packet) {
+			if pkt.ActionID == protocol.ActionIDPlayerCheckFunctionOpen {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenFalse}))
+			}
+		})
+		var ran atomic.Bool
+		r := scheduler.NewBaseRoutine(
+			"guarded_besteffort_closed",
+			"daily",
+			scheduler.ScheduleCron,
+			scheduler.PriorityNormal,
+			0,
+			func(ctx context.Context, s *client.RoleSession, j *scheduler.Jitter) error {
+				ran.Store(true)
+				return nil
+			},
+			scheduler.WithFunctionIDBestEffort(testFuncID),
+		)
+		if err := r.Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+			t.Fatalf("err = %v, want ErrConditionNotMet", err)
+		}
+		if ran.Load() {
+			t.Fatal("服务端明确未开放时不应执行业务")
+		}
+	})
+}
+
 func TestRoleScheduler_IsolatedDropTrackerAndEscalation(t *testing.T) {
 	fastJitter := scheduler.NewJitter(scheduler.JitterConfig{
 		MinDuration: time.Millisecond,

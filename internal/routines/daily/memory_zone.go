@@ -265,7 +265,12 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 		// s1(123 级) 返回 TRUE(119) 且 526/1 主面板正常回包。数据字典
 		// functions.open_level=405 并非玩家等级门槛，按它做 WithMinLevel 会
 		// 把能玩的账号全部跳过（回忆之境“没有生效”的根因）。
-		scheduler.WithFunctionID(protocol.FunctionIDMemoryZone),
+		//
+		// 0/69 在服务端繁忙时会被间歇性静默丢弃（2026-12-03 15:20-16:20
+		// 三个角色各出现多次），普通模式下会把整个玩法误判为不可用并累计
+		// 6 小时熔断；本玩法的业务首包 526/1 本身就是只读面板，足以判断
+		// 开放状态，因此探测失败时按尽力模式继续。
+		scheduler.WithFunctionIDBestEffort(protocol.FunctionIDMemoryZone),
 	)
 }
 
