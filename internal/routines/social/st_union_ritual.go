@@ -30,15 +30,67 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-// stUnionNoFactionUntil 记录每个会话确认「未加入仙盟」的到期时间。
-//
-// 未加入仙盟的角色（如 s1）在该玩法上会经历「跨服上香无回包 → 城镇会话
-// 建立失败 → 337 返回 StUnionTaskNotInUnion」，单轮约 20 秒；成员关系在
-// 数小时内不会变化，缓存 12 小时可避免每个启动批次重复探测。
-var stUnionNoFactionUntil sync.Map // *client.RoleSession -> time.Time
+// stUnionNoFactionUntil 记录每个角色确认「未加入仙盟」的到期时间（按 RoleID，
+// 跨进程持久化）。未加入仙盟的角色（如 s1）会经历「跨服上香无回包 → 城镇会话
+// 建立失败 → 337 返回 StUnionTaskNotInUnion」，单轮约 20 秒并可能伴随断链重登；
+// 成员关系在数小时内不会变化，缓存 12 小时可避免每个启动批次重复探测。
+var stUnionNoFactionUntil sync.Map // roleID string -> time.Time
+
+var stUnionNoFactionLoadOnce sync.Once
 
 // stUnionNoFactionCache 未加入仙盟的负缓存时长。
 const stUnionNoFactionCache = 12 * time.Hour
+
+// stUnionNoFactionFilePath 负缓存持久化路径（空字符串禁用，单测使用）。
+var stUnionNoFactionFilePath = "data/runtime/st_union_no_faction.json"
+
+func stUnionNoFactionRoleKey(session *client.RoleSession) string {
+	return session.RoleID()
+}
+
+// loadStUnionNoFaction 从磁盘恢复未过期的负缓存。
+func loadStUnionNoFaction() {
+	if stUnionNoFactionFilePath == "" {
+		return
+	}
+	b, err := os.ReadFile(stUnionNoFactionFilePath)
+	if err != nil {
+		return
+	}
+	var raw map[string]string
+	if json.Unmarshal(b, &raw) != nil {
+		return
+	}
+	now := time.Now()
+	for k, v := range raw {
+		if t, e := time.Parse(time.RFC3339, v); e == nil && t.After(now) {
+			stUnionNoFactionUntil.Store(k, t)
+		}
+	}
+}
+
+// saveStUnionNoFaction 持久化未过期的负缓存（写失败不影响业务）。
+func saveStUnionNoFaction() {
+	if stUnionNoFactionFilePath == "" {
+		return
+	}
+	now := time.Now()
+	out := make(map[string]string)
+	stUnionNoFactionUntil.Range(func(k, v any) bool {
+		t, ok := v.(time.Time)
+		key, kOk := k.(string)
+		if ok && kOk && t.After(now) {
+			out[key] = t.Format(time.RFC3339)
+		}
+		return true
+	})
+	b, err := json.Marshal(out)
+	if err != nil {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(stUnionNoFactionFilePath), 0o755)
+	_ = os.WriteFile(stUnionNoFactionFilePath, b, 0o644)
+}
 
 // stUnionIncenseOfferID 上香档位（1 为白色最底档：铜钱/免费；2、3 为元宝档，禁止）。
 const stUnionIncenseOfferID int32 = 1
@@ -224,7 +276,8 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 			if session == nil {
 				return client.ErrNotConnected
 			}
-			if until, ok := stUnionNoFactionUntil.Load(session); ok {
+			stUnionNoFactionLoadOnce.Do(loadStUnionNoFaction)
+			if until, ok := stUnionNoFactionUntil.Load(stUnionNoFactionRoleKey(session)); ok {
 				if t, _ := until.(time.Time); time.Now().Before(t) {
 					slog.Info("仙盟魔神挑战：此前确认未加入仙盟，缓存期内跳过",
 						"role_id", session.RoleID(), "retry_at", t.Format(time.RFC3339))
@@ -393,7 +446,8 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 				}
 				if code != protocol.StUnionTaskSuccess {
 					if code == protocol.StUnionTaskNotInUnion {
-						stUnionNoFactionUntil.Store(session, time.Now().Add(stUnionNoFactionCache))
+						stUnionNoFactionUntil.Store(stUnionNoFactionRoleKey(session), time.Now().Add(stUnionNoFactionCache))
+						saveStUnionNoFaction()
 					}
 					slog.Info("仙盟魔神挑战结束", "role_id", session.RoleID(),
 						"fights", fights, "result", code,

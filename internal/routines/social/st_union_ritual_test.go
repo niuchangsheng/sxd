@@ -383,6 +383,16 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished(t *testing.T) {
 // TestStUnionRitualRoutine_CachesNoFaction 验证未加入仙盟的角色在首次识别后
 // 缓存 12 小时，后续启动批次不再空跑跨服/城镇探测。
 func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
+	// 单测禁用持久化，并清理共享 mock 角色的负缓存，避免污染其它用例。
+	oldPath := stUnionNoFactionFilePath
+	stUnionNoFactionFilePath = ""
+	var cacheKey string
+	t.Cleanup(func() {
+		stUnionNoFactionFilePath = oldPath
+		if cacheKey != "" {
+			stUnionNoFactionUntil.Delete(cacheKey)
+		}
+	})
 	var infoCalls, fightCalls atomic.Int32
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
@@ -406,6 +416,7 @@ func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
 	})
 	defer restoreSect()
 	defer sess.Close()
+	cacheKey = sess.RoleID()
 
 	// 首次执行：识别到「未加入仙盟」，写入负缓存。
 	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
