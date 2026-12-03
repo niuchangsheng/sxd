@@ -166,10 +166,10 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 	case <-ctx.Done():
 		return fmt.Errorf("client: login handshake timeout or failed: %w", ctx.Err())
 	case <-connDone:
-		return fmt.Errorf("client: connection closed during login handshake: %w", ErrNotConnected)
+		return fmt.Errorf("%w: %w", ErrLoginHandshakeClosed, ErrNotConnected)
 	case p, ok := <-respCh:
 		if !ok || p == nil {
-			return fmt.Errorf("client: connection closed during login handshake: %w", ErrNotConnected)
+			return fmt.Errorf("%w: %w", ErrLoginHandshakeClosed, ErrNotConnected)
 		}
 		respPkt = p
 	}

@@ -37,6 +37,13 @@ var (
 	ErrRoleSelectionRequired = errors.New("client: role selection required (FIRST_TIME)")
 	// ErrStaleConnection 半开僵尸连接活性探针无回包，需重新建连。
 	ErrStaleConnection = errors.New("client: stale connection probe timeout")
+	// ErrLoginHandshakeClosed 网关在登录握手完成前关闭了连接。
+	//
+	// 多见于主动重建/断线后立即重新登录、服务端旧会话尚未释放时：网关接受
+	// TCP 但对 login 直接断开（而不是回错误码）。与“登录握手超时”同源，
+	// 重连前应等待旧会话释放窗口，否则会连续被踢（2026-12-03 s1 实测：
+	// 主动重建后连续 4 次握手被断，约 45 秒后才登录成功）。
+	ErrLoginHandshakeClosed = errors.New("client: connection closed during login handshake")
 )
 
 const (
@@ -1249,7 +1256,10 @@ func (s *RoleSession) closeTransport(t *connTransport) {
 // 让服务端先释放旧会话，再发起下一次登录。
 func reconnectWait(err error, attempt int, base time.Duration) time.Duration {
 	wait := nextReconnectDelay(attempt, base)
-	if errors.Is(err, context.DeadlineExceeded) && wait < sessionReleaseWait {
+	// 握手超时与“握手被网关断开”都说明旧会话仍未释放：至少等一个释放窗口
+	// 再重拨，避免在服务端拒绝窗口内反复登录（每次都被立即断开）。
+	releaseNeeded := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrLoginHandshakeClosed)
+	if releaseNeeded && wait < sessionReleaseWait {
 		wait = sessionReleaseWait
 	}
 	return wait

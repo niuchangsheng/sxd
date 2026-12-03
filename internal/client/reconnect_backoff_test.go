@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -111,6 +112,27 @@ func TestShouldRefreshCredentials_ConsumedTicket(t *testing.T) {
 
 // TestReconnectWait_HandshakeTimeout 验证登录握手超时后至少等待旧会话释放窗口，
 // 避免断线后立刻重连导致连续多次 15 秒握手超时。
+// TestReconnectWait_HandshakeClosed 验证“握手被网关断开”同样等待旧会话释放窗口。
+//
+// 2026-12-03 s1 实测：主动重建后网关连续 4 次在 login 阶段断开连接
+// （connection closed during login handshake），每次仅退避 2/4/8/16 秒，
+// 在服务端拒绝窗口内反复登录，约 45 秒后才成功。该错误与握手超时同源，
+// 应至少等待 sessionReleaseWait（20 秒）再重拨。
+func TestReconnectWait_HandshakeClosed(t *testing.T) {
+	closedErr := fmt.Errorf("%w: %w", ErrLoginHandshakeClosed, ErrNotConnected)
+	if got := reconnectWait(closedErr, 1, 2*time.Second); got != sessionReleaseWait {
+		t.Fatalf("握手被断开首次重连应等待 %s, got %s", sessionReleaseWait, got)
+	}
+	// 普通 EOF 仍保持快速重试（首轮握手通常即可成功）。
+	if got := reconnectWait(io.EOF, 1, 2*time.Second); got != 2*time.Second {
+		t.Fatalf("普通 EOF 首次重连应保持 2s, got %s", got)
+	}
+	// 指数退避已超过释放窗口时保持原值。
+	if got := reconnectWait(closedErr, 5, 2*time.Second); got != 30*time.Second {
+		t.Fatalf("长退避不应被缩短, got %s", got)
+	}
+}
+
 func TestReconnectWait_HandshakeTimeout(t *testing.T) {
 	if got := reconnectWait(context.DeadlineExceeded, 1, 2*time.Second); got != sessionReleaseWait {
 		t.Fatalf("握手超时首次重连应等待 %s, got %s", sessionReleaseWait, got)
