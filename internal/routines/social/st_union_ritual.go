@@ -92,6 +92,25 @@ func saveStUnionNoFaction() {
 	_ = os.WriteFile(stUnionNoFactionFilePath, b, 0o644)
 }
 
+// stUnionNoFactionRecheckAt 返回该角色「服务端已明确答复未加入仙盟」的缓存到期时间。
+//
+// 仅由 337 的 StUnionTaskNotInUnion 结果码写入（服务端权威答复），其它仙盟
+// 例程只读不写：未加入仙盟时仙盟面板/城镇会话都只会静默无回包，各例程每轮
+// 各自空等一次超时（s1 实测 guild_activities/sa_union_worship/sect_monster
+// 每 30 分钟各探一次）。命中缓存时直接跳过，不做探测。
+func stUnionNoFactionRecheckAt(session *client.RoleSession) (time.Time, bool) {
+	if session == nil {
+		return time.Time{}, false
+	}
+	stUnionNoFactionLoadOnce.Do(loadStUnionNoFaction)
+	if v, ok := stUnionNoFactionUntil.Load(stUnionNoFactionRoleKey(session)); ok {
+		if t, ok := v.(time.Time); ok && time.Now().Before(t) {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // stUnionIncenseOfferID 上香档位（1 为白色最底档：铜钱/免费；2、3 为元宝档，禁止）。
 const stUnionIncenseOfferID int32 = 1
 
@@ -276,13 +295,10 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 			if session == nil {
 				return client.ErrNotConnected
 			}
-			stUnionNoFactionLoadOnce.Do(loadStUnionNoFaction)
-			if until, ok := stUnionNoFactionUntil.Load(stUnionNoFactionRoleKey(session)); ok {
-				if t, _ := until.(time.Time); time.Now().Before(t) {
-					slog.Info("仙盟魔神挑战：此前确认未加入仙盟，缓存期内跳过",
-						"role_id", session.RoleID(), "retry_at", t.Format(time.RFC3339))
-					return scheduler.ErrConditionNotMet
-				}
+			if until, cached := stUnionNoFactionRecheckAt(session); cached {
+				slog.Info("仙盟魔神挑战：此前确认未加入仙盟，缓存期内跳过",
+					"role_id", session.RoleID(), "retry_at", until.Format(time.RFC3339))
+				return scheduler.ErrConditionNotMet
 			}
 			if jitter != nil {
 				_ = jitter.Wait(ctx)

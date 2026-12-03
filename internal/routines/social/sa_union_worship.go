@@ -50,6 +50,11 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			if session == nil {
 				return client.ErrNotConnected
 			}
+			if until, cached := stUnionNoFactionRecheckAt(session); cached {
+				slog.Info("账号未加入仙盟（服务端已确认，缓存期内跳过圣盟膜拜）",
+					"role_id", session.RoleID(), "retry_at", until.Format(time.RFC3339))
+				return scheduler.ErrConditionNotMet
+			}
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
