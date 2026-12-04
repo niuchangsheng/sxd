@@ -117,6 +117,20 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 				slog.Info("回忆之境所有分区伙伴均已拥有，跳过本轮", "role_id", session.RoleID())
 				return scheduler.ErrConditionNotMet
 			}
+			// 记录主面板结构，便于区分“服务端只返回部分分区”“伙伴已集齐”与
+			// “分区面板请求被丢弃”三类情况（2026-12-04 排查 526/2 连续无回包）。
+			panels := make([]string, 0, len(mainPanel.Categories))
+			for _, c := range mainPanel.Categories {
+				panels = append(panels, fmt.Sprintf("type%d:%d/%d", c.Type, c.HaveNum, c.MaxNum))
+			}
+			pending := make([]int32, 0, len(categories))
+			for _, c := range categories {
+				pending = append(pending, c.Type)
+			}
+			slog.Info("回忆之境主面板分区",
+				"role_id", session.RoleID(),
+				"panels", strings.Join(panels, ","),
+				"pending_types", pending)
 
 			// 2. 按分区 Type 降序遍历：每个分区（魔神伙伴/活动伙伴/活动伙伴轮）
 			//    各有独立的每日免费回溯次数，应各用一次，不能只回溯第一个分区就整体结束。
@@ -138,8 +152,10 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 					if session.State() != client.StateActive {
 						return client.ErrNotConnected
 					}
+					slog.Info("回忆之境分区面板请求无回包",
+						"role_id", session.RoleID(), "zone_type", cat.Type, "err", err)
 					return scheduler.HandleSilentDropCtx(ctx, session, memoryZoneRoutineID, 3,
-						30*time.Minute, "回忆之境分区面板无回包")
+						30*time.Minute, fmt.Sprintf("回忆之境分区面板无回包(zone=%d)", cat.Type))
 				}
 
 				backPanel, err := protocol.ParseMemoryZoneBackPanel(backResp.Payload)
