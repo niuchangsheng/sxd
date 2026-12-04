@@ -377,6 +377,18 @@ const sessionRecoverWait = 60 * time.Second
 
 // awaitSessionActive 等待会话回到激活态，避免在重连窗口继续下发业务请求
 // 而产生大量 "session is not active" 空转。返回 false 表示等待超时或会话关闭。
+// sessionLossError 判断错误是否表示会话已断开（含在途断链连接丢失）。
+//
+// 循环遍历多个目标（城镇/关卡）时，一旦命中该错误必须立即终止整轮：
+// 会话状态机需要时间进入重连，期间继续发包只会得到 "session is not active"
+// 的瞬间失败，产生大量无效日志并违背“零假动作”原则。
+func sessionLossError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrConnectionLost)
+}
+
 func awaitSessionActive(ctx context.Context, session *client.RoleSession) bool {
 	if session == nil {
 		return false
@@ -900,6 +912,16 @@ func executeEliteMissionSweep(
 
 			list, listErr := fetchHeroMissionList(ctx, session, townID)
 			if listErr != nil {
+				// 会话已断开（含在途断链）时立即结束整轮：此时其余城镇的请求
+				// 只会瞬间返回 "session is not active"，2026-12-04 00:29:06
+				// 实测一次断链在 1ms 内打出 20 条无效失败日志。断链交由调度器
+				// 的短重试与会话自愈处理，本循环不再逐个目标空转。
+				if sessionLossError(listErr) {
+					slog.Info("会话已断开，提前结束精英多城镇扫荡",
+						"role_id", session.RoleID(), "town_id", townID,
+						"swept_towns", successRounds, "err", listErr)
+					return successRounds, listErr
+				}
 				// 服务端静默丢弃时 lastActionID 已被推进到未送达的动作，
 				// 会让后续请求的 PrevAct 全部失配。回退到最近一次真实回包的动作，
 				// 再尝试下一个城镇，避免一次失败拖垮整轮。

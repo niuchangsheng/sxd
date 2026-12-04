@@ -63,9 +63,19 @@ var storyMissionHoldFile = filepath.Join("data", "story_mission_holds.json")
 
 var storyMissionHoldLoadOnce sync.Once
 
+// holdsPersistenceDisabled 判断是否禁用暂停窗口持久化。
+//
+// 空路径用于单测显式关闭；go test 编译的测试二进制（*.test）的工作目录是
+// 包目录，若沿用相对路径会把暂停状态写进 internal/routines/dungeon/data/
+// 并跨测试轮次保留（2026-12-04 实测：一次失败写入 test-role-sweep|456，
+// 之后该用例每次启动都命中 6 小时暂停，永久失败）。测试进程统一禁用。
+func holdsPersistenceDisabled() bool {
+	return storyMissionHoldFile == "" || strings.HasSuffix(os.Args[0], ".test")
+}
+
 // loadHoldsLocked 从磁盘恢复未过期的暂停窗口（调用方需持锁）。
 func (b *storyMissionBreaker) loadHoldsLocked() {
-	if storyMissionHoldFile == "" {
+	if holdsPersistenceDisabled() {
 		return
 	}
 	data, err := os.ReadFile(storyMissionHoldFile)
@@ -86,7 +96,7 @@ func (b *storyMissionBreaker) loadHoldsLocked() {
 
 // saveHoldsLocked 持久化未过期的暂停窗口（调用方需持锁；写失败不影响业务）。
 func (b *storyMissionBreaker) saveHoldsLocked() {
-	if storyMissionHoldFile == "" {
+	if holdsPersistenceDisabled() {
 		return
 	}
 	now := time.Now()

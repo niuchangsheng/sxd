@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"sync"
 	"testing"
@@ -185,5 +186,25 @@ func TestSellEquipmentScrollsAfterEliteSweep_SellRejected(t *testing.T) {
 	}
 	if attempts != 1 {
 		t.Fatalf("被拒绝的格位应只尝试 1 次, 实际 %d 次 (全部调用 %v)", attempts, sellCalls)
+	}
+}
+
+// TestSessionLossError 验证会话断开类错误（含在途断链）被统一识别，
+// 供多目标循环在任何目标上命中时立即终止整轮。
+func TestSessionLossError(t *testing.T) {
+	if !sessionLossError(client.ErrNotConnected) {
+		t.Fatal("ErrNotConnected 应判定为会话断开")
+	}
+	if !sessionLossError(client.ErrConnectionLost) {
+		t.Fatal("ErrConnectionLost 应判定为会话断开")
+	}
+	if !sessionLossError(fmt.Errorf("wrap: %w", client.ErrConnectionLost)) {
+		t.Fatal("包装后的在途断链错误应判定为会话断开")
+	}
+	if sessionLossError(context.DeadlineExceeded) {
+		t.Fatal("超时不应判定为会话断开（走静默丢弃退避）")
+	}
+	if sessionLossError(nil) {
+		t.Fatal("nil 不应判定为会话断开")
 	}
 }

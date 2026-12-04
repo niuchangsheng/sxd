@@ -867,7 +867,18 @@ func TestDungeonSweep_EliteQuestCycle_Module4FirstClear(t *testing.T) {
 				mid = int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
 			}
 			recordEvent(fmt.Sprintf("plot_enter:%d", mid))
-			_ = protocol.WritePacket(srvConn, protocol.NewPacket(protocol.ActionIDMissionPlotEnter, []byte{protocol.MissionResultSuccess}))
+			// Mission 456 是 Boss 关：Boss 未下发编队时例程会拒绝字典回退
+			// （防 4/2 断链），因此这里按官方布局回 1 个编队。
+			w := protocol.NewWriter()
+			w.WriteUint8(protocol.MissionResultSuccess)
+			w.WriteInt32(mid)
+			w.WriteInt32(0)
+			w.WriteUint8(0)
+			w.WriteInt32(0)
+			w.WriteInt32(0)
+			w.WriteUint16(1)
+			w.WriteInt32(1041)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(protocol.ActionIDMissionPlotEnter, w.Bytes()))
 			return true
 
 		case protocol.ActionIDMissionFightMonster:
@@ -1822,7 +1833,19 @@ func TestDungeonSweep_QuestAcceptLostResponseRecovery(t *testing.T) {
 				mid = int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
 			}
 			recordEvent(fmt.Sprintf("plot_enter:%d", mid))
-			_ = protocol.WritePacket(srvConn, protocol.NewPacket(protocol.ActionIDMissionPlotEnter, []byte{protocol.MissionResultSuccess}))
+			// enter 回包按官方布局下发 1 个怪物编队：mission 456 是 Boss 关
+			// (isBossMission=1)，2026-12-03 起 Boss 未下发编队时不再回退字典
+			// 编队（避免 4/2 断链）。Mock 必须像真实服务端一样给出编队。
+			w := protocol.NewWriter()
+			w.WriteUint8(protocol.MissionResultSuccess)
+			w.WriteInt32(mid)
+			w.WriteInt32(0)
+			w.WriteUint8(0)
+			w.WriteInt32(0)
+			w.WriteInt32(0)
+			w.WriteUint16(1)
+			w.WriteInt32(1041)
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(protocol.ActionIDMissionPlotEnter, w.Bytes()))
 			return true
 
 		case protocol.ActionIDMissionFightMonster:
