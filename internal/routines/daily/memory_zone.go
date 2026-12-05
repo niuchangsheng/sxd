@@ -137,6 +137,9 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 			doneBacktracks := 0
 			freeExhausted := true
 			usableFreeLeft := false
+			// recovered 保证同一轮只重建一次会话后重试，避免在服务端确实
+			// 不再接受该请求时反复拆连接。
+			recovered := false
 			for _, cat := range categories {
 				if jitter != nil {
 					_ = jitter.Wait(ctx)
@@ -152,20 +155,54 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 					if session.State() != client.StateActive {
 						return client.ErrNotConnected
 					}
-					// 记录尾链与会话上下文，供区分“服务端丢包波”与“该请求需要
-					// 特定 PrevAct/新鲜会话”（2026-12-04/05 526/2 zone=3 多次无回包）。
-					age := time.Duration(0)
-					if since := session.ConnectionSince(); !since.IsZero() {
-						age = time.Since(since)
+					// 526/2 是带参请求：老会话上会被服务端静默丢弃，而空参的
+					// 526/1 仍然正常（2026-12-04/05 实测 0/69 探测无回包时
+					// 紧随其后的 526/2 必丢）。按 routine-spec「老会话发生
+					// 静默丢包」的边界，重建连接后用新连接重试一次。
+					if !recovered {
+						recovered = true
+						slog.Info("回忆之境分区面板无回包，重建会话后重试",
+							"role_id", session.RoleID(), "zone_type", cat.Type)
+						if rErr := session.EnsureFreshConnection(ctx, 0); rErr != nil {
+							return rErr
+						}
+						// 新连接的服务端 PrevAct 链从零开始：先拉一次主面板，
+						// 再请求该分区，避免带参请求再次因尾链不匹配被丢弃。
+						// 首包锚点取握手后最近收到的网关动作（官方抓包中登录后
+						// 首个请求的 PrevAct 正是最近一条推送）。
+						seed := protocol.BuildMemoryZoneMainPanelPacket()
+						if anchor := session.LastRxActionID(); anchor != 0 {
+							seed = protocol.NewPacketWithExplicitPrevAct(
+								protocol.ActionIDMemoryZoneMainPanel, nil, anchor)
+						}
+						if _, mErr := caller.CallResync(
+							seed,
+							protocol.ActionIDMemoryZoneMainPanel,
+						); mErr != nil {
+							slog.Info("回忆之境重建会话后主面板仍无回包",
+								"role_id", session.RoleID(), "err", mErr)
+						}
+						backResp, err = caller.CallResync(
+							protocol.BuildMemoryZoneBackPanelPacket(cat.Type),
+							protocol.ActionIDMemoryZoneBackPanel,
+						)
 					}
-					slog.Info("回忆之境分区面板请求无回包",
-						"role_id", session.RoleID(), "zone_type", cat.Type, "err", err,
-						"session_age", age.Round(time.Second),
-						"last_sent", fmt.Sprintf("0x%08X", session.LastActionID()),
-						"last_ack", fmt.Sprintf("0x%08X", session.LastAckActionID()),
-						"last_rx", fmt.Sprintf("0x%08X", session.LastRxActionID()))
-					return scheduler.HandleSilentDropCtx(ctx, session, memoryZoneRoutineID, 3,
-						30*time.Minute, fmt.Sprintf("回忆之境分区面板无回包(zone=%d)", cat.Type))
+					if err != nil {
+						// 记录尾链与会话上下文，供区分“服务端丢包波”与“该请求需要
+						// 特定 PrevAct/新鲜会话”（2026-12-04/05 526/2 zone=3 多次无回包）。
+						age := time.Duration(0)
+						if since := session.ConnectionSince(); !since.IsZero() {
+							age = time.Since(since)
+						}
+						slog.Info("回忆之境分区面板请求无回包",
+							"role_id", session.RoleID(), "zone_type", cat.Type, "err", err,
+							"session_age", age.Round(time.Second),
+							"last_sent", fmt.Sprintf("0x%08X", session.LastActionID()),
+							"last_ack", fmt.Sprintf("0x%08X", session.LastAckActionID()),
+							"last_rx", fmt.Sprintf("0x%08X", session.LastRxActionID()))
+						return scheduler.HandleSilentDropCtx(ctx, session, memoryZoneRoutineID, 3,
+							30*time.Minute, fmt.Sprintf("回忆之境分区面板无回包(zone=%d)", cat.Type))
+					}
 				}
 
 				backPanel, err := protocol.ParseMemoryZoneBackPanel(backResp.Payload)

@@ -244,3 +244,19 @@ rank=0、rank_perc=0、era_zone=1。账号进度已到 mission_level=15，
 - 修复：抽出 `stUnionNoFactionRecheckAt` 供四个例程共享（只读缓存，写入仍仅由
   服务端权威结果码触发），命中后直接返回 `ErrConditionNotMet`。实测
   `15:54:06 缓存期内跳过仙盟日常 role_id=s1 retry_at=2026-12-04T03:16:28`。
+
+### 回忆之境 526/2 分区面板静默丢包（2026-12-05）
+
+- 现象：`526/1` 主面板（空参）始终正常，紧随其后的 `526/2 [zone_type]`
+  （带参）连续无回包。诊断日志显示 `last_sent=0x020E0002`、
+  `last_ack=0x020E0001`、`last_rx=0x020E0001`，PrevAct 链本身正确。
+- 对照：2026-12-04 20:45 ~ 2026-12-05 23:40 的 14 次 526/2 失败，前 8~13 秒
+  均伴有同一角色的 `0/69 check_function_open(216)` 超时；两次成功
+  （12-04 19:05 qq、21:18 s1）的 0/69 均正常回包，其中 21:18 是刚重建的
+  连接（age≈5s）。即：0/69 探测被丢弃后，服务端尾链状态与本地失步，
+  带参的 526/2 随之被静默丢弃。
+- 处理：526/2 无回包时按 routine-spec「老会话发生静默丢包」执行一次
+  `EnsureFreshConnection(ctx, 0)`，在新连接上先以最近收到的网关动作作为
+  首包 PrevAct 重新拉 `526/1`，再请求该分区；同一轮只重建一次，仍失败才
+  计入 `HandleSilentDrop`（3 次 → 6 小时）。端到端重连路径由
+  `TestMemoryZoneRoutine_ReconnectsAfterBackPanelDrop` 覆盖。

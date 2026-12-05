@@ -8,9 +8,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -413,5 +415,112 @@ func TestMemoryZoneRoutine_SkipsWhenFunctionClosed(t *testing.T) {
 	}
 	if probes.Load() == 0 {
 		t.Fatal("应通过 0/69 判断功能是否开放")
+	}
+}
+
+// newDailyReconnectingMockSession 构造支持 EnsureFreshConnection 重建的会话：
+// 每次 Dialer 调用建立一条全新 net.Pipe，handler 的 gen 从 1 开始递增，
+// 用于模拟“老会话带参请求被静默丢弃 → 重建后重试成功”。
+func newDailyReconnectingMockSession(
+	t *testing.T,
+	handler func(conn net.Conn, pkt *protocol.Packet, gen int),
+) *client.RoleSession {
+	t.Helper()
+	var gen atomic.Int32
+	var mu sync.Mutex
+	var conns []net.Conn
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		serverConn, clientConn := net.Pipe()
+		curGen := int(gen.Add(1))
+		mu.Lock()
+		conns = append(conns, serverConn, clientConn)
+		mu.Unlock()
+		go func() {
+			defer serverConn.Close()
+			for {
+				pkt, err := protocol.ReadPacket(serverConn)
+				if err != nil {
+					return
+				}
+				if pkt.ActionID == protocol.ActionIDPlayerGetFunctions {
+					_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket(dailyAutomationFunctionIDs))
+					continue
+				}
+				handler(serverConn, pkt, curGen)
+			}
+		}()
+		return clientConn, nil
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role-memory-zone-reconnect-test",
+		RoleName:      "回忆之境重建测试",
+		ServerAddr:    "mock-pipe",
+		Dialer:        dial,
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("start session: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sess.State() != client.StateActive {
+		t.Fatalf("session not active: %s", sess.State())
+	}
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Level = 500 })
+	return sess
+}
+
+// TestMemoryZoneRoutine_ReconnectsAfterBackPanelDrop 验证老会话上 526/2 带参
+// 请求被静默丢弃时，例程会重建连接、重新拉主面板建立 PrevAct 链后重试，
+// 而不是直接把当天回忆之境记成一次静默丢包并挂起 30 分钟。
+func TestMemoryZoneRoutine_ReconnectsAfterBackPanelDrop(t *testing.T) {
+	mainPayload := encodeMemoryZoneMainPanel(protocol.MemoryZoneResultSuccess, []protocol.MemoryZoneCategory{
+		{Type: 3, HaveNum: 0, MaxNum: 3},
+	}, 200)
+
+	var backtracks atomic.Int32
+	sess := newDailyReconnectingMockSession(t, func(conn net.Conn, pkt *protocol.Packet, gen int) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerCheckFunctionOpen:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.PlayerFunctionOpenTrue}))
+		case protocol.ActionIDMemoryZoneMainPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, mainPayload))
+		case protocol.ActionIDMemoryZoneBackPanel:
+			if gen == 1 {
+				// 模拟老会话：带参 526/2 被服务端静默丢弃。
+				return
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZonePartner{{RoleID: 486, HaveScrap: 0, NeedScrap: 500}},
+					0, 1, 9, 0)))
+		case protocol.ActionIDMemoryZoneBacktrack:
+			backtracks.Add(1)
+			r := protocol.NewReader(pkt.Payload)
+			roleID, _ := r.ReadInt32()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				encodeMemoryZoneBacktrack(protocol.MemoryZoneResultSuccess,
+					[]protocol.MemoryZoneAward{{ItemID: 8272, ItemNum: 1}},
+					[]protocol.MemoryZonePartner{{RoleID: roleID, HaveScrap: 1, NeedScrap: 500}}, 1, 20)))
+		}
+	})
+	defer sess.Close()
+
+	ctx := kit.WithTimeoutOverride(context.Background(), 50*time.Millisecond)
+	err := NewMemoryZoneRoutine().Execute(ctx, sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("重建后应完成一次免费回溯并熔断至次日, got %v", err)
+	}
+	if backtracks.Load() != 1 {
+		t.Fatalf("重建后应回溯一次, got %d", backtracks.Load())
 	}
 }
