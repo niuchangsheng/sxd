@@ -152,8 +152,18 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 					if session.State() != client.StateActive {
 						return client.ErrNotConnected
 					}
+					// 记录尾链与会话上下文，供区分“服务端丢包波”与“该请求需要
+					// 特定 PrevAct/新鲜会话”（2026-12-04/05 526/2 zone=3 多次无回包）。
+					age := time.Duration(0)
+					if since := session.ConnectionSince(); !since.IsZero() {
+						age = time.Since(since)
+					}
 					slog.Info("回忆之境分区面板请求无回包",
-						"role_id", session.RoleID(), "zone_type", cat.Type, "err", err)
+						"role_id", session.RoleID(), "zone_type", cat.Type, "err", err,
+						"session_age", age.Round(time.Second),
+						"last_sent", fmt.Sprintf("0x%08X", session.LastActionID()),
+						"last_ack", fmt.Sprintf("0x%08X", session.LastAckActionID()),
+						"last_rx", fmt.Sprintf("0x%08X", session.LastRxActionID()))
 					return scheduler.HandleSilentDropCtx(ctx, session, memoryZoneRoutineID, 3,
 						30*time.Minute, fmt.Sprintf("回忆之境分区面板无回包(zone=%d)", cat.Type))
 				}
