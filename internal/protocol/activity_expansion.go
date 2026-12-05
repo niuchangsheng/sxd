@@ -332,7 +332,7 @@ func BuildFairylandMainPanelPacket() *Packet {
 func BuildFairylandMainPanelWithPrevActPacket(prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDFairylandMainPanel, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDFairylandMainPanel, w.Bytes())
 }
 
 // BuildFairylandTaskPanelPacket 构造宠物仙域任务面板查询封包。

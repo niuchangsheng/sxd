@@ -175,7 +175,7 @@ func BuildFindImmortalExchangeXianLingPacket(count int32, prevAct uint32) *Packe
 	w := NewWriter()
 	w.WriteInt32(count)
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDFindImmortalExchangeXianLing, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDFindImmortalExchangeXianLing, w.Bytes())
 }
 
 // BuildFindImmortalOpenFiveBlessingsPacket 构造查询五福祈福面板封包 (Mod 68, Act 10)。

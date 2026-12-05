@@ -120,7 +120,7 @@ func BuildMasterPracticePanelPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDMasterPracticePanel, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDMasterPracticePanel, w.Bytes())
 }
 
 // BuildMasterPracticeDeployPacket 构造宗师修行布阵/下阵封包 (0x02990004)。
@@ -142,7 +142,7 @@ func BuildMasterPracticeChallengePacket(jobID, battleStars, prevAct uint32) *Pac
 	if prevAct != 0 {
 		w.WriteUint32(prevAct)
 	}
-	return NewPacket(ActionIDMasterPracticeChallenge, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDMasterPracticeChallenge, w.Bytes())
 }
 
 // BuildMasterPracticeStepUpPacket 构造境界突破封包 (0x02990008)。
@@ -152,7 +152,7 @@ func BuildMasterPracticeStepUpPacket(jobID, prevAct uint32) *Packet {
 	if prevAct != 0 {
 		w.WriteUint32(prevAct)
 	}
-	return NewPacket(ActionIDMasterPracticeStepUp, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDMasterPracticeStepUp, w.Bytes())
 }
 
 // ParseMasterPracticePanelResult 解析宗师修行主面板。

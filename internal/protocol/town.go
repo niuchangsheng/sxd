@@ -23,12 +23,13 @@ func BuildEnterTownPacket(townID int32) *Packet {
 // BuildEnterTownWithPrevActPacket 构造带 PrevAct 链的 enter_town 请求。
 //
 // 官方客户端发出的 enter_town request 只有 [Int townID]，但 DataBase.netCall
-// 会在尾部追加当前 PrevAct（最后收到的包）。2026-11-15 抓包确认 PrevAct 链
-// 以「最后收到的包」为锚点；这里写入占位值并置 HasPrevAct=true，由会话层
-// 在发包时用真实 lastRxActionID 覆盖。
+// 会在尾部追加当前 PrevAct（最后收到的包）。
 //
 // 裸 4 字节虽然能回包，但会把会话切出任务上下文，导致随后的 4/0 被丢弃，
 // 因此不再提供裸载荷路径。
+//
+// 与列表查询不同，enter_town 不能使用发送时自动锚点：实测恢复 Mod 4 依赖
+// 调用方给出的显式锚点（例如「失败 4/0」的动作号），会话层覆盖会破坏恢复链路。
 func BuildEnterTownWithPrevActPacket(townID int32, anchor uint32) *Packet {
 	if anchor == 0 {
 		anchor = ActionIDPlayerGetInfo
@@ -36,7 +37,5 @@ func BuildEnterTownWithPrevActPacket(townID int32, anchor uint32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(townID)
 	w.WriteUint32(anchor)
-	// HasPrevAct=false：必须保留调用方给出的显式锚点，不能被会话层的
-	// lastRxActionID 覆盖（实测恢复 Mod 4 依赖「失败 4/0」这个锚点）。
-	return NewPacket(ActionIDTownEnter, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDTownEnter, w.Bytes())
 }

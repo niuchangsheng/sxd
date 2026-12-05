@@ -96,6 +96,8 @@ func TestTacticsWaterRoutine_BuySilentDropCooldown(t *testing.T) {
 		}
 	})
 	defer sess.Close()
+	// 铜钱守卫在购买前生效；未设置时会因余额 0 直接跳过，测不到静默丢包路径。
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Coins = 100_000_000 })
 
 	err := NewTacticsWaterRoutine().Execute(context.Background(), sess, nil)
 	var cd *scheduler.CooldownError

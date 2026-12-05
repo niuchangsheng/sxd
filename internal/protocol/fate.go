@@ -235,7 +235,7 @@ func BuildFateLotteryDrawPacket(prevAct uint32) (*Packet, error) {
 		prevAct = ActionIDFateGetQuestion
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDFateLotteryDraw, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDFateLotteryDraw, w.Bytes()), nil
 }
 
 // ParseFateLotteryDrawResult 从载荷中反序列化开宝箱结算结果。

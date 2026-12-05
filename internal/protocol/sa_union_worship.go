@@ -62,15 +62,17 @@ func BuildSaUnionWorshipPanelPacket() *Packet {
 	return pkt
 }
 
-// BuildSaUnionWorshipPanelPacketWithPrev 构造带显式 PrevAct 的面板查询封包。
+// BuildSaUnionWorshipPanelPacketWithPrev 构造携带 PrevAct 的面板查询封包。
 //
-// 线上实测空载荷会被静默丢弃，必须携带 4 字节 PrevAct。
+// 线上实测空载荷会被静默丢弃，必须携带 4 字节 PrevAct；prevAct 为占位/兜底值，
+// 实际发包时由会话层用最新业务锚点覆盖。
 func BuildSaUnionWorshipPanelPacketWithPrev(prevAct uint32) *Packet {
 	w := NewWriter()
+	if prevAct == 0 {
+		prevAct = ActionIDTownEnter
+	}
 	w.WriteUint32(prevAct)
-	pkt := NewPacket(ActionIDSaUnionWorshipPanel, w.Bytes())
-	pkt.HasPrevAct = true
-	return pkt
+	return NewPacketWithAutoPrevActTail(ActionIDSaUnionWorshipPanel, w.Bytes())
 }
 
 // BuildSaUnionWorshipPacket 构造膜拜封包。

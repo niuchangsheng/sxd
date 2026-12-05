@@ -62,7 +62,13 @@ func TestWuxingRoutine_OneKeyRetriesThenExitOnFailure(t *testing.T) {
 		t.Fatalf("每轮挑战后都应刷新面板, panel calls=%d", panelCalls.Load())
 	}
 	// 每轮挑战前都复位城镇（N 次），例程结束中间件再复位 1 次。
-	if got, want := townCalls.Load(), int32(wuxingMaxFailedRounds+1); got != want {
+	// 结束中间件的 enter_town 是异步通知，等待 mock 计数追上再断言，避免高负载抖动。
+	want := int32(wuxingMaxFailedRounds + 1)
+	deadline := time.Now().Add(time.Second)
+	for townCalls.Load() < want && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := townCalls.Load(); got != want {
 		t.Fatalf("每轮挑战前/结束后应复位城镇 %d 次, 实际 %d", want, got)
 	}
 }

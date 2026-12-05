@@ -22,13 +22,13 @@ import (
 //   - 收到任意非心跳业务回包后通过 RecordAck 更新 lastAck 并清除失步标记；
 //   - 建立新连接时调用 Reset 清空旧连接的全部锚点状态。
 //
-// 两套锚点约定（这是当前协议层的既成事实，新增代码请明确选择）：
+// 两套锚点约定（新增代码请明确选择）：
 //  1. 发送时填充 (PrevActAutoBusiness)：会话层在 writeLocked 内用 BusinessAnchor()
-//     覆盖载荷末 4 字节，锚点与发送顺序严格一致。新代码应优先使用。
-//  2. 构造时显式锚点 (PrevActNone/PrevActExplicit)：调用方在 Builder 里写入
-//     LastActionID()/LastBusinessActionID() 快照，会话层不改写。存量模块多数
-//     属于此类；其中少数模块（如 35/0）历史上确实以心跳动作作为合法锚点，
-//     因此 LastActionID()（含心跳）仍被保留，不能简单全局替换。
+//     覆盖载荷末 4 字节，锚点与发送顺序严格一致。新 Builder 应使用
+//     NewPacketWithAutoPrevActTail / NewPacketWithAutoPrevAct。
+//  2. 构造时显式锚点 (PrevActExplicit)：调用方写入固定锚点，会话层不改写。
+//     仅保留给实测要求固定/特殊锚点的少数模块（如 714/1、853/2、852/12/14、
+//     25/0 官方形态、enter_town），必须在 Builder 注释中写明实测依据。
 //
 // 心跳不参与「自动锚点」不等于服务端对显式锚点的心跳处理一致：实测不同模块
 // 对 0x4B 的接受度不同（357/0 拒绝、Mod 4/35/0 接受）。新增带参请求请按

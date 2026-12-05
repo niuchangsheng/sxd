@@ -20,9 +20,7 @@ type TreasureAwardSelect struct {
 // PrevAct 链：交互选奖期间心跳持续推进该链，若沿用调用方缓存的旧 PrevAct，
 // 服务端会静默丢弃该请求（无回包）。因此所有 594 请求都必须走动态 PrevAct。
 func newTreasureHousePrevActPacket(actionID uint32, payload []byte) *Packet {
-	pkt := NewPacket(actionID, payload)
-	pkt.HasPrevAct = true
-	return pkt
+	return NewPacketWithAutoPrevActTail(actionID, payload)
 }
 
 // BuildTreasureHouseInfoPacket 构造查询天帝宝库钥匙与信息封包 (Module 594, Action 2)。

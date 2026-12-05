@@ -47,6 +47,7 @@
    - `PrevActNone`：不携带尾链（保留历史 Mod 3/4/32 兼容兜底）。
    - `PrevActAutoBusiness`：发送瞬间由 `PrevActChain.StampPayload` 自动填充最新业务动作锚点（兼容旧 `HasPrevAct` / `PrevActFromLastSent`）。
    - `PrevActExplicit`：使用调用方显式写入的锚点，发送层**绝不覆盖**（用于重同步重试与特定跨模块锚点）。
+   - **存量 Builder 已统一迁移**：`BuildXxx(prevAct)` 的占位尾链默认使用 `NewPacketWithAutoPrevActTail`（发送时覆盖、空链保留兜底）；只有实测要求固定锚点或尾链可选的模块使用 `NewPacketWithExplicitPrevActTail`。`TestAllPrevActBuildersDeclareMode` 静态校验所有接收 `prevAct` 的 Builder 必须显式选择其一，禁止再出现隐式 `PrevActNone`。
 3. **链污染自愈与重同步**：
    - 心跳包（`0x0000004B`）与服务端异步推送不污染 `lastBusinessActionID`。
    - 当带尾链请求超时（疑似被服务端静默丢弃），`Call()` 标记 `chainDirty = true`，后续请求自动回退到服务端最后确认动作 `lastAckActionID`，直至收到新业务回包清除脏标记。

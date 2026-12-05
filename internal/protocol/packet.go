@@ -119,6 +119,32 @@ func NewPacketWithExplicitPrevAct(actionID uint32, args []byte, prevAct uint32) 
 	}
 }
 
+// NewPacketWithAutoPrevActTail 声明载荷末尾 4 字节是 PrevAct 占位/兜底值，
+// 由会话层在发送瞬间用最新业务锚点覆盖。
+//
+// 适用于历史 Builder 已把 prevAct 写入载荷、但锚点应在实际发包时确定的场景。
+// 同步置位 HasPrevAct 以兼容仍检查旧布尔标记的存量代码/测试。
+func NewPacketWithAutoPrevActTail(actionID uint32, payload []byte) *Packet {
+	return &Packet{
+		ActionID:    actionID,
+		Payload:     payload,
+		PrevActMode: PrevActAutoBusiness,
+		HasPrevAct:  true,
+	}
+}
+
+// NewPacketWithExplicitPrevActTail 声明载荷末尾 4 字节是调用方显式给出的锚点，
+// 会话层严禁覆盖。
+//
+// 用于服务端明确要求固定/特殊锚点（例如心跳锚点、LastAck 锚点）的少数模块。
+func NewPacketWithExplicitPrevActTail(actionID uint32, payload []byte) *Packet {
+	return &Packet{
+		ActionID:    actionID,
+		Payload:     payload,
+		PrevActMode: PrevActExplicit,
+	}
+}
+
 // Marshal 将封包按原生二进制线格式序列化为字节切片。
 // 线格式首部 4 字节大端序长度包含 ActionID 的 4 字节与载荷长度。
 func (p *Packet) Marshal() ([]byte, error) {

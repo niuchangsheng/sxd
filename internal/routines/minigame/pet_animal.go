@@ -167,6 +167,8 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 					// 功能开放查询（0/69）重置动作链，再重试一次（与面板查询
 					// 的恢复手段一致）。
 					if _, fErr := session.CheckFunctionOpen(ctx, protocol.FunctionIDPetAnimal); fErr == nil {
+						slog.Debug("叶公好龙功能开放探测成功，重置动作链后重试培养",
+							"role_id", session.RoleID())
 						resp, callErr = caller.CallResync(
 							protocol.BuildPetAnimalFeedPacket(protocol.PetAnimalFeedTypeCoin, session.LastActionID()),
 							protocol.ActionIDPetAnimalFeed)
@@ -175,6 +177,9 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 						}
 					} else if abortErr, ok := kit.IsAbortErr(fErr); ok {
 						return abortErr
+					} else {
+						slog.Warn("叶公好龙功能开放探测失败，跳过动作链重置",
+							"role_id", session.RoleID(), "err", fErr)
 					}
 				}
 				if resp == nil {

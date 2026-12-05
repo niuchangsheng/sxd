@@ -313,7 +313,7 @@ func BuildPracticeGetStatusPacket(missionID int32, prevAct uint32) (*Packet, err
 		prevAct = ActionIDPlayerGetInfo
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDPracticeGetStatus, w.Bytes()), nil
+	return NewPacketWithExplicitPrevActTail(ActionIDPracticeGetStatus, w.Bytes()), nil
 }
 
 // BuildPracticeGetStatusBarePacket 构造裸 [Int32 missionID] 状态查询封包。

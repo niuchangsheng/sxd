@@ -136,7 +136,7 @@ func BuildEraInfiniteChapterPacketWithPrev(chapterID int32, prevAct uint32) *Pac
 	w := NewWriter()
 	w.WriteInt32(chapterID)
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEraInfiniteChapter, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDEraInfiniteChapter, w.Bytes())
 }
 
 // BuildEraInfiniteDeployTypeSeqPacket 构造布阵类型序列查询 (854/39)。

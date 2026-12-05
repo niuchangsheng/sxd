@@ -318,7 +318,7 @@ func BuildEraRebirthLandPoolPanelPacket() *Packet {
 func BuildEraRebirthLandPoolPanelPrevActPacket(prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEraRebirthLandPoolPanel, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDEraRebirthLandPoolPanel, w.Bytes())
 }
 
 // BuildEraRebirthLandFreeAwardPacket 构造领取渡业仙池免费奖励封包 (852/13)。
@@ -339,7 +339,7 @@ func BuildEraRebirthLandTodayAwardPacket() *Packet {
 func BuildEraRebirthLandTodayAwardPrevActPacket(prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEraRebirthLandTodayAward, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDEraRebirthLandTodayAward, w.Bytes())
 }
 
 // BuildEraRebirthLandDrawPacket 构造渡业台抽取封包 (852/16)。

@@ -15,7 +15,7 @@ func BuildCaravanGetListPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDCaravanGetList, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDCaravanGetList, w.Bytes())
 }
 
 // BuildCaravanSearchPacket 构造开始勘察封包，语义同 BuildCaravanGetListPacket。
@@ -30,7 +30,7 @@ func BuildCaravanGetDetailPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDCaravanGetList
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDCaravanGetDetail, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDCaravanGetDetail, w.Bytes())
 }
 
 // BuildCaravanOpenPanelPacket 构造打开劫镖面板封包 (Module 314, Action 12)。
@@ -40,7 +40,7 @@ func BuildCaravanOpenPanelPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDCaravanGetDetail
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDCaravanOpenPanel, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDCaravanOpenPanel, w.Bytes())
 }
 
 // BuildCaravanRobPacket 构造发起劫镖封包 (Module 314, Action 2)。
@@ -52,7 +52,7 @@ func BuildCaravanRobPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDCaravanGetList
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDCaravanRob, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDCaravanRob, w.Bytes())
 }
 
 // 兼容旧命名。

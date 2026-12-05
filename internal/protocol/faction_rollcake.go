@@ -184,11 +184,15 @@ func ParseFactionRollCakeResult(payload []byte) (*FactionRollCakeResult, error) 
 }
 
 // newPrevActPacket 构造仅携带前序协议号的四字节请求载荷。
+// newPrevActPacket 构造「仅 PrevAct」的查询/操作封包。
+//
+// prevAct 仅作为空链时的兜底占位；实际发包时由会话层用最新业务锚点覆盖
+// （NewPacketWithAutoPrevActTail），避免调用方在构造时刻快照导致的锚点陈旧。
 func newPrevActPacket(actionID uint32, prevAct uint32) *Packet {
 	if prevAct == 0 {
 		prevAct = ActionIDTownEnter
 	}
 	w := NewWriter()
 	w.WriteUint32(prevAct)
-	return NewPacket(actionID, w.Bytes())
+	return NewPacketWithAutoPrevActTail(actionID, w.Bytes())
 }

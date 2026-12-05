@@ -30,6 +30,14 @@ func startFunctionEndTestSession(t *testing.T, roleID string) *client.RoleSessio
 	if session.State() != client.StateActive {
 		t.Fatalf("会话未激活: %s", session.State())
 	}
+	// Mock 会话不执行真实握手，显式给出礼包领取依赖的资产快照；生产环境
+	// 由握手步 4 填充（未同步时字段为 0，会被当成背包已满）。
+	session.UpdatePlayerState(func(ps *client.PlayerState) {
+		ps.Level = 300
+		ps.MaxStamina = 300
+		ps.BagCapacity = 20
+		ps.Coins = 1_000_000_000
+	})
 	return session
 }
 

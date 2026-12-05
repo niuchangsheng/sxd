@@ -118,7 +118,7 @@ func BuildRollCakeSetAutoPacket(auto int8, prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDRollCakeSetAuto, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDRollCakeSetAuto, w.Bytes())
 }
 
 // ParseRollCakeCountResult 解析次数面板回包:

@@ -26,6 +26,26 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
+// seedTestPlayerState 为不走真实握手的 Mock 会话补齐玩法依赖的资产快照。
+// 生产环境由握手步 4 填充；未同步时字段为 0，扫荡会把 0 当成「背包已满」。
+// 仅在字段仍为 0 时填充，避免覆盖用例显式设置的边界值。
+func seedTestPlayerState(sess *client.RoleSession) {
+	sess.UpdatePlayerState(func(ps *client.PlayerState) {
+		if ps.Level == 0 {
+			ps.Level = 300
+		}
+		if ps.MaxStamina == 0 {
+			ps.MaxStamina = 300
+		}
+		if ps.BagCapacity == 0 {
+			ps.BagCapacity = 20
+		}
+		if ps.Coins == 0 {
+			ps.Coins = 1_000_000_000
+		}
+	})
+}
+
 func createTestSession(t *testing.T, initialStamina int) (*client.RoleSession, net.Conn) {
 	c1, c2 := net.Pipe()
 
@@ -39,6 +59,7 @@ func createTestSession(t *testing.T, initialStamina int) (*client.RoleSession, n
 	}
 	sess := client.NewRoleSession(cfg)
 	sess.SetStamina(initialStamina)
+	seedTestPlayerState(sess)
 	_ = sess.Start(context.Background())
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -2678,6 +2699,7 @@ func TestDungeonSweep_GlobalElite(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	sess.SetStamina(100)
+	seedTestPlayerState(sess)
 
 	repo := &mockQuestDungeonRepo{
 		eliteIDs: []int{166},
@@ -2764,6 +2786,7 @@ func TestDungeonSweep_GlobalElite_StartDropAfterSuccessTreatedAsStamina(t *testi
 	}
 	// 客户端体力仍显示充足（滞后），与服务端实际耗尽不一致。
 	sess.SetStamina(100)
+	seedTestPlayerState(sess)
 
 	repo := &mockQuestDungeonRepo{
 		eliteIDs: []int{166, 167},
@@ -2841,6 +2864,7 @@ func TestDungeonSweep_GlobalElite_StartConnectionLossDoesNotPause(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	sess.SetStamina(100)
+	seedTestPlayerState(sess)
 
 	repo := &mockQuestDungeonRepo{
 		eliteIDs: []int{166},
@@ -2921,6 +2945,7 @@ func TestDungeonSweep_GlobalElite_StartDropFirstDungeonKeepsPause(t *testing.T) 
 		time.Sleep(10 * time.Millisecond)
 	}
 	sess.SetStamina(100)
+	seedTestPlayerState(sess)
 
 	repo := &mockQuestDungeonRepo{
 		eliteIDs: []int{166},

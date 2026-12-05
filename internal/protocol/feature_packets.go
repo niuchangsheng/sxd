@@ -15,7 +15,7 @@ func BuildQiMenArrayInfoPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQiMenArrayInfo, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDQiMenArrayInfo, w.Bytes())
 }
 
 // BuildQiMenPuppetInfoPacket 构造查询阵眼傀儡属性封包 (Module 485, Action 0)。
@@ -25,7 +25,7 @@ func BuildQiMenPuppetInfoPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDQiMenArrayInfo
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQiMenPuppetInfo, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDQiMenPuppetInfo, w.Bytes())
 }
 
 // BuildQiMenUpgradeStarPacket 构造奇门星图升级注灵封包 (Module 486, Action 1)。
@@ -36,7 +36,7 @@ func BuildQiMenUpgradeStarPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDQiMenPuppetInfo
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQiMenUpgradeStar, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDQiMenUpgradeStar, w.Bytes())
 }
 
 // BuildQiMenFormationDeployPacket 构造奇门遁甲布阵生效封包 (Module 584, Action 1)。
@@ -46,7 +46,7 @@ func BuildQiMenFormationDeployPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDQiMenUpgradeStar
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQiMenFormationDeploy, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDQiMenFormationDeploy, w.Bytes())
 }
 
 // BuildQiMenFormationConfirmPacket 构造奇门遁甲阵法确认封包 (Module 584, Action 3)。
@@ -56,7 +56,7 @@ func BuildQiMenFormationConfirmPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDQiMenFormationDeploy
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQiMenFormationConfirm, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDQiMenFormationConfirm, w.Bytes())
 }
 
 // --------------------------------------------------------------------------------
@@ -86,7 +86,7 @@ func BuildEraTravelGetStatePacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEraTravelGetState, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDEraTravelGetState, w.Bytes())
 }
 
 // BuildEraTravelRollDicePacket 构造山河游历掷骰移动封包 (Module 850, Action 0)。
@@ -97,7 +97,7 @@ func BuildEraTravelRollDicePacket(step int32, prevAct uint32) *Packet {
 		prevAct = ActionIDEraTravelGetState
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEraTravelRollDice, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDEraTravelRollDice, w.Bytes())
 }
 
 // --------------------------------------------------------------------------------
@@ -111,7 +111,7 @@ func BuildLingDaoGetStatusPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDLingDaoGetStatus, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDLingDaoGetStatus, w.Bytes())
 }
 
 // BuildLingDaoOneKeyAwardPacket 构造灵道战斗通行证一键领取封包 (Module 711, Action 3)。
@@ -126,7 +126,7 @@ func BuildLingDaoComprehendPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDLingDaoGetStatus
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDLingDaoComprehend, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDLingDaoComprehend, w.Bytes())
 }
 
 // --------------------------------------------------------------------------------
@@ -140,7 +140,7 @@ func BuildHuanshouPanelPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDHuanshouPanel, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDHuanshouPanel, w.Bytes())
 }
 
 // BuildHuanshouInvadeChallengePacket 构造挑战幻兽入侵副本封包 (Module 696, Action 2)。
@@ -151,7 +151,7 @@ func BuildHuanshouInvadeChallengePacket(prevAct uint32) *Packet {
 		prevAct = ActionIDHuanshouPanel
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDHuanshouInvadeChallenge, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDHuanshouInvadeChallenge, w.Bytes())
 }
 
 // BuildHuanshouInvadeNodePacket 构造山海幻兽入侵逐关挑战扫荡封包 (Module 696, Action 4)。
@@ -162,7 +162,7 @@ func BuildHuanshouInvadeNodePacket(nodeID int32, prevAct uint32) *Packet {
 		prevAct = ActionIDHuanshouInvadeChallenge
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDHuanshouInvadeSettle, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDHuanshouInvadeSettle, w.Bytes())
 }
 
 // BuildHuanshouInvadeSweepPacket 构造秒完成幻兽入侵扫荡封包 (Module 696, Action 3)。
@@ -175,7 +175,7 @@ func BuildHuanshouInvadeSweepPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDHuanshouInvadeChallenge
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDHuanshouInvadeSweep, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDHuanshouInvadeSweep, w.Bytes())
 }
 
 // --------------------------------------------------------------------------------
@@ -192,7 +192,7 @@ func BuildWuFaFieldInfoPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDWuFaFieldInfo, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDWuFaFieldInfo, w.Bytes())
 }
 
 // BuildWuFaDrawCardPacket 构造悟法领域感悟抽卡封包 (Module 658, Action 1)。

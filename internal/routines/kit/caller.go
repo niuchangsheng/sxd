@@ -107,11 +107,16 @@ func CallResync(ctx context.Context, session *client.RoleSession, pkt *protocol.
 
 // callOnce 执行一次受控超时的协议请求。
 func callOnce(ctx context.Context, session *client.RoleSession, pkt *protocol.Packet, respActionID uint32, timeout time.Duration, resync bool) (*protocol.Packet, error) {
+	if resync {
+		// 重同步需要两次独立 timeout 的尝试。这里不能把套了同期限的 cCtx
+		// 当作 parent：第一次超时瞬间 parent 也会到期，CallWithPrevActResync
+		// 的 parent.Err() 检查会把重试分支直接挡掉（2026-12-06 单测暴露：
+		// pet_animal 的培养请求从未真正重同步）。总时长由调用方 ctx 约束，
+		// 两次尝试各自使用 timeout。
+		return session.CallWithPrevActResync(ctx, resolveTimeout(ctx, timeout), pkt, respActionID)
+	}
 	cCtx, cancel := context.WithTimeout(ctx, resolveTimeout(ctx, timeout))
 	defer cancel()
-	if resync {
-		return session.CallWithPrevActResync(cCtx, resolveTimeout(ctx, timeout), pkt, respActionID)
-	}
 	return session.Call(cCtx, pkt, respActionID)
 }
 

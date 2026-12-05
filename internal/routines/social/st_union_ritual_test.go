@@ -196,7 +196,9 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenOfferedToday(t *testing.T) {
 		case protocol.ActionIDStUnionGodInfo:
 			_ = protocol.WritePacket(conn, stUnionGodPanelWithRecords([]protocol.StUnionGodRecord{
 				{PlayerID: 999, Name: "同尘", Platform: "qq", Server: "s0",
-					A: 1, B: 34, Time: now.Add(-time.Hour).Unix()},
+					// 用 now 而非 now-1h：凌晨 00:xx 运行时 now-1h 会落到前一天，
+					// 按自然日判定的「今日已上香」会误判为 false。
+					A: 1, B: 34, Time: now.Unix()},
 			}))
 		case protocol.ActionIDStUnionGodIncense:
 			incenseCalls.Add(1)
@@ -303,7 +305,8 @@ func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing
 		case protocol.ActionIDStUnionGodInfo:
 			_ = protocol.WritePacket(conn, stUnionGodPanelWithRecords([]protocol.StUnionGodRecord{
 				{PlayerID: 999, Name: "同尘", Platform: "qq", Server: "s0",
-					A: 1, B: 34, Time: now.Add(-time.Hour).Unix()},
+					// 同上：避免凌晨跨日导致「今日已上香」预检失效。
+					A: 1, B: 34, Time: now.Unix()},
 			}))
 		case protocol.ActionIDStUnionGodIncense:
 			sectIncense.Add(1)

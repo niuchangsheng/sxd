@@ -91,6 +91,49 @@ func TestCaller_SuccessAndTimeoutOverride(t *testing.T) {
 	}
 }
 
+// TestCaller_CallResyncRetriesWithDistinctAttemptTimeouts 验证 CallResync 的两次
+// 尝试各自使用独立 timeout：首次无回包时必须真正发出重同步重试，而不是被
+// 同期限的 parent ctx 提前判定为已取消（2026-12-06 pet_animal 单测暴露）。
+func TestCaller_CallResyncRetriesWithDistinctAttemptTimeouts(t *testing.T) {
+	const (
+		seedAct uint32 = 0x01010004
+		act     uint32 = 0x01010003
+	)
+	var calls atomic.Int32
+	sess := newPipeSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == seedAct {
+			_ = protocol.WritePacket(conn, protocol.NewPacket(seedAct, []byte{0x00}))
+			return
+		}
+		if pkt.ActionID != act {
+			return
+		}
+		if calls.Add(1) == 1 {
+			return // 首次静默丢弃
+		}
+		_ = protocol.WritePacket(conn, protocol.NewPacket(act, []byte{0x01}))
+	})
+
+	ctx := kit.WithTimeoutOverride(context.Background(), 40*time.Millisecond)
+	c := kit.NewCaller(ctx, sess, time.Second)
+	// 预置一次正常收包：真实场景中重同步锚点来自此前的业务动作/回包，
+	// 空链（从未收包/发包）时 CallWithPrevActResync 会安全地放弃重试。
+	if _, err := c.Call(protocol.NewPacket(seedAct, nil), seedAct); err != nil {
+		t.Fatalf("seed call: %v", err)
+	}
+
+	resp, err := c.CallResync(protocol.NewPacketWithAutoPrevAct(act, nil), act)
+	if err != nil {
+		t.Fatalf("CallResync 未完成重试: %v", err)
+	}
+	if resp == nil || len(resp.Payload) != 1 || resp.Payload[0] != 0x01 {
+		t.Fatalf("CallResync 回包异常: %+v", resp)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("重同步应发出 2 次请求, 实际 %d 次", got)
+	}
+}
+
 func TestCaller_PropagatesDisconnectAndCancel(t *testing.T) {
 	// 1. 未连接会话返回 client.ErrNotConnected 且 AbortErr 非空
 	inactive := client.NewRoleSession(client.SessionConfig{RoleID: "role-inactive"})

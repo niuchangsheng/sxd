@@ -111,12 +111,10 @@ func readOnlineGiftItems(r *Reader) ([]OnlineGiftItem, error) {
 
 // BuildClaimAwardPacket 构造领取指定序列号礼包封包 (Module 2, Action 29)。
 //
-// 官方抓包: [Int award_id][Uint32 PrevAct]；PrevAct 链由会话层在发包瞬间
-// 用最近一次动作覆盖，因此这里标记 HasPrevAct。
-func BuildClaimAwardPacket(awardSeqID uint32, prevAct uint32) *Packet {
-	// 2026-11-14 实机：带 PrevAct 的 8 字节 2/29 请求对系统奖励被静默丢弃；
-	// 与 35/0、25/0 一致，优先使用裸 [Int award_id] 载荷。prevAct 参数保留兼容。
-	_ = prevAct
+// 2026-11-14 实机：带 PrevAct 的 8 字节 2/29 请求对系统奖励被静默丢弃；
+// 与 35/0、25/0 一致，使用裸 [Int award_id] 载荷（不参与 PrevAct 尾链）。
+// prevAct 参数仅为兼容存量调用方保留。
+func BuildClaimAwardPacket(awardSeqID uint32, _ uint32) *Packet {
 	w := NewWriter()
 	w.WriteUint32(awardSeqID)
 	return NewPacket(ActionIDItemClaimAward, w.Bytes())

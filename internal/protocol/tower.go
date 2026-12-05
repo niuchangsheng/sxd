@@ -251,7 +251,7 @@ func BuildSealSoulGetTowerKeyPacket(prevAct uint32) *Packet {
 	if prevAct != 0 {
 		w.WriteUint32(prevAct)
 	}
-	return NewPacket(ActionIDSealSoulGetTowerKey, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDSealSoulGetTowerKey, w.Bytes())
 }
 
 // BuildSealSoulSellPacket 构造出售/分解灵件封包 (Module 34, Action 8)。
@@ -261,7 +261,7 @@ func BuildSealSoulSellPacket(soulID int32, prevAct uint32) *Packet {
 	if prevAct != 0 {
 		w.WriteUint32(prevAct)
 	}
-	return NewPacket(ActionIDSealSoulSell, w.Bytes())
+	return NewPacketWithExplicitPrevActTail(ActionIDSealSoulSell, w.Bytes())
 }
 
 // --------------------------------------------------------------------------------

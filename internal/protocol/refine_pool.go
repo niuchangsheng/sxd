@@ -182,7 +182,7 @@ func BuildRefinePoolPanelPacket(prevAct uint32) *Packet {
 		prevAct = ActionIDRefinePoolOpen
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDRefinePoolPanel, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDRefinePoolPanel, w.Bytes())
 }
 
 // BuildRefineExecutePacket 构造淬炼执行封包 (Module 282, Action 1)。

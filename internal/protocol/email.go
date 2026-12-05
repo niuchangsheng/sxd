@@ -96,7 +96,7 @@ func BuildEmailGetAttachmentPacket(mailID int32, prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(mailID)
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDEmailGetAttachmentAward, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDEmailGetAttachmentAward, w.Bytes())
 }
 
 // ParseEmailGetAttachmentResult 解析单封邮件附件领取回包: uint8 业务结果码。
