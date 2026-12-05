@@ -90,7 +90,9 @@ func reconnectQuestSession(ctx context.Context, session *client.RoleSession) boo
 		return false
 	}
 	if session.State() == client.StateActive {
-		return session.EnsureFreshConnection(ctx, 0) == nil
+		// 剧情副本单场战斗后 Mod 4 上下文即失效，必须立即换新会话；
+		// 本函数自身已有 3 分钟节流，绕过强制重建的 90 秒合并窗口。
+		return session.EnsureFreshConnectionForce(ctx) == nil
 	}
 	return waitForReconnect(ctx, session.State, 5*time.Second, 60*time.Second)
 }

@@ -19,6 +19,14 @@ import (
 // crossServerMaxReconnectAttempts 临时仙界跨服城镇会话的最大建连尝试次数。
 const crossServerMaxReconnectAttempts = 2
 
+// CrossKeepaliveMinMainAge 主服连接至少存活该时长后，才恢复/建立常驻跨服辅助连接。
+//
+// 重型玩法在登录早期会以 30~60 秒的节奏主动重建主服会话。若辅助连接此时在线，
+// 每次重建都必须先关闭它，而网关释放旧辅助会话需要 20~75 秒，表现为新主服登录
+// 握手被连续断开（2026-12-06 s1 实测）。恢复路径同样遵守该最小年龄；周期巡检
+// 由 cross_keepalive 例程按 20 秒粒度检查，仍早于服务端 120 秒回收阈值。
+const CrossKeepaliveMinMainAge = 90 * time.Second
+
 // FetchCrossServerCredentials 通过主服会话申请仙界跨服节点登录凭据 (Mod 96 Act 0)。
 //
 // 官方客户端在连接仙界节点前会先调用 Mod_StcLogin_Base.get_login_info 获取
@@ -245,6 +253,14 @@ func (s *RoleSession) OpenCrossServerSessionWithInfo(ctx context.Context, cred *
 // 同步执行可避免后台野协程与主调度器的下一个业务任务并发向主服发 96/0 破坏 PrevAct 链。
 func (s *RoleSession) restoreCrossKeepalive() {
 	if s == nil || s.isCustomDialer || s.State() != StateActive || s.ctx == nil {
+		return
+	}
+	// 主服刚重建时先不恢复辅助连接：避免紧随其后的重型玩法重建主服时，
+	// 又要在网关释放窗口内等待旧辅助会话（20~75s 握手被断）。
+	// 周期巡检会在主服达到最小年龄后自动恢复。
+	if since := s.ConnectionSince(); !since.IsZero() && time.Since(since) < CrossKeepaliveMinMainAge {
+		slog.Debug("主服连接仍年轻，暂缓恢复常驻跨服辅助连接",
+			"role_id", s.RoleID(), "conn_age", time.Since(since).Round(time.Second))
 		return
 	}
 	rCtx, cancel := context.WithTimeout(s.ctx, 8*time.Second)

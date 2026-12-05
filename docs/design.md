@@ -26,7 +26,7 @@
 | 文件 | 核心职责 |
 | :--- | :--- |
 | [transport.go](../internal/client/transport.go) | 单代 TCP 连接传输对象 `connTransport`：独占 `net.Conn`、写锁与 10s 写超时（写错/超时立即断链防帧错乱）、16KB `bufio.Reader` 读循环、本代 `pendingCalls` 路由表与连接级 `ctx/cancel`；断线时整对象销毁并排空等待通道，从结构上杜绝跨连接串包 |
-| [session.go](../internal/client/session.go) | `RoleSession` 生命周期状态机（`Disconnected`/`Connecting`/`Authenticating`/`Active`/`Reconnecting`/`Closed`）、`AwaitActive` 事件等待、`cfgMu` 并发安全配置快照与串行换票、主动重建（`EnsureFreshConnection` + 可取消的 `ctxMutex` + `1.5s` 网关释放缓冲）、幂等 `finalize`（状态机自然终止后仍执行 `onAfterClose` 清理）、`Close`/`onBeforeClose` 离城时序、`0/6` 半开僵尸连接活性探针（`StaleProbeInterval`）与回包回调 panic 隔离 |
+| [session.go](../internal/client/session.go) | `RoleSession` 生命周期状态机（`Disconnected`/`Connecting`/`Authenticating`/`Active`/`Reconnecting`/`Closed`）、`AwaitActive` 事件等待、`cfgMu` 并发安全配置快照与串行换票、主动重建（`EnsureFreshConnection` + 可取消的 `ctxMutex` + `1.5s` 网关释放缓冲 + 强制重建 90s 合并窗口，剧情副本经 `EnsureFreshConnectionForce` 绕过）、幂等 `finalize`（状态机自然终止后仍执行 `onAfterClose` 清理）、`Close`/`onBeforeClose` 离城时序、`0/6` 半开僵尸连接活性探针（`StaleProbeInterval`）与回包回调 panic 隔离 |
 | [child_session.go](../internal/client/child_session.go) | 统一派生子会话工厂 `openChildSession(lifeCtx, waitCtx, ...)`：分离生命周期上下文与激活等待超时，统一处理 `AwaitActive`、失败回收与关闭主服半开探针 |
 | [metrics.go](../internal/client/metrics.go) | 线程安全连接健康度快照 `SessionMetrics`（连接代数、存活/收包间隔、被动断线、主动重建、握手失败、半开探针、跨服保活状态与最近断线原因），供 Web `/api/roles` 透出 |
 | [prevact.go](../internal/client/prevact.go) | 并发安全的 `PrevActChain` 状态机：统一管理业务尾链锚点、失步标记（`chainDirty`）、最近 32 条收包环形诊断缓冲与载荷覆写 |
@@ -35,7 +35,7 @@
 | [town_practice.go](../internal/client/town_practice.go) | 主城切换（`EnterTown`/`ReturnToTown`）与城镇打坐练功协议封装 |
 | [beelzebub_session.go](../internal/client/beelzebub_session.go) / [beelzebub_trials.go](../internal/client/beelzebub_trials.go) | 魔王试炼（Mod 57）会话封装、组队与自动挑战编排 |
 | [tower_actions.go](../internal/client/tower_actions.go) | 六道轮回塔（Mod 32）与背包物品出售封装 |
-| [cross_server.go](../internal/client/cross_server.go) / [saint_area.go](../internal/client/saint_area.go) / [sect_town.go](../internal/client/sect_town.go) / [server_chat_room.go](../internal/client/server_chat_room.go) | 仙界常驻保活辅助连接（`94/0` + `6/12`，不进城，抵御 5 分钟墙钟扫描回收；建连采用「锁外 I/O + 提交前代际校验」两阶段，不阻塞主服重连/关闭/观测）、仙界城镇（`onBeforeClose` 发送 `95/2 leave_town`，`onAfterClose` 同步短超时恢复常驻辅助连接）、圣域（含 `sa_dragon_area` Module 362）、仙盟城镇与独立聊天服子会话 |
+| [cross_server.go](../internal/client/cross_server.go) / [saint_area.go](../internal/client/saint_area.go) / [sect_town.go](../internal/client/sect_town.go) / [server_chat_room.go](../internal/client/server_chat_room.go) | 仙界常驻保活辅助连接（`94/0` + `6/12`，不进城，抵御 5 分钟墙钟扫描回收；建连采用「锁外 I/O + 提交前代际校验」两阶段，不阻塞主服重连/关闭/观测；主服存活不足 90 秒时暂缓建立/恢复，避开重型玩法启动期的重建风暴与网关释放窗口）、仙界城镇（`onBeforeClose` 发送 `95/2 leave_town`，`onAfterClose` 同步短超时恢复常驻辅助连接）、圣域（含 `sa_dragon_area` Module 362）、仙盟城镇与独立聊天服子会话 |
 | [mock_server.go](../internal/client/mock_server.go) | 供离线调试、沙箱与单元测试使用的虚拟协议服务端 `runMockGameServer` |
 | [cache.go](../internal/platform/cache.go) | `TicketCache` 按 `platform:username` 维度的账号级换票门闩（`accountLoginGate`）与最小换票间隔（默认 3s）：不同账号并发换票互不阻塞，同账号多区服运行期严格串行防互顶 |
 

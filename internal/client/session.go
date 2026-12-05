@@ -63,10 +63,13 @@ const (
 	// 重连退避最长 5 分钟，这里只给「恢复窗口」留 60 秒；超时后由调度器
 	// 按 90 秒短重试，避免单个 Routine 长时间占住角色调度队列。
 	sessionActiveWait = 60 * time.Second
-	// forceRebuildCoalesce 强制重建（maxAge=0）的连续合并窗口：距上一次强制
-	// 重建不足 2 秒时直接复用（防止两个玩法在恢复瞬间连环拆连接）；更早的
-	// 重建不合并，剧情副本单场战斗后仍需全新 Mod 4 上下文。
-	forceRebuildCoalesce = 2 * time.Second
+	// forceRebuildCoalesce 强制重建（maxAge=0）相对「任意一次主动重建」的合并窗口。
+	//
+	// 业务静默丢包会触发多个例程各自请求强制重建；若刚重建过（<90s），当前会话
+	// 本身仍然年轻，拆掉它再登录只会撞上网关释放窗口，形成反复重连。
+	// 剧情副本（quest_cycle）的强制重建由自身 3 分钟节流且需要全新 Mod 4 上下文，
+	// 通过 EnsureFreshConnectionForce 绕过本窗口。
+	forceRebuildCoalesce = 90 * time.Second
 	// intentionalReconnectGrace 主动断开后等待网关释放旧会话的最小间隔。
 	// 2026-11-28 实测：0ms 立即重拨会导致网关在 5 秒后 EOF 踢断新握手，
 	// 留出 1.5 秒释放窗口即可首轮握手直接通过。
@@ -221,9 +224,9 @@ type RoleSession struct {
 	prevAct      *PrevActChain
 	lastSendTime atomic.Int64
 	lastRxTime   atomic.Int64
-	// lastForceRebuild 最近一次强制重建（maxAge=0）的时间戳 (UnixNano)，用于
-	// 合并连续强制重建请求。
-	lastForceRebuild atomic.Int64
+	// lastIntentionalRebuild 最近一次成功主动重建（任意 maxAge）的时间戳 (UnixNano)，
+	// 用于合并紧随其后的强制重建请求，避免业务丢包恢复引发重建风暴。
+	lastIntentionalRebuild atomic.Int64
 
 	// connGeneration 每次成功建立新连接后递增，供「主动重建会话」等待新连接使用。
 	connGeneration atomic.Uint64
@@ -854,12 +857,25 @@ const HealthySessionAge = 3 * time.Minute
 // 在登录后的早期窗口内才能稳定完成。
 //
 // maxAge == 0 表示强制重建（调用方需要全新的服务端会话上下文，例如剧情副本
-// 单场战斗后 Mod 4 上下文失效）。距上一次强制重建不足 2 秒的连续请求会被
-// 合并，避免多个玩法在恢复瞬间连环拆连接。
+// 单场战斗后 Mod 4 上下文失效）。距上一次任意主动重建不足 forceRebuildCoalesce
+// （90 秒）的强制请求会被合并——刚重建过的会话仍然年轻，连续拆除只会撞上
+// 网关释放窗口。确实必须立即换上下文的剧情副本使用 EnsureFreshConnectionForce。
 //
 // 会话正在重连/认证时先等待状态机恢复（最多 sessionActiveWait），而不是立即
 // 返回「未连接」；只有会话已关闭或等待超时才返回错误，交由调度器 90 秒重试。
 func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Duration) error {
+	return s.ensureFreshConnection(ctx, maxAge, false)
+}
+
+// EnsureFreshConnectionForce 强制重建且绕过 forceRebuildCoalesce 合并窗口。
+//
+// 仅用于确实需要全新服务端上下文、且自身已有节流的路径（当前为剧情副本
+// quest_cycle：单场战斗后 Mod 4 上下文失效，自身按 3 分钟节流）。
+func (s *RoleSession) EnsureFreshConnectionForce(ctx context.Context) error {
+	return s.ensureFreshConnection(ctx, 0, true)
+}
+
+func (s *RoleSession) ensureFreshConnection(ctx context.Context, maxAge time.Duration, bypassForceCoalesce bool) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -900,11 +916,14 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 		age = time.Since(since)
 	}
 	if maxAge == 0 {
-		// 强制重建合并窗口：只有「刚发生过的强制重建」才合并，连接本身
-		// 新不代表服务端业务上下文新（例如剧情副本一场战斗后上下文已失效）。
-		if last := s.lastForceRebuild.Load(); last != 0 {
-			if time.Since(time.Unix(0, last)) < forceRebuildCoalesce {
-				return nil
+		// 强制重建合并窗口：距任意一次主动重建不足 90 秒时直接复用。
+		// 业务静默丢包会触发多个例程各自请求强制重建；刚重建过的会话仍然
+		// 年轻，拆掉再登录只会撞上网关释放窗口，形成反复重连。
+		if !bypassForceCoalesce {
+			if last := s.lastIntentionalRebuild.Load(); last != 0 {
+				if time.Since(time.Unix(0, last)) < forceRebuildCoalesce {
+					return nil
+				}
 			}
 		}
 	} else if age <= maxAge {
@@ -934,9 +953,8 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 			}
 			return waitErr
 		}
-		if maxAge == 0 {
-			s.lastForceRebuild.Store(time.Now().UnixNano())
-		}
+		// 记录任意一次主动重建的完成时刻，供后续强制重建合并。
+		s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 		return nil
 	}
 
@@ -958,9 +976,8 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 			}
 			return waitErr
 		}
-		if maxAge == 0 {
-			s.lastForceRebuild.Store(time.Now().UnixNano())
-		}
+		// 记录任意一次主动重建的完成时刻，供后续强制重建合并。
+		s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 		return nil
 	}
 
@@ -975,10 +992,8 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 		s.stateMu.RUnlock()
 
 		if s.ConnectionGeneration() > gen && st == StateActive {
-			if maxAge == 0 {
-				// 以「重建完成」时刻为准合并紧随其后的强制重建请求。
-				s.lastForceRebuild.Store(time.Now().UnixNano())
-			}
+			// 以「重建完成」时刻为准合并紧随其后的强制重建请求。
+			s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 			return nil
 		}
 		if st == StateClosed {

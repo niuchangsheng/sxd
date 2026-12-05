@@ -24,9 +24,81 @@ func buildMockStCrossInfoPayload() []byte {
 	return w.Bytes()
 }
 
+// disableCrossKeepaliveAgeGate 关闭「主服最小存活年龄」门槛，供需要立即建连的
+// 存量用例使用。
+func disableCrossKeepaliveAgeGate(t *testing.T) {
+	t.Helper()
+	old := crossKeepaliveMinMainAge
+	crossKeepaliveMinMainAge = 0
+	t.Cleanup(func() { crossKeepaliveMinMainAge = old })
+}
+
+// TestCrossKeepaliveRoutine_WaitsForMainSessionAge 验证主服刚建立时暂不建立
+// 常驻跨服辅助连接，避免与重型玩法的主动重建发生「关闭辅助连接 → 网关释放
+// 窗口 → 主服握手被断」的循环。
+func TestCrossKeepaliveRoutine_WaitsForMainSessionAge(t *testing.T) {
+	old := crossKeepaliveMinMainAge
+	crossKeepaliveMinMainAge = time.Hour
+	t.Cleanup(func() { crossKeepaliveMinMainAge = old })
+
+	mainSrv, mainCli := net.Pipe()
+	defer mainSrv.Close()
+	defer mainCli.Close()
+
+	var credCalls, dialCrossCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(mainSrv)
+			if err != nil {
+				return
+			}
+			if pkt.ActionID == protocol.ActionIDStcLoginGetInfo {
+				credCalls.Add(1)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:     "role-keepalive-young",
+		RoleName:   "保活年龄门槛测试",
+		ServerAddr: "main-mock:8200",
+		Dialer: func(_ context.Context, _, addr string) (net.Conn, error) {
+			if addr != "main-mock:8200" {
+				dialCrossCalls.Add(1)
+			}
+			return mainCli, nil
+		},
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := sess.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer sess.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sess.State() != client.StateActive {
+		t.Fatalf("session not active: %s", sess.State())
+	}
+
+	if err := NewCrossKeepaliveRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("keepalive run: %v", err)
+	}
+	if sess.HasCrossSession() {
+		t.Fatal("主服连接仍年轻，不应建立常驻跨服辅助连接")
+	}
+	if credCalls.Load() != 0 || dialCrossCalls.Load() != 0 {
+		t.Fatalf("不应申请凭据或拨号: cred=%d dial=%d", credCalls.Load(), dialCrossCalls.Load())
+	}
+}
+
 // TestCrossKeepaliveRoutine_MaintainsLoginOnlyCrossSession 验证保活任务建立并复用
 // 仅登录、不进仙界城镇 (95/0) 的常驻跨服辅助会话。
 func TestCrossKeepaliveRoutine_MaintainsLoginOnlyCrossSession(t *testing.T) {
+	disableCrossKeepaliveAgeGate(t)
 	mainSrv, mainCli := net.Pipe()
 	crossSrv, crossCli := net.Pipe()
 	defer mainSrv.Close()
@@ -124,6 +196,7 @@ func TestCrossKeepaliveRoutine_MaintainsLoginOnlyCrossSession(t *testing.T) {
 
 // TestCrossKeepaliveRoutine_FailureReturnsCooldown 验证跨服凭据失败时返回短冷却退避。
 func TestCrossKeepaliveRoutine_FailureReturnsCooldown(t *testing.T) {
+	disableCrossKeepaliveAgeGate(t)
 	mainSrv, mainCli := net.Pipe()
 	defer mainSrv.Close()
 	defer mainCli.Close()

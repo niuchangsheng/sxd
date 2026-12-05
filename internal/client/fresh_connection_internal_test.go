@@ -218,13 +218,49 @@ func TestEnsureFreshConnection_ForceRebuildCoalesced(t *testing.T) {
 		t.Fatalf("应建立新连接, gen %d -> %d", gen, s.ConnectionGeneration())
 	}
 
-	// 紧接着的第二次强制重建应被合并（连接建立不足 3 秒）。
+	// 紧接着的第二次强制重建应被合并（处于 90 秒合并窗口内）。
 	gen = s.ConnectionGeneration()
 	if err := s.EnsureFreshConnection(context.Background(), 0); err != nil {
 		t.Fatalf("coalesced force rebuild: %v", err)
 	}
 	if s.ConnectionGeneration() != gen {
 		t.Fatalf("刚重建过的连接不应再次拆迁, gen %d -> %d", gen, s.ConnectionGeneration())
+	}
+}
+
+// TestEnsureFreshConnection_ForceCoalescedAfterAgeRebuild 验证业务静默丢包触发的
+// 强制重建会与「刚完成的主动重建」合并；确实需要新上下文的剧情副本通过
+// EnsureFreshConnectionForce 绕过合并。
+func TestEnsureFreshConnection_ForceCoalescedAfterAgeRebuild(t *testing.T) {
+	s := newPipeSessionForEnsure(t, "role-force-after-age")
+
+	// 一次 age-based 主动重建，记录 lastIntentionalRebuild。
+	s.connSince.Store(time.Now().Add(-time.Minute).UnixNano())
+	gen := s.ConnectionGeneration()
+	if err := s.EnsureFreshConnection(context.Background(), 10*time.Second); err != nil {
+		t.Fatalf("age rebuild: %v", err)
+	}
+	if s.ConnectionGeneration() <= gen {
+		t.Fatalf("应建立新连接, gen %d -> %d", gen, s.ConnectionGeneration())
+	}
+	ageGen := s.ConnectionGeneration()
+
+	// 90 秒窗口内的强制重建应复用刚建立的会话。
+	if err := s.EnsureFreshConnection(context.Background(), 0); err != nil {
+		t.Fatalf("coalesced force rebuild: %v", err)
+	}
+	if s.ConnectionGeneration() != ageGen {
+		t.Fatalf("刚重建过的会话不应再次拆迁 (强制重建合并), gen %d -> %d",
+			ageGen, s.ConnectionGeneration())
+	}
+
+	// 剧情副本等需要全新上下文的路径绕过合并窗口。
+	if err := s.EnsureFreshConnectionForce(context.Background()); err != nil {
+		t.Fatalf("force rebuild bypass: %v", err)
+	}
+	if s.ConnectionGeneration() <= ageGen {
+		t.Fatalf("EnsureFreshConnectionForce 应绕过合并窗口, gen %d -> %d",
+			ageGen, s.ConnectionGeneration())
 	}
 }
 
