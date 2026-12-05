@@ -10,6 +10,28 @@ import (
 	"io"
 )
 
+// maxDecompressedSize 单包解压后的最大字节数。
+//
+// 与 MaxPayloadSize 保持一致：压缩帧本身受 16MB 上限约束，但 zlib 的压缩比
+// 可以达到数百倍，若不限制输出，一个 16MB 的压缩炸弹即可耗尽进程内存。
+const maxDecompressedSize = int64(MaxPayloadSize)
+
+// readAllLimited 读取 r 直到 EOF，但最多接受 limit 字节。
+// 超过上限时返回 ok=false，调用方按「解压失败」降级处理。
+func readAllLimited(r io.Reader, limit int64) ([]byte, bool) {
+	if limit < 0 {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, false
+	}
+	if int64(len(data)) > limit {
+		return nil, false
+	}
+	return data, true
+}
+
 // ZlibMagicByte zlib 标准头部压缩方法与标志字节 (CMF，通常为 0x78)
 const ZlibMagicByte byte = 0x78
 
@@ -55,9 +77,10 @@ func DecompressIfNeeded(src []byte) ([]byte, error) {
 	}
 	defer r.Close()
 
-	decompressed, err := io.ReadAll(r)
-	if err != nil {
-		// 流式解压中途校验失败或中断，自愈降级为未压缩原始数据
+	decompressed, ok := readAllLimited(r, maxDecompressedSize)
+	if !ok {
+		// 流式解压中途校验失败、中断或输出超过上限（压缩炸弹），
+		// 自愈降级为未压缩原始数据。
 		dst := make([]byte, len(src))
 		copy(dst, src)
 		return dst, nil
@@ -78,8 +101,8 @@ func DecompressWholePacketIfNeeded(body []byte) ([]byte, bool) {
 	}
 	defer r.Close()
 
-	decompressed, err := io.ReadAll(r)
-	if err != nil || len(decompressed) < 2 {
+	decompressed, ok := readAllLimited(r, maxDecompressedSize)
+	if !ok || len(decompressed) < 2 {
 		return nil, false
 	}
 	return decompressed, true

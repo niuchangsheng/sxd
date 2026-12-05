@@ -115,6 +115,7 @@ func (m *sessionManager) ListRoles() []web.RoleInfo {
 				HandshakeFailures:     metrics.HandshakeFailures,
 				StaleProbeTriggers:    metrics.StaleProbeTriggers,
 				CrossSessionActive:    metrics.CrossSessionActive,
+				PlayerStateSynced:     metrics.PlayerStateSynced,
 				LastDisconnectReason:  metrics.LastDisconnectReason,
 			}
 		}

@@ -1,5 +1,15 @@
 # PrevAct 链锚点：官方客户端取「最后收到的包」
 
+> **后续更正（2026-11-22，见 [prevact-chain-heartbeat-recon.md](./prevact-chain-heartbeat-recon.md)）**：
+> 本页「锚点 = 最近收到的包」的结论只在部分场景成立。服务端对带参请求校验的是
+> **上一条业务请求动作**，心跳 `0x4B` 在 `357/0` 等模块会被拒绝；但 Mod 4/`35/0`
+> 等模块也接受心跳锚点，说明锚点合法性是模块相关的。当前实现：
+> - 自动尾链 `PrevActAutoBusiness` 使用 `lastBusiness`（不含心跳），链失步时回退 `lastAck`；
+> - 超时重同步重试使用「重试时刻最近收到的包」作为显式锚点；
+> - 存量 `BuildXxx(prevAct)` Builder 在构造时由调用方决定锚点，不做统一改写。
+>
+> 排查静默丢包时，不要只看本页结论，需结合目标模块的 recon 记录。
+
 日期: 2026-11-15
 账号: qq s0 (s0-tongchen)
 抓包: `/tmp/wuliangjiehai.pcapng`（无量劫海）、`/tmp/henduo.pcapng`（多玩法）

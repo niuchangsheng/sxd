@@ -127,6 +127,10 @@ func (t *connTransport) registerPending(actionID uint32) (chan *protocol.Packet,
 
 // deliverPending 将收到的回包投递给本代连接上首个等待该 ActionID 的调用方。
 // 返回 true 表示成功匹配到了挂起调用。
+//
+// 注意：匹配键只有 ActionID，同一 ActionID 的多个在途调用按 FIFO 配对，
+// 依赖服务端按请求顺序回包。若同一连接上可能同时存在多个同 ActionID 请求，
+// 或服务端可能下发同 ActionID 的主动推送，需要调用方自行保证在途唯一性。
 func (t *connTransport) deliverPending(pkt *protocol.Packet) bool {
 	t.pendingMu.Lock()
 	calls, ok := t.pending[pkt.ActionID]
@@ -178,14 +182,28 @@ func (t *connTransport) drainPending() {
 
 // writeLocked 在独占写锁与写超时保护下向底层 TCP 连接写入数据。
 // 若写入失败或超时，立即关闭连接并取消本代 ctx，防止 TCP 帧边界错乱。
-func (t *connTransport) writeLocked(fn func(net.Conn) error) error {
+//
+// 写截止时间取「调用方 ctx deadline」与「10s 写超时」的较小者：调用方设置
+// 1s 业务超时时，不能让 goroutine 在 Write 上阻塞到 10s。ctx 已取消时把
+// 截止时间设为当前时刻，让 Write 立即失败而不是继续发送已过期请求。
+func (t *connTransport) writeLocked(ctx context.Context, fn func(net.Conn) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
 
 	if t.conn == nil {
 		return ErrNotConnected
 	}
-	_ = t.conn.SetWriteDeadline(time.Now().Add(transportWriteTimeout))
+	deadline := time.Now().Add(transportWriteTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if ctx.Err() != nil {
+		deadline = time.Now()
+	}
+	_ = t.conn.SetWriteDeadline(deadline)
 	if err := fn(t.conn); err != nil {
 		_ = t.conn.Close()
 		t.conn = nil

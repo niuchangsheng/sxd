@@ -15,6 +15,7 @@ type SessionMetrics struct {
 	HandshakeFailures     uint64 `json:"handshake_failures"`
 	StaleProbeTriggers    uint64 `json:"stale_probe_triggers"`
 	CrossSessionActive    bool   `json:"cross_session_active"`
+	PlayerStateSynced     bool   `json:"player_state_synced"`
 	LastDisconnectReason  string `json:"last_disconnect_reason,omitempty"`
 }
 
@@ -22,10 +23,14 @@ type SessionMetrics struct {
 func (s *RoleSession) Metrics() SessionMetrics {
 	now := time.Now()
 	var connAgeSec int64
-	if since := s.ConnectionSince(); !since.IsZero() {
-		connAgeSec = int64(now.Sub(since).Seconds())
-		if connAgeSec < 0 {
-			connAgeSec = 0
+	// 连接年龄只在 Active 时有意义：断开/重连期间 connSince 仍是上一代建连时间，
+	// 继续对外展示会让人误以为连接一直健康存活。
+	if s.State() == StateActive {
+		if since := s.ConnectionSince(); !since.IsZero() {
+			connAgeSec = int64(now.Sub(since).Seconds())
+			if connAgeSec < 0 {
+				connAgeSec = 0
+			}
 		}
 	}
 	var lastRxAgeSec int64
@@ -49,6 +54,7 @@ func (s *RoleSession) Metrics() SessionMetrics {
 		HandshakeFailures:     s.handshakeFailures.Load(),
 		StaleProbeTriggers:    s.staleProbeTriggers.Load(),
 		CrossSessionActive:    s.HasCrossSession(),
+		PlayerStateSynced:     s.PlayerStateSynced(),
 		LastDisconnectReason:  lastReason,
 	}
 }

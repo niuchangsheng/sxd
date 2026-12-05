@@ -15,12 +15,24 @@ import (
 // PrevActChain 管理单条网关连接内的业务动作尾链 (PrevAct) 状态与诊断环形缓冲。
 //
 // 不变量：
-//   - 心跳动作 (heartbeatActionID，默认 0x0000004B) 不参与业务尾链，不推进
-//     lastBusiness / lastAck，也不作为业务锚点回退值；
+//   - 心跳动作 (heartbeatActionID，默认 0x0000004B) 不参与自动业务尾链，不推进
+//     lastBusiness / lastAck，也不作为自动锚点回退值；
 //   - 带业务尾链的请求超时（服务端静默丢弃）后通过 MarkDirty 标记链失步，
 //     下一次业务请求自动回退到服务端最后确认的 lastAck，避免连环污染；
 //   - 收到任意非心跳业务回包后通过 RecordAck 更新 lastAck 并清除失步标记；
 //   - 建立新连接时调用 Reset 清空旧连接的全部锚点状态。
+//
+// 两套锚点约定（这是当前协议层的既成事实，新增代码请明确选择）：
+//  1. 发送时填充 (PrevActAutoBusiness)：会话层在 writeLocked 内用 BusinessAnchor()
+//     覆盖载荷末 4 字节，锚点与发送顺序严格一致。新代码应优先使用。
+//  2. 构造时显式锚点 (PrevActNone/PrevActExplicit)：调用方在 Builder 里写入
+//     LastActionID()/LastBusinessActionID() 快照，会话层不改写。存量模块多数
+//     属于此类；其中少数模块（如 35/0）历史上确实以心跳动作作为合法锚点，
+//     因此 LastActionID()（含心跳）仍被保留，不能简单全局替换。
+//
+// 心跳不参与「自动锚点」不等于服务端对显式锚点的心跳处理一致：实测不同模块
+// 对 0x4B 的接受度不同（357/0 拒绝、Mod 4/35/0 接受）。新增带参请求请按
+// docs/protocol-spec.md 的 PrevAct 章节选择锚点，并用探针验证。
 type PrevActChain struct {
 	heartbeatActionID uint32
 
@@ -54,12 +66,20 @@ func (c *PrevActChain) Reset() {
 	c.chainDirty.Store(false)
 }
 
-// RecordSent 记录已成功写入线路的封包动作号。心跳不推进业务锚点。
+// RecordSent 记录已成功写入线路、且参与业务尾链的封包动作号。
+// 心跳不推进业务锚点。
 func (c *PrevActChain) RecordSent(actionID uint32) {
 	c.lastSent.Store(actionID)
 	if actionID != c.heartbeatActionID {
 		c.lastBusiness.Store(actionID)
 	}
+}
+
+// RecordSentUnstamped 记录未携带（或未由会话层填充）PrevAct 尾链的封包。
+// 只推进 lastSent 供心跳空闲判断使用，不推进 lastBusiness：压缩帧、原始字节
+// 帧的末尾不是尾链锚点，把它们当成业务锚点会让后续自动 PrevAct 指向错误动作。
+func (c *PrevActChain) RecordSentUnstamped(actionID uint32) {
+	c.lastSent.Store(actionID)
 }
 
 // RecordRx 记录从网关读取到的任意封包动作号（含推送、回包、心跳回包），供诊断与重同步参考。

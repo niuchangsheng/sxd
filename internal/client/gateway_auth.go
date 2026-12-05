@@ -146,14 +146,14 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		connCtx = regConnCtx
 	}
 
-	if err := s.sendOnTransport(t, loginPkt); err != nil {
+	if err := s.sendOnTransport(ctx, t, loginPkt); err != nil {
 		return fmt.Errorf("client: failed to send login packet: %w", err)
 	}
 
 	// 官方流水线对齐：官方微端在发送 M0:A0 登录请求后，立刻连发 Action 72 触发场景与分线初始化
 	if loginRespActionID == protocol.ActionIDPlayerLogin {
 		step1Pkt := protocol.BuildPlayerInitStep1Packet(0x00000000)
-		_ = s.sendOnTransport(t, step1Pkt)
+		_ = s.sendOnTransport(ctx, t, step1Pkt)
 	}
 
 	var connDone <-chan struct{}
@@ -225,10 +225,12 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		} else {
 			res, pErr := protocol.ParsePlayerLoginResult(respPkt.Payload)
 			if pErr != nil {
-				return fmt.Errorf("client: invalid login response payload: %w", err)
+				return fmt.Errorf("client: invalid login response payload: %w", pErr)
 			}
 			if res.Result != 0 {
-				return fmt.Errorf("client: login failed with status code %d", res.Result)
+				// 与 GoldenLayout 分支保持一致：凭据/账号被拒必须包装 ErrAuthRejected，
+				// 否则 shouldRefreshCredentials 的「认证被拒立即换票」策略不会生效。
+				return fmt.Errorf("%w: login failed with status code %d", ErrAuthRejected, res.Result)
 			}
 			s.UpdatePlayerState(func(ps *PlayerState) {
 				if res.Level > 0 {
@@ -254,12 +256,17 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrSessionClosed) || (connCtx != nil && connCtx.Err() != nil) {
 			return fmt.Errorf("client: init step 1 failed (connection lost): %w", err)
 		}
+		// 非断线错误（典型为服务端静默丢包超时）不阻断握手，但必须留下痕迹：
+		// 否则会话会以「无城镇信息」的状态静默激活。
+		slog.Warn("握手步 1 场景初始化未完成，城镇信息暂不可用",
+			"role_id", s.cfg.RoleID, "error", err)
+	} else if initRes, pErr := protocol.ParsePlayerInitStep1Result(step1Resp.Payload); pErr == nil {
+		s.UpdatePlayerState(func(ps *PlayerState) {
+			ps.TownID = int(initRes.TownID)
+		})
 	} else {
-		if initRes, pErr := protocol.ParsePlayerInitStep1Result(step1Resp.Payload); pErr == nil {
-			s.UpdatePlayerState(func(ps *PlayerState) {
-				ps.TownID = int(initRes.TownID)
-			})
-		}
+		slog.Warn("握手步 1 回包解析失败，城镇信息暂不可用",
+			"role_id", s.cfg.RoleID, "error", pErr)
 	}
 
 	// 2. Step 2: 场景进阶同步 (ActionID 0x00000063，携带前序动作 0x0048，单向通知包)
@@ -281,8 +288,16 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrSessionClosed) || (connCtx != nil && connCtx.Err() != nil) {
 			return fmt.Errorf("client: init step 4 failed (connection lost): %w", err)
 		}
+		// 资产快照未同步时保持字段零值，并显式告警；严禁再使用伪造的默认资产
+		// 让业务误以为等级/铜钱/背包容量已经可信。
+		slog.Warn("握手步 4 全量资产同步未完成，PlayerState 保持未同步状态",
+			"role_id", s.cfg.RoleID, "error", err)
 	} else {
 		infoRes, pErr := protocol.ParsePlayerLoginResult(step4Resp.Payload)
+		if pErr != nil || infoRes == nil {
+			slog.Warn("握手步 4 资产回包解析失败，PlayerState 保持未同步状态",
+				"role_id", s.cfg.RoleID, "error", pErr)
+		}
 		if pErr == nil && infoRes != nil {
 			s.UpdatePlayerState(func(ps *PlayerState) {
 				if infoRes.RoleName != "" {
@@ -322,6 +337,7 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 					ps.TownMapID = int(infoRes.TownMapID)
 				}
 			})
+			s.markPlayerStateSynced()
 			remainingExp := int64(0)
 			if infoRes.MaxExperience > infoRes.Experience {
 				remainingExp = infoRes.MaxExperience - infoRes.Experience

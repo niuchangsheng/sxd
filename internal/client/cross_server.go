@@ -87,27 +87,47 @@ func (s *RoleSession) EnsureCrossSessionAlive(ctx context.Context) error {
 	if s.crossTownActive.Load() {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
+	curGen := s.ConnectionGeneration()
+
+	// 第一阶段：锁内只做状态判断与旧会话摘除，绝不做网络 I/O。
 	s.crossMu.Lock()
-	defer s.crossMu.Unlock()
-
 	if s.crossTownActive.Load() {
+		s.crossMu.Unlock()
 		return nil
 	}
-	curGen := s.ConnectionGeneration()
 	if s.crossSession != nil {
 		if s.crossSession.State() == StateActive && s.crossParentGen == curGen {
+			s.crossMu.Unlock()
 			return nil
 		}
 		old := s.crossSession
 		s.crossSession = nil
 		s.crossParentGen = 0
+		s.crossMu.Unlock()
+		// 子会话 Close 会等待其自身状态机，必须在锁外执行。
 		old.Close()
+		s.crossMu.Lock()
 	}
-	if s.State() != StateActive {
-		return ErrNotConnected
+	if s.crossBuilding {
+		// 另一调用方正在建连，完成后会提交；本次直接复用其结果。
+		s.crossMu.Unlock()
+		return nil
 	}
+	s.crossBuilding = true
+	s.crossMu.Unlock()
 
+	// 无论建连成功失败都要清除 building 标记。
+	defer func() {
+		s.crossMu.Lock()
+		s.crossBuilding = false
+		s.crossMu.Unlock()
+	}()
+
+	// 第二阶段：无锁建连（dial + 登录最长约 30s），不阻塞主服重连/关闭/观测。
 	life := s.ctx
 	if life == nil {
 		life = ctx
@@ -120,13 +140,26 @@ func (s *RoleSession) EnsureCrossSessionAlive(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("client: 建立常驻跨服会话失败: %w", err)
 	}
-	// 建连期间主服可能已关闭、重连换代或进入跨服城镇；此时必须立刻释放新建连接避免泄漏。
-	if s.State() != StateActive || s.ConnectionGeneration() != curGen || s.crossTownActive.Load() {
+
+	// 第三阶段：提交前重新校验代际与场景，建连期间主服可能已关闭/换代/进入跨服城镇。
+	s.crossMu.Lock()
+	discard := s.State() != StateActive ||
+		s.ConnectionGeneration() != curGen ||
+		s.crossTownActive.Load()
+	if !discard && s.crossSession != nil && s.crossSession.State() == StateActive && s.crossParentGen == curGen {
+		// 已有其它路径提交了同代常驻连接（防御性兜底）。
+		discard = true
+	}
+	if !discard {
+		s.crossSession = cross
+		s.crossParentGen = curGen
+	}
+	s.crossMu.Unlock()
+
+	if discard {
 		cross.Close()
 		return ErrNotConnected
 	}
-	s.crossSession = cross
-	s.crossParentGen = curGen
 	slog.Info("跨服辅助会话已常驻",
 		"role_id", s.cfg.RoleID, "cross_role_id", cross.RoleID())
 	return nil
@@ -199,6 +232,12 @@ func (s *RoleSession) OpenCrossServerSessionWithInfo(ctx context.Context, cred *
 		s.crossTownActive.Store(false)
 		s.restoreCrossKeepalive()
 	}
+	// 子会话可能在 openChildSession 返回到这里之间已经自然终止；此时 runLoop
+	// 的 finalize 已经执行过，但当时 onAfterClose 还是 nil。显式补一次清理，
+	// 避免 crossTownActive 永久卡在 true。
+	if cross.State() == StateClosed {
+		cross.onAfterClose()
+	}
 	return cross, nil
 }
 
@@ -246,6 +285,11 @@ func (s *RoleSession) openCrossServerSession(lifeCtx, waitCtx context.Context, c
 		// 常驻辅助连接随主会话无限自愈：8219 偶发 EOF 后自动向主服换取新一次性 PassCode。
 		// 若主服此时存在在途业务请求 (hasPendingCalls)，跳过本次后台换票，避免 96/0 并发打断主服 PrevAct 链，
 		// 交由主调度空隙的 cross_keepalive 干净重建。
+		//
+		// 已知残余竞态：hasPendingCalls 与随后的 Call 不是原子操作，仍存在极窄的
+		// 「检查通过 → 业务请求挂起 → 96/0 插入」窗口。彻底修复需要主服 RPC 级的
+		// 业务/控制面串行门闩（且不能阻塞心跳），成本较高；当前由 cross_keepalive
+		// 在调度器串行上下文中的重建作为兜底。
 		cfg.MaxReconnectAttempts = 0
 		cfg.RefreshCredentials = func(c context.Context, sCfg *SessionConfig) error {
 			if s.State() != StateActive || s.crossTownActive.Load() || s.hasPendingCalls() {

@@ -55,9 +55,12 @@
 
 神仙道主服多数带参业务请求在 Payload 末尾附加 4 字节大端序前序业务 `ActionID`（`PrevAct`）。客户端在 [packet.go](../internal/protocol/packet.go) 中通过 `PrevActMode` 显式声明尾链语义，由 [prevact.go](../internal/client/prevact.go) 中的并发安全 `PrevActChain` 统一维护：
 
-- **`PrevActNone`**：不携带尾链（保留历史 Mod 3/4/32 兼容路径）。
-- **`PrevActAutoBusiness`**：发送瞬间自动用最新一条已发送业务 `ActionID` 填充末尾 4 字节（心跳 `0x0000004B` 与服务端推送不参与业务尾链）；兼容旧 `HasPrevAct` / `PrevActFromLastSent` 双标记。
+- **`PrevActNone`**：不携带尾链（保留历史 Mod 3/4/32 兼容路径）。存量大量 `BuildXxx(prevAct uint32)` Builder 属于此类：锚点在**构造时**由调用方写入，会话层不改写。
+- **`PrevActAutoBusiness`**：发送瞬间自动用最新一条已发送业务 `ActionID` 填充末尾 4 字节（心跳 `0x0000004B` 与服务端推送不参与业务尾链）；兼容旧 `HasPrevAct` / `PrevActFromLastSent` 双标记。**新代码应优先使用此模式**。
 - **`PrevActExplicit`**：由调用方显式指定锚点，发送层严禁覆盖（用于 `CallWithPrevActResync` 超时重同步重试及固定锚点场景）。
+- **两种锚点约定并存**：构造时显式锚点（历史 Builder）无法享受「发送瞬间填充」的时序保证——若在 `LastActionID()` 快照与实际 `Write` 之间插入心跳或其它发送，锚点会陈旧。新玩法请勿新增此类 Builder；存量模块迁移前需按模块探针验证。
+- **心跳锚点是模块相关的**：心跳不参与**自动**尾链，但部分模块的**显式**锚点历史上就是心跳动作（如 `35/0` 英雄副本列表，官方抓包 PrevAct=0/23/0x4B；`357/0` 则明确拒绝 `0x4B`）。`LastActionID()`（含心跳）因此保留；新增带参请求必须按目标模块的 recon 结论选择锚点。
+- **无尾链语义的发送入口**：`SendRaw` / `SendCompressed` 不填充也不校验尾链，只推进 `lastSent`，不推进 `lastBusiness`；禁止用它们发送普通业务请求。
 - **链污染自愈**：带尾链请求超时后自动标记 `chainDirty`，后续请求回退至服务端最后确认动作 `lastAckActionID`，收到任意新业务回包后恢复正常尾链。
 - **空载荷业务请求必须保留 4 字节占位**：`NewPacket(action, nil)` 生成 0 字节载荷，发送层不会补尾链，网关会静默丢弃。2026-11-26 线上实证：`0x299/2`（宗师修行布阵信息）空载荷无尾链，19.5 小时内被丢弃 112 次，而同模块 `0x299/1` 显式携带 PrevAct 全部正常。空参数业务请求应使用 `NewPacketWithAutoPrevAct(action, nil)`。
 

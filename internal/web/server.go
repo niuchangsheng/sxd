@@ -31,6 +31,7 @@ type ConnectionHealth struct {
 	HandshakeFailures     uint64 `json:"handshake_failures"`
 	StaleProbeTriggers    uint64 `json:"stale_probe_triggers"`
 	CrossSessionActive    bool   `json:"cross_session_active"`
+	PlayerStateSynced     bool   `json:"player_state_synced"`
 	LastDisconnectReason  string `json:"last_disconnect_reason,omitempty"`
 }
 

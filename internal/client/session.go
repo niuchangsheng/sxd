@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -157,7 +158,12 @@ type RoleSession struct {
 	stateCh chan struct{}
 	// rebuildMu 串行化「主动重建会话」决策：同一时刻只允许一个调用方拆连接，
 	// 其余调用方在锁内等待重连完成或复用刚建立的新连接。
-	rebuildMu sync.Mutex
+	// 使用可取消的 ctxMutex，避免短超时调用方被一次 60 秒重建长时间阻塞。
+	rebuildMu *ctxMutex
+	// finalizeOnce 保证跨服子会话与底层连接的清理（含 onAfterClose）恰好执行一次。
+	// 状态机自然终止（ctx 取消 / 超过最大重连次数）时 runLoop 也会调用 finalize，
+	// 不能因为 Close 看到 StateClosed 提前返回就跳过清理钩子。
+	finalizeOnce sync.Once
 
 	playerState PlayerState
 	playerMu    sync.RWMutex
@@ -182,7 +188,8 @@ type RoleSession struct {
 	// 凭据自愈节流：记录最近一次 Web 换票时间、换票后连续失败次数、当前票据是否已被
 	// 成功登录消费，以及最近一次连接失败原因。
 	// credRefreshCallMu 串行化外部 HTTP 换票调用，防止 runLoop 与 EnsureFreshConnection 并发重复换票。
-	credRefreshCallMu    sync.Mutex
+	// 同样使用可取消的 ctxMutex，避免调用方 ctx 到期后仍被 Web 登录阻塞。
+	credRefreshCallMu    *ctxMutex
 	credRefreshMu        sync.Mutex
 	lastCredRefresh      time.Time
 	failuresSinceRefresh int
@@ -197,6 +204,10 @@ type RoleSession struct {
 	crossSession    *RoleSession
 	crossParentGen  uint64
 	crossTownActive atomic.Bool
+	// crossBuilding 标记已有调用方正在建立常驻跨服辅助连接。
+	// crossMu 只保护状态字段，不允许在持锁期间做 dial/login 等网络 I/O，
+	// 否则会阻塞主服重连（suspendCrossSession）、Close 与 /api/roles 观测。
+	crossBuilding bool
 
 	// knownGoodTownID 缓存主服 EnterTown 返回 code=0 的有效城镇地图 ID。
 	knownGoodTownID atomic.Int32
@@ -225,6 +236,9 @@ type RoleSession struct {
 	handshakeFailures     atomic.Uint64
 	staleProbeTriggers    atomic.Uint64
 	lastDisconnectReason  string
+	// playerStateSynced 标记本连接是否已完成一次全量角色资产同步（握手步 4）。
+	// 未同步时 PlayerState 为字段零值，而不是可能误导业务判断的伪造值。
+	playerStateSynced atomic.Bool
 
 	// factionUnavailable 标记本次会话内已确认帮派模块对当前角色不可用。
 	// 服务端对未加入帮派角色的帮派类请求会静默丢弃（无任何回包），
@@ -283,22 +297,21 @@ func NewRoleSession(cfg SessionConfig) *RoleSession {
 	}
 
 	s := &RoleSession{
-		cfg:            cfg,
-		isCustomDialer: isCustom,
-		state:          StateDisconnected,
-		stateCh:        make(chan struct{}),
-		prevAct:        NewPrevActChain(cfg.HeartbeatActionID),
+		cfg:               cfg,
+		isCustomDialer:    isCustom,
+		state:             StateDisconnected,
+		stateCh:           make(chan struct{}),
+		prevAct:           NewPrevActChain(cfg.HeartbeatActionID),
+		rebuildMu:         newCtxMutex(),
+		credRefreshCallMu: newCtxMutex(),
 		// 启动时由 main 统一换取过票据，此处给出最小换票间隔，
 		// 避免首个连接抖动就立刻再登录一次 Web。
 		lastCredRefresh: time.Now(),
 		handlers:        make(map[uint32][]func(*protocol.Packet)),
+		// 资产快照保持零值：真实值只能来自握手步 4 或服务端属性推送。
+		// 早期版本填入 Level=300/巨额铜钱等伪造值，会在握手步 4 失败时让
+		// 业务误以为资产已同步（等级门槛、背包容量判断都会出错）。
 		playerState: PlayerState{
-			Level:           300,
-			Stamina:         201,
-			MaxStamina:      300,
-			Coins:           36226117234,
-			Ingots:          39409,
-			BagCapacity:     20,
 			Quests:          make(map[uint32]uint32),
 			IsGetOnlineGift: -2, // 与客户端 PlayerData 初值一致: 尚未收到 update_player_data
 		},
@@ -390,6 +403,9 @@ func (s *RoleSession) runRefreshCredentials(ctx context.Context) error {
 	if err := fn(ctx, &cfgCopy); err != nil {
 		return err
 	}
+	// 注意：这里按字段回写而不是整体赋值 s.cfg = cfgCopy。RoleID/RoleName/Dialer
+	// 等静态字段可能被其它 goroutine 无锁读取，整体写入会与这些读产生数据竞争。
+	// 新增可刷新凭据字段时必须同步加入下面的清单。
 	s.cfgMu.Lock()
 	s.cfg.ServerAddr = cfgCopy.ServerAddr
 	s.cfg.ServerID = cfgCopy.ServerID
@@ -503,6 +519,10 @@ func (s *RoleSession) AwaitActive(ctx context.Context) error {
 }
 
 // RegisterHandler 注册特定 Action ID 的消息处理器回调。
+//
+// 回调在读循环 goroutine 上同步执行：禁止阻塞（会拖慢全部下行回包）且
+// 禁止在回调内调用 Close（会等待读循环退出，造成自锁）。回调 panic 会被
+// 捕获并记录，不会终止进程。
 func (s *RoleSession) RegisterHandler(actionID uint32, handler func(*protocol.Packet)) {
 	s.handlerMu.Lock()
 	defer s.handlerMu.Unlock()
@@ -513,19 +533,15 @@ func (s *RoleSession) RegisterHandler(actionID uint32, handler func(*protocol.Pa
 }
 
 // SetPacketObserver 注册全量入站报文观察器，用于探针与故障诊断时记录服务端所有下发动作。
-// 观察器在报文分发给业务挂起调用与注册处理器之前同步执行，回调内请勿阻塞。
+// 观察器在报文分发给业务挂起调用与注册处理器之前同步执行：回调内请勿阻塞，
+// 也不要调用 Close（读写循环同一 goroutine，会自锁）。
 func (s *RoleSession) SetPacketObserver(fn func(*protocol.Packet)) {
 	s.handlerMu.Lock()
 	defer s.handlerMu.Unlock()
 	s.packetObserver = fn
 }
 
-// defaultCallTimeout 调用方未携带 deadline 时的兜底等待上限。
-//
-// 服务端对不满足条件/场景不符的请求会静默丢弃。若某个协议封装直接透传 Routine
-// 的调度上下文 (无 deadline)，Call 将永久阻塞，冻结该角色的整个调度协程
-// (2026-11-10 叶公好龙卡死事故)。业务侧仍应显式设置更短的超时，这里仅作
-// isMockAddr 判断当前会话是否运行在离线 mock/沙箱模式。
+// serverAddr 返回当前配置的网关地址（读锁保护，允许运行期换票更新）。
 func (s *RoleSession) serverAddr() string {
 	s.cfgMu.RLock()
 	addr := s.cfg.ServerAddr
@@ -535,7 +551,7 @@ func (s *RoleSession) serverAddr() string {
 
 func (s *RoleSession) isMockAddr() bool {
 	addr := s.serverAddr()
-	return addr == "" || addr == "mock" || addr == "dry-run" || addr == "sandbox"
+	return addr == "" || addr == "mock" || addr == "mock-pipe" || addr == "dry-run" || addr == "sandbox"
 }
 
 // callTimeout 根据当前会话模式返回业务超时（离线 mock/沙箱使用更短超时）。
@@ -546,6 +562,11 @@ func (s *RoleSession) callTimeout(prod, mock time.Duration) time.Duration {
 	return prod
 }
 
+// defaultCallTimeout 调用方未携带 deadline 时的兜底等待上限。
+//
+// 服务端对不满足条件/场景不符的请求会静默丢弃。若某个协议封装直接透传 Routine
+// 的调度上下文 (无 deadline)，Call 将永久阻塞，冻结该角色的整个调度协程
+// (2026-11-10 叶公好龙卡死事故)。业务侧仍应显式设置更短的超时，这里仅作
 // 最后一道防线，避免一次漏设超时拖垮全部玩法。
 var defaultCallTimeout = 30 * time.Second
 
@@ -599,6 +620,17 @@ func (s *RoleSession) RecentRxActions() []uint32 {
 
 // Call 发送指定请求封包并同步等待特定 ActionID 的对端回包。
 func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respActionID uint32) (*protocol.Packet, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// 上游已取消/到期时不要再挂号发包：既没有意义，也会在连接上留下一个
+	// 服务端会处理、但本地已无等待者的请求。
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, fmt.Errorf("client: cannot call with nil request packet")
+	}
 	// 兜底超时: 调用方漏设 deadline 时也要能返回，绝不无限等待。
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		callCtx, cancel := context.WithTimeout(ctx, defaultCallTimeout)
@@ -613,7 +645,9 @@ func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respAction
 	defer cleanup()
 
 	// 严格在同一个 connTransport 代上发包，杜绝挂号与发包跨代错配。
-	if err := s.sendOnTransport(t, req); err != nil {
+	// 写超时取调用方 deadline 与 10s 写超时的较小者，避免 1s 业务超时却
+	// 阻塞在 Write 上最长 10s。
+	if err := s.sendOnTransport(ctx, t, req); err != nil {
 		return nil, err
 	}
 
@@ -660,9 +694,11 @@ func (s *RoleSession) Start(parentCtx context.Context) error {
 		return fmt.Errorf("client: cannot start session in state %s", s.state)
 	}
 	s.ctx, s.cancel = context.WithCancel(parentCtx)
+	// 在锁内登记 WaitGroup：与 Close 的 stateMu 临界区互斥，避免 Add 与
+	// wg.Wait 并发（Go 不允许 Wait 与计数为 0 时的 Add 并发）。
+	s.wg.Add(1)
 	s.stateMu.Unlock()
 
-	s.wg.Add(1)
 	go s.runLoop()
 
 	return nil
@@ -671,52 +707,70 @@ func (s *RoleSession) Start(parentCtx context.Context) error {
 // Close 主动关闭角色会话并释放全部资源。
 func (s *RoleSession) Close() {
 	s.stateMu.Lock()
-	if s.state == StateClosed || s.closing {
+	if s.closing {
 		s.stateMu.Unlock()
 		return
 	}
 	s.closing = true
 	wasActive := s.state == StateActive
+	alreadyClosed := s.state == StateClosed
 	s.stateMu.Unlock()
 
 	// 在仍处于 Active、底层连接与读循环均未关闭时执行 onBeforeClose
 	// （例如跨服城镇会话发送 95/2 leave_town 通知服务端离城）。
-	if wasActive && s.onBeforeClose != nil {
+	// 状态机已自然终止时连接早已不可写，跳过离城通知，但仍要执行下方 finalize。
+	if wasActive && !alreadyClosed && s.onBeforeClose != nil {
 		s.onBeforeClose()
 	}
 
-	s.stateMu.Lock()
-	s.state = StateClosed
-	// 唤醒所有 AwaitActive 等待者：会话关闭必须立即返回，而不是等到 ctx 到期。
-	if s.stateCh != nil {
-		close(s.stateCh)
+	if !alreadyClosed {
+		s.stateMu.Lock()
+		s.state = StateClosed
+		// 唤醒所有 AwaitActive 等待者：会话关闭必须立即返回，而不是等到 ctx 到期。
+		if s.stateCh != nil {
+			close(s.stateCh)
+		}
+		s.stateCh = make(chan struct{})
+		s.stateMu.Unlock()
 	}
-	s.stateCh = make(chan struct{})
-	s.stateMu.Unlock()
 
 	if s.cancel != nil {
 		s.cancel()
 	}
 
-	s.crossMu.Lock()
-	if s.crossSession != nil {
+	// 即使状态机已经自行进入 StateClosed，也必须执行幂等清理。否则跨服城镇
+	// 子会话的 onAfterClose 会被跳过，父会话 crossTownActive 永久保持 true，
+	// 常驻跨服保活将被永久抑制，主服会再次落入每 5 分钟被服务端墙钟回收的循环。
+	s.finalize()
+	s.wg.Wait()
+}
+
+// finalize 幂等地释放本会话拥有的跨服子会话与底层连接，并执行 onAfterClose 清理钩子。
+//
+// 不能只在 Close 中执行：runLoop 在 ctx 取消或超过最大重连次数时会自行返回，
+// 此时外部可能仍会调用 Close，但状态已经是 StateClosed。若清理只挂在 Close 的
+// 正常路径上，onAfterClose（跨服城镇结束后恢复常驻跨服保活）就会丢失。
+func (s *RoleSession) finalize() {
+	s.finalizeOnce.Do(func() {
+		s.crossMu.Lock()
 		cs := s.crossSession
 		s.crossSession = nil
 		s.crossParentGen = 0
 		s.crossMu.Unlock()
-		cs.Close()
-	} else {
-		s.crossMu.Unlock()
-	}
+		if cs != nil {
+			// 必须在 crossMu 之外关闭：子会话 Close 会等待其自身状态机，
+			// 期间不应阻塞父会话的跨服会话查询与重建。
+			cs.Close()
+		}
 
-	s.closeCurrentConn()
-	s.wg.Wait()
+		s.closeCurrentConn()
 
-	if s.onAfterClose != nil {
-		s.onAfterClose()
-	}
+		if s.onAfterClose != nil {
+			s.onAfterClose()
+		}
 
-	slog.Info("角色会话已安全关闭", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
+		slog.Info("角色会话已安全关闭", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
+	})
 }
 
 // MarkFactionFeatureUnavailable 标记本次会话内帮派模块对当前角色不可用。
@@ -741,6 +795,10 @@ func (s *RoleSession) IsFactionFeatureAvailable() bool {
 }
 
 // LastActionID 获取最后一次向对端发送的协议 ActionID（含心跳）。
+//
+// 仅供存量「构造时显式锚点」的 Builder 使用（部分模块历史上以心跳动作作为
+// 合法 PrevAct）。新代码请使用 PrevActAutoBusiness 由会话层在发送时填充；
+// 需要纯业务锚点时使用 LastBusinessActionID。
 func (s *RoleSession) LastActionID() uint32 {
 	return s.prevAct.LastSent()
 }
@@ -813,7 +871,11 @@ func (s *RoleSession) EnsureFreshConnection(ctx context.Context, maxAge time.Dur
 	}
 
 	// 串行化重建决策：并发调用方排队，后进入者会看到刚重建好的新连接。
-	s.rebuildMu.Lock()
+	// 使用可取消的锁：等待期间调用方 ctx 到期应立即返回，而不是排在
+	// 另一次最长 60 秒的重建后面。
+	if err := s.rebuildMu.Lock(ctx); err != nil {
+		return err
+	}
 	defer s.rebuildMu.Unlock()
 
 	// 状态机正在自行恢复时先等它完成，不把「重连中」暴露成未连接。
@@ -944,7 +1006,9 @@ func (s *RoleSession) refreshCredentials(ctx context.Context) bool {
 		return false
 	}
 
-	s.credRefreshCallMu.Lock()
+	if err := s.credRefreshCallMu.Lock(ctx); err != nil {
+		return false
+	}
 	defer s.credRefreshCallMu.Unlock()
 
 	// 主动重建时若当前票据已被登录消费 (ticketConsumed)，必须立即换取新票；
@@ -986,8 +1050,6 @@ func (s *RoleSession) LastAckActionID() uint32 {
 	return s.prevAct.LastAck()
 }
 
-// Send 向对端发送一个未压缩协议封包。
-
 // activeTransportForWrite 校验会话状态并返回当前可写入的传输实例。
 // 仅允许 Active（业务发包）和 Authenticating（握手发包）状态写入。
 func (s *RoleSession) activeTransportForWrite() (*connTransport, error) {
@@ -1005,17 +1067,23 @@ func (s *RoleSession) activeTransportForWrite() (*connTransport, error) {
 	return t, nil
 }
 
+// Send 向对端发送一个未压缩协议封包（按封包的 PrevActMode 填充尾链）。
 func (s *RoleSession) Send(p *protocol.Packet) error {
+	if p == nil {
+		return fmt.Errorf("client: cannot send nil packet")
+	}
 	t, err := s.activeTransportForWrite()
 	if err != nil {
 		return err
 	}
-	return s.sendOnTransport(t, p)
+	return s.sendOnTransport(context.Background(), t, p)
 }
 
-func (s *RoleSession) sendOnTransport(t *connTransport, p *protocol.Packet) error {
+// sendOnTransport 在一代固定连接上完成 PrevAct 填充与写入。
+// ctx 只约束本次写操作的截止时间（取 ctx deadline 与 10s 写超时的较小者）。
+func (s *RoleSession) sendOnTransport(ctx context.Context, t *connTransport, p *protocol.Packet) error {
 	var stamped *protocol.Packet
-	if err := t.writeLocked(func(conn net.Conn) error {
+	if err := t.writeLocked(ctx, func(conn net.Conn) error {
 		stamped = s.prevAct.StampPayload(p)
 		if err := protocol.WritePacket(conn, stamped); err != nil {
 			return err
@@ -1040,11 +1108,14 @@ func (s *RoleSession) sendOnTransport(t *connTransport, p *protocol.Packet) erro
 // 少数官方动作的末 4 字节是业务参数而非 PrevAct（如剧情副本 4/24 的
 // 0x02F80001），不能用常规 Send 的自动尾链填充。
 func (s *RoleSession) SendVerbatim(p *protocol.Packet) error {
+	if p == nil {
+		return fmt.Errorf("client: cannot send nil packet")
+	}
 	t, err := s.activeTransportForWrite()
 	if err != nil {
 		return err
 	}
-	if err := t.writeLocked(func(conn net.Conn) error {
+	if err := t.writeLocked(context.Background(), func(conn net.Conn) error {
 		if err := protocol.WritePacket(conn, p); err != nil {
 			return err
 		}
@@ -1065,50 +1136,63 @@ func (s *RoleSession) SendVerbatim(p *protocol.Packet) error {
 }
 
 // SendCompressed 向对端发送经 zlib 压缩的协议封包。
+//
+// 压缩帧的末 4 字节不是 PrevAct，会话层无法填充/校验尾链；因此它只推进
+// 发送时间与 lastSent，不推进 lastBusiness（避免把无尾链语义的帧当成业务锚点）。
+// 仅用于非业务尾链帧；业务请求请使用 Send / Call。
 func (s *RoleSession) SendCompressed(p *protocol.Packet) error {
+	if p == nil {
+		return fmt.Errorf("client: cannot send nil packet")
+	}
 	t, err := s.activeTransportForWrite()
 	if err != nil {
 		return err
 	}
-	return t.writeLocked(func(conn net.Conn) error {
+	return t.writeLocked(context.Background(), func(conn net.Conn) error {
 		if err := protocol.WriteCompressedPacket(conn, p); err != nil {
 			return err
 		}
-		if p != nil {
-			s.lastSendTime.Store(time.Now().UnixNano())
-			s.prevAct.RecordSent(p.ActionID)
-		}
+		s.lastSendTime.Store(time.Now().UnixNano())
+		s.prevAct.RecordSentUnstamped(p.ActionID)
 		return nil
 	})
 }
 
 // SendRaw 向对端直接写入原始字节切片 (并发安全加锁)。
+//
+// 调用方自行负责线格式与 PrevAct；会话层只推进发送时间与 lastSent，
+// 不把它当作业务锚点（避免无尾链/自定义尾链帧污染后续自动 PrevAct）。
 func (s *RoleSession) SendRaw(data []byte) error {
 	t, err := s.activeTransportForWrite()
 	if err != nil {
 		return err
 	}
-	return t.writeLocked(func(conn net.Conn) error {
+	return t.writeLocked(context.Background(), func(conn net.Conn) error {
 		if _, err := conn.Write(data); err != nil {
 			return err
 		}
 		s.lastSendTime.Store(time.Now().UnixNano())
 		if len(data) >= 8 {
 			actID := binary.BigEndian.Uint32(data[4:8])
-			s.prevAct.RecordSent(actID)
+			s.prevAct.RecordSentUnstamped(actID)
 		}
 		return nil
 	})
 }
 
-func (s *RoleSession) closeCurrentConn() {
+// closeCurrentConn 关闭并摘除当前代连接，返回是否确实关闭了一条活动连接。
+// 返回值用于 ReconnectNow 判断是否应置位「主动重建」标记：没有连接可关时
+// 置位会留下残留标记，污染后续真实被动断线的分类。
+func (s *RoleSession) closeCurrentConn() bool {
 	s.transportMu.Lock()
 	t := s.transport
 	s.transport = nil
 	s.transportMu.Unlock()
 	if t != nil {
 		t.close()
+		return true
 	}
+	return false
 }
 
 // ReconnectNow 主动断开当前连接，触发状态机按原配置重新登录。
@@ -1120,14 +1204,25 @@ func (s *RoleSession) ReconnectNow() {
 	if s.State() == StateClosed {
 		return
 	}
+	// 先置位再关连接：读循环可能在 closeCurrentConn 返回前就报告错误，
+	// 必须让它看到 intentional 标记，才会走「主动重建」而非失败退避路径。
+	s.intentionalReconnect.Store(true)
+	if !s.closeCurrentConn() {
+		// 当前处于重连退避/握手阶段，没有连接可拆。立即清除标记，否则它会
+		// 残留到下一次真实被动断线，把后者误判为主动重建（清零退避计数、
+		// 不计被动断线、额外等待释放窗口）。
+		s.intentionalReconnect.Store(false)
+		return
+	}
 	slog.Info("主动断开连接以重建服务端会话上下文", "role_id", s.cfg.RoleID)
 	s.intentionalReconnects.Add(1)
-	s.intentionalReconnect.Store(true)
-	s.closeCurrentConn()
 }
 
 func (s *RoleSession) runLoop() {
 	defer s.wg.Done()
+	// 无论从 ctx 取消、超过最大重连次数还是其它路径退出状态机，都必须执行
+	// 幂等清理：跨服子会话关闭与 onAfterClose（恢复常驻跨服保活）不能被跳过。
+	defer s.finalize()
 
 	for {
 		select {
@@ -1145,7 +1240,11 @@ func (s *RoleSession) runLoop() {
 		hasRefresher := s.cfg.RefreshCredentials != nil
 		s.cfgMu.RUnlock()
 		if s.State() == StateReconnecting && hasRefresher && s.shouldRefreshCredentials() {
-			s.credRefreshCallMu.Lock()
+			if err := s.credRefreshCallMu.Lock(s.ctx); err != nil {
+				// 会话 ctx 已取消：停机流程，直接结束状态机协程。
+				s.setState(StateClosed)
+				return
+			}
 			if s.shouldRefreshCredentials() {
 				slog.Info("正在通过自愈管道重新换取最新平台动态凭据...", "role_id", s.cfg.RoleID)
 				if rErr := s.runRefreshCredentials(s.ctx); rErr != nil {
@@ -1197,6 +1296,8 @@ func (s *RoleSession) runLoop() {
 		s.lastRxTime.Store(nowNano)
 		// 新连接的 PrevAct 链在服务端从零开始，必须清掉上一条连接的全部锚点状态。
 		s.prevAct.Reset()
+		// 全量资产同步标志按连接计算：新连接握手步 4 成功前保持 false。
+		s.playerStateSynced.Store(false)
 		s.transportMu.Unlock()
 
 		// 2. 启动本代连接的读循环
@@ -1213,7 +1314,13 @@ func (s *RoleSession) runLoop() {
 				s.closeTransport(t)
 				t.waitReadDone()
 				if s.intentionalReconnect.Swap(false) {
+					s.reconnectAttempts = 0
 					s.setState(StateReconnecting)
+					// 与 runActiveSession 的主动重建路径保持一致：网关需要时间
+					// 释放旧会话，立即重拨会被 5 秒后的 EOF 踢断新握手。
+					if !s.waitIntentionalReconnectGrace() {
+						return
+					}
 					continue
 				}
 				s.handshakeFailures.Add(1)
@@ -1228,6 +1335,9 @@ func (s *RoleSession) runLoop() {
 		// 4. 激活会话状态
 		s.markTicketConsumed()
 		s.setState(StateActive)
+		// 无论此前是否残留主动重建标记，新连接已经激活，标记的使命结束。
+		// 保留到下一次被动断线会把后者误判为主动重建。
+		s.intentionalReconnect.Store(false)
 		s.dropStaleCrossSession()
 
 		// 5. 运行激活态心跳保活与异常等待
@@ -1416,7 +1526,11 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 		select {
 		case <-s.ctx.Done():
 			s.closeTransport(t)
-			t.waitReadDone()
+			// 这里不能 waitReadDone：若 Close 是由读循环上的包回调（handler /
+			// packetObserver）触发的，读循环正阻塞在该回调里，等待它会自锁
+			// （Close → wg.Wait → runLoop → waitReadDone → 读循环 → Close）。
+			// 会话正在销毁，无需保证旧读循环先于新连接退出；连接关闭后读循环
+			// 最迟在回调返回时自行退出。
 			s.setState(StateClosed)
 			return false
 
@@ -1538,9 +1652,32 @@ func (s *RoleSession) dispatchPacket(t *connTransport, pkt *protocol.Packet) {
 	s.handlerMu.RUnlock()
 
 	if observer != nil {
-		observer(pkt)
+		s.invokePacketCallback("observer", observer, pkt)
 	}
 	for _, h := range handlers {
-		h(pkt)
+		s.invokePacketCallback("handler", h, pkt)
 	}
+}
+
+// invokePacketCallback 在读循环 goroutine 上隔离单个回包回调的 panic。
+//
+// 未隔离时，一个解析异常就会打挂整个进程（所有区服角色一起退出），违背
+// 「单角色故障隔离」原则；隔离后仅记录堆栈，读循环继续处理后续回包。
+func (s *RoleSession) invokePacketCallback(label string, fn func(*protocol.Packet), pkt *protocol.Packet) {
+	defer func() {
+		if r := recover(); r != nil {
+			actionID := uint32(0)
+			if pkt != nil {
+				actionID = pkt.ActionID
+			}
+			slog.Error("网关回包回调发生 panic，已隔离",
+				"role_id", s.cfg.RoleID,
+				"callback", label,
+				"action_id", fmt.Sprintf("0x%08X", actionID),
+				"panic", r,
+				"stack", string(debug.Stack()),
+			)
+		}
+	}()
+	fn(pkt)
 }

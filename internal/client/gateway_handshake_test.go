@@ -178,6 +178,9 @@ func TestRoleSession_DefaultGatewayHandshake_FullFlow(t *testing.T) {
 	if state.Ingots != 39479 {
 		t.Errorf("期望角色元宝同步为 39479, 实际为 %d", state.Ingots)
 	}
+	if !session.PlayerStateSynced() {
+		t.Error("握手步 4 成功后 PlayerStateSynced 应为 true")
+	}
 
 	// 8. 验证激活态心跳已定时发送
 	select {

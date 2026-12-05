@@ -42,6 +42,19 @@ type PlayerState struct {
 	IsGetOnlineGift int `json:"is_get_online_gift"`
 }
 
+// markPlayerStateSynced 标记当前连接已完成一次全量资产同步（握手步 4 成功）。
+func (s *RoleSession) markPlayerStateSynced() {
+	s.playerStateSynced.Store(true)
+}
+
+// PlayerStateSynced 返回当前连接是否已完成全量角色资产同步。
+//
+// false 时 PlayerState 中的等级/铜钱/背包容量等字段保持零值，不代表真实资产；
+// 依赖这些字段做决策的玩法应把 false 当作「未知」而不是「值为 0」。
+func (s *RoleSession) PlayerStateSynced() bool {
+	return s.playerStateSynced.Load()
+}
+
 // RoleID 获取会话绑定的角色唯一标识符。
 func (s *RoleSession) RoleID() string {
 	return s.cfg.RoleID
