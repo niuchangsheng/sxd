@@ -82,6 +82,9 @@ const (
 	DevilResultNoLife          uint8 = 78
 	DevilResultMonsterTeamDead uint8 = 79
 	DevilResultNoTimes         uint8 = 81
+	// DevilResultNoFastTimes 快速挑战次数不足 (NO_FAST_TIMES)。
+	// 单人远征 429/63 在快速挑战次数耗尽时返回该码。
+	DevilResultNoFastTimes uint8 = 86
 )
 
 // DevilSoul 表示匹配面板中一条伙伴魔灵的本周进度。
@@ -106,6 +109,9 @@ type DevilMatchPanel struct {
 	TotalStone2   int32
 	WeekStone2    int32
 	WeekStone2Max int32
+	IsUnlock      uint8
+	FastTimes     int32 // 快速挑战（单人远征）剩余次数
+	FastNeedSoul  uint8 // 快速挑战所需魔灵
 }
 
 // DevilRefine 表示关卡炼化进度。
@@ -359,13 +365,13 @@ func ParseDevilMatchPanel(payload []byte) (*DevilMatchPanel, error) {
 			return nil, err
 		}
 	}
-	if _, err = r.ReadUint8(); err != nil { // is_unlock
+	if out.IsUnlock, err = r.ReadUint8(); err != nil {
 		return nil, err
 	}
-	if _, err = r.ReadInt32(); err != nil { // fast_times
+	if out.FastTimes, err = r.ReadInt32(); err != nil {
 		return nil, err
 	}
-	if _, err = r.ReadUint8(); err != nil { // fast_need_soul
+	if out.FastNeedSoul, err = r.ReadUint8(); err != nil {
 		return nil, err
 	}
 	if _, err = r.ReadUint8(); err != nil { // qijue_open
@@ -576,6 +582,8 @@ func DevilResultText(code uint8) string {
 		return "怪物队伍已被击败"
 	case DevilResultNoTimes:
 		return "次数不足"
+	case DevilResultNoFastTimes:
+		return "快速挑战次数不足"
 	default:
 		return "未知结果码"
 	}
@@ -605,10 +613,13 @@ func BuildDevilMatchPanelResultPacket(p DevilMatchPanel) *Packet {
 		w.WriteInt32(s.WeekMaxSoul)
 	}
 	w.WriteUint16(0) // team_arr
-	w.WriteUint8(1)  // is_unlock
-	w.WriteInt32(0)  // fast_times
-	w.WriteUint8(0)  // fast_need_soul
-	w.WriteUint8(0)  // qijue_open
+	if p.IsUnlock == 0 {
+		p.IsUnlock = 1
+	}
+	w.WriteUint8(p.IsUnlock)
+	w.WriteInt32(p.FastTimes)
+	w.WriteUint8(p.FastNeedSoul)
+	w.WriteUint8(0) // qijue_open
 	w.WriteInt32(p.TotalStone)
 	w.WriteInt32(p.WeekStone)
 	w.WriteInt32(p.WeekStoneMax)

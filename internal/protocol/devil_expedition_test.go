@@ -38,6 +38,10 @@ func TestParseDevilMatchPanel(t *testing.T) {
 	if panel.WeekStone2 != 12 || panel.WeekStone2Max != 20 {
 		t.Fatalf("隐仙石本周进度 = %d/%d, want 12/20", panel.WeekStone2, panel.WeekStone2Max)
 	}
+	if panel.IsUnlock != 1 || panel.FastTimes != 3 || panel.FastNeedSoul != 1 {
+		t.Fatalf("解锁/快速挑战字段不符: unlock=%d fast_times=%d need_soul=%d",
+			panel.IsUnlock, panel.FastTimes, panel.FastNeedSoul)
+	}
 }
 
 func TestParseDevilMissionDataM6(t *testing.T) {

@@ -223,6 +223,8 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				"tumoling", panel.TumoLingNum,
 				"week_stone", panel.WeekStone, "week_stone_max", panel.WeekStoneMax,
 				"week_stone2", panel.WeekStone2, "week_stone2_max", panel.WeekStone2Max,
+				"fast_times", panel.FastTimes, "fast_need_soul", panel.FastNeedSoul,
+				"left_join", panel.LeftJoin, "is_unlock", panel.IsUnlock,
 				"souls", len(panel.Souls),
 			)
 
@@ -318,6 +320,20 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 					slog.Info("魔界远征屠魔令不足，跳过该伙伴挑战",
 						"role_id", session.RoleID(), "mission", name)
 					continue
+				case protocol.DevilResultNoFastTimes:
+					// 快速挑战次数耗尽：三类伙伴共用同一配额，继续发送只会
+					// 重复得到 86，直接熔断至次日重置。
+					slog.Info("魔界远征快速挑战次数不足，熔断至次日重置",
+						"role_id", session.RoleID(),
+						"mission", name,
+						"result_code", code,
+						"fast_times", panel.FastTimes,
+						"fast_need_soul", panel.FastNeedSoul)
+					return scheduler.ErrAttemptsExhausted
+				case protocol.DevilResultNoTimes:
+					slog.Info("魔界远征挑战次数不足，熔断至次日重置",
+						"role_id", session.RoleID(), "mission", name, "result_code", code)
+					return scheduler.ErrAttemptsExhausted
 				case protocol.DevilActivityClose:
 					slog.Info("魔界远征活动已关闭，结束本轮", "role_id", session.RoleID())
 					return nil

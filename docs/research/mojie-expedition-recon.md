@@ -107,3 +107,14 @@ level_section, team_life, show_buy_tips(Int), boxes[]`
 
 与用户描述一致：当前屠魔令不足，三类均未触发挑战；抓包中双生伙伴的成功
 链路已由单元测试按真实报文覆盖。待屠魔令恢复后可再次实机验证完整战斗。
+## 单人远征快速挑战配额（2026-12-05）
+
+- `429/63 start_expedition_single` 在快速挑战次数耗尽时返回
+  `86 NO_FAST_TIMES`（官方 `Mod_DevilExpedition_Base` 常量表）。
+  2026-12-05 s0-niuchangsheng 三类伙伴（双生/魔神/隐仙）均返回 86，
+  说明该配额三类共用，继续逐类重试没有意义。
+- `429/2` 回包中的 `fast_times` / `fast_need_soul` 现已解析并打印；
+  官方抓包（2026-11-14）为 `fast_times=3 fast_need_soul=1 is_unlock=1`。
+- 例程收到 86 后立即返回 `scheduler.ErrAttemptsExhausted`，熔断至次日 00:05
+  再探测；qq s0 于 2026-12-05 15:23 用 10 个屠魔令完成一轮魔神伙伴
+  9 场战斗，随后屠魔令归零——屠魔令与快速挑战次数是两套独立配额。

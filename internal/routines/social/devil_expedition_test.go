@@ -518,3 +518,36 @@ func TestDevilWithinOpenWindow(t *testing.T) {
 		}
 	}
 }
+
+// TestDevilExpeditionRoutine_NoFastTimesStopsAfterFirstAttempt 验证 429/63 返回
+// NO_FAST_TIMES(86) 时立即熔断至次日重置，不再对后续两类伙伴重复发送必然失败
+// 的开始请求（2026-12-05 s0-niuchangsheng 实测三类均返回 86）。
+func TestDevilExpeditionRoutine_NoFastTimesStopsAfterFirstAttempt(t *testing.T) {
+	var startCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 0, []protocol.DevilSoul{{RoleID: 486, WeekMaxSoul: 20}})
+			panel.TumoLingNum = 100
+			panel.FastTimes = 0
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			startCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultNoFastTimes}))
+		}
+	})
+	defer sess.Close()
+
+	err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("快速挑战次数不足应返回 ErrAttemptsExhausted, got %v", err)
+	}
+	if startCalls.Load() != 1 {
+		t.Fatalf("返回 86 后应停止后续伙伴请求, start calls = %d", startCalls.Load())
+	}
+}
