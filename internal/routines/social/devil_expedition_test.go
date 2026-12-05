@@ -551,3 +551,177 @@ func TestDevilExpeditionRoutine_NoFastTimesStopsAfterFirstAttempt(t *testing.T) 
 		t.Fatalf("返回 86 后应停止后续伙伴请求, start calls = %d", startCalls.Load())
 	}
 }
+
+// fixDevilClock 固定例程使用的当前时间，避免活动窗口分支依赖真实星期。
+func fixDevilClock(t *testing.T, at time.Time) {
+	t.Helper()
+	old := devilNow
+	devilNow = func() time.Time { return at }
+	t.Cleanup(func() { devilNow = old })
+}
+
+// TestDevilExpeditionRoutine_FunctionListFalseFallsBackToActivityStatus 验证
+// 0/6 功能列表没有 201 时不再直接跳过，而是在活动窗口内改由 429/1 判定。
+// 2026-12-06 探针实测：s1(128 级) 0/69 返回 FALSE，但 429/1 返回 DE_OPEN。
+func TestDevilExpeditionRoutine_FunctionListFalseFallsBackToActivityStatus(t *testing.T) {
+	fixDevilClock(t, time.Date(2026, 12, 6, 1, 0, 0, 0, time.Local)) // 周日
+	var startCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(nil))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 0, []protocol.DevilSoul{{RoleID: 486, WeekMaxSoul: 20}})
+			panel.TumoLingNum = 100
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			startCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultNoFastTimes}))
+		}
+	})
+	defer sess.Close()
+
+	err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("功能列表缺失时应由 429/1 判定并进入业务, got %v", err)
+	}
+	if startCalls.Load() != 1 {
+		t.Fatalf("应发出一次 start 请求, got %d", startCalls.Load())
+	}
+}
+
+// TestDevilExpeditionRoutine_PanelFailedSkipsStart 验证 429/1 开放但 429/2
+// 返回 FAILED(3)（s1 实测全零面板）时不再把零值误读成“屠魔令为 0”，
+// 而是记录结果码并冷却，且绝不发送 start。
+func TestDevilExpeditionRoutine_PanelFailedSkipsStart(t *testing.T) {
+	fixDevilClock(t, time.Date(2026, 12, 6, 1, 0, 0, 0, time.Local)) // 周日
+	var startCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 0, nil)
+			panel.Result = protocol.DevilResultFailed
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			startCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("面板失败应返回冷却, got %v", err)
+	}
+	if startCalls.Load() != 0 {
+		t.Fatalf("面板失败时不得发送 start, got %d", startCalls.Load())
+	}
+}
+
+// newDevilReconnectingMockSession 构造支持 EnsureFreshConnection 重建的会话：
+// 每次 Dialer 调用建立全新 net.Pipe，handler 的 gen 从 1 开始递增。
+func newDevilReconnectingMockSession(
+	t *testing.T,
+	handler func(conn net.Conn, pkt *protocol.Packet, gen int),
+) *client.RoleSession {
+	t.Helper()
+	var gen atomic.Int32
+	var mu sync.Mutex
+	var conns []net.Conn
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		serverConn, clientConn := net.Pipe()
+		curGen := int(gen.Add(1))
+		mu.Lock()
+		conns = append(conns, serverConn, clientConn)
+		mu.Unlock()
+		go func() {
+			defer serverConn.Close()
+			for {
+				pkt, err := protocol.ReadPacket(serverConn)
+				if err != nil {
+					return
+				}
+				if pkt.ActionID == protocol.ActionIDPlayerGetFunctions {
+					_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket(
+						[]int32{protocol.FunctionIDDevilExpedition}))
+					continue
+				}
+				handler(serverConn, pkt, curGen)
+			}
+		}()
+		return clientConn, nil
+	}
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role-devil-reconnect-test",
+		RoleName:      "魔界远征重建测试",
+		ServerAddr:    "mock-pipe",
+		Dialer:        dial,
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("start session: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if sess.State() != client.StateActive {
+		t.Fatalf("session not active: %s", sess.State())
+	}
+	return sess
+}
+
+// TestDevilExpeditionRoutine_ItemNumDropReconnectsAndRetries 验证 2/107 带参
+// 数量查询被老会话静默丢弃时，例程重建连接并重试，而不是直接空等 30 分钟
+// （2026-12-06 01:19 s0-niuchangsheng 实测）。
+func TestDevilExpeditionRoutine_ItemNumDropReconnectsAndRetries(t *testing.T) {
+	fixDevilClock(t, time.Date(2026, 12, 6, 1, 0, 0, 0, time.Local)) // 周日
+	var startCalls, itemQueries atomic.Int32
+	sess := newDevilReconnectingMockSession(t, func(conn net.Conn, pkt *protocol.Packet, gen int) {
+		switch pkt.ActionID {
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 0, []protocol.DevilSoul{{RoleID: 486, WeekMaxSoul: 20}})
+			panel.TumoLingNum = 100
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDItemGetTheItemNum:
+			itemQueries.Add(1)
+			if gen == 1 {
+				return // 模拟老会话静默丢弃带参请求
+			}
+			w := protocol.NewWriter()
+			w.WriteInt32(100)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			startCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultNoFastTimes}))
+		}
+	})
+	defer sess.Close()
+
+	err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("重建后应继续执行并收到 86, got %v", err)
+	}
+	if itemQueries.Load() < 2 {
+		t.Fatalf("应在新连接上重试 2/107, queries=%d", itemQueries.Load())
+	}
+	if startCalls.Load() != 1 {
+		t.Fatalf("重建后应发出一次 start, got %d", startCalls.Load())
+	}
+}

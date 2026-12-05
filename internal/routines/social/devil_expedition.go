@@ -47,6 +47,9 @@ const devilSoulWeekCapFallback = 20
 // 用户 2026-11-22 确认线上为 10（静态表描述为 5，以线上为准）。
 const devilTumoLingCost int32 = 10
 
+// devilNow 允许单测固定当前时间以覆盖活动窗口分支；生产环境即 time.Now。
+var devilNow = time.Now
+
 // devilMissionTownFallback 当服务端未推送 notify_enter_mission 时的已知城镇映射。
 var devilMissionTownFallback = map[uint8]int32{
 	protocol.DevilMissionYinYang: 144,
@@ -140,29 +143,31 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				_ = jitter.Wait(ctx)
 			}
 
-			// 先做只读开放预检与面板判断，未开放或无次数时不重建健康会话。
-			if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDDevilExpedition); fErr != nil {
+			// 0/69 只作快速预检：2026-12-06 探针实测 s1(128 级) 的
+			// check_function_open(201) 返回 FALSE，但 429/1 activity_status
+			// 返回 DE_OPEN(0)，说明该模块的 0/69 功能列表判定与活动后端
+			// 状态不一致（open_level=535 也不是玩家等级门槛）。活动窗口内
+			// 以 429/1 为权威；窗口外才用 0/69 结果按周五唤醒。
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDDevilExpedition)
+			if fErr != nil {
 				if abort, ok := kit.IsAbortErr(fErr); ok {
 					return abort
 				}
-				slog.Info("魔界远征功能开放状态查询失败，本轮跳过",
+				slog.Info("魔界远征功能开放状态查询失败，改用 429/1 活动状态判定",
 					"role_id", session.RoleID(), "err", fErr)
-				return nil
-			} else if !open {
-				// 活动窗口（周五 00:05 ~ 周一 00:05）内未开放：可能是刚开放或服务端
-				// 延迟，按普通批次重试；窗口外（周一~周四）直接按下次开放时间唤醒，
-				// 避免每天 8 个批次都做无意义的 0/69 探测（routine-spec 第 6 条）。
-				if devilWithinOpenWindow(time.Now()) {
-					slog.Info("魔界远征功能未开放（活动窗口内），本轮跳过",
-						"role_id", session.RoleID(), "function_id", protocol.FunctionIDDevilExpedition)
-					return nil
+			}
+			if !devilWithinOpenWindow(devilNow()) {
+				if fErr != nil || !open {
+					wake := nextDevilOpenAt(devilNow())
+					slog.Info("魔界远征功能未开放，等待下次开放",
+						"role_id", session.RoleID(),
+						"function_id", protocol.FunctionIDDevilExpedition,
+						"wake_at", wake)
+					return scheduler.NewCooldown(time.Until(wake), "魔界远征功能未开放")
 				}
-				wake := nextDevilOpenAt(time.Now())
-				slog.Info("魔界远征功能未开放，等待下次开放",
-					"role_id", session.RoleID(),
-					"function_id", protocol.FunctionIDDevilExpedition,
-					"wake_at", wake)
-				return scheduler.NewCooldown(time.Until(wake), "魔界远征功能未开放")
+			} else if !open || fErr != nil {
+				slog.Info("魔界远征 0/69 未开放（活动窗口内），改用 429/1 活动状态判定",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDDevilExpedition)
 			}
 
 			caller := kit.NewCaller(ctx, session, callTimeout)
@@ -200,7 +205,12 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				return scheduler.NewCooldown(30*time.Minute, "魔界远征状态解析失败")
 			}
 			if status != protocol.DevilActivityOpen {
-				wake := nextDevilOpenAt(time.Now())
+				if devilWithinOpenWindow(devilNow()) {
+					slog.Info("魔界远征活动状态为关闭（活动窗口内），稍后重试",
+						"role_id", session.RoleID(), "status", status)
+					return scheduler.NewCooldown(30*time.Minute, "魔界远征活动状态关闭")
+				}
+				wake := nextDevilOpenAt(devilNow())
 				slog.Info("魔界远征未开放，等待下次开放", "role_id", session.RoleID(),
 					"status", status, "wake_at", wake)
 				return scheduler.NewCooldown(time.Until(wake), "魔界远征未开放")
@@ -218,6 +228,16 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 			if err != nil {
 				slog.Warn("解析魔界远征面板失败，本轮跳过", "role_id", session.RoleID(), "err", err)
 				return nil
+			}
+			if panel.Result != protocol.DevilResultSuccess {
+				// 429/1 判定活动开放、但 429/2 仍返回失败（如 s1 128 级返回
+				// FAILED(3) 且面板全零）：属于账号资格/等级段状态，不是次数
+				// 不足。按失败码冷却，避免把全零面板误读成“屠魔令为 0”。
+				slog.Info("魔界远征匹配面板未成功，本轮跳过",
+					"role_id", session.RoleID(),
+					"result_code", panel.Result,
+					"result_text", protocol.DevilResultText(panel.Result))
+				return scheduler.NewCooldown(time.Hour, fmt.Sprintf("魔界远征匹配面板失败码 %d", panel.Result))
 			}
 			slog.Info("魔界远征面板", "role_id", session.RoleID(),
 				"tumoling", panel.TumoLingNum,
@@ -269,9 +289,25 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				if abort, ok := kit.IsAbortErr(tErr); ok {
 					return abort
 				}
-				slog.Info("魔界远征屠魔令数量查询无回包，稍后重试",
+				// 2/107 是带参请求，老会话上会被静默丢弃（与回忆之境 526/2
+				// 同一类问题）。重建连接后先发一个空参只读包建立 PrevAct 链，
+				// 再重试一次数量查询；仍然失败才进入 30 分钟冷却。
+				slog.Info("魔界远征屠魔令数量查询无回包，重建会话后重试",
 					"role_id", session.RoleID(), "err", tErr)
-				return scheduler.NewCooldown(30*time.Minute, "魔界远征屠魔令数量无回包")
+				if rErr := session.EnsureFreshConnection(ctx, 0); rErr != nil {
+					return rErr
+				}
+				_ = resyncCall(protocol.BuildDevilActivityStatusPacket(),
+					protocol.ActionIDDevilActivityStatus)
+				tumoLing, tErr = session.GetItemNum(ctx, devilTumoLingItemID)
+				if tErr != nil {
+					if abort, ok := kit.IsAbortErr(tErr); ok {
+						return abort
+					}
+					slog.Info("魔界远征屠魔令数量查询重建后仍无回包，稍后重试",
+						"role_id", session.RoleID(), "err", tErr)
+					return scheduler.NewCooldown(30*time.Minute, "魔界远征屠魔令数量无回包")
+				}
 			}
 			slog.Info("魔界远征屠魔令数量", "role_id", session.RoleID(),
 				"have", tumoLing, "need", devilTumoLingCost)
