@@ -679,8 +679,8 @@ func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respAction
 		// 只有真正的 deadline 超时才算静默丢包；调用方主动取消不计入例程配额。
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			role := routineID(ctx)
-			quarantined := s.governor.noteSilentDrop(role, time.Now())
-			s.logGovernorDrop(role, req.ActionID, quarantined)
+			quarantined, newlyQuarantined := s.governor.noteSilentDrop(role, time.Now())
+			s.logGovernorDrop(role, req.ActionID, quarantined, newlyQuarantined)
 		}
 		return nil, ctx.Err()
 	case <-sessionDone:

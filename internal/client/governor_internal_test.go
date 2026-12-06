@@ -13,9 +13,17 @@ func TestGovernor_QuarantinesRepeatedSilentDrops(t *testing.T) {
 	g := newSessionGovernor()
 	now := time.Now()
 	for i := 0; i < routineSilentDropThreshold; i++ {
-		if got := g.noteSilentDrop("bad_routine", now.Add(time.Duration(i)*time.Second)); got != (i == routineSilentDropThreshold-1) {
-			t.Fatalf("第 %d 次丢包的隔离结果 = %v", i+1, got)
+		quarantined, newly := g.noteSilentDrop("bad_routine", now.Add(time.Duration(i)*time.Second))
+		wantQuarantined := i >= routineSilentDropThreshold-1
+		wantNewly := i == routineSilentDropThreshold-1
+		if quarantined != wantQuarantined || newly != wantNewly {
+			t.Fatalf("第 %d 次丢包 = (quarantined=%v, newly=%v), want (%v, %v)",
+				i+1, quarantined, newly, wantQuarantined, wantNewly)
 		}
+	}
+	// 隔离期内仍在执行的例程继续超时：应报告仍被隔离，但不再重复告警。
+	if quarantined, newly := g.noteSilentDrop("bad_routine", now.Add(time.Duration(routineSilentDropThreshold)*time.Second)); !quarantined || newly {
+		t.Fatalf("隔离期内的再次丢包 = (quarantined=%v, newly=%v), want (true, false)", quarantined, newly)
 	}
 	if !g.isQuarantined("bad_routine", now) {
 		t.Fatal("超过阈值后例程应被隔离")

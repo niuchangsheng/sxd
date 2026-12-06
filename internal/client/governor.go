@@ -76,8 +76,12 @@ func windowExpired(start time.Time, now time.Time, window time.Duration) bool {
 	return start.IsZero() || now.Sub(start) > window
 }
 
-// noteSilentDrop 记录一次静默丢包；返回该例程是否已进入隔离。
-func (g *sessionGovernor) noteSilentDrop(role string, now time.Time) (quarantined bool) {
+// noteSilentDrop 记录一次静默丢包。
+//
+// quarantined 表示该例程当前处于隔离期；newlyQuarantined 仅在本次丢包
+// 刚跨过阈值、需要输出一次告警时为 true。隔离期内仍在执行中的例程可能
+// 继续超时，此时不应重复刷 ERROR 日志。
+func (g *sessionGovernor) noteSilentDrop(role string, now time.Time) (quarantined, newlyQuarantined bool) {
 	if role == "" {
 		role = "unknown"
 	}
@@ -85,7 +89,7 @@ func (g *sessionGovernor) noteSilentDrop(role string, now time.Time) (quarantine
 	defer g.mu.Unlock()
 	st := g.get(role)
 	if now.Before(st.quarantinedUntil) {
-		return true
+		return true, false
 	}
 	if windowExpired(st.dropSince, now, routineDropWindow) {
 		st.dropCount = 0
@@ -97,9 +101,9 @@ func (g *sessionGovernor) noteSilentDrop(role string, now time.Time) (quarantine
 		st.quarantinedUntil = now.Add(routineQuarantineDuration)
 		st.quarantineReason = "连续静默丢包"
 		st.dropCount = 0
-		return true
+		return true, true
 	}
-	return false
+	return false, false
 }
 
 // noteSuccess 清除该例程的连续丢包窗口。
@@ -247,15 +251,23 @@ func (s *RoleSession) noteControlCall(ctx context.Context) {
 }
 
 // logGovernorEvents 在静默丢包/超配额时统一输出归因日志。
-func (s *RoleSession) logGovernorDrop(role string, actionID uint32, quarantined bool) {
+func (s *RoleSession) logGovernorDrop(role string, actionID uint32, quarantined, newlyQuarantined bool) {
 	ledger := s.contextLedger.snapshot()
-	if quarantined {
+	if quarantined && newlyQuarantined {
 		slog.Error("例程连续静默丢包，已隔离",
 			"role_id", s.cfg.RoleID, "routine_id", role,
 			"action", formatAction(actionID),
 			"context_switches", ledger.switches,
 			"control_calls", ledger.controlCalls,
 			"recent_contexts", ledger.recentIDs(),
+			"quarantine", s.RoutineQuarantinedUntil(role).Format(time.RFC3339))
+		return
+	}
+	if quarantined {
+		// 隔离期内的在途请求可能继续超时：保留归因信息，但不重复告警。
+		slog.Debug("业务请求静默丢包（例程仍在隔离期）",
+			"role_id", s.cfg.RoleID, "routine_id", role,
+			"action", formatAction(actionID),
 			"quarantine", s.RoutineQuarantinedUntil(role).Format(time.RFC3339))
 		return
 	}
