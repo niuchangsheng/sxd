@@ -79,6 +79,8 @@ func buildRolePlans(
 				factories[factoryKey] = factory
 			}
 
+			enabled := buildRoutineEnabledMap(eff)
+			applyCanaryPolicy(enabled, eff.CanaryRoutines, role.Canary)
 			plans = append(plans, &rolePlan{
 				acc:      acc,
 				role:     role,
@@ -86,7 +88,7 @@ func buildRolePlans(
 				cfg:      buildSessionConfig(acc, role, roleID),
 				eff:      eff,
 				factory:  factory,
-				enabled:  buildRoutineEnabledMap(eff),
+				enabled:  enabled,
 				dictRepo: dictRepo,
 			})
 		}

@@ -51,6 +51,11 @@ type RoleScheduler struct {
 	itemsMu sync.RWMutex
 	wakeCh  chan struct{}
 
+	// lastContextKey/contextSwitches 记录调度层面的业务上下文切换，供观测与
+	// 同优先级任务分组（减少跨模块切换）。受 itemsMu 保护。
+	lastContextKey  string
+	contextSwitches int
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -71,6 +76,39 @@ func NewRoleScheduler(roleID string, session *client.RoleSession, jitter *Jitter
 		items:   make([]*scheduledItem, 0),
 		wakeCh:  make(chan struct{}, 1),
 	}
+}
+
+// ContextSwitches 返回调度器统计的业务上下文切换次数（生命周期累计）。
+func (s *RoleScheduler) ContextSwitches() int {
+	s.itemsMu.RLock()
+	defer s.itemsMu.RUnlock()
+	return s.contextSwitches
+}
+
+// contextKeyRoutine 可选声明服务端业务上下文标识。
+type contextKeyRoutine interface {
+	ContextKey() string
+}
+
+func routineContextKey(r ActivityRoutine) string {
+	if ck, ok := r.(contextKeyRoutine); ok {
+		return ck.ContextKey()
+	}
+	return ""
+}
+
+// noteContextLocked 记录一次任务执行的上下文切换；调用方必须持有 itemsMu。
+func (s *RoleScheduler) noteContextLocked(r ActivityRoutine) {
+	key := routineContextKey(r)
+	if key == "" {
+		return
+	}
+	if s.lastContextKey != "" && key != s.lastContextKey {
+		s.contextSwitches++
+		slog.Debug("业务上下文切换", "role_id", s.roleID,
+			"from", s.lastContextKey, "to", key, "switches", s.contextSwitches)
+	}
+	s.lastContextKey = key
 }
 
 // DropTracker 返回该角色调度器私有的连续静默丢包计数器。
@@ -236,6 +274,7 @@ func (s *RoleScheduler) runLoop() {
 			"role_id", s.roleID,
 			"routine", routineName,
 			"priority", item.routine.Priority(),
+			"context_key", routineContextKey(item.routine),
 		)
 
 		// 注入当前调度器隔离的 DropTracker，避免不同调度器/测试间的静默丢包计数串扰。
@@ -253,6 +292,7 @@ func (s *RoleScheduler) runLoop() {
 		s.itemsMu.Lock()
 		item.lastRun = now
 		item.runCount++
+		s.noteContextLocked(item.routine)
 
 		cooldownScheduled := false
 		coolingScheduled := false
@@ -434,6 +474,18 @@ func (s *RoleScheduler) pickNextReadyOrWait() (*scheduledItem, time.Duration) {
 		sort.SliceStable(candidates, func(i, j int) bool {
 			return candidates[i].routine.Priority() > candidates[j].routine.Priority()
 		})
+		// 同优先级内优先选择与上次执行相同业务上下文的任务，减少跨模块切换。
+		if s.lastContextKey != "" {
+			top := candidates[0].routine.Priority()
+			for _, it := range candidates {
+				if it.routine.Priority() != top {
+					break
+				}
+				if routineContextKey(it.routine) == s.lastContextKey {
+					return it, 0
+				}
+			}
+		}
 		return candidates[0], 0
 	}
 

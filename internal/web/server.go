@@ -32,7 +32,21 @@ type ConnectionHealth struct {
 	StaleProbeTriggers    uint64 `json:"stale_probe_triggers"`
 	CrossSessionActive    bool   `json:"cross_session_active"`
 	PlayerStateSynced     bool   `json:"player_state_synced"`
+	ContextSwitches       int    `json:"context_switches"`
+	ControlPlaneCalls     int    `json:"control_plane_calls"`
+	QuarantinedRoutines   int    `json:"quarantined_routines"`
 	LastDisconnectReason  string `json:"last_disconnect_reason,omitempty"`
+}
+
+// RoutineHealth 单个例程在共享会话上的健康度与隔离状态。
+type RoutineHealth struct {
+	RoutineID        string `json:"routine_id"`
+	SilentDrops      int    `json:"silent_drops"`
+	ContextResets    int    `json:"context_resets"`
+	ControlCalls     int    `json:"control_calls"`
+	LastSilentDrop   string `json:"last_silent_drop,omitempty"`
+	QuarantinedUntil string `json:"quarantined_until,omitempty"`
+	QuarantineReason string `json:"quarantine_reason,omitempty"`
 }
 
 // RoleInfo 角色状态展示结构体
@@ -42,6 +56,8 @@ type RoleInfo struct {
 	ServerID string            `json:"server_id"`
 	State    string            `json:"state"`
 	Health   *ConnectionHealth `json:"health,omitempty"`
+	// RoutineHealth 按例程的静默丢包/上下文重建/隔离状态；空切片省略。
+	RoutineHealth []RoutineHealth `json:"routine_health,omitempty"`
 }
 
 // RoleProvider 角色信息提供器接口

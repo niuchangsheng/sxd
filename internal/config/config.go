@@ -87,9 +87,12 @@ type AccountConfig struct {
 
 // RoleConfig 单个游戏角色配置
 type RoleConfig struct {
-	ServerID   string `yaml:"server_id"`
-	RoleName   string `yaml:"role_name"`
-	AutoLogin  bool   `yaml:"auto_login"`
+	ServerID  string `yaml:"server_id"`
+	RoleName  string `yaml:"role_name"`
+	AutoLogin bool   `yaml:"auto_login"`
+	// Canary 标记该角色为灰度角色：只有灰度角色会运行 scheduler.canary_routines
+	// 中列出的新/高风险玩法，避免新实现首次上线影响存量业务。
+	Canary     bool   `yaml:"canary"`
 	ServerAddr string `yaml:"server_addr"`
 	// 本服主网关认证凭据 (Mod_Player_Base 0x0000)
 	Code string `yaml:"code"`
@@ -106,24 +109,27 @@ type SchedulerConfig struct {
 	Preset    string          `yaml:"preset"`
 	CronTimes []string        `yaml:"cron_times"`
 	Routines  map[string]bool `yaml:"routines"`
-	Startup   StartupConfig   `yaml:"startup"`
+	// CanaryRoutines 灰度玩法清单：仅 role.canary=true 的角色会运行这些玩法。
+	// 用于新功能首次上线时把爆炸半径限制在灰度角色内。
+	CanaryRoutines []string      `yaml:"canary_routines"`
+	Startup        StartupConfig `yaml:"startup"`
 	// ServerOverrides 按区服覆盖全局调度策略。
 	// 覆盖采用 YAML 深度合并语义：标量整体替换、映射逐键合并、列表整体替换。
 	// 未列出的字段继承全局配置。
 	ServerOverrides map[string]*ServerOverrideConfig `yaml:"server_overrides"`
 
-	Dungeon         DungeonConfig          `yaml:"dungeon"`
-	SixRealms       SixRealmsConfig        `yaml:"six_realms"`
-	Pilgrimage      PilgrimageConfig       `yaml:"pilgrimage"`
-	SpiritPool      SpiritPoolConfig       `yaml:"spirit_pool"`
-	BeelzebubTrials BeelzebubTrialsConfig  `yaml:"beelzebub_trials"`
-	TrainingRoom    TrainingRoomConfig     `yaml:"training_room"`
-	JieYuanBox      JieYuanBoxConfig       `yaml:"jieyuan_box"`
-	FactionBlessing FactionBlessingConfig  `yaml:"faction_blessing"`
-	FactionWheel    FactionWheelConfig     `yaml:"faction_lucky_wheel"`
-	ServerChatRoom  ServerChatRoomConfig   `yaml:"server_chat_room"`
-	TreasureHouse   TreasureHouseConfig    `yaml:"treasure_house"`
-	LuckyStar       LuckyStarConfig        `yaml:"lucky_star"`
+	Dungeon           DungeonConfig           `yaml:"dungeon"`
+	SixRealms         SixRealmsConfig         `yaml:"six_realms"`
+	Pilgrimage        PilgrimageConfig        `yaml:"pilgrimage"`
+	SpiritPool        SpiritPoolConfig        `yaml:"spirit_pool"`
+	BeelzebubTrials   BeelzebubTrialsConfig   `yaml:"beelzebub_trials"`
+	TrainingRoom      TrainingRoomConfig      `yaml:"training_room"`
+	JieYuanBox        JieYuanBoxConfig        `yaml:"jieyuan_box"`
+	FactionBlessing   FactionBlessingConfig   `yaml:"faction_blessing"`
+	FactionWheel      FactionWheelConfig      `yaml:"faction_lucky_wheel"`
+	ServerChatRoom    ServerChatRoomConfig    `yaml:"server_chat_room"`
+	TreasureHouse     TreasureHouseConfig     `yaml:"treasure_house"`
+	LuckyStar         LuckyStarConfig         `yaml:"lucky_star"`
 	OnlineGift        OnlineGiftConfig        `yaml:"online_gift"`
 	MasterPractice    MasterPracticeConfig    `yaml:"master_practice"`
 	PhantomGemLottery PhantomGemLotteryConfig `yaml:"phantom_gem_lottery"`

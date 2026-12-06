@@ -220,6 +220,11 @@ type RoleSession struct {
 	// onAfterClose 在 Close 释放资源后执行（用于跨服业务会话结束后恢复常驻辅助连接）。
 	onAfterClose func()
 
+	// governor 按例程治理共享会话：静默丢包归因、上下文重建/控制面调用配额与隔离。
+	governor *sessionGovernor
+	// contextLedger 记录最近发送动作的模块切换与 96/0 调用，用于丢包归因。
+	contextLedger contextLedger
+
 	// prevAct 集中管理当前连接的业务动作尾链 (PrevAct) 与最近收包诊断缓冲。
 	prevAct      *PrevActChain
 	lastSendTime atomic.Int64
@@ -307,6 +312,7 @@ func NewRoleSession(cfg SessionConfig) *RoleSession {
 		prevAct:           NewPrevActChain(cfg.HeartbeatActionID),
 		rebuildMu:         newCtxMutex(),
 		credRefreshCallMu: newCtxMutex(),
+		governor:          newSessionGovernor(),
 		// 启动时由 main 统一换取过票据，此处给出最小换票间隔，
 		// 避免首个连接抖动就立刻再登录一次 Web。
 		lastCredRefresh: time.Now(),
@@ -670,6 +676,12 @@ func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respAction
 		if s.prevAct.UsesBusinessChain(req) {
 			s.prevAct.MarkDirty()
 		}
+		// 只有真正的 deadline 超时才算静默丢包；调用方主动取消不计入例程配额。
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			role := routineID(ctx)
+			quarantined := s.governor.noteSilentDrop(role, time.Now())
+			s.logGovernorDrop(role, req.ActionID, quarantined)
+		}
 		return nil, ctx.Err()
 	case <-sessionDone:
 		return nil, ErrSessionClosed
@@ -685,6 +697,7 @@ func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respAction
 			}
 			return nil, ErrConnectionLost
 		}
+		s.governor.noteSuccess(routineID(ctx))
 		return p, nil
 	}
 }
@@ -954,6 +967,7 @@ func (s *RoleSession) ensureFreshConnection(ctx context.Context, maxAge time.Dur
 			return waitErr
 		}
 		// 记录任意一次主动重建的完成时刻，供后续强制重建合并。
+		s.noteContextReset(ctx)
 		s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 		return nil
 	}
@@ -977,6 +991,7 @@ func (s *RoleSession) ensureFreshConnection(ctx context.Context, maxAge time.Dur
 			return waitErr
 		}
 		// 记录任意一次主动重建的完成时刻，供后续强制重建合并。
+		s.noteContextReset(ctx)
 		s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 		return nil
 	}
@@ -993,6 +1008,7 @@ func (s *RoleSession) ensureFreshConnection(ctx context.Context, maxAge time.Dur
 
 		if s.ConnectionGeneration() > gen && st == StateActive {
 			// 以「重建完成」时刻为准合并紧随其后的强制重建请求。
+			s.noteContextReset(ctx)
 			s.lastIntentionalRebuild.Store(time.Now().UnixNano())
 			return nil
 		}
@@ -1106,6 +1122,7 @@ func (s *RoleSession) sendOnTransport(ctx context.Context, t *connTransport, p *
 		if stamped != nil {
 			s.lastSendTime.Store(time.Now().UnixNano())
 			s.prevAct.RecordSent(stamped.ActionID)
+			s.contextLedger.record(routineID(ctx), stamped.ActionID)
 		}
 		return nil
 	}); err != nil {
@@ -1137,6 +1154,7 @@ func (s *RoleSession) SendVerbatim(p *protocol.Packet) error {
 		if p != nil {
 			s.lastSendTime.Store(time.Now().UnixNano())
 			s.prevAct.RecordSent(p.ActionID)
+			s.contextLedger.record("unknown", p.ActionID)
 		}
 		return nil
 	}); err != nil {
@@ -1169,6 +1187,7 @@ func (s *RoleSession) SendCompressed(p *protocol.Packet) error {
 		}
 		s.lastSendTime.Store(time.Now().UnixNano())
 		s.prevAct.RecordSentUnstamped(p.ActionID)
+		s.contextLedger.record("unknown", p.ActionID)
 		return nil
 	})
 }
@@ -1190,6 +1209,7 @@ func (s *RoleSession) SendRaw(data []byte) error {
 		if len(data) >= 8 {
 			actID := binary.BigEndian.Uint32(data[4:8])
 			s.prevAct.RecordSentUnstamped(actID)
+			s.contextLedger.record("unknown", actID)
 		}
 		return nil
 	})

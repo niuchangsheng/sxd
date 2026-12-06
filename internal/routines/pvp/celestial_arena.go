@@ -69,19 +69,10 @@ func runStArenaChallenge(ctx context.Context, session *client.RoleSession, jitte
 	crossCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 
-	// 1. 申请一次性跨服凭据：单机/测试环境无此模块时快速跳过。
-	credCtx, credCancel := context.WithTimeout(crossCtx, 2*time.Second)
-	cred, err := session.FetchCrossServerCredentials(credCtx)
-	credCancel()
+	// 1. 统一入口申请凭据并建立仙界跨服会话：单机/测试环境无此模块时快速跳过。
+	cross, err := session.OpenCrossServerSessionWithTimeout(crossCtx, 2*time.Second)
 	if err != nil {
-		slog.Debug("仙界竞技场不可用，跳过", "role_id", session.RoleID(), "error", err)
-		return nil
-	}
-
-	// 2. 建立仙界跨服会话并调用 Mod 214。
-	cross, err := session.OpenCrossServerSessionWithInfo(crossCtx, cred)
-	if err != nil {
-		slog.Warn("仙界竞技场跨服会话建立失败", "role_id", session.RoleID(), "error", err)
+		slog.Debug("仙界竞技场跨服会话不可用，跳过", "role_id", session.RoleID(), "error", err)
 		return nil
 	}
 	defer cross.Close()

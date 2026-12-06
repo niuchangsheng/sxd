@@ -290,16 +290,9 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 
 	// 3. 回退仙界跨服取经 (Mod 114)，兼容仍开放跨服取经的区服。
 	if cross == nil {
-		credCtx, credCancel := context.WithTimeout(crossCtx, 2*time.Second)
-		cred, err := session.FetchCrossServerCredentials(credCtx)
-		credCancel()
+		st, err := session.OpenCrossServerSessionWithTimeout(crossCtx, 2*time.Second)
 		if err != nil {
 			slog.Debug("仙界跨服取经不可用，回退传统取经协议", "role_id", session.RoleID(), "error", err)
-			return false, 0
-		}
-		st, err := session.OpenCrossServerSessionWithInfo(crossCtx, cred)
-		if err != nil {
-			slog.Warn("仙界跨服会话建立失败，回退传统取经协议", "role_id", session.RoleID(), "error", err)
 			return false, 0
 		}
 		cross = st

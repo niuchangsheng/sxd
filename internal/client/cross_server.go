@@ -31,8 +31,19 @@ const CrossKeepaliveMinMainAge = 90 * time.Second
 //
 // 官方客户端在连接仙界节点前会先调用 Mod_StcLogin_Base.get_login_info 获取
 // 跨服地址、一次性时间戳与验签串，随后在独立连接上执行 Mod_StLogin_Base.login。
+//
+// 96/0 是主服共享会话上的控制面请求，实测单次即可显著消耗服务端业务上下文
+// （docs/research/context-polluter-bisect-recon.md）。业务例程禁止直接调用本方法，
+// 请使用 OpenCrossServerSession / OpenCrossServerSessionWithTimeout；本方法仅供
+// 跨服保活控制面与探针使用（契约测试会静态拦截例程中的直接引用）。
 func (s *RoleSession) FetchCrossServerCredentials(ctx context.Context) (*protocol.StCrossServerInfo, error) {
-	cCtx, cancel := context.WithTimeout(ctx, s.callTimeout(8*time.Second, 300*time.Millisecond))
+	return s.fetchCrossServerCredentials(ctx, s.callTimeout(8*time.Second, 300*time.Millisecond))
+}
+
+// fetchCrossServerCredentials 是控制面 96/0 的唯一实现入口。
+func (s *RoleSession) fetchCrossServerCredentials(ctx context.Context, timeout time.Duration) (*protocol.StCrossServerInfo, error) {
+	s.noteControlCall(ctx)
+	cCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	pkt := protocol.NewPacket(protocol.ActionIDStcLoginGetInfo, nil)
 	resp, err := s.Call(cCtx, pkt, protocol.ActionIDStcLoginGetInfo)
@@ -202,7 +213,16 @@ func (s *RoleSession) HasCrossSession() bool {
 // 返回的会话仅在调用方使用期间有效，调用方负责在结束后调用 Close；
 // Close 时会自动发送 95/2 leave_town 清除跨服城镇状态，并在后台恢复常驻辅助连接。
 func (s *RoleSession) OpenCrossServerSession(ctx context.Context) (*RoleSession, error) {
-	cred, err := s.FetchCrossServerCredentials(ctx)
+	return s.OpenCrossServerSessionWithTimeout(ctx, s.callTimeout(8*time.Second, 300*time.Millisecond))
+}
+
+// OpenCrossServerSessionWithTimeout 申请 96/0 凭据并建立跨服会话。
+//
+// credentialTimeout 只约束控制面 96/0 的等待时间（业务例程可传 2~3 秒快速失败），
+// 会话登录/进城的超时仍由 ctx 决定。这是业务例程打开跨服会话的统一入口：
+// 例程不应再直接调用 FetchCrossServerCredentials。
+func (s *RoleSession) OpenCrossServerSessionWithTimeout(ctx context.Context, credentialTimeout time.Duration) (*RoleSession, error) {
+	cred, err := s.fetchCrossServerCredentials(ctx, credentialTimeout)
 	if err != nil {
 		return nil, err
 	}

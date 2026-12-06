@@ -5,13 +5,94 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/protocol"
 )
+
+// MockContextBudget 模拟服务端「连接级业务上下文预算」：
+//
+// 线上探针（docs/research/context-polluter-bisect-recon.md）实测：
+//   - 同模块重复请求不会耗尽上下文；
+//   - 跨模块切换约 10+ 次，或单次 96/0 控制面请求，即可让后续带参业务请求
+//     被静默丢弃，而同一时刻 0/6 仍正常。
+//
+// 测试可注入不同阈值，验证例程流量形态是否会触发预算耗尽。
+type MockContextBudget struct {
+	MaxContextSwitches int
+	MaxControlCalls    int
+
+	mu           sync.Mutex
+	lastModule   uint16
+	switches     int
+	controlCalls int
+	poisoned     bool
+}
+
+// observe 记录一次入站请求，返回是否应静默丢弃（不写回包）。
+func (b *MockContextBudget) observe(actionID uint32) (drop bool) {
+	if b == nil {
+		return false
+	}
+	module := uint16(actionID >> 16)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// 上下文被耗尽后，只丢弃业务请求；Module 0（0/6、心跳）仍正常，
+	// 与线上「链路健康但目标请求静默丢包」一致。
+	if b.poisoned && module != 0 {
+		return true
+	}
+	if module == 96 {
+		b.controlCalls++
+		if b.MaxControlCalls > 0 && b.controlCalls >= b.MaxControlCalls {
+			b.poisoned = true
+		}
+	}
+	// Module 165 是登录握手步 3 的扩展模块初始化，不属于业务上下文切换。
+	if module != 0 && module != 165 {
+		if b.lastModule != 0 && b.lastModule != module {
+			b.switches++
+		}
+		b.lastModule = module
+		if b.MaxContextSwitches > 0 && b.switches >= b.MaxContextSwitches {
+			b.poisoned = true
+		}
+	}
+	return false
+}
+
+// Counts 返回累计的上下文切换与控制面调用次数（测试/观测用）。
+func (b *MockContextBudget) Counts() (switches, controlCalls int) {
+	return b.counts()
+}
+
+// Poisoned 返回上下文预算是否已耗尽。
+func (b *MockContextBudget) Poisoned() bool {
+	return b.poisonedState()
+}
+
+func (b *MockContextBudget) poisonedState() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.poisoned
+}
+
+func (b *MockContextBudget) counts() (switches, controlCalls int) {
+	if b == nil {
+		return 0, 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.switches, b.controlCalls
+}
 
 // runMockGameServer 为离线调试、沙箱环境与单元测试提供轻量级虚拟游戏协议服务端。
 // writeFindImmortalAwardMock 写入一份随品阶增长的龙鱼奖励 mock 数据。
@@ -95,6 +176,22 @@ func writeMockFunctionEndClaimRewards(w *protocol.Writer, giftID int16, isHaveNe
 }
 
 func runMockGameServer(conn net.Conn) {
+	runMockGameServerWithBudget(conn, nil)
+}
+
+// MockDialerWithBudget 返回一个注入上下文预算的沙箱 Dialer。
+// 供跨包测试/探针复现「混合业务耗尽服务端上下文」的行为；budget 可为 nil。
+func MockDialerWithBudget(budget *MockContextBudget) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c1, c2 := net.Pipe()
+		go runMockGameServerWithBudget(c2, budget)
+		return c1, nil
+	}
+}
+
+// runMockGameServerWithBudget 允许测试注入上下文预算模型；budget 为 nil 时
+// 行为与 runMockGameServer 完全一致。
+func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 	defer conn.Close()
 
 	// 帮派吉星高照 mock 状态: 今日剩余 2 次投掷机会
@@ -168,6 +265,9 @@ func runMockGameServer(conn net.Conn) {
 		pkt, err := protocol.ReadPacket(conn)
 		if err != nil {
 			return
+		}
+		if budget != nil && budget.observe(pkt.ActionID) {
+			continue // 模拟服务端上下文耗尽后的静默丢弃
 		}
 
 		switch pkt.ActionID {

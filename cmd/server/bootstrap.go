@@ -45,6 +45,22 @@ func buildRoutineEnabledMap(sc config.SchedulerConfig) map[string]bool {
 	return enabled
 }
 
+// applyCanaryPolicy 把灰度玩法限制在 role.canary=true 的角色上。
+// 非灰度角色即使全局开启，也会强制关闭 canary_routines 中列出的玩法，
+// 避免新实现首次上线影响存量业务。canary_routines 为空时不做限制。
+func applyCanaryPolicy(enabled map[string]bool, canaryRoutines []string, roleCanary bool) {
+	if roleCanary || len(canaryRoutines) == 0 {
+		return
+	}
+	for _, id := range canaryRoutines {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		enabled[id] = false
+	}
+}
+
 // newRegistryFactory 根据区服生效配置构建独立玩法工厂。
 // 同一区服的多个角色可以共享同一个工厂 (工厂在装配完成后只读)。
 func newRegistryFactory(

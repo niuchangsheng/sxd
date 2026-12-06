@@ -268,6 +268,9 @@ type BaseRoutine struct {
 	minLevel             int32
 	dropThreshold        int
 	dropRetry            time.Duration
+	// contextKey 标识服务端业务上下文（默认即玩法 ID/模块）。调度器在同优先级
+	// 就绪任务中优先选择与上次执行相同 contextKey 的任务，减少上下文切换。
+	contextKey string
 }
 
 // NewBaseRoutine 构造新的标准化 BaseRoutine 实例，可选挂载横切生命周期选项。
@@ -306,6 +309,26 @@ func (b *BaseRoutine) Domain() string {
 	return b.domain
 }
 
+// ContextKey 返回任务使用的服务端业务上下文标识；未显式设置时使用玩法 ID。
+func (b *BaseRoutine) ContextKey() string {
+	if b.contextKey != "" {
+		return b.contextKey
+	}
+	return b.id
+}
+
+// SetContextKey 显式设置业务上下文标识（测试/未来多任务共享上下文使用）。
+func (b *BaseRoutine) SetContextKey(key string) {
+	b.contextKey = key
+}
+
+// WithContextKey 声明任务的业务上下文标识，调度器在同优先级内优先分组执行。
+func WithContextKey(key string) RoutineOption {
+	return func(b *BaseRoutine) {
+		b.contextKey = key
+	}
+}
+
 // ScheduleType 返回触发类型（定点批处理或周期巡检）。
 func (b *BaseRoutine) ScheduleType() ScheduleType {
 	return b.schedType
@@ -340,6 +363,14 @@ func (b *BaseRoutine) SilentDropPolicy() (threshold int, retry time.Duration) {
 func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, jitter *Jitter) error {
 	if b.fn == nil {
 		return nil
+	}
+	if session != nil {
+		// 把例程 ID 注入上下文：客户端据此做静默丢包归因、上下文重建/
+		// 控制面调用配额与隔离。
+		ctx = client.WithRoutineID(ctx, b.id)
+		if until := session.RoutineQuarantinedUntil(b.id); !until.IsZero() && time.Now().Before(until) {
+			return NewCooldown(time.Until(until), "例程因连续静默丢包被隔离")
+		}
 	}
 	// 零假动作铁律：调度前置检查与真正执行之间可能发生断线重连，
 	// 此处再确认一次会话状态，避免在连接中断窗口内向服务端发送注定超时的业务包。

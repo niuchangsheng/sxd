@@ -29,11 +29,16 @@ accounts:
       - server_id: "s0"        # 测试1服
         role_name: "YOUR_ROLE_NAME"
         auto_login: true
+        canary: true           # 灰度角色：只有 canary 角色会运行 scheduler.canary_routines
       - server_id: "s1"        # 正式1服
         role_name: "YOUR_SECOND_ROLE_NAME"
         auto_login: true
 
 scheduler:
+  # 灰度玩法清单：仅 role.canary=true 的角色会运行这些玩法。
+  # 新增高风险玩法先加入此列表，在灰度角色验证后再全量放开。
+  canary_routines: []
+
   # ── 基础调度 ────────────────────────────────────────────────
   jitter:
     min_seconds: 1.0

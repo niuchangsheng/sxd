@@ -39,6 +39,26 @@
 | [mock_server.go](../internal/client/mock_server.go) | 供离线调试、沙箱与单元测试使用的虚拟协议服务端 `runMockGameServer` |
 | [cache.go](../internal/platform/cache.go) | `TicketCache` 按 `platform:username` 维度的账号级换票门闩（`accountLoginGate`）与最小换票间隔（默认 3s）：不同账号并发换票互不阻塞，同账号多区服运行期严格串行防互顶 |
 
+#### 2.1.1 共享会话治理（2026-12-06）
+
+同一角色所有玩法共享一条 TCP，服务端按连接维护业务上下文。二分探针实测：
+同模块重复请求不丢；跨模块切换约 13 次或**单次 96/0**即可耗尽上下文，导致敏感
+请求静默丢弃而 `0/6` 仍正常。为避免单个坏实现污染存量业务：
+
+- **能力隔离**：业务例程禁止直接调用 `FetchCrossServerCredentials` / `SendRaw` /
+  `ReconnectNow` / `EnsureCrossSessionAlive`；跨服统一走
+  `OpenCrossServerSession(WithTimeout)`（`TestRoutinesDoNotBypassControlPlane` 静态守护）。
+- **按例程治理**：`sessionGovernor` 记账每个例程的静默丢包、上下文重建与 96/0
+  调用；超限隔离该例程，`RoleSession.RoutineHealth()` 暴露快照，调度器跳过隔离任务。
+- **上下文账本**：`contextLedger` 记录最近发送动作的模块切换/控制面调用，丢包日志
+  输出 routine ID、切换次数与最近上下文，指标透出 `context_switches` /
+  `control_plane_calls` / `quarantined_routines`。
+- **调度亲和**：`BaseRoutine.ContextKey()` 声明业务上下文，同优先级就绪任务优先
+  选择相同 ContextKey，减少跨模块切换。
+- **CI 预算模型**：`client.MockContextBudget` 在 Mock 服务端模拟上下文耗尽，
+  `TestRoutineContextBudgetMatrix` 逐个例程检查控制面调用与跨模块切换。
+- **灰度**：`scheduler.canary_routines` + `role.canary`，高风险新玩法仅在灰度角色运行。
+
 ### 2.2 协议编解码与 PrevAct 链状态机 (`internal/protocol` + `internal/client/prevact.go`)
 1. **帧格式与流式解压**：
    - 物理帧固定 8 字节大端头：`[4B Length][2B ModuleID][2B ActionID]` + 变长 Payload。

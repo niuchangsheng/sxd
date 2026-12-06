@@ -92,15 +92,7 @@ func NewTrainingRoomRoutine(cfg TrainingRoomConfig) scheduler.ActivityRoutine {
 			crossCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 			defer cancel()
 
-			credCtx, credCancel := context.WithTimeout(crossCtx, 3*time.Second)
-			cred, err := session.FetchCrossServerCredentials(credCtx)
-			credCancel()
-			if err != nil {
-				slog.Debug("仙界练功房不可用，跳过", "role_id", session.RoleID(), "error", err)
-				return nil
-			}
-
-			cross, err := session.OpenCrossServerSessionWithInfo(crossCtx, cred)
+			cross, err := session.OpenCrossServerSessionWithTimeout(crossCtx, 3*time.Second)
 			if err != nil {
 				slog.Warn("仙界练功房跨服会话建立失败", "role_id", session.RoleID(), "error", err)
 				return nil

@@ -4,6 +4,7 @@
 
 - **回包解析铁律**：所有业务请求必须解析响应包体（至少读取 `result_code` / `result`），并依据具体失败语义（次数不足、冷却中、条件不满足/无可领悟技能、背包已满、未知错误码等）执行对应的熔断、挂起或退出分支。**严禁**以“`session.Call` 未返回错误”或“收到回包”判定业务成功，**严禁**用 `_, _ = session.Call(...)` 丢弃带结果码的响应。新增或修改玩法必须为成功路径与至少一个失败码补充单元测试。详见 [docs/routine-spec.md](./docs/routine-spec.md) 2.2 节、[docs/protocol-spec.md](./docs/protocol-spec.md) 1.2 节与 [ADR-0015](./docs/adr/0015-mandatory-response-result-code-handling.md)。
 - **新增玩法默认开启**：在 [internal/routines/registry.go](./internal/routines/registry.go) 注册新玩法时，除用户明确要求关闭或高风险可选特性外，一律设置 `DefaultOn: true`，确保现有运行配置无需手动追加开关即可自动启用（由 `TestRoutines_DefaultOnPolicy` 单测守护）。
+- **共享会话控制面铁律**：同一角色的所有玩法共享一条 `RoleSession`；实测 96/0（跨服凭据）单次或频繁跨模块切换就会耗尽服务端会话上下文，导致其它玩法的带参请求被静默丢弃。业务例程**严禁**直接调用 `FetchCrossServerCredentials`、`SendRaw`、`ReconnectNow`、`EnsureCrossSessionAlive`，也不得直接构造 96/0；跨服会话统一走 `OpenCrossServerSession` / `OpenCrossServerSessionWithTimeout`。`TestRoutinesDoNotBypassControlPlane`、`TestRoutineContextBudgetMatrix` 与 Mock 上下文预算模型会在 CI 拦截越界实现；高风险新玩法先加入 `scheduler.canary_routines`，仅在 `role.canary=true` 的灰度角色运行。详见 [docs/routine-spec.md](./docs/routine-spec.md)。
 
 ## Core specifications
 

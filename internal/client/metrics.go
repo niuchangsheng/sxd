@@ -16,6 +16,9 @@ type SessionMetrics struct {
 	StaleProbeTriggers    uint64 `json:"stale_probe_triggers"`
 	CrossSessionActive    bool   `json:"cross_session_active"`
 	PlayerStateSynced     bool   `json:"player_state_synced"`
+	ContextSwitches       int    `json:"context_switches"`
+	ControlPlaneCalls     int    `json:"control_plane_calls"`
+	QuarantinedRoutines   int    `json:"quarantined_routines"`
 	LastDisconnectReason  string `json:"last_disconnect_reason,omitempty"`
 }
 
@@ -45,6 +48,14 @@ func (s *RoleSession) Metrics() SessionMetrics {
 	lastReason := s.lastDisconnectReason
 	s.stateMu.RUnlock()
 
+	ledger := s.contextLedger.snapshot()
+	quarantined := 0
+	for _, rh := range s.RoutineHealth() {
+		if !rh.QuarantinedUntil.IsZero() && now.Before(rh.QuarantinedUntil) {
+			quarantined++
+		}
+	}
+
 	return SessionMetrics{
 		ConnGeneration:        s.connGeneration.Load(),
 		ConnAgeSec:            connAgeSec,
@@ -55,6 +66,9 @@ func (s *RoleSession) Metrics() SessionMetrics {
 		StaleProbeTriggers:    s.staleProbeTriggers.Load(),
 		CrossSessionActive:    s.HasCrossSession(),
 		PlayerStateSynced:     s.PlayerStateSynced(),
+		ContextSwitches:       ledger.switches,
+		ControlPlaneCalls:     ledger.controlCalls,
+		QuarantinedRoutines:   quarantined,
 		LastDisconnectReason:  lastReason,
 	}
 }

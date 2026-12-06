@@ -116,7 +116,26 @@ func (m *sessionManager) ListRoles() []web.RoleInfo {
 				StaleProbeTriggers:    metrics.StaleProbeTriggers,
 				CrossSessionActive:    metrics.CrossSessionActive,
 				PlayerStateSynced:     metrics.PlayerStateSynced,
+				ContextSwitches:       metrics.ContextSwitches,
+				ControlPlaneCalls:     metrics.ControlPlaneCalls,
+				QuarantinedRoutines:   metrics.QuarantinedRoutines,
 				LastDisconnectReason:  metrics.LastDisconnectReason,
+			}
+			for _, rh := range m.sessions[i].RoutineHealth() {
+				item := web.RoutineHealth{
+					RoutineID:        rh.RoutineID,
+					SilentDrops:      rh.SilentDrops,
+					ContextResets:    rh.ContextResets,
+					ControlCalls:     rh.ControlCalls,
+					QuarantineReason: rh.QuarantineReason,
+				}
+				if !rh.LastSilentDrop.IsZero() {
+					item.LastSilentDrop = rh.LastSilentDrop.Format(time.RFC3339)
+				}
+				if !rh.QuarantinedUntil.IsZero() {
+					item.QuarantinedUntil = rh.QuarantinedUntil.Format(time.RFC3339)
+				}
+				res[i].RoutineHealth = append(res[i].RoutineHealth, item)
 			}
 		}
 	}
