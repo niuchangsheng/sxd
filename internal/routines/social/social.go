@@ -496,14 +496,8 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 使用免费供品 (白檀香) 上香，直到次数耗尽或失败。
-			// 上香是场景写操作，老会话上会被静默丢弃（2026-12-01 00:08
-			// 实测 4 分 40 秒会话无应答并退避 10 分钟）。写之前按 30 秒
-			// 窗口重建一次，与飞升/五行等重型玩法一致。
-			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
-				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr != nil {
-					return fErr
-				}
-			}
+			// 严格 tmpBuff 下不再按 30 秒主动重建，写操作前直接复位城镇场景。
+			_ = session.ReturnToTown(ctx, 4*time.Second)
 			done := int32(0)
 			dropped := false
 			for done < remain {

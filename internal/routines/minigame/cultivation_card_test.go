@@ -17,7 +17,8 @@ func TestCultivationCardRoutine_ClaimsTaskBuysAndOpens(t *testing.T) {
 		switch pkt.ActionID {
 		case protocol.ActionIDCultivationTaskInfo:
 			w := protocol.NewWriter().WriteInt32(4)
-			if string(pkt.Payload) == string([]byte{0, 0, 0, 1}) {
+			tabID, _ := protocol.NewReader(pkt.Payload).ReadInt32()
+			if tabID == 1 {
 				w.WriteUint16(1).WriteInt32(1).WriteInt32(6).WriteUint8(1)
 			} else {
 				w.WriteUint16(0)

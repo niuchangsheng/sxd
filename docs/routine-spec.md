@@ -94,22 +94,27 @@ stateDiagram-v2
     2. `EnsureFreshConnection` 串行化重建决策（`rebuildMu`），状态机正在恢复时先等待（上限 `sessionActiveWait=60s`）再评估年龄；`maxAge=0` 的强制重建带 3 秒合并窗口，避免多个玩法在恢复瞬间连环拆连接；
     3. `kit.Call` / `kit.CallResync` 在首次调用遇到可自愈的 `ErrNotConnected` 时，等待会话重新激活后重试一次（上限 60 秒），再把真正的失败按 `ErrNotConnected` 上抛；Dungeon 等长流程在阶段边界（推图→扫荡、扫荡→兜底出售）用 `awaitSessionActive` 显式等待。
     等待超时仍返回 `ErrNotConnected`，由调度器 90 秒短重试；`Disconnected`/`Closed` 不等待，立即失败，避免未启动会话被拖住。
-- **会话健康窗口（2026-11-24 实测）**：服务端对长会话的重型请求（无量劫海 854/1 布阵、853/3/853/4 战斗等）会在会话年龄约 4 分钟后静默丢弃甚至直接断开连接；同一批请求在登录后早期窗口内全部正常。对 87 次布阵序列的相关性分析：成功时会话年龄中位数 **6 秒**，被断开时中位数 **250 秒**。
-- **强制重建合并（2026-12-06 实测）**：业务静默丢包会触发多个例程各自调用 `EnsureFreshConnection(ctx, 0)`；若距任意一次主动重建不足 90 秒，强制请求会被合并（刚重建的会话仍然年轻，再拆只会撞上网关释放窗口，表现为反复重连）。确实需要全新 Mod 4 上下文的剧情副本使用 `EnsureFreshConnectionForce` 绕过合并，其自身已有 3 分钟节流。
-- **常驻跨服连接时机（2026-12-06 实测）**：主服存活不足 90 秒时暂不建立/恢复常驻跨服辅助连接。重型玩法在登录早期以 30~60 秒节奏重建主服；辅助连接在线时，每次重建都要先关它，而网关释放旧辅助会话约需 20~75 秒，会导致新主服登录握手连续被断。`cross_keepalive` 以 20 秒粒度检查，在主服达到 90 秒、服务端 120 秒回收阈值之前建立辅助连接。
-- **共享会话控制面与上下文预算（2026-12-06 实测）**：同一角色所有玩法共享一条 `RoleSession`。二分探针显示：同模块重复 26 次请求 2 分钟不丢；12 模块轮换 13 次在 60s 丢包；**单次 96/0 即可让敏感请求在 31s 丢包**，而同一时刻 0/6 仍正常（链路健康）。因此：
-  1. 业务例程禁止直接调用 `FetchCrossServerCredentials` / `SendRaw` / `ReconnectNow` / `EnsureCrossSessionAlive`，跨服统一走 `OpenCrossServerSession(WithTimeout)`；
+- **三层会话韧性架构与去 30s 主动重建（2026-12-07 基准定论，详见 [ADR-0016](./adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)）**：
+  - 官方 `Main.swf` 反汇编与对照探针（`test/probes/probe_server_drop_mechanics_live.go`）已证实，历史上重型玩法在 30 秒后丢包并非服务端存在 30 秒老化窗口，而是客户端自身发出的裸 `0/75` 心跳、裸 `96/0`、`MarkDirty` 回退 `lastAck`、过期 `PrevActExplicit` 与 8B 双尾封包触发了服务端不可逆 `tmpBuff` 污染锁存。
+  - **禁止入口主动按短窗口拆链**：在严格 `tmpBuff` 下，所有重型玩法（无量劫海、悬空灌注、魔界远征、五行天宫、无尽洞天、灵域猎妖、六道轮回、万古神墟、灵脉、修真境界、纪元造化、法相、幻石等）**直接复用健康长连接执行**，严禁在入口按 `10s`/`30s`/`60s`/`3m` 主动调用 `EnsureFreshConnection` 拆毁健康连接（由 `TestRoutinesNoProactiveShortWindowRebuild` 静态守护）。
+  - **Layer-3 轻恢复优先阶梯**：当某只读面板/状态查询发生无回包时，必须按以下顺序恢复：
+    1. 先调用 `session.ReturnToTown(ctx, min(callTimeout, 2*time.Second))`（带参 `1/0`，约 40ms 同时完成城镇场景复位与连接活性探测）；
+    2. 若 `1/0` 成功，证明共享连接**未中毒**（仅当前动作属于 Mode-2 业务静默丢包或 Mode-3 缺城镇场景），原地重试一次查询后若仍无回包，直接按例程冷却退避，**严禁拆毁健康共享会话**；
+    3. 仅当带参 `1/0` 也失败且会话年龄超过 `client.HealthySessionAge (3m)` 时，才作为最后手段申请全局限频的 `EnsureFreshConnection(ctx, client.HealthySessionAge)`；重建前自动先断常驻跨服辅助连接再拆主服 TCP。
+  - **强制重建合并**：业务异常触发的 `EnsureFreshConnection(ctx, 0)` 若距任意一次主动重建不足 90 秒会被合并，防止多例程连环拆链；仅确实需要全新 Mod 4 上下文的剧情副本使用 `EnsureFreshConnectionForce`（自带 3 分钟节流），且对已从 `4/0 get_sections` 确认未解锁的目标关卡（目标不在已开放章节列表且无可用前置关）必须直接跳过、严禁强发 `4/1` 误置 `questContextBad`。
+  - **常驻跨服连接时机**：因重型玩法不再在登录早期主动拆主服，`CrossKeepaliveMinMainAge` 下调为 **25 秒**，确保主服在首个 5 分钟墙钟扫描点前尽早建立 login-only 辅助连接（`8219`/`8480`）常驻保活；所有派生子会话（跨服 / 圣域 / 宗门 / 聊天室）在 `openChildSession` 强制禁用主服心跳与半开探针。
+- **共享会话控制面与严格尾链门禁**：同一角色所有玩法共享一条 `RoleSession`，遵循以下强制边界：
+  1. 业务例程禁止直接调用 `FetchCrossServerCredentials` / `SendRaw` / `SendVerbatim` / `ReconnectNow` / `EnsureCrossSessionAlive` / `SetLastActionID` / `MarkDirty` / `EnterTownWithAnchor` / `BuildPlayerHeartbeatPacket` / `PrevActExplicit`；跨服统一走 `OpenCrossServerSession(WithTimeout)`，进城统一走 `EnterTown` / `ReturnToTown`；
   2. 客户端按例程记账静默丢包、上下文重建、96/0 调用；超限自动隔离该例程（`RoleSession.RoutineHealth()` 可观测），调度器跳过隔离中的任务；
   3. 调度器在同优先级内优先选择相同 `ContextKey` 的任务，减少跨模块切换；
-  4. Mock 服务端实现「上下文预算」模型（`client.MockContextBudget`），`TestRoutineContextBudgetMatrix` 在 CI 逐例程检查控制面调用与跨模块切换；
+  4. Mock 服务端同时实现「上下文预算」与「严格 `Main.swf` `tmpBuff` 连续性」模型（`client.MockContextBudget{StrictTmpBuff: true}`），`TestRoutineContextBudgetMatrix` 在 CI 逐例程校验全部 121 个玩法的尾链合规性、0 客户端主动 `0/75` 与控制面预算；
   5. 高风险新玩法先加入 `scheduler.canary_routines`，只在 `role.canary=true` 的灰度角色运行。
 - **会话回收扫描与辅助连接常驻（2026-11-25 控制变量探针最终定论）**：服务端并非「登录后 N 分钟踢线」，而是**每 5 分钟按墙钟执行回收扫描**（如 `:00:33` / `:05:33` / `:10:33`），回收建连满约 120 秒且**无活跃跨服辅助连接**的主服会话。登录时刻距扫描点的距离决定了表面上 2m04s~4m42s（常见约 4m30s）的断链年龄。
-  - **纯主服报文均无法阻止回收**：`test/probes/probe_isolate_keepalive_live.go` 控制变量实测证实，纯空闲、周期 `0/75`、`0/22`、`1/0 enter_town` 乃至每 60 秒发送 `0/6 get_player_function`（在 `14:40:14` 成功回包后仅 19 秒即在 `14:40:33` 扫描点收到 `EOF`）均**不能**阻止网关回收；早期 `0/6` 保活 6.5 分钟样本仅因测试结束时刻差几秒未撞上第 2 个扫描点而产生假阳性。
-  - **原版浏览器 10+ 分钟零操作不掉线的真相**：逆向原版 `Main.swf`（`View.as:16639 chatConnect()`）与解析 `/tmp/daily.pcapng`（12m32s 零断连，同时持有 `8200/8219/8220/8205/8252/8226` 多条连接）证实：官方客户端登录主城后立即建立一条常驻 `SOCKETSERVERTOWN`（`8219`/`8480`）连接，仅执行 `94/0 Mod_StLogin_Base.login` 与 `6/12 Mod_Chat_Base.enter_st_channel`，**绝不调用** `95/0 Mod_StTown_Base.enter_town`。
-  - **常驻 login-only 跨服会话与进城生命周期隔离**：`RoleSession.EnsureCrossSessionAlive`（由 `cross_keepalive` 默认启用维护）严格对齐 `chatConnect` 仅登录并加入仙界频道，不进入仙界城镇（实测 `s0`+`s1` 连续 `10m33s` 跨越多个 5 分钟扫描点 **0 次断连**，且主服城镇状态不被污染）。当仙界业务需要临时调用 `OpenCrossServerSession` 进入仙界城镇（`95/0`）时，自动先挂起常驻 `8219`（防止同角色双 `8219` 连接互踢），并在 `Close()` 时发送 `95/2 leave_town` 退出跨服地图后自动恢复常驻保活。
-  - **`EnsureFreshConnection` 必须后置按需触发（禁止入口盲目自断）**：10.5 小时生产日志审计发现 72 次 `<4m` 短命断连实为 13 个重型玩法在入口处尚未检查功能开放、面板冷却或剩余次数前就无条件调用 `EnsureFreshConnection` 拆毁健康连接所致。所有玩法必须**先完成只读探测与前置条件校验**，仅在确认存在可执行写动作/挑战且会话确已超窗（或老会话发生静默丢包）时才按需触发 `EnsureFreshConnection`。
+  - **纯主服报文均无法阻止回收**：`test/probes/probe_isolate_keepalive_live.go` 控制变量实测证实，纯空闲、周期 `0/75`、`0/22`、`1/0 enter_town` 乃至每 60 秒发送 `0/6 get_player_function` 均**不能**阻止网关回收。
+  - **原版浏览器 10+ 分钟零操作不掉线的真相**：逆向原版 `Main.swf`（`View.as:16639 chatConnect()`）与解析 `/tmp/daily.pcapng`（12m32s 零断连）证实：官方客户端登录主城后立即建立一条常驻 `SOCKETSERVERTOWN`（`8219`/`8480`）连接，仅执行 `94/0 Mod_StLogin_Base.login` 与 `6/12 Mod_Chat_Base.enter_st_channel`，**绝不调用** `95/0 Mod_StTown_Base.enter_town`。
+  - **常驻 login-only 跨服会话与进城生命周期隔离**：`RoleSession.EnsureCrossSessionAlive`（由 `cross_keepalive` 默认启用维护）严格对齐 `chatConnect` 仅登录并加入仙界频道，不进入仙界城镇。当仙界业务需要临时调用 `OpenCrossServerSession` 进入仙界城镇（`95/0`）时，自动先挂起常驻 `8219`（防止同角色双 `8219` 连接互踢），并在 `Close()` 时发送 `95/2 leave_town` 退出跨服地图后自动恢复常驻保活。
   - **禁止在章节/前置包失败后强发战斗序列**：`wuliang_jiehai` 中若 `853/2` 章节面板无回包或返回非零错误码，严禁继续发送 `854/1` / `853/3` / `853/4`（实测非法序列会在 `<1s` 内被网关直接踢 `EOF`）。
-  - **一次性票据消费态跟踪**：网关登录 `Hash` 票据一经认证即被消费作废；无论是主动重建（`EnsureFreshConnection`、副本推图 `reconnectQuestSession`）还是建连已满 15 秒后的被动 `EOF`，重连前均须调用 `RefreshCredentials` 换取新票据（`XindongAuthenticator` 加互斥锁保证多服并发换票安全），消除旧票据复用导致的 75 秒连续握手超时黑洞。
+  - **一次性票据消费态跟踪**：网关登录 `Hash` 票据一经认证即被消费作废；无论是主动重建（`EnsureFreshConnection`、副本推图 `reconnectQuestSession`）还是建连已满 15 秒后的被动 `EOF`，重连前均须调用 `RefreshCredentials` 换取新票据（`XindongAuthenticator` 加互斥锁保证多服并发换票安全），消除旧票据复用导致的连续握手超时黑洞。
 
 ### 2.2 回包解析铁律（强制）
 
@@ -144,7 +149,27 @@ stateDiagram-v2
   - 玩法内统一使用 `kit.NewCaller(ctx, session, timeout)`（或 `kit.Call` / `kit.CallResync`），遇 `nil`/错误时通过 `caller.AbortErr()` 或 `kit.IsAbortErr(err)` 立即向上透传断线与取消事件，不得手写吞错局部 `call` 闭包。
   - 所有短暂停顿必须使用可中断的 `kit.Sleep(ctx, d)`，禁止在玩法中使用裸 `time.Sleep`。
   - 单元测试可使用 `kit.WithTimeoutOverride(ctx, d)` 压缩静默丢包超时，避免测试长时干等。
-- **统一 PrevAct 链语义**：封包尾部 4 字节前序动作由 `protocol.PrevActMode`（`PrevActNone` / `PrevActAutoBusiness` / `PrevActExplicit`）显式声明，由 `client.PrevActChain` 统一管理锚点、链污染回退与重同步重试。
+- **统一严格 `tmpBuff` 尾链语义**：封包尾部 4 字节前序动作由 `protocol.PrevActMode`（`PrevActNone` / `PrevActAutoBusiness` / `PrevActExplicit`）显式声明，由 `client.PrevActChain` 在 `writeLocked` 内按 `Main.swf` 规则单调维护 `lastSent`（首包 0B，后续每包恒带 4B `lastSent`，严禁超时回退 `lastAck` 或 `lastRx` 覆写）。
+
+### 2.5 设计与测试准入规范（强制）
+
+任何新增或修改协议、会话层、重型玩法的改动在合并前必须同时满足以下设计、单测与实机验收清单（详见 [ADR-0016](./adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)）：
+
+1. **设计审查清单**：
+   - 协议构造器：若业务有 4 字节尾链占位，必须使用 `NewPacketWithAutoPrevActTail` / `NewPacketWithAutoPrevAct`；若只写业务参数，使用 `NewPacket`（`PrevActNone`）由会话层自动追加 4 字节 `tmpBuff`；严禁手工写 4B `prevAct` 却返回 `PrevActNone`（8B 双尾毒丸）。
+   - 玩法入口与恢复：严禁入口处按 10s/30s/3m 主动拆连接；先原生探测（`0/6` / `0/69` / `4/0`）并解析所有结果码；面板无回包时先调 `ReturnToTown (1/0)` 验证活性，仅 `1/0` 也失败且超窗时才申请限频共享重建。
+   - 非幂等写/战斗：超时后必须先只读核对状态，严禁盲目重发扣费/扣次请求。
+2. **自动化单测与 CI 静态门禁（强制全绿）**：
+   - 业务回包单测：覆盖成功路径 + 至少一个失败结果码路径 + 超时/无回包冷却分支；
+   - `TestAllPrevActBuildersDeclareMode` & `TestNoManualPrevActTailWithPrevActNone`（防双尾/未声明尾链模式）；
+   - `TestRoutinesDoNotBypassControlPlane` & `TestRoutinesNoProactiveShortWindowRebuild`（禁越权调用、禁 `0/75`、禁 `SetLastActionID`、禁过期 `PrevActExplicit`、禁入口短窗口拆链）；
+   - `TestGatewayHandshake_NoPrematureStep1BeforeLoginAck`、`TestChildSessionsDisableMainHeartbeatAndStaleProbe`、`TestRoleSession_StrictServerTmpBuffContract`（守护传输层握手、子会话隔离与严格 `tmpBuff` 契约）；
+   - `TestRoutineContextBudgetMatrix`（在 `MockContextBudget{StrictTmpBuff: true}` 上对全量注册例程逐一校验尾链连续性与控制面预算）；
+   - `TestRoutines_DefaultOnPolicy`（新玩法默认开启策略）；
+   - 全仓库门禁命令：`go vet ./... && go build -tags=probe -o /dev/null ./test/probes/probe_server_drop_mechanics_live.go && go test -race ./...`。
+3. **实机验证准入（改动涉及会话层、尾链层、跨服或重型玩法时必做）**：
+   - 先用只读探针（`test/probes/probe_server_drop_mechanics_live.go`，0 元宝消耗）验证协议尾链不触发 Mode-1 不可逆污染；
+   - 再用 `go run ./cmd/server/ -config=configs/niuchangsheng.yaml` 至少跑满 1 个 5 分钟墙钟扫描点（如跨 `:X0:33`/`:X5:33`），核验 0 `ERROR`、0 例程隔离、0 主动 30s 拆链，且重型玩法在长连接上正常执行。
 
 ---
 

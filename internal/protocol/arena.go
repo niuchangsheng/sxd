@@ -237,7 +237,7 @@ func BuildArenaGetTimesPacket(req ArenaGetTimesRequest) (*Packet, error) {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDArenaGetTimes, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDArenaGetTimes, w.Bytes()), nil
 }
 
 // ParseArenaGetTimesRequest 从载荷反序列化查询剩余次数请求。
@@ -278,7 +278,7 @@ func BuildArenaGetOpponentsPacket(req ArenaGetOpponentsRequest) (*Packet, error)
 		prevAct = ActionIDArenaGetTimes
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDArenaGetOpponents, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDArenaGetOpponents, w.Bytes()), nil
 }
 
 // ParseArenaGetOpponentsRequest 从载荷反序列化查询对手列表请求。
@@ -326,7 +326,7 @@ func BuildArenaOpenPanelPacket(req ArenaPanelRequest) (*Packet, error) {
 		prevAct = ActionIDArenaGetTimes
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDArenaOpenPanel, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDArenaOpenPanel, w.Bytes()), nil
 }
 
 // ParseArenaPanelResult 从载荷反序列化本服竞技场面板回包。

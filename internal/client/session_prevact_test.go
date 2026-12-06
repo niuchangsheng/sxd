@@ -73,7 +73,9 @@ func TestCallWithPrevActResync(t *testing.T) {
 	if len(retryPayload) != 8 {
 		t.Fatalf("retry payload len = %d, want 8", len(retryPayload))
 	}
-	wantAnchor := primeAct
+	// 严格 tmpBuff 语义：首轮 targetAct 已发出，服务端已把期望尾链推进至 targetAct，
+	// 因此重试包的尾链必须为 targetAct（绝不再回填旧的 primeAct/lastRx 污染连接）。
+	wantAnchor := targetAct
 	got := uint32(retryPayload[4])<<24 | uint32(retryPayload[5])<<16 |
 		uint32(retryPayload[6])<<8 | uint32(retryPayload[7])
 	if got != wantAnchor {
@@ -221,7 +223,7 @@ func TestCallWithPrevActResync_FallsBackToPreSendAnchorWhenNoRx(t *testing.T) {
 	}
 	got := uint32(retryPayload[4])<<24 | uint32(retryPayload[5])<<16 |
 		uint32(retryPayload[6])<<8 | uint32(retryPayload[7])
-	if got != preSentAct {
-		t.Fatalf("retry anchor = 0x%08X, want 上一条发送动作 0x%08X", got, preSentAct)
+	if got != targetAct {
+		t.Fatalf("retry anchor = 0x%08X, want 单调推进后的 targetAct 0x%08X", got, targetAct)
 	}
 }

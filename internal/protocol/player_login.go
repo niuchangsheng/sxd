@@ -414,7 +414,7 @@ func ParsePlayerLoginAuthResponse(payload []byte) (*PlayerLoginAuthResponse, err
 func BuildPlayerInitStep1Packet(param int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(param)
-	return NewPacket(ActionIDPlayerInitStep1, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDPlayerInitStep1, w.Bytes())
 }
 
 // PlayerInitStep1Result 角色场景初始化响应模型。
@@ -467,7 +467,7 @@ func ParsePlayerInitStep1Result(payload []byte) (*PlayerInitStep1Result, error) 
 func BuildPlayerInitStep2Packet(prevActionID int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(prevActionID)
-	return NewPacket(ActionIDPlayerInitStep2, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDPlayerInitStep2, w.Bytes())
 }
 
 // BuildPlayerInitStep3Packet 构造角色扩展模块初始化握手步 3 封包 (ActionID 0x00A50000)。
@@ -477,7 +477,7 @@ func BuildPlayerInitStep2Packet(prevActionID int32) *Packet {
 func BuildPlayerInitStep3Packet(prevActionID int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(prevActionID)
-	return NewPacket(ActionIDPlayerInitStep3, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDPlayerInitStep3, w.Bytes())
 }
 
 // BuildPlayerGetInfoPacket 构造拉取全量角色资产快照封包 (ActionID 0x00000002)。
@@ -487,7 +487,7 @@ func BuildPlayerInitStep3Packet(prevActionID int32) *Packet {
 func BuildPlayerGetInfoPacket(prevActionID int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(prevActionID)
-	return NewPacket(ActionIDPlayerGetInfo, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDPlayerGetInfo, w.Bytes())
 }
 
 // BuildPlayerHeartbeatPacket 构造长连接心跳保活封包 (Module 0, Action 75 -> 0x0000004B)。
@@ -502,10 +502,10 @@ func BuildPlayerHeartbeatPacket(_ int32) *Packet {
 
 // BuildPlayerServerTimePacket 构造同步服务器系统时间封包 (Module 0, Action 22 -> 0x00000016)。
 //
-// @param param 参数
+// @param param 参数（官方 request=[]，4 字节为 PrevAct 尾链占位，发送时由会话层覆盖）
 // @return 编码好的封包实例
 func BuildPlayerServerTimePacket(param int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(param)
-	return NewPacket(ActionIDPlayerServerTime, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionIDPlayerServerTime, w.Bytes())
 }

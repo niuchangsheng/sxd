@@ -41,13 +41,6 @@ const (
 	// nimbusRetryInterval 单次失败后的短重试间隔；连续 3 次后由
 	// scheduler 的静默丢包熔断升级到 6 小时。
 	nimbusRetryInterval = 10 * time.Minute
-	// nimbusFreshSessionAge 灵脉采集对会话年龄的容忍窗口。
-	//
-	// 2026-11-28 实机：长会话上 104/0 面板正常，但 104/1 采集一律无回包；
-	// 干净新会话（探针 probe_nimbus_live）上同字节请求立即成功，00:49 守卫
-	// 重连后的首次采集也成功。60 秒窗口仍偏松（01:08 会话约 1 分钟时失败），
-	// 收紧到 10 秒，确保采集发生在刚建立的连接上。
-	nimbusFreshSessionAge = 10 * time.Second
 )
 
 // NewNimbusGatherRoutine 构造每日灵脉采集任务。
@@ -100,13 +93,8 @@ func NewNimbusGatherRoutine() scheduler.ActivityRoutine {
 					"灵脉今日采集次数已用尽")
 			}
 
-			// 确认今日有剩余采集次数后，再按健康窗口重建连接，确保 104/1 采集在干净连接上执行。
-			if err := session.EnsureFreshConnection(ctx, nimbusFreshSessionAge); err != nil {
-				return err
-			}
-
-			// 2. 采集前复位城镇场景：灵脉采集属于场景写操作，副本/活动残留
-			//    上下文会被服务端静默丢弃（2026-11-28 00:07 首次采集无回包）。
+			// 2. 采集前复位城镇场景：灵脉采集属于场景写操作，先 ReturnToTown 清理副本残留，
+			//    不再按 10s 年龄主动拆链。
 			if !session.ReturnToTown(ctx, 2*time.Second) {
 				slog.Info("灵脉采集前返回城镇失败，继续尝试采集", "role_id", session.RoleID())
 			}

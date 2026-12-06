@@ -53,16 +53,17 @@
 
 ### 1.3 前序动作尾链 (`PrevActMode` / `PrevActChain`) 契约
 
-神仙道主服多数带参业务请求在 Payload 末尾附加 4 字节大端序前序业务 `ActionID`（`PrevAct`）。客户端在 [packet.go](../internal/protocol/packet.go) 中通过 `PrevActMode` 显式声明尾链语义，由 [prevact.go](../internal/client/prevact.go) 中的并发安全 `PrevActChain` 统一维护：
+依据官方 `Main.swf` 反汇编（`com:DataBase.netCall` + `com.haloer.data:ClientSocket.sendData`）与实机对照探针（[ADR-0016](./adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)），单条 TCP 连接上除首包（如主服 `0/0`、跨服 `94/0`、圣域 `293/0`、聊天室 `336/12`、宗门 `575/2`）外，**之后每一条 C2S 封包都必须在载荷末尾携带恰好 4 字节大端序上一条已发送 `ActionID`（`tmpBuff` / `lastSent`）**。客户端在 [packet.go](../internal/protocol/packet.go) 中通过 `PrevActMode` 声明构造器载荷形态，由 [prevact.go](../internal/client/prevact.go) 中的并发安全 `PrevActChain` 在 `writeLocked` 内原子维护：
 
-- **`PrevActNone`**：不携带尾链（历史兼容路径）。**新增 `BuildXxx(prevAct)` 禁止停留在该模式**：[prevact_contract_test.go](../internal/protocol/prevact_contract_test.go) 的 `TestAllPrevActBuildersDeclareMode` 会静态校验每个接收 `prevAct` 的 Builder 必须显式选择下述自动/显式构造器之一（含委托调用链）。
-- **`PrevActAutoBusiness`**：发送瞬间自动用最新一条已发送业务 `ActionID` 填充末尾 4 字节（心跳 `0x0000004B` 与服务端推送不参与业务尾链）；兼容旧 `HasPrevAct` / `PrevActFromLastSent` 双标记。**新代码应优先使用此模式**。
-- **`PrevActExplicit`**：由调用方显式指定锚点，发送层严禁覆盖（用于 `CallWithPrevActResync` 超时重同步重试及固定锚点场景）。
-- **存量 Builder 已统一迁移**：`BuildXxx(prevAct)` 的 4 字节占位尾链默认改用 `NewPacketWithAutoPrevActTail`——发送瞬间覆盖，空链时保留 Builder 的兜底锚点；只有实测要求固定/特殊锚点或尾链可选的模块使用 `NewPacketWithExplicitPrevActTail`（如 714/1、853/2、852/12、852/14、25/0 官方形态、enter_town，以及宗师挑战/灵件出售这类「prevAct=0 时不追加尾链」的载荷）。显式清单在代码中有注释说明原因，新增例外必须补充实测依据。
-- **心跳锚点是模块相关的**：心跳不参与**自动**尾链，但部分模块的**显式**锚点历史上就是心跳动作（如 `35/0` 英雄副本列表，官方抓包 PrevAct=0/23/0x4B；`357/0` 则明确拒绝 `0x4B`）。`LastActionID()`（含心跳）因此保留；新增带参请求必须按目标模块的 recon 结论选择锚点。
-- **无尾链语义的发送入口**：`SendRaw` / `SendCompressed` 不填充也不校验尾链，只推进 `lastSent`，不推进 `lastBusiness`；禁止用它们发送普通业务请求。
-- **链污染自愈**：带尾链请求超时后自动标记 `chainDirty`，后续请求回退至服务端最后确认动作 `lastAckActionID`，收到任意新业务回包后恢复正常尾链。
-- **空载荷业务请求必须保留 4 字节占位**：`NewPacket(action, nil)` 生成 0 字节载荷，发送层不会补尾链，网关会静默丢弃。2026-11-26 线上实证：`0x299/2`（宗师修行布阵信息）空载荷无尾链，19.5 小时内被丢弃 112 次，而同模块 `0x299/1` 显式携带 PrevAct 全部正常。空参数业务请求应使用 `NewPacketWithAutoPrevAct(action, nil)`。
+- **`PrevActNone`（仅业务参数）**：构造器只写入纯业务参数，**不含** 4 字节尾链占位；`PrevActChain.StampPayload` 在首包发出后（`hasSent == true`）会自动在载荷末尾追加恰好 4 字节 `lastSent`。**严禁**构造器手工写入 4 字节 `prevAct` 后仍停留在 `PrevActNone`——否则发送层会再次追加 4 字节，产生 8 字节双尾毒丸并立即永久污染连接（由 [prevact_contract_test.go](../internal/protocol/prevact_contract_test.go) 的 `TestAllPrevActBuildersDeclareMode` 与 `TestNoManualPrevActTailWithPrevActNone` 双重静态拦截）。
+- **`PrevActAutoBusiness`（末尾自带 4 字节占位）**：构造器使用 `NewPacketWithAutoPrevAct` / `NewPacketWithAutoPrevActTail`（兼容旧 `HasPrevAct` / `PrevActFromLastSent`），`PrevActChain.StampPayload` 在发送瞬间用当前 `lastSent` 覆写末尾 4 字节（空载荷则补齐 4 字节）。**所有新增接收 `prevAct` 的 Builder 或空参业务封包均应优先使用此模式或纯参数 `PrevActNone`**。
+- **`PrevActExplicit`（仅限单测与诊断探针）**：由调用方显式指定 4 字节尾链，发送层不覆写。**严禁在 `internal/routines/` 生产代码中构造过期显式锚点**（由 `TestRoutinesDoNotBypassControlPlane` 静态拦截）；业务代码需要发包一律交由会话层自动填写 `lastSent`。
+- **单调推进与不可逆污染锁存（零失步铁律）**：
+  - 服务端只要收到任意 1 条缺失尾链、错位尾链或双尾封包，即对该 TCP 连接置位**不可逆污染锁存**，后续所有带参/敏感调用（`853/2`、`357/0`、`2/107` 等）在本连接上永久静默丢包，无法通过同连接 `Resync` 恢复；
+  - 单次业务请求超时或静默丢包时，服务端同样已将期望 `tmpBuff` 推进到该已发送的 ActionID。因此 `RecordSent` 必须无条件单调推进 `lastSent`，**严禁**在超时后回退 `lastAck`，严禁用 `lastRx`（含服务端推送）或 `SetLastActionID` 覆写尾链；`MarkDirty()` 仅用于诊断观测，不改变尾链锚点。
+- **心跳与保活尾链规范**：官方客户端**从不主动发送 `0/75`**（`0/75` 仅为服务端下发探针，客户端在其回调中回复 `0/22 server_time`）。主服周期保活统一发送 `0/22`（自动携带并推进 4 字节 `tmpBuff`）；所有派生子会话（跨服 / 圣域 / 宗门 / 聊天室）在 `openChildSession` 强制禁用主服心跳与半开探针，避免污染子 Socket 的独立 `tmpBuff`。
+- **登录握手时序契约**：严格对齐官方 `Main.swf`（`LoginView.show -> LoginView.loginCallback -> InitLoadingView.show`），首包 `0/0` 发出后必须等待 `0/0` 认证回包完成后再发送 `0/72 -> 0/99 -> 165/0 -> 0/2`；**严禁**在 `0/0` 回包前流水线抢发 `0/72`（慢认证区服会在 5 秒后直接断开 TCP；由 `TestGatewayHandshake_NoPrematureStep1BeforeLoginAck` 守护）。
+- **无尾链语义的发送入口**：`SendRaw` / `SendCompressed` / `SendVerbatim` 仅限底层协议与离线测试使用，业务例程严禁调用。
 
 ---
 
@@ -161,9 +162,10 @@ Int allActivity, Byte isOpenMusic, UByte warEffectType, Int uiSetValue, Byte isN
   （result=2、pid=372205）。
 
 ### 3.3 角色初始化握手步 1 (Golden Case 3: Init Step 1)
+- **发送时序铁律**：必须在收到 `0/0` 登录认证成功回包后再发送本包（严格对齐 `Main.swf` `LoginView.loginCallback -> InitLoadingView.show`），**严禁**在 `0/0` 回包前抢发 `0/72`。
 - **客户端发包 (12 字节)**：
   `00 00 00 08 00 00 00 48 00 00 00 00`
-  - `Length = 8`, `Module = 0`, `Action = 0x0048 (72)`（`ActionIDPlayerInitStep1`），参数为 `int32(0)`。
+  - `Length = 8`, `Module = 0`, `Action = 0x0048 (72)`（`ActionIDPlayerInitStep1`），载荷 4 字节为严格 `tmpBuff` 尾链（上一包 `0/0` = `0x00000000`）。
 - **服务端响应 (22 字节)**：
   `00 00 00 12 00 00 00 48 00 00 13 0f 00 02 00 00 13 0f 00 00 13 12`
   - 返回玩家当前所处城镇场景编号（如当前城镇 ID 与分线）。

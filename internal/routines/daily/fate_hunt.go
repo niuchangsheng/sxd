@@ -327,49 +327,24 @@ func fetchTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 	return fates, true
 }
 
-// fatePickupPrevActMode 记录每个会话上 22/2 领取临时命格可用的尾链形态。
-// 本服 22 模块对尾链要求不一致（appoint_fate_npc 追加 PrevAct 会被静默丢弃），
-// 首次调用按「带尾链」尝试，无回包时切换「不带尾链」并记忆结果。
-var fatePickupPrevActMode sync.Map // *client.RoleSession -> bool
-
 // pickupTempFates 批量领取临时命格，返回回包结果与是否收到有效回包。
 func pickupTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration, ids []int64) (*protocol.FatePickupResult, bool) {
-	withPrevAct := true
-	if v, ok := fatePickupPrevActMode.Load(session); ok {
-		withPrevAct = v.(bool)
+	// 官方抓包：领取前客户端刚完成一次 22/31 get_ming_gong_info；先查询一次建立模块状态，
+	// 随后发送仅含业务参数的 22/2，由会话层严格追加当前 lastSent 作为 tmpBuff 尾链。
+	aCtx, aCancel := context.WithTimeout(ctx, 2*time.Second)
+	_, _ = session.Call(aCtx, protocol.BuildFateMingGongInfoPacket(), protocol.ActionIDFateMingGongInfo)
+	aCancel()
+
+	pCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	resp, err := session.Call(pCtx,
+		protocol.BuildFatePickupIDsPacket(ids, 0),
+		protocol.ActionIDFatePickup)
+	if err != nil || resp == nil {
+		return nil, false
 	}
-	call := func(usePrevAct bool) (*protocol.FatePickupResult, error) {
-		prev := uint32(0)
-		if usePrevAct {
-			prev = protocol.ActionIDFateMingGongInfo
-			// 官方抓包：领取前客户端刚完成一次 22/31 get_ming_gong_info，
-			// 22/2 的 PrevAct 正是该动作锚点。这里按同样顺序建立锚点，
-			// 失败不阻塞领取（无尾链形态仍可回退）。
-			aCtx, aCancel := context.WithTimeout(ctx, 2*time.Second)
-			_, _ = session.Call(aCtx, protocol.BuildFateMingGongInfoPacket(), protocol.ActionIDFateMingGongInfo)
-			aCancel()
-		}
-		pCtx, cancel := context.WithTimeout(ctx, callTimeout)
-		defer cancel()
-		resp, err := session.Call(pCtx,
-			protocol.BuildFatePickupIDsPacket(ids, prev),
-			protocol.ActionIDFatePickup)
-		if err != nil || resp == nil {
-			return nil, err
-		}
-		return protocol.ParseFatePickupResult(resp.Payload)
-	}
-	res, _ := call(withPrevAct)
-	if res == nil && withPrevAct {
-		// 带尾链被静默丢弃：改用不带尾链的形态重试一次。
-		res, _ = call(false)
-		if res != nil {
-			fatePickupPrevActMode.Store(session, false)
-		}
-	} else if res != nil {
-		fatePickupPrevActMode.Store(session, withPrevAct)
-	}
-	if res == nil {
+	res, err := protocol.ParseFatePickupResult(resp.Payload)
+	if err != nil || res == nil {
 		return nil, false
 	}
 	return res, true

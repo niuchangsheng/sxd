@@ -63,15 +63,6 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 				}
 			}
 
-			// 694/0、694/1 与 0/6 功能探测在本账号的老会话上会被服务端静默
-			// 丢弃（2026-11-29 15:43 实测 4 分钟会话上 694/1 超时）。入口先
-			// 确保会话不超过 30 秒，避免一次丢包把本日寻宝推迟 6 小时。
-			if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
-				if err := session.EnsureFreshConnection(ctx, 30*time.Second); err != nil {
-					return err
-				}
-			}
-
 			mountainID, ok := protocol.ParsePhantomGemMountain(cfg.Mountain)
 			if !ok {
 				slog.Warn("多宝山普通寻宝配置的目标宝山无效，回退默认灵玉",

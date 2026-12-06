@@ -5,7 +5,6 @@ package dungeon
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -14,13 +13,6 @@ import (
 	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
-
-// towerFreshSessionAge 六道轮回挑战要求的会话年龄窗口。
-//
-// 2026-11-29 探针 (probe_tower_challenge_live)：1.7 秒新会话上 32/2 成功并
-// 推进 sequence_war 0→1；批次内 5~10 分钟的老会话上 0/41(type=19) 与 32/2
-// 均被服务端静默丢弃。挑战前按 30 秒窗口重建。
-const towerFreshSessionAge = 30 * time.Second
 
 // towerFloorsPerLayer 每一道的固定层数（原始 sequence_war 达到该值即本道全通）。
 const towerFloorsPerLayer = 25
@@ -226,20 +218,8 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 				}
 			}
 
-			// 4.5 32/2 挑战在 5~10 分钟的老会话上会被服务端静默丢弃：2026-11-29
-			//     探针对照（probe_tower_challenge_live）——1.7 秒新会话上挑战成功且
-			//     sequence_war 0→1。仅在确有待挑战层时按 30 秒窗口刷新会话，
-			//     已全通/已通关的账号不做无谓重建；重建后重读面板取最新进度。
-			if err := session.EnsureFreshConnection(ctx, towerFreshSessionAge); err != nil {
-				if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
-					return client.ErrNotConnected
-				}
-				return err
-			}
-			if fresh, fErr := session.GetTowerInfo(ctx); fErr == nil && fresh != nil &&
-				fresh.Layer > 0 {
-				info = fresh
-			}
+			// 4.5 严格 tmpBuff 尾链下不再按 30 秒窗口主动拆链，挑战前直接复位城镇清理残留场景。
+			_ = session.ReturnToTown(ctx, 4*time.Second)
 
 			// 5. 循环推进挑战未通关层数。
 			// 原始 sequence_war 是「已通关层数」，客户端待挑战层 = raw + 1。

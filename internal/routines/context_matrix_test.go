@@ -46,6 +46,10 @@ func TestRoutineContextBudgetMatrix(t *testing.T) {
 		def := def
 		res := executeRoutineBudget(t, factory, def.ID, maxSwitches)
 		results = append(results, res)
+		if len(res.tmpBuffViolations) > 0 {
+			violations = append(violations, fmt.Sprintf(
+				"%s: 触发严格 tmpBuff 违规 (%s)", def.ID, joinLines(res.tmpBuffViolations)))
+		}
 		if crossSessionRoutines[def.ID] {
 			continue // 允许一次 96/0；跨服子会话流量不计入主服预算断言
 		}
@@ -60,21 +64,22 @@ func TestRoutineContextBudgetMatrix(t *testing.T) {
 	}
 
 	for _, r := range results {
-		t.Logf("%-28s switches=%-3d controls=%-2d poisoned=%v panicked=%v",
-			r.id, r.switches, r.controls, r.poisoned, r.panicked)
+		t.Logf("%-28s switches=%-3d controls=%-2d tmpbuff_err=%-2d poisoned=%v panicked=%v",
+			r.id, r.switches, r.controls, len(r.tmpBuffViolations), r.poisoned, r.panicked)
 	}
 	if len(violations) > 0 {
-		t.Fatalf("例程上下文预算越界（可能污染共享会话）：\n  %s",
+		t.Fatalf("例程上下文预算或严格 tmpBuff 契约越界（可能污染共享会话）：\n  %s",
 			joinLines(violations))
 	}
 }
 
 type routineBudgetResult struct {
-	id       string
-	switches int
-	controls int
-	poisoned bool
-	panicked bool
+	id                string
+	switches          int
+	controls          int
+	tmpBuffViolations []string
+	poisoned          bool
+	panicked          bool
 }
 
 func executeRoutineBudget(t *testing.T, factory *RegistryFactory, id string, maxSwitches int) (res routineBudgetResult) {
@@ -94,6 +99,7 @@ func executeRoutineBudget(t *testing.T, factory *RegistryFactory, id string, max
 	budget := &client.MockContextBudget{
 		MaxContextSwitches: maxSwitches,
 		MaxControlCalls:    2,
+		StrictTmpBuff:      true,
 	}
 	sess := client.NewRoleSession(client.SessionConfig{
 		RoleID:            "matrix-" + id,
@@ -121,6 +127,7 @@ func executeRoutineBudget(t *testing.T, factory *RegistryFactory, id string, max
 	runCancel()
 
 	res.switches, res.controls = budgetCounts(budget)
+	res.tmpBuffViolations = budget.TmpBuffViolations()
 	res.poisoned = budgetPoisoned(budget)
 	return res
 }

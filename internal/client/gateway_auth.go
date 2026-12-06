@@ -150,11 +150,10 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		return fmt.Errorf("client: failed to send login packet: %w", err)
 	}
 
-	// 官方流水线对齐：官方微端在发送 M0:A0 登录请求后，立刻连发 Action 72 触发场景与分线初始化
-	if loginRespActionID == protocol.ActionIDPlayerLogin {
-		step1Pkt := protocol.BuildPlayerInitStep1Packet(0x00000000)
-		_ = s.sendOnTransport(ctx, t, step1Pkt)
-	}
+	// 严格对齐官方 Main.swf (LoginView.show -> LoginView.loginCallback -> InitLoadingView.show)：
+	// 必须等待 0/0 登录认证回包完成后再发送 0/72 (ActionIDPlayerInitStep1)。
+	// 严禁在 0/0 回包前流水线提前发 0/72：在认证耗时较长的区服（如 s0 约 800~930ms），
+	// 未鉴权状态下到达的 0/72 会触发网关在 5 秒后直接断开 TCP（ErrLoginHandshakeClosed）。
 
 	var connDone <-chan struct{}
 	if connCtx != nil {

@@ -63,12 +63,10 @@ func (s *RoleSession) ReturnToTown(ctx context.Context, timeout time.Duration) b
 	addCandidate(1)
 
 	for _, townID := range candidates {
-		anchor := s.LastAckActionID()
-		if anchor == 0 {
-			anchor = s.LastBusinessActionID()
-		}
 		c, cancel := context.WithTimeout(ctx, timeout)
-		code, err := s.EnterTownWithAnchor(c, townID, anchor)
+		// 使用无显式锚点的 EnterTown，由会话层在 writeLocked 内严格追加当前 lastSent
+		// 作为 tmpBuff；禁止回填过期的 LastAck 作为 PrevActExplicit，避免污染尾链。
+		code, err := s.EnterTown(c, townID)
 		cancel()
 		if err != nil {
 			slog.Debug("返回城镇失败", "role_id", s.RoleID(), "town_id", townID, "err", err)

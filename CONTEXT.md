@@ -124,19 +124,33 @@ _避免使用_: Outdated Logic, Buggy Code, Broken Action
 当原版辅助行为与官方实际行为冲突或原版辅助失效时，强制以官方微端反编译（AS3 契约）及其实际网络抓包流量作为唯一基准事实（Ground Truth）进行校准和重构的仲裁原则。
 _避免使用_: Official Priority, Bug Override, Force Alignment
 
+**Three-Layer Session Resilience (三层会话韧性架构)**:
+将共享长连接治理严格解耦为「传输层（TCP 连通性、握手时序、官方 `0/22` 保活与子会话隔离）」「尾链预防层（`writeLocked` 内单调 `tmpBuff` 零失步）」「服务端上下文层（`ReturnToTown` 轻恢复优先、最后限频共享重建）」的三层架构模型。
+_避免使用_: Reconnect Strategy, 30s Rebuild Window, Session Reset Hack
+
+**Strict TmpBuff Chain (严格尾链)**:
+严格对齐官方 `Main.swf` (`com:DataBase.netCall`) 的单连接发送尾链不变量：首包 0 字节尾链，后续每一条 C2S 封包无例外携带恰好 4 字节上一条已发送 `ActionID`（`lastSent`）并单调推进，绝不在超时后回退 `lastAck` 或用 `lastRx` 覆写。
+_避免使用_: PrevAct Fallback, Dirty Chain Rewind, Explicit Anchor Hack
+
+**Silent-Drop Mode Taxonomy (静默丢包六态分诊)**:
+将服务端无回包/断链归类为六种可独立判定与恢复的模式（尾链不可逆污染锁存、单动作业务条件不满足、场景/种子缺失或过密、多 Socket 路由污染、重战斗慢计算/网关卡顿、传输 EOF/墙钟扫描/抢发踢线）的标准化故障分诊体系。
+_避免使用_: Random Drop, Server Timeout, Unknown Drop
+
 ## 权威规范与研发技术文档索引 (Specifications)
 
 - **[协议规范白皮书 (Protocol Specification)](docs/protocol-spec.md)**:
-  定义大端序 `[4B Length] + [2B Module] + [2B Action] + Payload` 物理帧结构、类型编解码规范、透明 zlib 解压契约，并包含 `sxd.pcapng` 抓包真实黄金报文用例。
+  定义大端序 `[4B Length] + [2B Module] + [2B Action] + Payload` 物理帧结构、类型编解码规范、严格 `tmpBuff` 尾链契约、透明 zlib 解压契约，并包含 `sxd.pcapng` 抓包真实黄金报文用例。
 - **[本地元数据库全量数据字典 (Database Dictionary)](docs/database-dictionary.md)**:
   定义 `data/gamedata.db` 35 张官方 SWF 静态数据表全量分类索引、实体关系图 (ERD) 与纯 Go SQLite 只读接入规范。
 - **[玩法子系统与规则白皮书 (Routine Specification)](docs/routine-spec.md)**:
-  全面对齐原版 `pieb.ini`（23 个核心子系统）与 `01.ini`，规范六大领域包的任务状态机、卫语句检查与发包时序。
+  全面对齐原版 `pieb.ini`（23 个核心子系统）与 `01.ini`，规范七大领域包的任务状态机、卫语句检查、三层会话恢复、设计与测试准入门禁。
 - **[逆向侦察与分析报告合集 (Research & Reconnaissance)](docs/research/pie_reverse_engineering_master_index.md)**:
   包含原版 `pie.exe` 的 PE 架构侦察、双重嵌套加壳脱壳指南、数据模型推导与网络通信逆向成果。
 - **[架构决策记录 (ADR)](docs/adr/)**:
-  涵盖从 ADR 0001 至 ADR 0014 的完整架构演进决策。
+  涵盖从 ADR 0001 至 ADR 0016 的完整架构演进决策。
   - [ADR 0014: 双轨交叉逆向与黄金报文回放策略](docs/adr/0014-dual-track-reverse-engineering-and-golden-packet-replay.md)
+  - [ADR 0015: 业务回包结果码强制解析与失败语义分流](docs/adr/0015-mandatory-response-result-code-handling.md)
+  - [ADR 0016: 三层会话韧性架构、严格 `tmpBuff` 尾链与丢包六态分诊规范](docs/adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)
 
 
 

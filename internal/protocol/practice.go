@@ -89,7 +89,7 @@ func BuildStartPracticePacket(req StartPracticeRequest) (*Packet, error) {
 	}
 	w.WriteUint32(prevAct)
 
-	return NewPacket(ActionIDPracticeStart, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDPracticeStart, w.Bytes()), nil
 }
 
 // BuildStartPracticeBarePacket 构造裸 7 字节开始扫荡封包。
@@ -183,7 +183,7 @@ func BuildQuicklyPacket(req QuicklyRequest) (*Packet, error) {
 		prevAct = ActionIDPracticeStart
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDPracticeQuickly, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDPracticeQuickly, w.Bytes()), nil
 }
 
 // ParseQuicklyRequest 从封包载荷中反序列化加速完成请求参数。

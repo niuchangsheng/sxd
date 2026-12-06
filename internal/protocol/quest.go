@@ -69,7 +69,7 @@ func BuildGetNPCQuestsPacket(req GetNPCQuestsRequest) (*Packet, error) {
 		prevAct = 0x0000004F
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQuestGetNPCQuests, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDQuestGetNPCQuests, w.Bytes()), nil
 }
 
 // ParseNPCQuestsResponse 解析 NPC 任务列表回包。
@@ -115,7 +115,7 @@ func BuildAcceptQuestPacket(req AcceptQuestRequest) (*Packet, error) {
 		prevAct = ActionIDQuestList
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDQuestAccept, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDQuestAccept, w.Bytes()), nil
 }
 
 // CompleteQuestRequest 完成/交付任务请求。

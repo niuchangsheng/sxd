@@ -101,15 +101,6 @@ func NewRebirthLandRoutine() scheduler.ActivityRoutine {
 			// 4. 领取渡业仙池免费奖励 / 今日奖励 (852/13, 852/14)。
 			claim := func(pkt *protocol.Packet, act uint32, label string) (uint8, bool) {
 				resp := call(pkt, act)
-				if resp == nil && act == protocol.ActionIDEraRebirthLandTodayAward {
-					// 裸载荷被静默丢弃时，改用服务端最后受理动作号重试一次。
-					anchor := session.LastAckActionID()
-					resp = call(protocol.BuildEraRebirthLandTodayAwardPrevActPacket(anchor), act)
-					if resp != nil {
-						slog.Info("轮回净地今日奖励 PrevAct 变体已响应",
-							"role_id", session.RoleID(), "anchor", fmt.Sprintf("0x%08X", anchor))
-					}
-				}
 				if resp == nil {
 					slog.Info("轮回净地领取无回包", "role_id", session.RoleID(), "scene", label)
 					return 0, false
@@ -272,34 +263,15 @@ func RunRebirthAltarOnLogin(ctx context.Context, session *client.RoleSession) {
 	}
 }
 
-// resyncPrevActChain 用 0/2 全量角色资产重建 PrevAct 链。
-//
-// 依次尝试候选锚点，直到 0/2 真正被服务端处理（LastAck 变为 0/2）。
+// resyncPrevActChain 用 0/2 全量角色资产探测当前会话活性并同步角色状态。
+// 会话层在 writeLocked 内自动填入严格递增的 lastSent 尾链，不再轮询历史候选锚点。
 func resyncPrevActChain(
 	session *client.RoleSession,
 	call func(*protocol.Packet, uint32) *protocol.Packet,
 ) bool {
-	candidates := []uint32{
-		session.LastAckActionID(),
-		session.LastActionID(),
-		protocol.ActionIDPlayerGetInfo,
-		protocol.ActionIDPlayerHeartbeat,
-		0x00A50000, // Mod 165 扩展模块初始化
-		0x00000063, // Mod 0 Act 99 场景进阶
-		0x00000048, // Mod 0 Act 72 城镇初始化
-	}
-	seen := make(map[uint32]bool, len(candidates))
-	for _, cand := range candidates {
-		if cand == 0 || seen[cand] {
-			continue
-		}
-		seen[cand] = true
-		if call(protocol.BuildPlayerGetInfoPacket(int32(cand)), protocol.ActionIDPlayerGetInfo) != nil &&
-			session.LastAckActionID() == protocol.ActionIDPlayerGetInfo {
-			slog.Debug("PrevAct 链重建成功", "role_id", session.RoleID(),
-				"anchor", fmt.Sprintf("0x%08X", cand))
-			return true
-		}
+	if call(protocol.BuildPlayerGetInfoPacket(0), protocol.ActionIDPlayerGetInfo) != nil {
+		slog.Debug("轮回净地会话前序同步成功", "role_id", session.RoleID())
+		return true
 	}
 	return false
 }
@@ -335,7 +307,7 @@ func runAltarDraws(
 	{
 		cCtx, cCancel := context.WithTimeout(ctx, 8*time.Second)
 		var poolErr error
-		poolResp, poolErr = session.Call(cCtx, protocol.BuildEraRebirthLandPoolPanelPrevActPacket(anchor),
+		poolResp, poolErr = session.Call(cCtx, protocol.BuildEraRebirthLandPoolPanelPacket(),
 			protocol.ActionIDEraRebirthLandPoolPanel)
 		cCancel()
 		if poolErr != nil {

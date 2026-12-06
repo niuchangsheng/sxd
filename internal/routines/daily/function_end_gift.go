@@ -79,10 +79,7 @@ func claimSystemAwards(ctx context.Context, session *client.RoleSession) error {
 			if abort, ok := kit.IsAbortErr(cErr); ok {
 				return abort
 			}
-			// 静默丢包会污染 PrevAct 链；回退到最近一次真实回包动作后重试一次。
-			if ack := session.LastAckActionID(); ack != 0 {
-				session.SetLastActionID(ack)
-			}
+			// 严格 tmpBuff 下服务端已推进期望尾链，绝不回退 lastActionID，等待短暂间隔后重试一次。
 			if !kit.Sleep(ctx, 200*time.Millisecond) {
 				break
 			}

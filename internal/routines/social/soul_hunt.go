@@ -85,23 +85,23 @@ func NewSoulHuntRoutine() scheduler.ActivityRoutine {
 				return resp
 			}
 
-			// 669/3 在约 40 秒以上的会话上会间歇性被静默丢弃（2026-11-26
-			// 19:45 实机 43 秒会话），按 30 秒窗口执行挑战前刷新。
-			const soulHuntFreshSessionAge = 30 * time.Second
-			isSessionAged := func() bool {
-				since := session.ConnectionSince()
-				return !since.IsZero() && time.Since(since) > soulHuntFreshSessionAge
-			}
-
-			// 先查询主面板：未开放或无可挑战关卡时不重建健康会话。
+			// 严格 tmpBuff 尾链下不再按 30s 年龄主动拆链：
+			// 先以带参 1/0 (ReturnToTown) 复位城镇并探测连接活性；若 1/0 正常回包说明连接
+			// 健康（仅 669/1 自身业务静默丢弃，如 23:59:35~00:00:05 结算窗），重试一次即可，
+			// 严禁拆毁健康共享会话；仅在 1/0 也无回包且会话超窗时才申请限频共享重建。
 			panelResp := resyncCall(protocol.BuildSoulHuntMainPanelPacket(),
 				protocol.ActionIDSoulHuntMainPanel)
-			if panelResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, soulHuntFreshSessionAge); err != nil {
-					return err
+			if panelResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					panelResp = resyncCall(protocol.BuildSoulHuntMainPanelPacket(),
+						protocol.ActionIDSoulHuntMainPanel)
+				} else if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					panelResp = resyncCall(protocol.BuildSoulHuntMainPanelPacket(),
+						protocol.ActionIDSoulHuntMainPanel)
 				}
-				panelResp = resyncCall(protocol.BuildSoulHuntMainPanelPacket(),
-					protocol.ActionIDSoulHuntMainPanel)
 			}
 			if panelResp == nil {
 				if abort := caller.AbortErr(); abort != nil {
@@ -136,14 +136,8 @@ func NewSoulHuntRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 
-			// 确认可挑战后，若会话已超窗再重建保证 669/3 城镇/战场上下文干净。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, soulHuntFreshSessionAge); err != nil {
-					return err
-				}
-				_ = resyncCall(protocol.BuildSoulHuntMainPanelPacket(),
-					protocol.ActionIDSoulHuntMainPanel)
-			}
+			// 挑战前先复位城镇清理上一玩法可能残留的战斗场景上下文，不再主动重建连接。
+			_ = session.ReturnToTown(ctx, 4*time.Second)
 
 			fights := 0
 			for fights < maxSoulHuntBattles && ctx.Err() == nil {

@@ -95,13 +95,19 @@ func NewEraRebirthAttrGiftRoutine() scheduler.ActivityRoutine {
 
 			pkgResp := call(protocol.BuildEraRebirthAttrResourcePackagePacket(),
 				protocol.ActionIDEraRebirthAttrResourcePackage)
-			if pkgResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
-					return err
+			if pkgResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					_ = call(protocol.BuildEraRebirthAttrSeasonPacket(), protocol.ActionIDEraRebirthAttrSeason)
+					pkgResp = call(protocol.BuildEraRebirthAttrResourcePackagePacket(),
+						protocol.ActionIDEraRebirthAttrResourcePackage)
+				} else if isSessionAged() {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					_ = call(protocol.BuildEraRebirthAttrSeasonPacket(), protocol.ActionIDEraRebirthAttrSeason)
+					pkgResp = call(protocol.BuildEraRebirthAttrResourcePackagePacket(),
+						protocol.ActionIDEraRebirthAttrResourcePackage)
 				}
-				_ = call(protocol.BuildEraRebirthAttrSeasonPacket(), protocol.ActionIDEraRebirthAttrSeason)
-				pkgResp = call(protocol.BuildEraRebirthAttrResourcePackagePacket(),
-					protocol.ActionIDEraRebirthAttrResourcePackage)
 			}
 			if pkgResp == nil {
 				return scheduler.NewCooldown(time.Hour, "修真境界礼包无回包")
@@ -116,16 +122,6 @@ func NewEraRebirthAttrGiftRoutine() scheduler.ActivityRoutine {
 			if len(items) == 0 {
 				slog.Info("修真境界暂无可使用的时间道具", "role_id", session.RoleID())
 				return nil
-			}
-
-			// 确认有时间道具待使用时，若会话超窗再重建保证 851/5 不被丢弃。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
-					return err
-				}
-				_ = call(protocol.BuildEraRebirthAttrSeasonPacket(), protocol.ActionIDEraRebirthAttrSeason)
-				_ = call(protocol.BuildEraRebirthAttrResourcePackagePacket(),
-					protocol.ActionIDEraRebirthAttrResourcePackage)
 			}
 
 			used := 0

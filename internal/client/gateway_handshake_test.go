@@ -85,14 +85,17 @@ func TestRoleSession_DefaultGatewayHandshake_FullFlow(t *testing.T) {
 				// 回复 Golden Case 4 (整包 147 字节 zlib 压缩资产包)
 				_, _ = serverConn.Write(case4Bytes)
 
-			case protocol.ActionHeartbeat:
+			case protocol.ActionIDPlayerServerTime, protocol.ActionHeartbeat:
 				select {
 				case receivedHeartbeat <- true:
 				default:
 				}
-				// 回复心跳
-				hbResp := protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x01})
-				_ = protocol.WritePacket(serverConn, hbResp)
+				// 回复保活/时间同步包
+				if pkt.ActionID == protocol.ActionIDPlayerServerTime {
+					_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDPlayerServerTime, []byte{0, 0, 0, 1}))
+				} else {
+					_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x01}))
+				}
 			}
 		}
 	}()
@@ -242,4 +245,94 @@ func TestRoleSession_DefaultGatewayHandshake_Rejected(t *testing.T) {
 
 	session.Close()
 	serverWg.Wait()
+}
+
+// TestGatewayHandshake_NoPrematureStep1BeforeLoginAck 验证 DefaultGatewayAuthenticator
+// 严格对齐官方 Main.swf (LoginView.show -> loginCallback -> InitLoadingView.show)：
+// 在服务端尚未回复 0/0 登录响应前，绝不提前流水线发送 0/72 (ActionIDPlayerInitStep1)。
+func TestGatewayHandshake_NoPrematureStep1BeforeLoginAck(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	premature := make(chan uint32, 4)
+	step1Tail := make(chan uint32, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// 1. 读取首包 0/0 登录请求
+		pkt, err := protocol.ReadPacket(serverConn)
+		if err != nil {
+			return
+		}
+		if pkt.ActionID != protocol.ActionIDPlayerLogin {
+			premature <- pkt.ActionID
+			return
+		}
+		// 2. 模拟慢网关认证耗时 (150ms)，期间不应收到任何未鉴权请求（例如提前流水线的 0/72）
+		_ = serverConn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		if extra, rErr := protocol.ReadPacket(serverConn); rErr == nil {
+			premature <- extra.ActionID
+			return
+		}
+		_ = serverConn.SetReadDeadline(time.Time{})
+
+		// 3. 回复 0/0 登录成功 (ResultCode=4 GoldenLayout)
+		_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDPlayerLogin, []byte{0, 0, 0, 0, 4}))
+
+		// 4. 随后必须收到 0/72，且 4 字节 tmpBuff 尾链严格为 0x00000000 (0/0)
+		p2, err := protocol.ReadPacket(serverConn)
+		if err != nil {
+			return
+		}
+		if p2.ActionID == protocol.ActionIDPlayerInitStep1 && len(p2.Payload) == 4 {
+			tail := uint32(p2.Payload[0])<<24 | uint32(p2.Payload[1])<<16 | uint32(p2.Payload[2])<<8 | uint32(p2.Payload[3])
+			step1Tail <- tail
+			_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDPlayerInitStep1, []byte{0x00, 0x00, 0x13, 0x0F, 0x02}))
+		}
+		// 消费剩余握手包直到关闭
+		for {
+			p, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			if p.ActionID == protocol.ActionIDPlayerGetInfo {
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDPlayerGetInfo, []byte{0}))
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:               "role-no-premature-step1",
+		RoleName:             "慢登录测试",
+		Username:             "slow_user",
+		Token:                "tok",
+		ServerAddr:           "mock-slow-login",
+		HeartbeatInterval:    -1,
+		StaleProbeInterval:   -1,
+		MaxReconnectAttempts: 1,
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return clientConn, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := sess.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer sess.Close()
+
+	select {
+	case act := <-premature:
+		t.Fatalf("在 0/0 登录回包到达前收到了未鉴权请求 0x%08x（禁止提前流水线发 0/72）", act)
+	case tail := <-step1Tail:
+		if tail != protocol.ActionIDPlayerLogin {
+			t.Fatalf("0/72 尾链 = 0x%08x, 期望 0x%08x (0/0)", tail, protocol.ActionIDPlayerLogin)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("等待 0/72 握手步 1 超时")
+	}
+
+	sess.Close()
+	<-done
 }

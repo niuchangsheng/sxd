@@ -100,12 +100,108 @@ func hasPrevActParam(fn *ast.FuncDecl) bool {
 	}
 	for _, field := range fn.Type.Params.List {
 		for _, name := range field.Names {
-			if name.Name == "prevAct" {
+			switch name.Name {
+			case "prevAct", "prevAction", "prevActionID":
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// TestNoManualPrevActTailWithPrevActNone 是 ADR-0016「协议构造器防 8B 双尾」的静态门禁：
+// 扫描 internal/protocol 下全部非测试 Build* 函数，若函数体手工向 Writer 写入了
+// PrevAct / prevAct / prevActionID（4 字节尾链占位），却直接返回 NewPacket(...)（即
+// 隐式 PrevActNone），发送层在严格 tmpBuff 模式下会再追加 4 字节造成 8B 双尾毒丸。
+// 所有含 4B 尾链占位的构造器必须显式使用 NewPacketWithAutoPrevActTail（或置位
+// HasPrevAct / PrevActFromLastSent / PrevActExplicit）。
+func TestNoManualPrevActTailWithPrevActNone(t *testing.T) {
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read package dir: %v", err)
+	}
+
+	var violations []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Build") {
+				continue
+			}
+			if !writesPrevActField(fn.Body) {
+				continue
+			}
+			if explicitMode(fn.Body) != "" {
+				continue
+			}
+			// 若只委托给了其他函数而未直接调用 NewPacket，放行由被调函数自身受检。
+			if !callsIdent(fn.Body, "NewPacket") {
+				continue
+			}
+			pos := fset.Position(fn.Pos())
+			violations = append(violations, name+":"+pos.String()+" "+fn.Name.Name)
+		}
+	}
+	sort.Strings(violations)
+	if len(violations) > 0 {
+		t.Fatalf("以下协议构造器手工写入了 4B PrevAct 占位却返回隐式 PrevActNone（将触发 8B 双尾污染，见 ADR-0016）：\n  %s",
+			strings.Join(violations, "\n  "))
+	}
+}
+
+func writesPrevActField(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) != 1 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || (sel.Sel.Name != "WriteUint32" && sel.Sel.Name != "WriteInt32") {
+			return true
+		}
+		ast.Inspect(call.Args[0], func(an ast.Node) bool {
+			if id, ok := an.(*ast.Ident); ok {
+				lower := strings.ToLower(id.Name)
+				if lower == "prevact" || lower == "prevaction" || lower == "prevactionid" {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+		return true
+	})
+	return found
+}
+
+func callsIdent(body *ast.BlockStmt, target string) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == target {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // explicitMode 返回函数体内声明的尾链模式（"auto"/"explicit"），未声明返回空串。

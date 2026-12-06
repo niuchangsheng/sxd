@@ -148,7 +148,7 @@ func BuildFateGetInfoPacket(req FateGetInfoRequest) (*Packet, error) {
 		prevAct = ActionIDTownEnter
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDFateGetInfo, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDFateGetInfo, w.Bytes()), nil
 }
 
 // ParseFateGetInfoRequest 从载荷中反序列化查询仙旅奇缘状态请求。
@@ -169,7 +169,7 @@ func BuildFateQuestionPacket(req FateQuestionRequest) (*Packet, error) {
 		prevAct = ActionIDFateGetInfo
 	}
 	w.WriteUint32(prevAct)
-	return NewPacket(ActionIDFateGetQuestion, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionIDFateGetQuestion, w.Bytes()), nil
 }
 
 // ParseFateQuestionRequest 从载荷中反序列化获取事件题目请求。

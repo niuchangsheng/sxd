@@ -156,30 +156,36 @@ func TestExplicitPrevActBuildersAreNotStamped(t *testing.T) {
 	}
 }
 
-// 部分模块的 PrevAct 是可选的：prevAct=0 时载荷没有尾链，会话层不得把
-// 业务字段末 4 字节误当锚点覆盖。
+// 部分模块的 PrevAct 参数可选：prevAct=0 时载荷不含尾链占位，会话层在严格 tmpBuff
+// 模式下只做末尾追加（保留前序业务参数 100% 完整，绝不覆盖业务字段末 4 字节）。
 func TestExplicitPrevActBuildersWithoutTailAreNotCorrupted(t *testing.T) {
-	c := NewPrevActChain(protocol.ActionHeartbeat)
+	c := NewPrevActChain(protocol.ActionIDPlayerServerTime)
 	c.RecordSent(0x03570001)
 
 	challenge := protocol.BuildMasterPracticeChallengePacket(1, 2, 0)
 	if len(challenge.Payload) != 8 {
-		t.Fatalf("prevAct=0 时载荷应为 8 字节, got %d", len(challenge.Payload))
+		t.Fatalf("prevAct=0 时原载荷应为 8 字节, got %d", len(challenge.Payload))
 	}
 	before := append([]byte(nil), challenge.Payload...)
 	stamped := c.StampPayload(challenge)
-	if !equalBytes(stamped.Payload, before) {
-		t.Fatalf("无尾链的显式封包被改写: %x -> %x", before, stamped.Payload)
+	if len(stamped.Payload) != 12 || !equalBytes(stamped.Payload[:8], before) {
+		t.Fatalf("无尾链封包前缀被改写或未追加 4B tmpBuff: %x -> %x", before, stamped.Payload)
+	}
+	if got := binary.BigEndian.Uint32(stamped.Payload[8:]); got != 0x03570001 {
+		t.Fatalf("追加 tmpBuff = 0x%08X, want 0x03570001", got)
 	}
 
 	sell := protocol.BuildSealSoulSellPacket(9, 0)
 	if len(sell.Payload) != 4 {
-		t.Fatalf("prevAct=0 时载荷应为 4 字节, got %d", len(sell.Payload))
+		t.Fatalf("prevAct=0 时原载荷应为 4 字节, got %d", len(sell.Payload))
 	}
 	before = append([]byte(nil), sell.Payload...)
 	stamped = c.StampPayload(sell)
-	if !equalBytes(stamped.Payload, before) {
-		t.Fatalf("无尾链的显式封包被改写: %x -> %x", before, stamped.Payload)
+	if len(stamped.Payload) != 8 || !equalBytes(stamped.Payload[:4], before) {
+		t.Fatalf("无尾链封包前缀被改写或未追加 4B tmpBuff: %x -> %x", before, stamped.Payload)
+	}
+	if got := binary.BigEndian.Uint32(stamped.Payload[4:]); got != 0x03570001 {
+		t.Fatalf("追加 tmpBuff = 0x%08X, want 0x03570001", got)
 	}
 }
 

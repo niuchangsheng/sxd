@@ -135,20 +135,25 @@ func NewLevitatePerfusionRoutine() scheduler.ActivityRoutine {
 				}
 				return resp
 			}
-			// 357/0、357/1 在本账号的旧会话上会被服务端静默丢弃：2026-11-28
-			// 13:59 实测 81 秒会话上三个请求全部无回包，而 13:54 的 18 秒
-			// 会话全部成功（与无量劫海/无尽洞天一致）。健康窗口从 3 分钟收紧
-			// 到 30 秒，并在入口先重建，避免整轮空转。
-			const levitateFreshSessionAge = 30 * time.Second
-			ensureFreshIfAged := func() error {
-				since := session.ConnectionSince()
-				if since.IsZero() || time.Since(since) <= levitateFreshSessionAge {
-					return nil
+			// 严格 tmpBuff 尾链下长会话无需按 30s 主动重建；无回包时先以带参 1/0 复位城镇并
+			// 验证活性，仅 1/0 也失败且会话超窗时才申请限频共享重建兜底一次。
+			recoveredOnce := false
+			recoverOnDrop := func() (bool, error) {
+				if recoveredOnce {
+					return false, nil
 				}
-				return session.EnsureFreshConnection(ctx, levitateFreshSessionAge)
-			}
-			if err := ensureFreshIfAged(); err != nil {
-				return err
+				recoveredOnce = true
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					return true, nil
+				}
+				since := session.ConnectionSince()
+				if since.IsZero() || time.Since(since) <= client.HealthySessionAge {
+					return false, nil
+				}
+				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+					return false, err
+				}
+				return true, nil
 			}
 			fetchInfo := func(typ uint8) *protocol.LevitateInfo {
 				resp := call(protocol.BuildLevitateInfoPacket(typ), protocol.ActionIDLevitateInfo)
@@ -225,19 +230,30 @@ func NewLevitatePerfusionRoutine() scheduler.ActivityRoutine {
 				}
 				slog.Info("飞升条件满足，执行飞升", "role_id", session.RoleID(),
 					"type", typ, "step", info.Step, "use_shen_lian_zhu", useShenLian)
-				if err := ensureFreshIfAged(); err != nil {
-					return false, err
-				}
 				return true, ascend(typ, useShenLian)
 			}
 
 			// 优先伙伴页签（与历史自动化语义一致），面板不可用时回退主角。
 			typ := uint8(protocol.LevitateTypeRole)
 			resp := call(protocol.BuildLevitateInfoPacket(typ), protocol.ActionIDLevitateInfo)
-			if resp == nil {
+			if resp == nil && caller.AbortErr() == nil {
 				slog.Info("飞升信息（伙伴页签）无回包，改试主角页签", "role_id", session.RoleID())
 				typ = protocol.LevitateTypeMainRole
 				resp = call(protocol.BuildLevitateInfoPacket(typ), protocol.ActionIDLevitateInfo)
+			}
+			if resp == nil && caller.AbortErr() == nil && !recoveredOnce {
+				rebuilt, rErr := recoverOnDrop()
+				if rErr != nil {
+					return rErr
+				}
+				if rebuilt {
+					typ = protocol.LevitateTypeRole
+					resp = call(protocol.BuildLevitateInfoPacket(typ), protocol.ActionIDLevitateInfo)
+					if resp == nil && caller.AbortErr() == nil {
+						typ = protocol.LevitateTypeMainRole
+						resp = call(protocol.BuildLevitateInfoPacket(typ), protocol.ActionIDLevitateInfo)
+					}
+				}
 			}
 
 			if resp != nil {
@@ -262,10 +278,6 @@ func NewLevitatePerfusionRoutine() scheduler.ActivityRoutine {
 					"role_id", session.RoleID())
 			}
 
-			// 确认需要执行 357/1 灌注时，若会话已超窗再按需重建。
-			if err := ensureFreshIfAged(); err != nil {
-				return err
-			}
 			// 注意：面板 357/0 回包成功不代表灌注动作 357/1 可用。早期实现在这里
 			// ResetSilentDrops，导致「面板正常、灌注被静默丢弃」时连续丢包计数每轮
 			// 都被清零，永远达不到熔断阈值。计数只在灌注请求真正得到回包后清零。
@@ -274,6 +286,16 @@ func NewLevitatePerfusionRoutine() scheduler.ActivityRoutine {
 			for perfused < maxLevitatePerfusions && ctx.Err() == nil {
 				perfResp := call(protocol.BuildLevitatePerfusionPacket(typ),
 					protocol.ActionIDLevitatePerfusion)
+				if perfResp == nil && perfused == 0 && caller.AbortErr() == nil && !recoveredOnce {
+					rebuilt, rErr := recoverOnDrop()
+					if rErr != nil {
+						return rErr
+					}
+					if rebuilt {
+						perfResp = call(protocol.BuildLevitatePerfusionPacket(typ),
+							protocol.ActionIDLevitatePerfusion)
+					}
+				}
 				if perfResp == nil {
 					if abort := caller.AbortErr(); abort != nil {
 						return abort

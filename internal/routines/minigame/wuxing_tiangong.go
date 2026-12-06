@@ -95,12 +95,8 @@ func NewWuxingTiangongRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 一键挑战；失败关卡按 N 轮重试后退出（挑战副本 N 次失败才退出）。
-			// 453/3 在约 50 秒的会话上就可能被静默丢弃：2026-11-26 19:55
-			// 实机前序灵域猎妖超时后 PrevAct 链失步，enter_town 与 453/3 均无
-			// 回包。挑战前按 30 秒窗口刷新，确保场景复位与挑战都在干净链路上。
-			if err := session.EnsureFreshConnection(ctx, 30*time.Second); err != nil {
-				return err
-			}
+			// 严格 tmpBuff 下不再按 30s 主动拆链，直接通过 ReturnToTown 清理战斗场景上下文；
+			// 仅当 ReturnToTown 实际无回包时才按限频共享重建兜底。
 			failedRounds := 0
 			for {
 				// 453/3 对城镇上下文敏感：首轮及重试前都先复位城镇。

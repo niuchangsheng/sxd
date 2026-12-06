@@ -236,8 +236,8 @@ func TestChallengeStoryMission_OfficialFightSequence(t *testing.T) {
 	if want := "000f1b3400040019"; got[iEnter].body != want {
 		t.Fatalf("4/1 enter 载荷 = %s, want %s", got[iEnter].body, want)
 	}
-	if want := "000f1b3402f80001"; got[iFightPrep].body != want {
-		t.Fatalf("4/24 fight_prep 载荷 = %s, want %s（业务参数不得被尾链覆盖）", got[iFightPrep].body, want)
+	if want := "000f1b3400040001"; got[iFightPrep].body != want {
+		t.Fatalf("4/24 fight_prep 载荷 = %s, want %s（官方 request=[Int32 missionID] + 4B tmpBuff=4/1）", got[iFightPrep].body, want)
 	}
 	if want := "0000000d00040018"; got[iWarCd].body != want {
 		t.Fatalf("0/41 war_cd 载荷 = %s, want %s", got[iWarCd].body, want)

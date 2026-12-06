@@ -10,13 +10,13 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
-// TestBusinessAnchor_RewindsToAckAfterDrop 验证带参请求超时（服务端静默丢弃）后，
-// 下一次带参请求的 PrevAct 锚点回退到服务端最后确认的动作，而不是继续使用
-// 已被丢弃的动作，从而避免链污染导致后续请求连环被丢。
-func TestBusinessAnchor_RewindsToAckAfterDrop(t *testing.T) {
+// TestBusinessAnchor_AdvancesMonotonicallyAfterDrop 验证官方 Main.swf tmpBuff 语义：
+// 即使 actB 超时无回包，服务端同样已经将期望尾链推进到 actB；下一次请求 actC 必须携带
+// actB（绝不能回退到旧 lastAck actA，否则触发服务端连接级污染锁存）。
+func TestBusinessAnchor_AdvancesMonotonicallyAfterDrop(t *testing.T) {
 	const (
 		actA uint32 = 0x00040000
-		actB uint32 = 0x00040001 // 该请求会被静默丢弃
+		actB uint32 = 0x00040001 // 该请求会被静默丢弃（如未开放功能）
 		actC uint32 = 0x00040003
 		actD uint32 = 0x00040004
 	)
@@ -48,7 +48,7 @@ func TestBusinessAnchor_RewindsToAckAfterDrop(t *testing.T) {
 	}()
 
 	s := NewRoleSession(SessionConfig{
-		RoleID:     "role-chain-rewind",
+		RoleID:     "role-chain-monotonic",
 		ServerAddr: "mock-pipe",
 		Dialer: func(context.Context, string, string) (net.Conn, error) {
 			return clientConn, nil
@@ -78,26 +78,26 @@ func TestBusinessAnchor_RewindsToAckAfterDrop(t *testing.T) {
 		t.Fatalf("lastAck = 0x%08X, want A", got)
 	}
 
-	// B：服务端静默丢弃，触发链失步。
+	// B：服务端不回包，仅作超时诊断标记，但 tmpBuff 严格单调前进至 B。
 	bCtx, bCancel := context.WithTimeout(ctx, 120*time.Millisecond)
 	_, _ = s.Call(bCtx, chainPkt(actB), actB)
 	bCancel()
 	if !s.prevAct.IsDirty() {
-		t.Fatal("B 超时后应标记链失步")
+		t.Fatal("B 超时后应记录诊断脏标记")
 	}
 
-	// C：锚点应回退到 A（最后确认），而不是 B（被丢弃）。
+	// C：锚点必须严格为 B（最后已发送动作），绝不能回退到旧 lastAck A。
 	if _, err := s.Call(ctx, chainPkt(actC), actC); err != nil {
 		t.Fatalf("call C: %v", err)
 	}
 	tailMu <- struct{}{}
 	tailC := tails[actC]
 	<-tailMu
-	if tailC != actA {
-		t.Fatalf("C 的 PrevAct = 0x%08X, want A(0x%08X)", tailC, actA)
+	if tailC != actB {
+		t.Fatalf("C 的 PrevAct = 0x%08X, want B(0x%08X)", tailC, actB)
 	}
 
-	// D：C 已确认后链恢复，锚点应为 C。
+	// D：C 已确认后锚点为 C。
 	if _, err := s.Call(ctx, chainPkt(actD), actD); err != nil {
 		t.Fatalf("call D: %v", err)
 	}

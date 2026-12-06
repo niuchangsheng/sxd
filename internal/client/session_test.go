@@ -167,11 +167,16 @@ func TestRoleSession_Heartbeat(t *testing.T) {
 				return
 			}
 			if pkt.ActionID == actionHeartbeat {
-				if len(pkt.Payload) != 0 {
-					t.Errorf("expected empty heartbeat payload, got %d bytes", len(pkt.Payload))
-				}
 				countMu.Lock()
 				heartbeatCount++
+				// 首包前无 tmpBuff (0B)，第 2 包起自动携带 4B tmpBuff (=lastSent)。
+				wantLen := 4
+				if heartbeatCount == 1 {
+					wantLen = 0
+				}
+				if len(pkt.Payload) != wantLen {
+					t.Errorf("heartbeat #%d payload len = %d, want %d", heartbeatCount, len(pkt.Payload), wantLen)
+				}
 				if heartbeatCount >= 3 {
 					select {
 					case <-done:
@@ -290,26 +295,25 @@ func TestRoleSession_HeartbeatExcludedFromBusinessPrevAct(t *testing.T) {
 		t.Fatalf("expected lastActionID 0x%08X after get_info, got 0x%08X", protocol.ActionIDPlayerGetInfo, got)
 	}
 
-	// 2. 发送心跳：官方 Mod_Player_Base.heart 请求为空载荷。
-	hbPkt := protocol.NewPacket(protocol.ActionHeartbeat, nil)
+	// 2. 发送保活包 (0/22 server_time)：严格按 Main.swf 规则携带 4B tmpBuff (=0/2) 并推进 lastSent。
+	hbPkt := protocol.NewPacket(protocol.ActionIDPlayerServerTime, nil)
 	if err := session.Send(hbPkt); err != nil {
 		t.Fatalf("send heartbeat failed: %v", err)
 	}
 	hb := next(t)
-	if hb.actionID != protocol.ActionHeartbeat {
-		t.Fatalf("expected heartbeat packet, got 0x%08X", hb.actionID)
+	if hb.actionID != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("expected server_time packet, got 0x%08X", hb.actionID)
 	}
-	if len(hb.payload) != 0 {
-		t.Fatalf("心跳请求应为空载荷, got %x", hb.payload)
-	}
-
-	// 3. lastActionID 记录真实最后发送动作，心跳也会推进它。
-	if got := session.LastActionID(); got != protocol.ActionHeartbeat {
-		t.Fatalf("心跳后 lastActionID 应为 0x%08X, got 0x%08X", protocol.ActionHeartbeat, got)
+	if len(hb.payload) != 4 || binary.BigEndian.Uint32(hb.payload) != protocol.ActionIDPlayerGetInfo {
+		t.Fatalf("保活包应携带前一条动作 0x%08X 作为 4B tmpBuff, got %x", protocol.ActionIDPlayerGetInfo, hb.payload)
 	}
 
-	// 4. 心跳不参与业务 PrevAct 尾链：心跳之后的 Mod 4 get_sections 应携带
-	// 最后一条业务动作（2026-11-22 实测 0x4B 尾链会导致 357/0 被静默丢弃）。
+	// 3. lastActionID 与 lastBusiness 同步推进为 0/22。
+	if got := session.LastActionID(); got != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("保活后 lastActionID 应为 0x%08X, got 0x%08X", protocol.ActionIDPlayerServerTime, got)
+	}
+
+	// 4. 紧随其后的 Mod 4 get_sections 必须携带 0/22 (严格 tmpBuff=lastSent)。
 	secPkt := protocol.BuildMissionGetSectionsPacket(13, session.LastActionID())
 	if err := session.Send(secPkt); err != nil {
 		t.Fatalf("send get_sections failed: %v", err)
@@ -321,9 +325,9 @@ func TestRoleSession_HeartbeatExcludedFromBusinessPrevAct(t *testing.T) {
 	if len(sec.payload) < 8 {
 		t.Fatalf("get_sections payload too short: %x", sec.payload)
 	}
-	if got := binary.BigEndian.Uint32(sec.payload[len(sec.payload)-4:]); got != protocol.ActionIDPlayerGetInfo {
-		t.Fatalf("get_sections PrevAct 应跳过心跳取业务动作 0x%08X, got 0x%08X",
-			protocol.ActionIDPlayerGetInfo, got)
+	if got := binary.BigEndian.Uint32(sec.payload[len(sec.payload)-4:]); got != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("get_sections PrevAct 应严格为前序发送动作 0x%08X, got 0x%08X",
+			protocol.ActionIDPlayerServerTime, got)
 	}
 }
 
@@ -672,7 +676,8 @@ func TestRoleSession_Module25BareStatusNotRewritten(t *testing.T) {
 	if pkt.ActionID != protocol.ActionIDPracticeGetStatus {
 		t.Fatalf("ActionID = 0x%08X", pkt.ActionID)
 	}
-	want := []byte{0x00, 0x00, 0x03, 0x56}
+	// 严格 Main.swf tmpBuff 规则：4B 业务参数 [missionID=854] 不被覆写，并在末尾追加 4B lastSent (0/2)。
+	want := []byte{0x00, 0x00, 0x03, 0x56, 0x00, 0x00, 0x00, 0x02}
 	if len(pkt.Payload) != len(want) {
 		t.Fatalf("payload len = %d, want %d (payload=%x)", len(pkt.Payload), len(want), pkt.Payload)
 	}
@@ -752,8 +757,15 @@ func TestRoleSession_ItemUseGridKeepsBarePayload(t *testing.T) {
 	if got.ActionID != protocol.ActionIDItemUseGrid {
 		t.Fatalf("ActionID = 0x%08X", got.ActionID)
 	}
-	if len(got.Payload) != 2 || got.Payload[0] != 0 || got.Payload[1] != 8 {
-		t.Fatalf("payload = %x, want 0008 (裸 grid_id)", got.Payload)
+	// 严格 Main.swf tmpBuff 规则：2B 业务参数 [grid_id=8] 不被覆写，并在末尾追加 4B lastSent (0/2)。
+	wantUse := []byte{0x00, 0x08, 0x00, 0x00, 0x00, 0x02}
+	if len(got.Payload) != len(wantUse) {
+		t.Fatalf("payload = %x, want %x", got.Payload, wantUse)
+	}
+	for i := range wantUse {
+		if got.Payload[i] != wantUse[i] {
+			t.Fatalf("payload = %x, want %x", got.Payload, wantUse)
+		}
 	}
 }
 
@@ -822,19 +834,19 @@ func TestRoleSession_PrevActSkipsHeartbeat(t *testing.T) {
 	}
 	_ = next(t)
 
-	if err := session.Send(protocol.NewPacket(protocol.ActionHeartbeat, nil)); err != nil {
-		t.Fatalf("send heartbeat: %v", err)
+	if err := session.Send(protocol.NewPacket(protocol.ActionIDPlayerServerTime, nil)); err != nil {
+		t.Fatalf("send server_time: %v", err)
 	}
 	hb := next(t)
-	if hb.actionID != protocol.ActionHeartbeat {
-		t.Fatalf("expected heartbeat, got 0x%08X", hb.actionID)
+	if hb.actionID != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("expected server_time, got 0x%08X", hb.actionID)
 	}
-	if got := session.LastActionID(); got != protocol.ActionHeartbeat {
-		t.Fatalf("LastActionID 应含心跳, got 0x%08X", got)
+	if got := session.LastActionID(); got != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("LastActionID 应为 0/22, got 0x%08X", got)
 	}
-	if got := session.LastBusinessActionID(); got != protocol.ActionIDLevitateInfo {
-		t.Fatalf("LastBusinessActionID 应为 0x%08X, got 0x%08X",
-			protocol.ActionIDLevitateInfo, got)
+	if got := session.LastBusinessActionID(); got != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("LastBusinessActionID 应单调推进为 0x%08X, got 0x%08X",
+			protocol.ActionIDPlayerServerTime, got)
 	}
 
 	if err := session.Send(protocol.BuildLevitatePerfusionPacket(protocol.LevitateTypeRole)); err != nil {
@@ -847,14 +859,14 @@ func TestRoleSession_PrevActSkipsHeartbeat(t *testing.T) {
 	if len(b.payload) < 4 {
 		t.Fatalf("payload too short: %x", b.payload)
 	}
-	if got := binary.BigEndian.Uint32(b.payload[len(b.payload)-4:]); got != protocol.ActionIDLevitateInfo {
-		t.Fatalf("业务 PrevAct 应跳过心跳取 0x%08X, got 0x%08X",
-			protocol.ActionIDLevitateInfo, got)
+	if got := binary.BigEndian.Uint32(b.payload[len(b.payload)-4:]); got != protocol.ActionIDPlayerServerTime {
+		t.Fatalf("业务 PrevAct 应严格为前序发送动作 0x%08X, got 0x%08X",
+			protocol.ActionIDPlayerServerTime, got)
 	}
 }
 
 // TestRoleSession_HeartbeatFiresDuringStalledPendingCall 验证业务请求长超时被服务端
-// 静默丢弃时，超过 HeartbeatInterval 后仍能正常发送保活心跳，不再被 pendingCalls 饿死。
+// 静默丢弃时，超过 HeartbeatInterval 后仍能正常发送默认 0/22 保活包，不再被 pendingCalls 饿死。
 func TestRoleSession_HeartbeatFiresDuringStalledPendingCall(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	hbSeen := make(chan struct{}, 1)
@@ -866,7 +878,7 @@ func TestRoleSession_HeartbeatFiresDuringStalledPendingCall(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if pkt.ActionID == protocol.ActionHeartbeat {
+			if pkt.ActionID == protocol.ActionIDPlayerServerTime {
 				select {
 				case hbSeen <- struct{}{}:
 				default:
@@ -909,6 +921,65 @@ func TestRoleSession_HeartbeatFiresDuringStalledPendingCall(t *testing.T) {
 	select {
 	case <-hbSeen:
 	default:
-		t.Fatal("业务请求静默挂起超过 HeartbeatInterval 期间未发出保活心跳")
+		t.Fatal("业务请求静默挂起超过 HeartbeatInterval 期间未发出保活包 (0/22)")
+	}
+}
+
+// TestRoleSession_ServerHeartPushRepliesServerTime 验证对齐官方 Main.swf com:View.afterGetPlayerInfo：
+// 收到服务端推送的 0/75 (Mod_Player_Base.heart) 时，客户端自动回发带 4B tmpBuff 的 0/22 (server_time)。
+func TestRoleSession_ServerHeartPushRepliesServerTime(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	gotServerTime := make(chan []byte, 2)
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			if pkt.ActionID == protocol.ActionIDPlayerServerTime {
+				gotServerTime <- append([]byte(nil), pkt.Payload...)
+			}
+		}
+	}()
+
+	session := client.NewRoleSession(client.SessionConfig{
+		RoleID:            "role-heart-push",
+		ServerAddr:        "mock-pipe",
+		HeartbeatInterval: time.Hour,
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return clientConn, nil
+		},
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatalf("start session: %v", err)
+	}
+	defer session.Close()
+
+	waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := session.AwaitActive(waitCtx); err != nil {
+		t.Fatalf("await active: %v", err)
+	}
+	// 发送首包建立 tmpBuff=0x00000002
+	if err := session.Send(protocol.NewPacket(protocol.ActionIDPlayerGetInfo, []byte{0, 0, 0, 0})); err != nil {
+		t.Fatalf("send first pkt: %v", err)
+	}
+
+	// 模拟服务端推送 0/75 (heart)
+	if err := protocol.WritePacket(serverConn, protocol.NewPacket(protocol.ActionIDPlayerHeartbeat, []byte{1})); err != nil {
+		t.Fatalf("write heart push: %v", err)
+	}
+
+	select {
+	case payload := <-gotServerTime:
+		if len(payload) != 4 || binary.BigEndian.Uint32(payload) != protocol.ActionIDPlayerGetInfo {
+			t.Fatalf("0/75 回应的 0/22 载荷 = %x, want 00000002", payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("收到服务端 0/75 推送后未自动回发 0/22 server_time")
 	}
 }

@@ -50,22 +50,18 @@ func NewWanguShenxuRoutine() scheduler.ActivityRoutine {
 				}
 				return resp
 			}
-			// 膜拜是场景写操作：2026-11-30 01:17 实测 82 秒会话上仍被静默
-			// 丢弃（重建后立即成功）。与飞升/五行/无尽统一收紧到 30 秒，
-			// 避免按 3 分钟健康窗放行后吃 1 小时退避。
-			const wanguFreshSessionAge = 30 * time.Second
-			isSessionAged := func() bool {
-				since := session.ConnectionSince()
-				return !since.IsZero() && time.Since(since) > wanguFreshSessionAge
-			}
-
-			// 1. 先查询主面板：若今日已全部膜拜且无可领铜钱，不平白重建健康会话。
+			// 1. 直接在当前健康会话查询主面板；无回包时先带参 1/0 复位并验证活性，
+			// 仅 1/0 也失败且会话超窗时才申请限频共享重建兜底。
 			panelResp := call(protocol.BuildWanguShenxuMainInfoPacket())
-			if panelResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, wanguFreshSessionAge); err != nil {
-					return err
+			if panelResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					panelResp = call(protocol.BuildWanguShenxuMainInfoPacket())
+				} else if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					panelResp = call(protocol.BuildWanguShenxuMainInfoPacket())
 				}
-				panelResp = call(protocol.BuildWanguShenxuMainInfoPacket())
 			}
 			if panelResp == nil {
 				if abort := caller.AbortErr(); abort != nil {
@@ -98,17 +94,8 @@ func NewWanguShenxuRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 
-			// 存在可膜拜目标或可领铜钱时，若会话已超窗再按需重建并重拉面板。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, wanguFreshSessionAge); err != nil {
-					return err
-				}
-				_ = call(protocol.BuildWanguShenxuMainInfoPacket())
-			}
-
 			// 2. 逐个膜拜未膜拜的大神像 (膜拜免费；worship_ingot 归被膜拜榜一)。
-			// 膜拜是场景写操作：前面战斗玩法污染上下文时会静默丢弃，
-			// 探针实测先 ReturnToTown 后同一载荷立即成功（result=0）。
+			// 膜拜是场景写操作：直接先 ReturnToTown 清理战斗场景上下文，不再按 30s 拆链。
 			if len(targets) > 0 && !session.ReturnToTown(ctx, 5*time.Second) {
 				slog.Info("万古神墟膜拜前返回城镇失败，继续尝试", "role_id", session.RoleID())
 			}

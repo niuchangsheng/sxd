@@ -80,10 +80,6 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
-			// 797/22 的前置窗口比其它读请求更短：2026-11-29 实测 53 秒会话
-			// 上仍被静默丢弃（重连后立即恢复），因此与飞升/五行统一收紧到
-			// 30 秒，入场即重建而不是先丢一次再补重建。
-			const endlessFreshSessionAge = 30 * time.Second
 			caller := kit.NewCaller(ctx, session, callTimeout)
 			resyncCall := func(pkt *protocol.Packet, act uint32, timeout ...time.Duration) *protocol.Packet {
 				resp, err := caller.CallResync(pkt, act, timeout...)
@@ -94,20 +90,22 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				}
 				return resp
 			}
-			isSessionAged := func() bool {
-				since := session.ConnectionSince()
-				return !since.IsZero() && time.Since(since) > endlessFreshSessionAge
-			}
 
-			// 先查询状态与主面板：未开放或不可挑战时不重建健康会话。
+			// 直接在当前健康会话查询状态与主面板；无回包时先带参 1/0 复位并验证活性，
+			// 仅 1/0 也失败且会话超窗时才做限频共享重建兜底。
 			stateResp := resyncCall(protocol.BuildEndlessActivityStatePacket(),
 				protocol.ActionIDEndlessActivityState)
-			if stateResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, endlessFreshSessionAge); err != nil {
-					return err
+			if stateResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					stateResp = resyncCall(protocol.BuildEndlessActivityStatePacket(),
+						protocol.ActionIDEndlessActivityState)
+				} else if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					stateResp = resyncCall(protocol.BuildEndlessActivityStatePacket(),
+						protocol.ActionIDEndlessActivityState)
 				}
-				stateResp = resyncCall(protocol.BuildEndlessActivityStatePacket(),
-					protocol.ActionIDEndlessActivityState)
 			}
 			if stateResp == nil {
 				if abort := caller.AbortErr(); abort != nil {
@@ -151,58 +149,13 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 
-			// 确认可挑战后，若会话已超过 60s 健康窗再按需重建并重拉面板。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, endlessFreshSessionAge); err != nil {
-					return err
-				}
-				_ = resyncCall(protocol.BuildEndlessActivityStatePacket(),
-					protocol.ActionIDEndlessActivityState)
-				_ = resyncCall(protocol.BuildEndlessPanelPacket(),
-					protocol.ActionIDEndlessPanel)
-			}
-
-			// 797/22/23 只在新建会话的前约 60 秒内被服务端处理。入场前的年龄
-			// 校验发生在拉面板之前，而 797/22 本身要等 10–25 秒（超时+重同步），
-			// 挑战真正发送时会话可能已越过窗口：2026-11-28 13:55 实测 89 秒、
-			// 14:06 实测 78 秒发送的 797/23 均被静默丢弃。因此在每次发送
-			// 797/22 与 797/23 之前都按真实时刻复核，超窗则重建并重拉面板
-			// （层数可能已推进）。返回值 stop=true 表示本轮应结束，err 为结果。
+			// 严格 tmpBuff 下不再按 30s 窗口在每次挑战前拆链重建；797/22 若发生真实丢包，
+			// 由下方 infoRetried 的限频共享重建路径兜底一次。
 			challenges := 0
 			// advances 单独统计本轮层数推进次数，避免进层消耗战斗预算。
 			advances := 0
 			// triedNextLayer 保证每轮最多尝试一次 797/30，避免未通关时反复请求。
 			triedNextLayer := false
-			ensureFreshForChallenge := func() (bool, error) {
-				if !isSessionAged() {
-					return false, nil
-				}
-				slog.Info("无尽洞天请求前会话已超健康窗口，重建后继续",
-					"role_id", session.RoleID(), "layer", layer, "challenges", challenges)
-				if err := session.EnsureFreshConnection(ctx, endlessFreshSessionAge); err != nil {
-					return true, err
-				}
-				refreshed := resyncCall(protocol.BuildEndlessPanelPacket(),
-					protocol.ActionIDEndlessPanel)
-				if refreshed == nil {
-					if abort := caller.AbortErr(); abort != nil {
-						return true, abort
-					}
-					return true, scheduler.NewCooldown(10*time.Minute, "无尽洞天重建后拉面板失败")
-				}
-				nextPanel, nErr := protocol.ParseEndlessPanel(refreshed.Payload)
-				if nErr != nil || nextPanel.Result != protocol.EndlessSuccess || nextPanel.Layer() <= 0 {
-					slog.Info("无尽洞天重建后不可挑战，结束本轮", "role_id", session.RoleID(),
-						"layer", layer, "err", nErr)
-					return true, nil
-				}
-				if nextPanel.Layer() != layer {
-					slog.Info("无尽洞天重建后层数变化", "role_id", session.RoleID(),
-						"from", layer, "to", nextPanel.Layer())
-					layer = nextPanel.Layer()
-				}
-				return false, nil
-			}
 
 			// tryEnterNextLayer 发送 797/30 进入下一层并按返回码刷新层号。
 			//   advanced: 面板层号已推进（layer 已更新）
@@ -272,9 +225,6 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 
 			infoRetried := false
 			for challenges < maxEndlessChallenges && advances < maxEndlessChallenges && ctx.Err() == nil {
-				if stop, err := ensureFreshForChallenge(); stop {
-					return err
-				}
 				// 禁选列表仅为客户端展示所需，实测该请求在多数状态下会被
 				// 服务端静默丢弃；直接跳过该请求，避免污染后续挑战链路。
 				// 797/22 怪物队伍是 797/23 的前置上下文：2026-11-28 13:55 与
@@ -349,10 +299,6 @@ func NewEndlessExpeditionRoutine() scheduler.ActivityRoutine {
 					continue
 				}
 
-				// 797/22 的等待可能把会话推出健康窗口，挑战发送前必须再复核一次。
-				if stop, err := ensureFreshForChallenge(); stop {
-					return err
-				}
 				fightResp := resyncCall(protocol.BuildEndlessChallengePacket(layer),
 					protocol.ActionIDEndlessChallenge, fightTimeout)
 				if fightResp == nil {

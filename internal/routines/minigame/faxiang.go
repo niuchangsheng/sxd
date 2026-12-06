@@ -146,7 +146,8 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 			// 这里只做一次复位尝试：炼化与守护魔兽经常同时冷却，绝大多数轮次
 			// 不会有写请求，入口重建只会白白触发网关会话释放窗口（2026-12-01
 			// 00:33 实测）。真正的丢包由下面 call 的 30 秒窗口重建兜底。
-			if !session.ReturnToTown(ctx, 3*time.Second) {
+			townResetOK := session.ReturnToTown(ctx, 3*time.Second)
+			if !townResetOK {
 				slog.Info("法相执行前返回城镇失败，写请求将按需重建", "role_id", session.RoleID())
 			}
 			caller := kit.NewCaller(ctx, session, faxiangCallTimeout)
@@ -156,14 +157,23 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 				if err != nil {
 					slog.Info("法相协议无回包", "role_id", session.RoleID(), "name", name, "action", act, "err", err)
 					if !refreshedOnce && caller.AbortErr() == nil && act != protocol.ActionIDFaxiangGetPanelInfo {
-						// 518 写请求在 45 秒级会话上已实测会丢，按 30 秒窗口
-						// 重建重试（与造化秘境一致）。
-						if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
+						if !townResetOK {
 							refreshedOnce = true
-							if rErr := session.EnsureFreshConnection(ctx, 30*time.Second); rErr == nil {
-								_ = session.ReturnToTown(ctx, 3*time.Second)
+							if session.ReturnToTown(ctx, 3*time.Second) {
+								townResetOK = true
 								if retryResp, retryErr := caller.Call(pkt, act); retryErr == nil {
 									return retryResp
+								}
+							}
+						}
+						if caller.AbortErr() == nil {
+							if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+								refreshedOnce = true
+								if rErr := session.EnsureFreshConnection(ctx, client.HealthySessionAge); rErr == nil {
+									_ = session.ReturnToTown(ctx, 3*time.Second)
+									if retryResp, retryErr := caller.Call(pkt, act); retryErr == nil {
+										return retryResp
+									}
 								}
 							}
 						}

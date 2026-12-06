@@ -118,28 +118,28 @@ type SweepResult struct {
 // BuildEnterMissionPacket 构造进入/激活关卡请求封包。
 func BuildEnterMissionPacket(missionID uint32) *Packet {
 	w := NewWriter()
-	// 真实网关二进制帧格式: [2B MissionID] + [4B 00 23 00 00]
+	// 真实网关二进制帧格式: [2B MissionID] + [4B PrevAct 占位，发送时由会话层填充]
 	w.WriteUint16(uint16(missionID))
 	w.WriteBytes([]byte{0x00, 0x23, 0x00, 0x00})
-	return NewPacket(ActionMissionEnter, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionMissionEnter, w.Bytes())
 }
 
 // BuildQuickFinishPacket 构造快速完成关卡扫荡请求封包 (跳过倒计时)。
 func BuildQuickFinishPacket() *Packet {
 	w := NewWriter()
-	// 真实网关二进制帧格式: [4B 前置动作号 ActionMissionSweep (0x00230002)]
+	// 真实网关二进制帧格式: [4B PrevAct 占位，发送时由会话层填充]
 	w.WriteUint32(ActionMissionSweep)
-	return NewPacket(ActionMissionQuickFinish, w.Bytes())
+	return NewPacketWithAutoPrevActTail(ActionMissionQuickFinish, w.Bytes())
 }
 
 // BuildSweepPacket 构造关卡扫荡二进制协议请求封包。
 func BuildSweepPacket(req SweepRequest) (*Packet, error) {
 	w := NewWriter()
-	// 真实网关二进制帧格式: [2B MissionID] + [1B Times] + [5B 扩展控制标记]
+	// 真实网关二进制帧格式: [2B MissionID] + [1B Times] + [1B hero_type] + [4B PrevAct 占位]
 	w.WriteUint16(uint16(req.MissionID))
 	w.WriteUint8(uint8(req.Times))
 	w.WriteBytes([]byte{0x00, 0x00, 0x23, 0x00, 0x00})
-	return NewPacket(ActionMissionSweep, w.Bytes()), nil
+	return NewPacketWithAutoPrevActTail(ActionMissionSweep, w.Bytes()), nil
 }
 
 // ParseSweepRequest 从封包载荷中反序列化扫荡请求参数。
@@ -532,13 +532,14 @@ func BuildMissionPlotEnterPacket(missionID int32, prevAct uint32) *Packet {
 	return pkt
 }
 
-// BuildMissionFightPrepPacket 构造进入副本后的战斗场景准备封包 (Module 4, Action 24)。
-// payload 固定 8 字节 [Int32 missionID][Int32 0x02F80001]（官方抓包实测）。
+// BuildMissionFightPrepPacket 构造进入副本后的雇佣伙伴/战斗场景准备封包 (Module 4, Action 24)。
+// 官方 Main.swf Mod_Mission_Base.get_hire_partner_info request=[IntUtil(missionID)]，
+// 末尾 4 字节为 DataBase.netCall 自动追加的 tmpBuff（此前抓包中的 0x02F80001
+// 实为前一条 Mod 760/1 的 tmpBuff，而非业务参数）。
 func BuildMissionFightPrepPacket(missionID int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(missionID)
-	w.WriteInt32(0x02F80001)
-	return NewPacket(ActionIDMissionFightPrep, w.Bytes())
+	return NewPacketWithAutoPrevAct(ActionIDMissionFightPrep, w.Bytes())
 }
 
 // BuildMissionPlotPrepPacket 构造进入副本前的场景准备封包 (Module 4, Action 25)。

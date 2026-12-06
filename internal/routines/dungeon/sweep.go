@@ -863,14 +863,8 @@ func executeEliteMissionSweep(
 	for i, j := 0, len(towns)-1; i < j; i, j = i+1, j-1 {
 		towns[i], towns[j] = towns[j], towns[i]
 	}
-	// 官方抓包 (saodang.pcapng) 中 35/0 的 PrevAct 为 0/23 (get_buy_power_data)。
-	// 实测活动面板 (0/42) 等查询后直接发 35/0 会被服务端静默丢弃；
-	// 先补发一次 0/75 心跳，把 PrevAct 链锚点恢复为心跳动作再开始扫荡。
-	if hb := protocol.BuildPlayerHeartbeatPacket(int32(session.LastActionID())); hb != nil {
-		if err := session.Send(hb); err == nil {
-			kit.Sleep(ctx, 80*time.Millisecond)
-		}
-	}
+	// 严格 tmpBuff 尾链下直接以当前健康连接开始扫荡，严禁补发 0/75 heart
+	// （0/75 实测会污染连接甚至导致 35/0 220ms 内被网关 EOF 踢断）。
 	slog.Info("英雄副本多城镇扫荡",
 		"role_id", session.RoleID(),
 		"town_map_id", session.GetPlayerState().TownMapID,
@@ -922,12 +916,7 @@ func executeEliteMissionSweep(
 						"swept_towns", successRounds, "err", listErr)
 					return successRounds, listErr
 				}
-				// 服务端静默丢弃时 lastActionID 已被推进到未送达的动作，
-				// 会让后续请求的 PrevAct 全部失配。回退到最近一次真实回包的动作，
-				// 再尝试下一个城镇，避免一次失败拖垮整轮。
-				if ack := session.LastAckActionID(); ack != 0 {
-					session.SetLastActionID(ack)
-				}
+				// 服务端未回包时同样已推进期望 tmpBuff，绝不调用 SetLastActionID 回退。
 				slog.Info("查询英雄副本列表失败，跳过该城镇",
 					"role_id", session.RoleID(), "town_id", townID, "err", listErr)
 				break
@@ -1524,9 +1513,6 @@ func RunHeroMissionSweepOnLogin(ctx context.Context, session *client.RoleSession
 		}
 		list, err := fetchHeroMissionListWithPrevAct(ctx, session, townID)
 		if err != nil {
-			if ack := session.LastAckActionID(); ack != 0 {
-				session.SetLastActionID(ack)
-			}
 			slog.Info("登录后英雄副本列表失败，跳过该城镇",
 				"role_id", session.RoleID(), "town_id", townID, "err", err)
 			continue

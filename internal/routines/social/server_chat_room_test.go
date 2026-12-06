@@ -147,7 +147,8 @@ func TestServerChatRoomRoutine_SendsExpressionOncePerDay(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatalf("未收到 336/20 发言请求")
 	}
-	want := []byte{0x00, 0x00, 0x00, 0x01, '1', 0x00, 0x02, '1', '6'}
+	// 官方 _sock4 同样在首包 (336/12 = 0x0150000C) 后为每条发言追加 4B tmpBuff4。
+	want := []byte{0x00, 0x00, 0x00, 0x01, '1', 0x00, 0x02, '1', '6', 0x01, 0x50, 0x00, 0x0C}
 	if string(speakPayload) != string(want) {
 		t.Fatalf("发言载荷 = % X, want % X", speakPayload, want)
 	}

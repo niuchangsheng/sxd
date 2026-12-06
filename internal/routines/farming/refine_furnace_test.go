@@ -179,8 +179,8 @@ func TestRefinePotRoutine_RefinesMaxBatches(t *testing.T) {
 		t.Fatalf("start_refine calls = %d, want 1", got)
 	}
 	payload := gw.lastStartPayload()
-	if len(payload) != 4 {
-		t.Fatalf("start payload len = %d, want 4", len(payload))
+	if len(payload) != 8 {
+		t.Fatalf("start payload len = %d, want 8 (4B batches + 4B tmpBuff)", len(payload))
 	}
 	batches := int32(payload[0])<<24 | int32(payload[1])<<16 | int32(payload[2])<<8 | int32(payload[3])
 	if batches != 73 {
@@ -190,8 +190,8 @@ func TestRefinePotRoutine_RefinesMaxBatches(t *testing.T) {
 		t.Fatalf("select calls = %d, want 1 (7926<500 应跳过)", gw.selectCalls.Load())
 	}
 	airPayload := gw.lastAirPayload()
-	if len(airPayload) != 4 {
-		t.Fatalf("select_air payload len = %d, want 4", len(airPayload))
+	if len(airPayload) != 8 {
+		t.Fatalf("select_air payload len = %d, want 8 (4B airID + 4B tmpBuff)", len(airPayload))
 	}
 	airID := int32(airPayload[0])<<24 | int32(airPayload[1])<<16 | int32(airPayload[2])<<8 | int32(airPayload[3])
 	if airID != 7923 {

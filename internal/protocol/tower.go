@@ -247,10 +247,11 @@ func BuildTowerQuicklyAutoChallengePacket(autoSellL, autoSellZ bool, prevAct uin
 
 // BuildSealSoulGetTowerKeyPacket 构造查询爬塔钥匙封包 (Module 34, Action 7)。
 func BuildSealSoulGetTowerKeyPacket(prevAct uint32) *Packet {
-	w := NewWriter()
-	if prevAct != 0 {
-		w.WriteUint32(prevAct)
+	if prevAct == 0 {
+		return NewPacket(ActionIDSealSoulGetTowerKey, nil)
 	}
+	w := NewWriter()
+	w.WriteUint32(prevAct)
 	return NewPacketWithExplicitPrevActTail(ActionIDSealSoulGetTowerKey, w.Bytes())
 }
 
@@ -258,9 +259,10 @@ func BuildSealSoulGetTowerKeyPacket(prevAct uint32) *Packet {
 func BuildSealSoulSellPacket(soulID int32, prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(soulID)
-	if prevAct != 0 {
-		w.WriteUint32(prevAct)
+	if prevAct == 0 {
+		return NewPacket(ActionIDSealSoulSell, w.Bytes())
 	}
+	w.WriteUint32(prevAct)
 	return NewPacketWithExplicitPrevActTail(ActionIDSealSoulSell, w.Bytes())
 }
 

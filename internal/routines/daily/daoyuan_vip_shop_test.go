@@ -32,8 +32,8 @@ func TestDaoyuanVipShopRoutine_PackFullStops(t *testing.T) {
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDDaoyuanVipShopList:
-			if len(pkt.Payload) != 1 || pkt.Payload[0] != protocol.DaoyuanVipShopTabFive {
-				t.Errorf("VIP5 请求载荷 = %v, want [%d] (不能附带 PrevAct)",
+			if len(pkt.Payload) != 5 || pkt.Payload[0] != protocol.DaoyuanVipShopTabFive {
+				t.Errorf("VIP5 请求载荷 = %v, want [%d, 4B tmpBuff]",
 					pkt.Payload, protocol.DaoyuanVipShopTabFive)
 			}
 			w := protocol.NewWriter()

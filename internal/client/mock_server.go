@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -15,23 +16,78 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
-// MockContextBudget 模拟服务端「连接级业务上下文预算」：
+// MockContextBudget 模拟服务端「连接级业务上下文预算」与「严格 Main.swf tmpBuff 不可逆锁存」：
 //
-// 线上探针（docs/research/context-polluter-bisect-recon.md）实测：
-//   - 同模块重复请求不会耗尽上下文；
-//   - 跨模块切换约 10+ 次，或单次 96/0 控制面请求，即可让后续带参业务请求
-//     被静默丢弃，而同一时刻 0/6 仍正常。
-//
-// 测试可注入不同阈值，验证例程流量形态是否会触发预算耗尽。
+// 线上探针（docs/research/context-polluter-bisect-recon.md & ADR-0016）实测：
+//   - 当 StrictTmpBuff 为 true 时，除连接首包外每一条 C2S 封包末尾 4 字节必须严格等于
+//     上一条已发送 ActionID，且严禁客户端主动发送 0/75；任何一次错位/缺失都会永久置位
+//     poisoned（不可逆污染锁存），后续所有非 Module 0 请求被静默丢弃；
+//   - 同时继续对跨模块切换与 96/0 控制面调用记账，测试可注入阈值检验例程流量形态。
 type MockContextBudget struct {
 	MaxContextSwitches int
 	MaxControlCalls    int
+	StrictTmpBuff      bool
 
-	mu           sync.Mutex
-	lastModule   uint16
-	switches     int
-	controlCalls int
-	poisoned     bool
+	mu                sync.Mutex
+	lastModule        uint16
+	switches          int
+	controlCalls      int
+	poisoned          bool
+	hasFirstPacket    bool
+	expectedTmpBuff   uint32
+	tmpBuffViolations []string
+}
+
+// observePacket 记录一次完整入站封包，校验严格 tmpBuff（如开启）与上下文预算，
+// 返回是否应静默丢弃（不写回包）。
+func (b *MockContextBudget) observePacket(pkt *protocol.Packet) (drop bool) {
+	if b == nil || pkt == nil {
+		return false
+	}
+	if b.StrictTmpBuff {
+		b.mu.Lock()
+		if pkt.ActionID == protocol.ActionIDPlayerHeartbeat {
+			b.tmpBuffViolations = append(b.tmpBuffViolations, "客户端禁止主动发送 0/75 心跳")
+			b.poisoned = true
+		}
+		if !b.hasFirstPacket {
+			b.hasFirstPacket = true
+			b.expectedTmpBuff = pkt.ActionID
+		} else {
+			if len(pkt.Payload) < 4 {
+				b.tmpBuffViolations = append(b.tmpBuffViolations, fmt.Sprintf(
+					"act=0x%08X 缺少 4B tmpBuff 尾链 (payload_len=%d, want_tail=0x%08X)",
+					pkt.ActionID, len(pkt.Payload), b.expectedTmpBuff))
+				b.poisoned = true
+			} else {
+				gotTail := binary.BigEndian.Uint32(pkt.Payload[len(pkt.Payload)-4:])
+				if gotTail != b.expectedTmpBuff {
+					b.tmpBuffViolations = append(b.tmpBuffViolations, fmt.Sprintf(
+						"act=0x%08X tmpBuff 错位 (got_tail=0x%08X, want_tail=0x%08X, payload_len=%d)",
+						pkt.ActionID, gotTail, b.expectedTmpBuff, len(pkt.Payload)))
+					b.poisoned = true
+				}
+			}
+			b.expectedTmpBuff = pkt.ActionID
+		}
+		b.mu.Unlock()
+	}
+	return b.observe(pkt.ActionID)
+}
+
+// TmpBuffViolations 返回累计的严格 tmpBuff 违规记录副本。
+func (b *MockContextBudget) TmpBuffViolations() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.tmpBuffViolations) == 0 {
+		return nil
+	}
+	out := make([]string, len(b.tmpBuffViolations))
+	copy(out, b.tmpBuffViolations)
+	return out
 }
 
 // observe 记录一次入站请求，返回是否应静默丢弃（不写回包）。
@@ -266,8 +322,8 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 		if err != nil {
 			return
 		}
-		if budget != nil && budget.observe(pkt.ActionID) {
-			continue // 模拟服务端上下文耗尽后的静默丢弃
+		if budget != nil && budget.observePacket(pkt) {
+			continue // 模拟服务端上下文耗尽或 tmpBuff 污染锁存后的静默丢弃
 		}
 
 		switch pkt.ActionID {
@@ -375,6 +431,12 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 			// 响应心跳包 (Mod_Player_Base.heart response=[Byte])
 			hbPkt := protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x01})
 			_ = protocol.WritePacket(conn, hbPkt)
+
+		case protocol.ActionIDPlayerServerTime:
+			// 响应服务器时间同步保活包 (Mod_Player_Base.server_time response=[Int32])
+			w := protocol.NewWriter()
+			w.WriteInt32(int32(time.Now().Unix()))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDPlayerServerTime, w.Bytes()))
 
 		case protocol.ActionIDPracticeGetStatus:
 			// 响应扫荡状态查询 (HeaderTag: "FP", 0 missions, isPracticing: 0)

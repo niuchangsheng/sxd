@@ -167,14 +167,8 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 							return rErr
 						}
 						// 新连接的服务端 PrevAct 链从零开始：先拉一次主面板，
-						// 再请求该分区，避免带参请求再次因尾链不匹配被丢弃。
-						// 首包锚点取握手后最近收到的网关动作（官方抓包中登录后
-						// 首个请求的 PrevAct 正是最近一条推送）。
+						// 由会话层自动填充严格递增的 lastSent 尾链，再请求该分区。
 						seed := protocol.BuildMemoryZoneMainPanelPacket()
-						if anchor := session.LastRxActionID(); anchor != 0 {
-							seed = protocol.NewPacketWithExplicitPrevAct(
-								protocol.ActionIDMemoryZoneMainPanel, nil, anchor)
-						}
 						if _, mErr := caller.CallResync(
 							seed,
 							protocol.ActionIDMemoryZoneMainPanel,

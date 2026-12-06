@@ -9,56 +9,65 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
-func TestPrevActChain_HeartbeatExcludedAndDirtyRewind(t *testing.T) {
+func TestPrevActChain_StrictMonotonicTmpBuff(t *testing.T) {
 	const (
-		hb   uint32 = protocol.ActionIDPlayerHeartbeat
+		hb   uint32 = protocol.ActionIDPlayerServerTime
 		actA uint32 = 0x00040000
 		actB uint32 = 0x03530005
 		actC uint32 = 0x03530006
 	)
 	chain := client.NewPrevActChain(hb)
 
-	// 1. 仅发送心跳不产生业务锚点
-	chain.RecordSent(hb)
-	if got := chain.LastSent(); got != hb {
-		t.Fatalf("LastSent = 0x%08X, want heartbeat", got)
+	// 1. 新连接首包前 HasAnchor=false，首包 (含 0/0 login) 不附加尾链
+	if chain.HasAnchor() {
+		t.Fatal("fresh chain should not have anchor before first packet")
 	}
-	if got := chain.BusinessAnchor(); got != 0 {
-		t.Fatalf("heartbeat should not become BusinessAnchor, got 0x%08X", got)
+	loginPkt := protocol.NewPacket(protocol.ActionIDPlayerLogin, []byte{1, 2, 3})
+	if got := chain.StampPayload(loginPkt); len(got.Payload) != 3 {
+		t.Fatalf("first packet should not get tmpBuff, got len=%d", len(got.Payload))
+	}
+	chain.RecordSent(protocol.ActionIDPlayerLogin) // 0x00000000 也是合法 tmpBuff
+	if !chain.HasAnchor() || chain.BusinessAnchor() != 0 {
+		t.Fatalf("after 0/0 login: hasAnchor=%v anchor=0x%08X", chain.HasAnchor(), chain.BusinessAnchor())
+	}
+	// 第二包为 PrevActNone 空载荷时必须自动追加 4B 0x00000000
+	second := chain.StampPayload(protocol.NewPacket(protocol.ActionIDStcLoginGetInfo, nil))
+	if len(second.Payload) != 4 || binary.BigEndian.Uint32(second.Payload) != 0 {
+		t.Fatalf("second packet after 0/0 login = %X, want 00000000", second.Payload)
 	}
 
-	// 2. 业务请求发送并收到确认后，即使插入心跳也不漂移
+	// 2. 任何发包（包括 0/22 server_time 保活）都单调推进 tmpBuff
 	chain.RecordSent(actA)
 	chain.RecordAck(actA)
 	chain.RecordSent(hb)
 	chain.RecordAck(hb)
-	if got := chain.BusinessAnchor(); got != actA {
-		t.Fatalf("BusinessAnchor after heartbeat = 0x%08X, want 0x%08X", got, actA)
+	if got := chain.BusinessAnchor(); got != hb {
+		t.Fatalf("BusinessAnchor after server_time = 0x%08X, want 0x%08X", got, hb)
 	}
 
-	// 3. actB 发送但被静默丢弃 -> MarkDirty 后回退到 actA
+	// 3. actB 发送但无回包 -> MarkDirty 仅作诊断标记，绝不回退 BusinessAnchor 到旧 lastAck
 	chain.RecordSent(actB)
 	chain.MarkDirty()
 	if !chain.IsDirty() {
-		t.Fatal("expected chain dirty")
+		t.Fatal("expected diagnostic dirty flag set")
 	}
-	if got := chain.BusinessAnchor(); got != actA {
-		t.Fatalf("dirty BusinessAnchor = 0x%08X, want lastAck 0x%08X", got, actA)
+	if got := chain.BusinessAnchor(); got != actB {
+		t.Fatalf("BusinessAnchor after timeout = 0x%08X, want monotonic lastSent 0x%08X", got, actB)
 	}
 
-	// 4. actC 收到回包确认后恢复正常链
+	// 4. actC 收到回包确认后清除诊断标记并推进锚点到 actC
 	chain.RecordSent(actC)
 	chain.RecordAck(actC)
 	if chain.IsDirty() {
-		t.Fatal("expected dirty cleared after business ack")
+		t.Fatal("expected dirty cleared after ack")
 	}
 	if got := chain.BusinessAnchor(); got != actC {
-		t.Fatalf("recovered BusinessAnchor = 0x%08X, want 0x%08X", got, actC)
+		t.Fatalf("BusinessAnchor = 0x%08X, want 0x%08X", got, actC)
 	}
 
-	// 5. Reset 清空全部连接态
+	// 5. Reset 清空全部连接态（含 hasSent）
 	chain.Reset()
-	if chain.LastSent() != 0 || chain.LastBusiness() != 0 || chain.LastAck() != 0 || chain.LastRx() != 0 || chain.IsDirty() {
+	if chain.HasAnchor() || chain.LastSent() != 0 || chain.LastBusiness() != 0 || chain.LastAck() != 0 || chain.LastRx() != 0 || chain.IsDirty() {
 		t.Fatalf("Reset did not clear all fields")
 	}
 }

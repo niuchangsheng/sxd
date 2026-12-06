@@ -214,11 +214,9 @@ func TestJieYuanBoxRoutine_StillListsWhenFunctionClosed(t *testing.T) {
 // 232/30 列表回包作为尾链锚点。
 func TestJieYuanBoxRoutine_ContextRetryUsesLastRxAnchor(t *testing.T) {
 	var ctxCalls atomic.Int32
-	var lastResponseAction uint32
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDPlayerGetFunctions:
-			lastResponseAction = pkt.ActionID
 			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
 				[]int32{protocol.FunctionIDLinkFate}))
 		case protocol.ActionIDJieYuanBoxList:
@@ -231,14 +229,12 @@ func TestJieYuanBoxRoutine_ContextRetryUsesLastRxAnchor(t *testing.T) {
 			} else {
 				w.WriteUint16(0)
 			}
-			lastResponseAction = pkt.ActionID
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
 		case protocol.ActionIDItemGetPackList:
 			w := protocol.NewWriter()
 			w.WriteInt16(60)
 			w.WriteInt32(0)
 			w.WriteUint16(0)
-			lastResponseAction = pkt.ActionID
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
 		case protocol.ActionIDJieYuanBoxOpenContext:
 			n := ctxCalls.Add(1)
@@ -247,15 +243,13 @@ func TestJieYuanBoxRoutine_ContextRetryUsesLastRxAnchor(t *testing.T) {
 				return
 			}
 			tail := binary.BigEndian.Uint32(pkt.Payload[2:6])
-			if tail != lastResponseAction {
-				t.Errorf("528/1 重试尾链 = 0x%08X, want 最后收到动作 0x%08X",
-					tail, lastResponseAction)
+			if tail != protocol.ActionIDJieYuanBoxOpenContext {
+				t.Errorf("528/1 重试尾链应严格单调递增 = 0x%08X, want 0x%08X",
+					tail, protocol.ActionIDJieYuanBoxOpenContext)
 			}
-			lastResponseAction = pkt.ActionID
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
 				[]byte{protocol.JieYuanOpenContextResultOK}))
 		case protocol.ActionIDJieYuanBoxOpen:
-			lastResponseAction = pkt.ActionID
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
 				[]byte{protocol.JieYuanBoxOpenResultSuccess, 0x00, 0x00}))
 		}

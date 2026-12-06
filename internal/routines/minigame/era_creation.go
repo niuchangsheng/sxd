@@ -61,20 +61,29 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 				if err != nil {
 					slog.Info("造化秘境协议无回包", "role_id", session.RoleID(), "action", act, "err", err)
 					if !refreshedOnce && caller.AbortErr() == nil {
-						// 866 写请求在 45 秒会话上已被实测丢弃，按 30 秒
-						// 窗口重建重试，而不是等待全局 3 分钟健康窗。
-						if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > 30*time.Second {
+						if !townResetOK {
 							refreshedOnce = true
-							if rErr := session.EnsureFreshConnection(ctx, 30*time.Second); rErr == nil {
-								_ = session.ReturnToTown(ctx, 3*time.Second)
+							if session.ReturnToTown(ctx, 3*time.Second) {
+								townResetOK = true
 								if act == protocol.ActionIDEraCreationFight {
-									_ = func() *protocol.Packet {
-										r, _ := caller.Call(protocol.BuildEraCreationPanelPacket(), protocol.ActionIDEraCreationPanel)
-										return r
-									}()
+									_, _ = caller.Call(protocol.BuildEraCreationPanelPacket(), protocol.ActionIDEraCreationPanel)
 								}
 								if retryResp, retryErr := caller.Call(pkt, act); retryErr == nil {
 									return retryResp
+								}
+							}
+						}
+						if caller.AbortErr() == nil {
+							if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+								refreshedOnce = true
+								if rErr := session.EnsureFreshConnection(ctx, client.HealthySessionAge); rErr == nil {
+									_ = session.ReturnToTown(ctx, 3*time.Second)
+									if act == protocol.ActionIDEraCreationFight {
+										_, _ = caller.Call(protocol.BuildEraCreationPanelPacket(), protocol.ActionIDEraCreationPanel)
+									}
+									if retryResp, retryErr := caller.Call(pkt, act); retryErr == nil {
+										return retryResp
+									}
 								}
 							}
 						}
@@ -152,21 +161,21 @@ func NewEraCreationRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 逐个挑战事件。
-			// 确认有事件可打后才按需重建：复位失败或会话超 30 秒时重建并
-			// 重新复位、重拉事件列表，避免「无事件轮次」也触发重建。
-			if len(events.IDs) > 0 &&
-				(!townResetOK || session.ConnectionSince().Before(time.Now().Add(-30*time.Second))) {
-				if fErr := session.EnsureFreshConnection(ctx, 30*time.Second); fErr != nil {
-					if abortErr, ok := kit.IsAbortErr(fErr); ok {
-						return abortErr
+			// 仅当入口 ReturnToTown 真实失败且会话已老化时才按限频共享重建兜底；不再按 30 秒会话年龄主动拆链。
+			if len(events.IDs) > 0 && !townResetOK {
+				if since := session.ConnectionSince(); !since.IsZero() && time.Since(since) > client.HealthySessionAge {
+					if fErr := session.EnsureFreshConnection(ctx, client.HealthySessionAge); fErr != nil {
+						if abortErr, ok := kit.IsAbortErr(fErr); ok {
+							return abortErr
+						}
+						return fErr
 					}
-					return fErr
-				}
-				townResetOK = session.ReturnToTown(ctx, 3*time.Second)
-				if refreshed := call(protocol.BuildEraCreationFightEventPacket(), protocol.ActionIDEraCreationFightEvent); refreshed != nil {
-					if parsed, pErr := protocol.ParseEraCreationFightEvent(refreshed.Payload); pErr == nil && parsed.Result == protocol.EraCreationSuccess {
-						events = parsed
-						slog.Info("造化秘境重建后事件列表", "role_id", session.RoleID(), "event_ids", events.IDs)
+					townResetOK = session.ReturnToTown(ctx, 3*time.Second)
+					if refreshed := call(protocol.BuildEraCreationFightEventPacket(), protocol.ActionIDEraCreationFightEvent); refreshed != nil {
+						if parsed, pErr := protocol.ParseEraCreationFightEvent(refreshed.Payload); pErr == nil && parsed.Result == protocol.EraCreationSuccess {
+							events = parsed
+							slog.Info("造化秘境重建后事件列表", "role_id", session.RoleID(), "event_ids", events.IDs)
+						}
 					}
 				}
 			}

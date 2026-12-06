@@ -135,23 +135,28 @@ func BuildMasterPracticeDeployPacket(playerRoleID int32, gridTypeID uint8) *Pack
 }
 
 // BuildMasterPracticeChallengePacket 构造发起宗师试炼挑战封包 (0x02990005)。
+// prevAct=0 时仅写入业务参数，由会话层自动追加 4 字节 tmpBuff 尾链；
+// prevAct!=0 时保留调用方显式尾链（兼容旧测试/探针）。
 func BuildMasterPracticeChallengePacket(jobID, battleStars, prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(int32(jobID))
 	w.WriteInt32(int32(battleStars))
-	if prevAct != 0 {
-		w.WriteUint32(prevAct)
+	if prevAct == 0 {
+		return NewPacket(ActionIDMasterPracticeChallenge, w.Bytes())
 	}
+	w.WriteUint32(prevAct)
 	return NewPacketWithExplicitPrevActTail(ActionIDMasterPracticeChallenge, w.Bytes())
 }
 
 // BuildMasterPracticeStepUpPacket 构造境界突破封包 (0x02990008)。
+// prevAct=0 时仅写入业务参数，由会话层自动追加 4 字节 tmpBuff 尾链。
 func BuildMasterPracticeStepUpPacket(jobID, prevAct uint32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(int32(jobID))
-	if prevAct != 0 {
-		w.WriteUint32(prevAct)
+	if prevAct == 0 {
+		return NewPacket(ActionIDMasterPracticeStepUp, w.Bytes())
 	}
+	w.WriteUint32(prevAct)
 	return NewPacketWithExplicitPrevActTail(ActionIDMasterPracticeStepUp, w.Bytes())
 }
 

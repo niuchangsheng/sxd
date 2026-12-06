@@ -88,12 +88,6 @@ func NewWuliangJieHaiRoutine() scheduler.ActivityRoutine {
 	// 多队伍战斗（第 2 章起 2 队、后续更多）需要服务端逐队结算，回包可能超过
 	// 20 秒；实测 20 秒会在战斗仍在计算时误判为静默丢弃。给足 45 秒。
 	const fightTimeout = 45 * time.Second
-	// wuliangFreshSessionAge 无量劫海专用健康窗口。
-	//
-	// 2026-11-24 对 89 次布阵序列做会话年龄统计：<30 秒 29/29 成功，
-	// 30–60 秒 2/7，>60 秒 3/53（且多为孤立样本）。该序列
-	// （854/39 → 854/1 → 853/3 → 853/4）在旧会话上会被服务端直接断链。
-	const wuliangFreshSessionAge = 30 * time.Second
 	return scheduler.NewBaseRoutine(
 		"wuliang_jiehai",
 		"social",
@@ -126,10 +120,6 @@ func NewWuliangJieHaiRoutine() scheduler.ActivityRoutine {
 						"name", name, "err", err)
 				}
 			}
-			isSessionAged := func() bool {
-				since := session.ConnectionSince()
-				return !since.IsZero() && time.Since(since) > wuliangFreshSessionAge
-			}
 			fetchMainPanel := func() *protocol.Packet {
 				_ = resyncCall(protocol.BuildEraInfiniteSeasonPacket(),
 					protocol.ActionIDEraInfiniteSeason)
@@ -140,13 +130,23 @@ func NewWuliangJieHaiRoutine() scheduler.ActivityRoutine {
 					protocol.ActionIDEraInfinitePanel)
 			}
 
-			// 先在当前会话上只读探查面板：若已满关或赛季结束，绝不平白拆毁健康连接。
+			isSessionAged := func() bool {
+				since := session.ConnectionSince()
+				return !since.IsZero() && time.Since(since) > client.HealthySessionAge
+			}
+			// 直接在当前健康会话执行（严格 tmpBuff 下长会话不会污染）：
+			// 面板真实无回包时先用带参 1/0 复位城镇并探测连接活性；仅 1/0 也失败且会话超窗时
+			// 才申请限频共享重建，避免单模块业务丢包拆毁健康连接。
 			panelResp := fetchMainPanel()
-			if panelResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, wuliangFreshSessionAge); err != nil {
-					return err
+			if panelResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					panelResp = fetchMainPanel()
+				} else if isSessionAged() {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					panelResp = fetchMainPanel()
 				}
-				panelResp = fetchMainPanel()
 			}
 			if panelResp == nil {
 				if abort := caller.AbortErr(); abort != nil {
@@ -173,20 +173,6 @@ func NewWuliangJieHaiRoutine() scheduler.ActivityRoutine {
 				slog.Info("无量劫海已达最高关卡", "role_id", session.RoleID(),
 					"mission_level", panel.MissionLevel)
 				return nil
-			}
-
-			// 确认存在可挑战关卡后，若当前会话已超窗再按需重建并重开 853/0→853/1。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, wuliangFreshSessionAge); err != nil {
-					return err
-				}
-				if refreshed := fetchMainPanel(); refreshed == nil {
-					if abort := caller.AbortErr(); abort != nil {
-						return abort
-					}
-					return scheduler.HandleSilentDropCtx(ctx, session, "wuliang_jiehai", 3,
-						30*time.Minute, "无量劫海刷新后主面板无回包")
-				}
 			}
 			st := session.GetPlayerState()
 			slog.Info("无量劫海会话状态", "role_id", session.RoleID(),
@@ -218,16 +204,23 @@ func NewWuliangJieHaiRoutine() scheduler.ActivityRoutine {
 					wuliangPause(ctx, 400*time.Millisecond)
 					chapterResp := resyncCall(protocol.BuildEraInfiniteChapterPacket(chapter),
 						protocol.ActionIDEraInfiniteChapter)
-					if chapterResp == nil && caller.AbortErr() == nil && isSessionAged() {
-						// 853/2 在 30–60 秒会话上偶发丢包（2026-11-27 22:01
-						// 47 秒会话）；旧会话上强制新连接后重试一次，成功则
-						// 继续完整序列。新会话仍失败则按原逻辑退避。
-						slog.Info("无量劫海章节面板无回包，重建连接后重试一次",
-							"role_id", session.RoleID(), "chapter_id", chapter, "now_level", target)
-						if fErr := session.EnsureFreshConnection(ctx, 0); fErr == nil {
+					if chapterResp == nil && caller.AbortErr() == nil {
+						// 章节面板偶发无回包时先尝试返回城镇+重开主面板，仍失败再限频共享重建一次。
+						if session.ReturnToTown(ctx, 4*time.Second) {
+							_ = fetchMainPanel()
 							wuliangPause(ctx, 300*time.Millisecond)
 							chapterResp = resyncCall(protocol.BuildEraInfiniteChapterPacket(chapter),
 								protocol.ActionIDEraInfiniteChapter)
+						}
+						if chapterResp == nil && caller.AbortErr() == nil && isSessionAged() {
+							slog.Info("无量劫海章节面板无回包，老会话申请限频共享重建后重试一次",
+								"role_id", session.RoleID(), "chapter_id", chapter, "now_level", target)
+							if fErr := session.EnsureFreshConnection(ctx, client.HealthySessionAge); fErr == nil {
+								_ = fetchMainPanel()
+								wuliangPause(ctx, 300*time.Millisecond)
+								chapterResp = resyncCall(protocol.BuildEraInfiniteChapterPacket(chapter),
+									protocol.ActionIDEraInfiniteChapter)
+							}
 						}
 					}
 					if chapterResp == nil {

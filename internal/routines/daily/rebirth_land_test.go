@@ -290,8 +290,8 @@ func TestRebirthLandRoutine_TodayAwardPrevActFallback(t *testing.T) {
 	if err := NewRebirthLandRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("rebirth land: %v", err)
 	}
-	if todayBare.Load() != 1 || todayPrev.Load() != 1 {
-		t.Fatalf("852/14 应先裸载荷后 PrevAct 重试, bare=%d prev=%d", todayBare.Load(), todayPrev.Load())
+	if todayBare.Load() != 0 || todayPrev.Load() != 1 {
+		t.Fatalf("严格 tmpBuff 下 852/14 首包即携带 4B 尾链, bare=%d prev=%d", todayBare.Load(), todayPrev.Load())
 	}
 }
 

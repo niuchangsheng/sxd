@@ -123,11 +123,12 @@ type SessionConfig struct {
 	// Extra 平台特定的扩展入场凭据 (例如官方 10 字段所需: regdate, id_card, open_time, is_newst 等)
 	Extra map[string]string
 
-	// HeartbeatInterval 心跳定时保活间隔 (默认 15s；2026-11-22 实机探针确认 0/75 为服务端静默吸收且空闲 12s+ 不断线)
+	// HeartbeatInterval 心跳定时保活间隔 (默认 15s；<0 表示显式禁用主动保活，用于跨服/圣域/宗门/聊天等子会话)
 	HeartbeatInterval time.Duration
 	// HeartbeatTimeout 心跳/半开连接活性探针超时时间 (默认 5s)
 	HeartbeatTimeout time.Duration
-	// HeartbeatActionID 心跳消息号 (默认 0x0000004B, Mod_Player_Base.heart)
+	// HeartbeatActionID 心跳保活消息号 (默认 0x00000016, Mod_Player_Base.server_time；
+	// 官方 Main.swf 客户端从不主动发送 0/75 heart，0/75 是服务端推送，主动发 0/75 会污染尾链)
 	HeartbeatActionID uint32
 	// StaleProbeInterval 主服连接空闲无任何下行包超过该时长后，发送一次无害只读探针 (0/6)
 	// 检测半开僵尸 TCP 连接（默认真实连接 90s；<0 显式关闭；自定义 Dialer/mock 模式默认关闭）。
@@ -226,9 +227,10 @@ type RoleSession struct {
 	contextLedger contextLedger
 
 	// prevAct 集中管理当前连接的业务动作尾链 (PrevAct) 与最近收包诊断缓冲。
-	prevAct      *PrevActChain
-	lastSendTime atomic.Int64
-	lastRxTime   atomic.Int64
+	prevAct         *PrevActChain
+	lastSendTime    atomic.Int64
+	lastRxTime      atomic.Int64
+	heartAckPending atomic.Bool
 	// lastIntentionalRebuild 最近一次成功主动重建（任意 maxAge）的时间戳 (UnixNano)，
 	// 用于合并紧随其后的强制重建请求，避免业务丢包恢复引发重建风暴。
 	lastIntentionalRebuild atomic.Int64
@@ -264,14 +266,14 @@ type RoleSession struct {
 
 // NewRoleSession 构造一个新的角色会话实例。
 func NewRoleSession(cfg SessionConfig) *RoleSession {
-	if cfg.HeartbeatInterval <= 0 {
+	if cfg.HeartbeatInterval == 0 {
 		cfg.HeartbeatInterval = 15 * time.Second
 	}
 	if cfg.HeartbeatTimeout <= 0 {
 		cfg.HeartbeatTimeout = 5 * time.Second
 	}
 	if cfg.HeartbeatActionID == 0 {
-		cfg.HeartbeatActionID = protocol.ActionHeartbeat
+		cfg.HeartbeatActionID = protocol.ActionIDPlayerServerTime
 	}
 	if cfg.ReconnectInterval <= 0 {
 		cfg.ReconnectInterval = 2 * time.Second
@@ -324,6 +326,27 @@ func NewRoleSession(cfg SessionConfig) *RoleSession {
 			Quests:          make(map[uint32]uint32),
 			IsGetOnlineGift: -2, // 与客户端 PlayerData 初值一致: 尚未收到 update_player_data
 		},
+	}
+
+	// 对齐官方 Main.swf com:View.afterGetPlayerInfo：
+	// 0/75 (Mod_Player_Base.heart) 是服务端主动推送而非客户端主动心跳，
+	// 收到 0/75 后异步回发 0/22 (Mod_Player_Base.server_time，带 4B tmpBuff)。
+	if cfg.HeartbeatInterval >= 0 && cfg.HeartbeatActionID == protocol.ActionIDPlayerServerTime {
+		s.RegisterHandler(protocol.ActionIDPlayerHeartbeat, func(pkt *protocol.Packet) {
+			if pkt == nil || s.State() != StateActive {
+				return
+			}
+			if !s.heartAckPending.CompareAndSwap(false, true) {
+				return
+			}
+			go func() {
+				defer s.heartAckPending.Store(false)
+				if s.State() != StateActive {
+					return
+				}
+				_ = s.Send(protocol.NewPacket(protocol.ActionIDPlayerServerTime, nil))
+			}()
+		})
 	}
 
 	// 注册任务列表下发协议监听器 (Module 3, Action 9)
@@ -579,41 +602,40 @@ func (s *RoleSession) callTimeout(prod, mock time.Duration) time.Duration {
 // 最后一道防线，避免一次漏设超时拖垮全部玩法。
 var defaultCallTimeout = 30 * time.Second
 
-// CallWithPrevActResync 发送需要 PrevAct 链的请求；若被服务端静默丢弃
-// （表现为超时），用「重试时刻最新的一条锚点」以 PrevActExplicit 显式重试一次，
-// 避免会话层再次覆盖。两次尝试各自使用独立的 timeout 上下文。
+// CallWithPrevActResync 发送请求；若因瞬时丢包触发单次超时（且父上下文未取消），
+// 在保持严格单调 tmpBuff=lastSent 的前提下自动重试一次，绝不再回填可能为服务端推送的
+// lastRx 或过期 lastAck 作为 PrevActExplicit（实测会永久污染整条 TCP 连接）。
 func (s *RoleSession) CallWithPrevActResync(parent context.Context, timeout time.Duration, req *protocol.Packet, respActionID uint32) (*protocol.Packet, error) {
-	// 首次发送前快照锚点：重连后 lastRx 为 0 时沿用同一连接内的前序发送动作，
-	// 绝不退回旧连接残留锚点。
-	fallbackAnchor := s.prevAct.SnapshotResyncFallback()
-
 	c1, cancel1 := context.WithTimeout(parent, timeout)
-	resp, err := s.Call(c1, req, respActionID)
+	resp, err := s.callInternal(c1, req, respActionID, false)
 	cancel1()
 	if err == nil {
 		return resp, nil
 	}
-	// 仅在单次请求超时（疑似服务端静默丢弃）且上层上下文未取消时重同步重试；
+	// 仅在单次请求超时（疑似服务端瞬时丢包）且上层上下文未取消时重试；
 	// 断线、会话关闭或父上下文取消直接返回，绝不无意义重试。
 	if !errors.Is(err, context.DeadlineExceeded) || parent.Err() != nil {
 		return nil, err
 	}
-	if req == nil || req.EffectivePrevActMode() != protocol.PrevActAutoBusiness || len(req.Payload) < 4 {
-		return nil, err
-	}
-	anchor := s.prevAct.ResyncAnchor(fallbackAnchor)
-	if anchor == 0 {
+	if req == nil || req.EffectivePrevActMode() == protocol.PrevActExplicit || !s.prevAct.HasAnchor() {
+		// 不走重试分支时，将本次逻辑超时记账一次（避免漏记）。
+		role := routineID(parent)
+		var act uint32
+		if req != nil {
+			act = req.ActionID
+		}
+		quarantined, newlyQuarantined := s.governor.noteSilentDrop(role, time.Now())
+		s.logGovernorDrop(role, act, quarantined, newlyQuarantined)
 		return nil, err
 	}
 	lastSent := s.LastActionID()
-	retry := protocol.NewPacketWithExplicitPrevAct(req.ActionID, req.Payload[:len(req.Payload)-4], anchor)
 	c2, cancel2 := context.WithTimeout(parent, timeout)
 	defer cancel2()
-	resp, retryErr := s.Call(c2, retry, respActionID)
-	slog.Info("PrevAct 重同步重试", "role_id", s.RoleID(),
+	// 重试失败时由 callInternal 统一记账一次，避免单次逻辑调用被 governor 双倍扣分。
+	resp, retryErr := s.callInternal(c2, req, respActionID, true)
+	slog.Info("请求超时后单次安全重试", "role_id", s.RoleID(),
 		"action", fmt.Sprintf("0x%08X", req.ActionID),
-		"last_sent", fmt.Sprintf("0x%08X", lastSent),
-		"anchor", fmt.Sprintf("0x%08X", anchor),
+		"wire_tail", fmt.Sprintf("0x%08X", lastSent),
 		"recent_rx", fmt.Sprintf("%X", s.RecentRxActions()),
 		"ok", retryErr == nil, "err", retryErr)
 	if retryErr != nil {
@@ -629,6 +651,10 @@ func (s *RoleSession) RecentRxActions() []uint32 {
 
 // Call 发送指定请求封包并同步等待特定 ActionID 的对端回包。
 func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respActionID uint32) (*protocol.Packet, error) {
+	return s.callInternal(ctx, req, respActionID, true)
+}
+
+func (s *RoleSession) callInternal(ctx context.Context, req *protocol.Packet, respActionID uint32, recordGovernorDrop bool) (*protocol.Packet, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -677,7 +703,7 @@ func (s *RoleSession) Call(ctx context.Context, req *protocol.Packet, respAction
 			s.prevAct.MarkDirty()
 		}
 		// 只有真正的 deadline 超时才算静默丢包；调用方主动取消不计入例程配额。
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if recordGovernorDrop && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			role := routineID(ctx)
 			quarantined, newlyQuarantined := s.governor.noteSilentDrop(role, time.Now())
 			s.logGovernorDrop(role, req.ActionID, quarantined, newlyQuarantined)
@@ -996,6 +1022,8 @@ func (s *RoleSession) ensureFreshConnection(ctx context.Context, maxAge time.Dur
 		return nil
 	}
 
+	// 先断开常驻跨服辅助连接再拆主服 TCP，让网关更早释放旧会话槽位。
+	s.suspendCrossSession()
 	gen := s.ConnectionGeneration()
 	s.ReconnectNow()
 
@@ -1550,8 +1578,12 @@ func (s *RoleSession) handleConnectFailure(err error) bool {
 }
 
 func (s *RoleSession) runActiveSession(t *connTransport) bool {
-	ticker := time.NewTicker(s.cfg.HeartbeatInterval)
-	defer ticker.Stop()
+	var tickCh <-chan time.Time
+	if s.cfg.HeartbeatInterval > 0 {
+		ticker := time.NewTicker(s.cfg.HeartbeatInterval)
+		defer ticker.Stop()
+		tickCh = ticker.C
+	}
 
 	// 连接若能持续稳定超过 10 秒（避开网关 5s 未鉴权断链熔断期），重置重连计数
 	stableTimer := time.NewTimer(10 * time.Second)
@@ -1592,7 +1624,7 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 			s.recordDisconnectReason(err)
 			return s.handleConnectFailure(err)
 
-		case <-ticker.C:
+		case <-tickCh:
 			// 半开僵尸连接检测：空闲期长时间未收到任何下行包且无在途业务请求时，
 			// 发送一次无害必回包只读探针 (0/6)，超时即判定半开连接并立即触发重连。
 			if s.cfg.StaleProbeInterval > 0 && !t.hasPending() {
@@ -1628,16 +1660,15 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 				}
 			}
 
-			// 仅在真实空闲期（距上次发包超过心跳间隔）才发送保活心跳包：
-			//   - 常规业务请求 (< HeartbeatInterval) 期间不会插入心跳；
+			// 仅在真实空闲期（距上次发包超过心跳间隔）才发送保活包（默认 0/22 server_time + 4B tmpBuff）：
+			//   - 常规业务请求 (< HeartbeatInterval) 期间不会插入保活包；
+			//   - 0/22 为官方正常只读协议，既刷新 lastRxTime 又严格推进 tmpBuff，不污染连接；
 			//   - 若遇到长超时静默丢包 (> HeartbeatInterval)，仍允许发送保活包，避免连接被中间件/网关回收。
 			lastSend := time.Unix(0, s.lastSendTime.Load())
 			if time.Since(lastSend) < s.cfg.HeartbeatInterval {
 				continue
 			}
 
-			// 发送心跳包：官方 Mod_Player_Base.heart 请求为空载荷 (request=[]),
-			// 不能覆盖 lastActionID 的末 4 字节，否则会被服务端当作非法参数。
 			heartbeat := protocol.NewPacket(s.cfg.HeartbeatActionID, nil)
 			if err := s.Send(heartbeat); err != nil {
 				slog.Warn("发送心跳失败", "role_id", s.cfg.RoleID, "error", err)

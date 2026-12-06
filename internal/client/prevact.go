@@ -1,7 +1,7 @@
 // Package client 提供神仙道客户端网络会话、跨服登录与业务协议调用能力。
 //
-// 本文件集中管理单条 TCP 连接上的 PrevAct 业务动作尾链状态机与收包诊断缓冲，
-// 消除原先分散在 RoleSession 中的多套尾链锚点逻辑。
+// 本文件集中管理单条 TCP 连接上的 PrevAct (tmpBuff) 尾链状态机与收包诊断缓冲，
+// 严格对齐官方 Main.swf (com:DataBase.netCall + com.haloer.data:ClientSocket.sendData)。
 package client
 
 import (
@@ -12,30 +12,24 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
-// PrevActChain 管理单条网关连接内的业务动作尾链 (PrevAct) 状态与诊断环形缓冲。
+// PrevActChain 管理单条 TCP 连接内的发送尾链 (tmpBuff / PrevAct) 状态与诊断环形缓冲。
 //
-// 不变量：
-//   - 心跳动作 (heartbeatActionID，默认 0x0000004B) 不参与自动业务尾链，不推进
-//     lastBusiness / lastAck，也不作为自动锚点回退值；
-//   - 带业务尾链的请求超时（服务端静默丢弃）后通过 MarkDirty 标记链失步，
-//     下一次业务请求自动回退到服务端最后确认的 lastAck，避免连环污染；
-//   - 收到任意非心跳业务回包后通过 RecordAck 更新 lastAck 并清除失步标记；
-//   - 建立新连接时调用 Reset 清空旧连接的全部锚点状态。
-//
-// 两套锚点约定（新增代码请明确选择）：
-//  1. 发送时填充 (PrevActAutoBusiness)：会话层在 writeLocked 内用 BusinessAnchor()
-//     覆盖载荷末 4 字节，锚点与发送顺序严格一致。新 Builder 应使用
-//     NewPacketWithAutoPrevActTail / NewPacketWithAutoPrevAct。
-//  2. 构造时显式锚点 (PrevActExplicit)：调用方写入固定锚点，会话层不改写。
-//     仅保留给实测要求固定/特殊锚点的少数模块（如 714/1、853/2、852/12/14、
-//     25/0 官方形态、enter_town），必须在 Builder 注释中写明实测依据。
-//
-// 心跳不参与「自动锚点」不等于服务端对显式锚点的心跳处理一致：实测不同模块
-// 对 0x4B 的接受度不同（357/0 拒绝、Mod 4/35/0 接受）。新增带参请求请按
-// docs/protocol-spec.md 的 PrevAct 章节选择锚点，并用探针验证。
+// 官方 Main.swf 基准不变量（2026-12-06 反汇编 com:DataBase.netCall + 线上实测验证）：
+//   - 每条新建 TCP 连接初始 hasSent=false（等价于 AS3 tmpBuff.length == 0），
+//     首包（如主服 0/0、跨服 94/0、圣域 293/0、聊天室 336/12、宗门 575/2）不附加任何尾链；
+//   - 首包发出后 hasSent=true、lastSent=首包 ActionID（即便是 0/0=0x00000000 也是有效 4 字节尾链）；
+//   - 之后本连接上发出的每一条 C2S 封包（无例外，含 96/0、0/22、0/6、293/1 及原 PrevActNone 封包）
+//     都必须在载荷末尾携带恰好 4 字节的上一条已发送 ActionID (lastSent)，并在写入成功后立即把
+//     lastSent 推进为本次封包的 ActionID；
+//   - 服务端在收到任意带尾链校验失败或缺失尾链的封包后，会对整条 TCP 连接永久置位污染锁存，
+//     导致后续所有带参/敏感请求被静默丢弃（不可在同连接上通过重同步恢复）；
+//   - 即使某条请求因功能未开放或无回包而超时，服务端同样已经把期望尾链推进到该请求的 ActionID；
+//     因此超时绝不能回退到 lastAck，也不得用 lastRx（可能为服务端推送）改写尾链！
+//   - 仅保留 PrevActExplicit 给显式测试与诊断探针（业务生产代码不得使用过期显式锚点）。
 type PrevActChain struct {
 	heartbeatActionID uint32
 
+	hasSent      atomic.Bool
 	lastSent     atomic.Uint32
 	lastBusiness atomic.Uint32
 	lastAck      atomic.Uint32
@@ -50,15 +44,16 @@ type PrevActChain struct {
 // NewPrevActChain 构造新的 PrevAct 尾链状态机。
 func NewPrevActChain(heartbeatActionID uint32) *PrevActChain {
 	if heartbeatActionID == 0 {
-		heartbeatActionID = protocol.ActionIDPlayerHeartbeat
+		heartbeatActionID = protocol.ActionIDPlayerServerTime
 	}
 	return &PrevActChain{
 		heartbeatActionID: heartbeatActionID,
 	}
 }
 
-// Reset 在建立新 TCP 连接时清空旧连接的尾链锚点与失步状态。
+// Reset 在建立新 TCP 连接时清空旧连接的尾链状态（等价于 Main.swf 重置 tmpBuff.clear()）。
 func (c *PrevActChain) Reset() {
+	c.hasSent.Store(false)
 	c.lastSent.Store(0)
 	c.lastBusiness.Store(0)
 	c.lastRx.Store(0)
@@ -66,23 +61,22 @@ func (c *PrevActChain) Reset() {
 	c.chainDirty.Store(false)
 }
 
-// RecordSent 记录已成功写入线路、且参与业务尾链的封包动作号。
-// 心跳不推进业务锚点。
+// RecordSent 记录已成功写入线路的封包动作号，严格单调推进 tmpBuff=lastSent。
+// 与官方 Main.swf ClientSocket.sendData 一致：本连接发出的每一个封包都会推进服务端期望尾链。
 func (c *PrevActChain) RecordSent(actionID uint32) {
+	c.hasSent.Store(true)
 	c.lastSent.Store(actionID)
-	if actionID != c.heartbeatActionID {
-		c.lastBusiness.Store(actionID)
-	}
+	c.lastBusiness.Store(actionID)
 }
 
-// RecordSentUnstamped 记录未携带（或未由会话层填充）PrevAct 尾链的封包。
-// 只推进 lastSent 供心跳空闲判断使用，不推进 lastBusiness：压缩帧、原始字节
-// 帧的末尾不是尾链锚点，把它们当成业务锚点会让后续自动 PrevAct 指向错误动作。
+// RecordSentUnstamped 记录未通过常规尾链写入的原始/压缩帧动作号。
+// 只推进 lastSent 供空闲判断使用，不推进 lastBusiness。
 func (c *PrevActChain) RecordSentUnstamped(actionID uint32) {
 	c.lastSent.Store(actionID)
 }
 
-// RecordRx 记录从网关读取到的任意封包动作号（含推送、回包、心跳回包），供诊断与重同步参考。
+// RecordRx 记录从网关读取到的任意封包动作号（含推送、回包），仅供诊断观测。
+// 绝不参与发送尾链计算（官方 parseSocketData 从不修改 tmpBuff）。
 func (c *PrevActChain) RecordRx(actionID uint32) {
 	c.lastRx.Store(actionID)
 	c.recentMu.Lock()
@@ -91,53 +85,57 @@ func (c *PrevActChain) RecordRx(actionID uint32) {
 	c.recentMu.Unlock()
 }
 
-// RecordAck 记录已匹配到等待者 (pendingCalls) 的业务回包动作号并解除链失步。
+// RecordAck 记录已匹配到等待者 (pendingCalls) 的回包动作号（仅供诊断观测）并清除超时标记。
 func (c *PrevActChain) RecordAck(actionID uint32) {
-	if actionID == c.heartbeatActionID {
-		return
-	}
 	c.lastAck.Store(actionID)
 	c.chainDirty.Store(false)
 }
 
-// MarkDirty 标记业务尾链已失步（通常发生在带参业务请求超时/被服务端静默丢弃后）。
+// MarkDirty 记录最近一次业务请求发生超时（仅作诊断观测标记）。
+// 注意：服务端对未回包请求同样已推进期望尾链，因此本标记绝不再触发 BusinessAnchor 回退到 lastAck！
 func (c *PrevActChain) MarkDirty() {
 	c.chainDirty.Store(true)
 }
 
-// IsDirty 返回当前业务尾链是否处于失步状态。
+// IsDirty 返回最近是否发生过尚未被新回包覆盖的请求超时（诊断状态）。
 func (c *PrevActChain) IsDirty() bool {
 	return c.chainDirty.Load()
 }
 
-// SetManualLastSent 手动设置最后发送动作号（兼容探针/测试；0 表示清空自动尾链锚点）。
+// SetManualLastSent 手动设置最后发送动作号（兼容探针/测试；0 表示清空尾链状态）。
 func (c *PrevActChain) SetManualLastSent(actionID uint32) {
-	c.lastSent.Store(actionID)
 	if actionID == 0 {
+		c.hasSent.Store(false)
+		c.lastSent.Store(0)
 		c.lastBusiness.Store(0)
 		return
 	}
-	if actionID != c.heartbeatActionID {
-		c.lastBusiness.Store(actionID)
-	}
+	c.hasSent.Store(true)
+	c.lastSent.Store(actionID)
+	c.lastBusiness.Store(actionID)
 }
 
-// LastSent 返回最后发送的动作号（含心跳）。
+// HasAnchor 返回当前连接是否已发送过首包（即后续封包必须携带 4 字节 tmpBuff）。
+func (c *PrevActChain) HasAnchor() bool {
+	return c.hasSent.Load()
+}
+
+// LastSent 返回最后发送的动作号。
 func (c *PrevActChain) LastSent() uint32 {
 	return c.lastSent.Load()
 }
 
-// LastBusiness 返回最后发送的非心跳业务动作号。
+// LastBusiness 返回当前连接的尾链锚点（与最后发送动作号保持一致）。
 func (c *PrevActChain) LastBusiness() uint32 {
 	return c.lastBusiness.Load()
 }
 
-// LastAck 返回服务端最后确认的非心跳业务动作号。
+// LastAck 返回服务端最后确认回包的动作号（仅诊断参考）。
 func (c *PrevActChain) LastAck() uint32 {
 	return c.lastAck.Load()
 }
 
-// LastRx 返回最后收到的网关包动作号（含推送与心跳回包）。
+// LastRx 返回最后收到的网关包动作号（含推送，仅诊断参考）。
 func (c *PrevActChain) LastRx() uint32 {
 	return c.lastRx.Load()
 }
@@ -158,78 +156,59 @@ func (c *PrevActChain) RecentRx() []uint32 {
 	return out
 }
 
-// BusinessAnchor 返回带业务尾链请求应写入的 PrevAct 锚点：
-// 链失步且存在已确认业务动作时回退到 lastAck；否则取 lastBusiness（无则回退到非心跳 lastSent）。
+// BusinessAnchor 返回本连接下一条封包应写入的 4 字节 tmpBuff 尾链锚点。
+// 严格单调取最后已发送动作号（即使发生过超时也绝不回退到旧 lastAck）。
 func (c *PrevActChain) BusinessAnchor() uint32 {
-	if c.chainDirty.Load() {
-		if ack := c.lastAck.Load(); ack != 0 && ack != c.heartbeatActionID {
-			return ack
-		}
+	if !c.hasSent.Load() {
+		return 0
 	}
-	if anchor := c.lastBusiness.Load(); anchor != 0 {
-		return anchor
-	}
-	if anchor := c.lastSent.Load(); anchor != c.heartbeatActionID {
-		return anchor
-	}
-	return 0
+	return c.lastBusiness.Load()
 }
 
-// SnapshotResyncFallback 在首次发送前快照重同步兜底锚点，防止重连后尚无收包时退回旧连接锚点。
+// SnapshotResyncFallback 返回快照时的发送锚点（兼容旧诊断接口）。
 func (c *PrevActChain) SnapshotResyncFallback() uint32 {
-	if rx := c.lastRx.Load(); rx != 0 && rx != c.heartbeatActionID {
-		return rx
-	}
-	if biz := c.lastBusiness.Load(); biz != 0 {
-		return biz
-	}
-	if sent := c.lastSent.Load(); sent != 0 && sent != c.heartbeatActionID {
-		return sent
+	if c.hasSent.Load() {
+		return c.lastBusiness.Load()
 	}
 	return 0
 }
 
-// ResyncAnchor 计算 PrevAct 重同步重试时的显式锚点。
-// 优先使用重试时刻最新到达的非心跳网关包；若期间无有效收包则使用首次发送前快照的兜底锚点。
+// ResyncAnchor 返回重同步重试时的有效尾链锚点：始终与服务端期望的 lastSent 保持一致，
+// 绝不再返回可能为服务端推送的 lastRx，避免污染整条 TCP 连接。
 func (c *PrevActChain) ResyncAnchor(fallback uint32) uint32 {
-	if rx := c.lastRx.Load(); rx != 0 && rx != c.heartbeatActionID {
-		return rx
+	if c.hasSent.Load() {
+		return c.lastBusiness.Load()
 	}
 	return fallback
 }
 
-// UsesBusinessChain 判断封包在发送时是否受业务尾链约束（超时时应标记链失步）。
+// UsesBusinessChain 判断封包在发送时是否受自动 tmpBuff 尾链管理。
 func (c *PrevActChain) UsesBusinessChain(p *protocol.Packet) bool {
 	if p == nil {
 		return false
 	}
-	switch p.EffectivePrevActMode() {
-	case protocol.PrevActExplicit:
-		return false
-	case protocol.PrevActAutoBusiness:
-		return true
-	default:
-		return isLegacyImplicitChainPacket(p, c.heartbeatActionID)
-	}
+	return p.EffectivePrevActMode() != protocol.PrevActExplicit
 }
 
-// StampPayload 在发送前按封包的 PrevActMode 生成带最终尾链锚点的封包副本（不修改调用方原包）。
+// StampPayload 在 writeLocked 发送前严格按官方 Main.swf tmpBuff 规则生成待写入封包副本（不修改调用方原包）：
+//   - PrevActExplicit：保留调用方显式字节（仅供测试与探针）；
+//   - !hasSent（新连接首包，如 0/0、94/0、293/0、336/12、575/2）：原样发送，不追加尾链；
+//   - hasSent && PrevActAutoBusiness：覆盖末尾 4 字节尾链占位（载荷为空则新建 4 字节，不足 4 字节则安全追加）；
+//   - hasSent && PrevActNone：在载荷末尾自动追加 4 字节 lastSent（彻底消除 444 个裸构造器遗漏 tmpBuff 导致的连接污染）。
 func (c *PrevActChain) StampPayload(p *protocol.Packet) *protocol.Packet {
 	if p == nil {
 		return nil
 	}
 	mode := p.EffectivePrevActMode()
-	// 显式尾链严禁覆盖（包括重同步重试包与显式指定锚点的旧模块包）。
 	if mode == protocol.PrevActExplicit {
 		return p
 	}
-
-	anchor := c.BusinessAnchor()
-	if anchor == 0 {
+	if !c.hasSent.Load() {
 		return p
 	}
 
-	// 1. 声明了 PrevActAutoBusiness（含兼容旧标记 HasPrevAct / PrevActFromLastSent）
+	anchor := c.lastBusiness.Load()
+
 	if mode == protocol.PrevActAutoBusiness {
 		if len(p.Payload) == 0 {
 			buf := make([]byte, 4)
@@ -253,24 +232,10 @@ func (c *PrevActChain) StampPayload(p *protocol.Packet) *protocol.Packet {
 				PrevActFromLastSent: p.PrevActFromLastSent,
 			}
 		}
-		return p
-	}
-
-	// 2. 兼容存量未显式声明 PrevActMode 的历史模块封包
-	if p.ActionID == protocol.ActionIDItemGetPackList && len(p.Payload) == 0 {
-		buf := make([]byte, 4)
-		binary.BigEndian.PutUint32(buf, anchor)
-		return &protocol.Packet{
-			ActionID:    p.ActionID,
-			Payload:     buf,
-			PrevActMode: protocol.PrevActAutoBusiness,
-			HasPrevAct:  true,
-		}
-	}
-	if isLegacyImplicitChainPacket(p, c.heartbeatActionID) && len(p.Payload) >= 4 {
-		cloned := make([]byte, len(p.Payload))
+		// 防御性兜底：载荷 1~3 字节时安全追加 4 字节尾链，不破坏前序业务参数。
+		cloned := make([]byte, len(p.Payload)+4)
 		copy(cloned, p.Payload)
-		binary.BigEndian.PutUint32(cloned[len(cloned)-4:], anchor)
+		binary.BigEndian.PutUint32(cloned[len(p.Payload):], anchor)
 		return &protocol.Packet{
 			ActionID:    p.ActionID,
 			Payload:     cloned,
@@ -278,17 +243,15 @@ func (c *PrevActChain) StampPayload(p *protocol.Packet) *protocol.Packet {
 			HasPrevAct:  true,
 		}
 	}
-	return p
-}
 
-// isLegacyImplicitChainPacket 兼容早期未在构造器中声明 PrevActMode 的 Mod 3/4/32 与背包查询封包。
-func isLegacyImplicitChainPacket(p *protocol.Packet, heartbeatActionID uint32) bool {
-	if p.ActionID == protocol.ActionIDItemGetPackList {
-		return true
+	// PrevActNone：自动在载荷末尾追加 4 字节 tmpBuff (lastSent)，严格对齐 Main.swf DataBase.netCall。
+	cloned := make([]byte, len(p.Payload)+4)
+	copy(cloned, p.Payload)
+	binary.BigEndian.PutUint32(cloned[len(p.Payload):], anchor)
+	return &protocol.Packet{
+		ActionID:    p.ActionID,
+		Payload:     cloned,
+		PrevActMode: protocol.PrevActAutoBusiness,
+		HasPrevAct:  true,
 	}
-	if p.ActionID == heartbeatActionID {
-		return len(p.Payload) >= 4
-	}
-	mod := p.ActionID >> 16
-	return mod == 3 || mod == 4 || mod == 32
 }

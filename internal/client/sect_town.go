@@ -112,7 +112,9 @@ func (s *RoleSession) OpenSectTownSessionWithCredentials(ctx context.Context, cr
 	cfg.RoleID = cfg.RoleID + "-sect"
 	cfg.ServerAddr = net.JoinHostPort(cred.Login.Host, strconv.Itoa(int(cred.Login.Port)))
 	cfg.ServerID = cred.Login.ServerName
-	cfg.HeartbeatInterval = 5 * time.Second
+	// 宗门城镇子会话不发送主服 0/22 保活与 0/6 活性探针。
+	cfg.HeartbeatInterval = -1
+	cfg.StaleProbeInterval = -1
 	cfg.MaxReconnectAttempts = 1
 	cfg.RefreshCredentials = nil
 

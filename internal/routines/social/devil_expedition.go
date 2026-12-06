@@ -187,12 +187,17 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 
 			statusResp := resyncCall(protocol.BuildDevilActivityStatusPacket(),
 				protocol.ActionIDDevilActivityStatus)
-			if statusResp == nil && caller.AbortErr() == nil && isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
-					return err
+			if statusResp == nil && caller.AbortErr() == nil {
+				if session.ReturnToTown(ctx, min(callTimeout, 2*time.Second)) {
+					statusResp = resyncCall(protocol.BuildDevilActivityStatusPacket(),
+						protocol.ActionIDDevilActivityStatus)
+				} else if isSessionAged() {
+					if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
+						return err
+					}
+					statusResp = resyncCall(protocol.BuildDevilActivityStatusPacket(),
+						protocol.ActionIDDevilActivityStatus)
 				}
-				statusResp = resyncCall(protocol.BuildDevilActivityStatusPacket(),
-					protocol.ActionIDDevilActivityStatus)
 			}
 			if statusResp == nil {
 				if abort := caller.AbortErr(); abort != nil {
@@ -271,15 +276,8 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 
-			// 确认已开放、有次数且未满上限后，若会话较老再重建保证 2/107 与 429/63 成功率。
-			if isSessionAged() {
-				if err := session.EnsureFreshConnection(ctx, client.HealthySessionAge); err != nil {
-					return err
-				}
-				_ = resyncCall(protocol.BuildDevilActivityStatusPacket(), protocol.ActionIDDevilActivityStatus)
-				_ = resyncCall(protocol.BuildDevilMatchPanelPacket(), protocol.ActionIDDevilMatchPanel)
-			}
-
+			// 确认已开放、有次数且未满上限后直接在当前健康会话继续执行，不再按会话年龄主动拆链；
+			// 2/107 若真实无回包则由下方 EnsureFreshConnection(ctx, 0) 限频兜底。
 			// 屠魔令预检：每次 429/63 固定消耗 10 个，背包不足时服务端直接
 			// 静默丢包，10 秒超时只会白占一轮（2026-11-22 10:32 实测）。
 			// 面板的 tumoling_num 不是背包数量（docs/research/mojie-expedition-recon.md），

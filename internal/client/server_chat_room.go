@@ -37,8 +37,9 @@ func (s *RoleSession) OpenServerChatRoomSession(
 	cfg.ServerID = info.ServerName
 	cfg.MaxReconnectAttempts = 1
 	cfg.RefreshCredentials = nil
-	// 聊天室会话短连接，不需要主服心跳；拉长间隔避免向聊天服发送未知动作。
-	cfg.HeartbeatInterval = time.Hour
+	// 聊天室会话短连接，禁用主服心跳与活性探针，避免向聊天服发送未知动作。
+	cfg.HeartbeatInterval = -1
+	cfg.StaleProbeInterval = -1
 
 	playerID := s.PlayerID()
 	loginInfo := *info

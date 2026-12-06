@@ -68,6 +68,9 @@ func (s *RoleSession) OpenSaintAreaSessionWithInfo(ctx context.Context, cred *pr
 	cfg.Hash1 = cred.PassCode
 	cfg.Hash = ""
 	cfg.Token = ""
+	// 圣域子会话不发送主服 0/22 保活与 0/6 活性探针。
+	cfg.HeartbeatInterval = -1
+	cfg.StaleProbeInterval = -1
 	cfg.PlayerID = s.PlayerID()
 	originNickName := s.OriginNickName()
 	if originNickName == "" {

@@ -306,9 +306,12 @@ func advanceQuestMission(
 		}
 		targetKnownUncleared := false
 		// targetInSections 记录目标关卡是否出现在 get_sections 章节列表中。
-		// 未出现说明该关卡尚未解锁 (或章节列表拉取失败)，此时 Module 25 扫荡会被网关静默丢弃，
-		// 必须直接走剧情副本，避免每次空等 5 秒。
+		// sectionsLoaded 标记本次已从服务端拿到非空章节列表；当列表已拉取且
+		// 目标关卡仍不在其中（同时没有可挑战的未通关前置关）时，说明目标关卡
+		// 尚未解锁，绝不能强行发送 4/1 进入（服务端必静默丢弃并误触发会话重建）。
 		targetInSections := false
+		sectionsLoaded := false
+		var loadedSections []protocol.MissionSectionItem
 		if mapID > 0 {
 			secResp, secErr := fetchMissionSections(ctx, session, mapID)
 			if secErr != nil {
@@ -337,6 +340,10 @@ func advanceQuestMission(
 				}
 			} else if secResp != nil {
 				if sections, pErr := protocol.ParseMissionGetSectionsResponse(secResp.Payload); pErr == nil {
+					if len(sections) > 0 {
+						sectionsLoaded = true
+						loadedSections = sections
+					}
 					clearedCount, otherCount := 0, 0
 					targetStatus := int8(-1)
 					targetFound := false
@@ -442,24 +449,34 @@ func advanceQuestMission(
 			// 精英关卡与普通章节关卡相互独立，不做同章节前置扫描，直接挑战目标关卡。
 			var prereqMission *dictionary.Mission
 			if !isEliteQuest && targetMission.MapID > 0 {
-				secResp, secErr := fetchMissionSections(ctx, session, int32(targetMission.MapID))
-				if errSessionTerminated(ctx, secErr) {
-					return clearedPrereq || lastCount > initialCount
+				sections := loadedSections
+				if !sectionsLoaded || int32(targetMission.MapID) != mapID {
+					secResp, secErr := fetchMissionSections(ctx, session, int32(targetMission.MapID))
+					if errSessionTerminated(ctx, secErr) {
+						return clearedPrereq || lastCount > initialCount
+					}
+					if secErr == nil && secResp != nil {
+						if parsed, pErr := protocol.ParseMissionGetSectionsResponse(secResp.Payload); pErr == nil && len(parsed) > 0 {
+							sections = parsed
+							sectionsLoaded = true
+						}
+					}
 				}
-
-				if secErr == nil && secResp != nil {
-					if sections, pErr := protocol.ParseMissionGetSectionsResponse(secResp.Payload); pErr == nil {
-						for _, sec := range sections {
-							if sec.Status == 1 {
-								clearedMissions[int(sec.MissionID)] = true
-							}
-							if sec.Status == 0 && int(sec.MissionID) != targetMission.ID && !failedMissions[int(sec.MissionID)] {
-								if sm, mErr := dictRepo.GetMission(int(sec.MissionID)); mErr == nil && sm != nil {
-									if sm.MissionLock <= targetMission.MissionLock {
-										if prereqMission == nil || sm.MissionLock < prereqMission.MissionLock {
-											prereqMission = sm
-										}
-									}
+				for _, sec := range sections {
+					if sec.Status == 1 {
+						clearedMissions[int(sec.MissionID)] = true
+					}
+					if int(sec.MissionID) == targetMission.ID {
+						targetInSections = true
+					}
+					if sec.Status == 0 && int(sec.MissionID) != targetMission.ID && !failedMissions[int(sec.MissionID)] {
+						if _, paused := storyMissionGuard.holdUntil(storyMissionGuardKey(session, int(sec.MissionID))); paused {
+							continue
+						}
+						if sm, mErr := dictRepo.GetMission(int(sec.MissionID)); mErr == nil && sm != nil {
+							if sm.MissionLock <= targetMission.MissionLock {
+								if prereqMission == nil || sm.MissionLock < prereqMission.MissionLock {
+									prereqMission = sm
 								}
 							}
 						}
@@ -481,6 +498,21 @@ func advanceQuestMission(
 				}
 				clearedPrereq = true
 				continue
+			}
+
+			// 服务端已明确返回当前章节的开放列表，但目标关卡不在列表中且无可用前置关：
+			// 典型如前置关因字典回退不可信被暂停，导致后续关卡尚未解锁。此时严禁强发 4/1，
+			// 避免 8 秒静默丢包误置 questContextBad 并触发无谓的会话重建。
+			if !isEliteQuest && sectionsLoaded && !targetInSections {
+				slog.Info("目标剧情关卡尚未解锁（不在服务端已开放章节列表中且无可用前置），跳过进入",
+					"role_id", session.RoleID(),
+					"quest_id", q.ID,
+					"mission_id", targetMission.ID,
+					"name", targetMission.Name,
+					"map_id", mapID,
+				)
+				failedMissions[targetMission.ID] = true
+				return clearedPrereq || lastCount > initialCount
 			}
 
 			// 正式挑战主线目标关卡
@@ -601,13 +633,8 @@ func practiceMission(
 			"role_id", session.RoleID(), "mission_id", missionID, "err", plotPrepErr)
 	}
 
-	// 0. 先查询扫荡状态 (25/0)。官方抓包 (/tmp/story_repeat.pcapng)：
-	//    25/1 的尾链必须是 25/0 (0x00190000)；本会话从未发过 25/0 时，
-	//    服务端会因尾链不匹配而静默丢弃 25/1（历史上“25/1 会被丢弃”的根因）。
-	statusPkt, statusBuildErr := protocol.BuildPracticeGetStatusPacket(missionID, questPrevAct(session))
-	if statusBuildErr != nil {
-		return false, 0, statusBuildErr
-	}
+	// 0. 先查询扫荡状态 (25/0)。由会话层自动追加当前 lastSent 作为 tmpBuff 尾链。
+	statusPkt := protocol.BuildPracticeGetStatusBarePacket(missionID)
 	statusCtx, statusCancel := context.WithTimeout(ctx, 8*time.Second)
 	statusResp, statusErr := session.Call(statusCtx, statusPkt, protocol.ActionIDPracticeGetStatus)
 	statusCancel()
@@ -772,35 +799,15 @@ func dictionaryFallbackUntrusted(isBoss bool, mapID int, serverTeams int) bool {
 //
 // 2026-11-14 线上：同一会话中 get_sections(21) 偶发超时（随后重放同载荷即可成功），
 // 属于网关瞬时丢包而非参数错误。超时缩短为 3 秒并重试一次，避免整轮任务被跳过。
-// resyncDungeonChain 用 0/2 全量角色资产重建 PrevAct 链。
-//
-// 用户回包被丢弃后服务端锚点会停在旧动作，后续 enter_town/get_sections 全部超时；
-// 依次尝试候选锚点，直到 0/2 被服务端处理（LastAck 变为 0/2）。
+// resyncDungeonChain 用 0/2 全量角色资产探测并同步当前会话活性。
 func resyncDungeonChain(ctx context.Context, session *client.RoleSession) bool {
-	candidates := []uint32{
-		session.LastAckActionID(),
-		session.LastActionID(),
-		protocol.ActionIDPlayerGetInfo,
-		protocol.ActionIDPlayerHeartbeat,
-		0x00A50000, // Mod 165 扩展模块初始化
-		0x00000063, // Mod 0 Act 99 场景进阶
-		0x00000048, // Mod 0 Act 72 城镇初始化
-	}
-	seen := make(map[uint32]bool, len(candidates))
-	for _, cand := range candidates {
-		if cand == 0 || seen[cand] {
-			continue
-		}
-		seen[cand] = true
-		cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		resp, err := session.Call(cCtx,
-			protocol.BuildPlayerGetInfoPacket(int32(cand)), protocol.ActionIDPlayerGetInfo)
-		cancel()
-		if err == nil && resp != nil && session.LastAckActionID() == protocol.ActionIDPlayerGetInfo {
-			slog.Info("任务推图 PrevAct 链重建成功", "role_id", session.RoleID(),
-				"anchor", fmt.Sprintf("0x%08X", cand))
-			return true
-		}
+	cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	resp, err := session.Call(cCtx,
+		protocol.BuildPlayerGetInfoPacket(0), protocol.ActionIDPlayerGetInfo)
+	cancel()
+	if err == nil && resp != nil {
+		slog.Info("任务推图会话前序同步成功", "role_id", session.RoleID())
+		return true
 	}
 	return false
 }
@@ -1219,9 +1226,9 @@ func challengeStoryMission(
 		return false
 	}
 
-	// 官方抓包：enter 成功后发送 4/24 战斗场景准备（8 字节业务参数，无 PrevAct 尾链）。
-	// 必须走 SendVerbatim，避免 Module 4 的自动尾链覆盖业务参数 0x02F80001。
-	if err := session.SendVerbatim(protocol.BuildMissionFightPrepPacket(int32(m.ID))); err != nil {
+	// 官方 Mod_Mission_Base.get_hire_partner_info (4/24): [Int32 missionID] + 自动 tmpBuff 尾链。
+	// 走常规 session.Send 让会话层填充严格递增的 lastSent，避免硬编码旧尾链 0x02F80001 污染连接。
+	if err := session.Send(protocol.BuildMissionFightPrepPacket(int32(m.ID))); err != nil {
 		slog.Warn("剧情副本战斗场景准备 4/24 发送失败",
 			"role_id", session.RoleID(), "mission_id", m.ID, "err", err)
 	}
