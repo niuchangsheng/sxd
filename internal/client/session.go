@@ -806,12 +806,11 @@ func (s *RoleSession) finalize() {
 		}
 
 		s.closeCurrentConn()
+		slog.Info("角色会话已安全关闭", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
 
 		if s.onAfterClose != nil {
 			s.onAfterClose()
 		}
-
-		slog.Info("角色会话已安全关闭", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
 	})
 }
 
@@ -1484,6 +1483,12 @@ func (s *RoleSession) shouldRefreshCredentials() bool {
 		return false
 	}
 	if consumed && since >= consumedTicketRefreshCooldown {
+		return true
+	}
+	// 登录握手阶段已被网关主动踢断（如先前的 0/0 超时导致服务端已消费该一次性票据，
+	// 后续重连在 5s 内反复收到 ErrLoginHandshakeClosed），累计失败 >= 2 且超过 15s
+	// 短防抖后立即换取新票，避免在 2 分钟保护期内持续复用失效票据。
+	if failures >= 2 && errors.Is(lastErr, ErrLoginHandshakeClosed) && since >= consumedTicketRefreshCooldown {
 		return true
 	}
 	if since < minCredentialRefreshInterval {

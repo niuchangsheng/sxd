@@ -1040,3 +1040,9 @@ func TestWorldBossRoutine_ConsumesAllAttempts(t *testing.T) {
 		t.Fatalf("应连续参战 2 次成功 + 1 次次数用尽，实际 %d 次", got)
 	}
 }
+
+func TestArenaChallengeTimeoutSufficientForLargeWarReports(t *testing.T) {
+	if arenaChallengeTimeout < 15*time.Second {
+		t.Fatalf("arenaChallengeTimeout = %v, 必须 >= 15s 以容纳满级 90KB 战报结算耗时", arenaChallengeTimeout)
+	}
+}

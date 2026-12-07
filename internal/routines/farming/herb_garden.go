@@ -68,6 +68,36 @@ func blockFarmLegacyPlant(roleID string, until int64) {
 	farmLegacyPlantBlockedByRole[roleID] = until
 }
 
+// farmHarvestBlockedByLand 记录对特定角色与地块调用 harvest_new 返回不可采摘后的退避截止时间，
+// 防止特殊/卡住地块每 15 分钟重复发送必然失败的 13/25 请求。
+type farmLandKey struct {
+	roleID string
+	landID int32
+}
+
+var (
+	farmHarvestBlockMu     sync.Mutex
+	farmHarvestBlockedLand = make(map[farmLandKey]int64)
+)
+
+func farmHarvestBlockedUntil(roleID string, landID int32) int64 {
+	farmHarvestBlockMu.Lock()
+	defer farmHarvestBlockMu.Unlock()
+	return farmHarvestBlockedLand[farmLandKey{roleID: roleID, landID: landID}]
+}
+
+func blockFarmHarvest(roleID string, landID int32, until int64) {
+	farmHarvestBlockMu.Lock()
+	defer farmHarvestBlockMu.Unlock()
+	farmHarvestBlockedLand[farmLandKey{roleID: roleID, landID: landID}] = until
+}
+
+func clearFarmHarvestBlock(roleID string, landID int32) {
+	farmHarvestBlockMu.Lock()
+	defer farmHarvestBlockMu.Unlock()
+	delete(farmHarvestBlockedLand, farmLandKey{roleID: roleID, landID: landID})
+}
+
 // NewHerbGardenRoutine 构造药园种植与巡检任务。
 // 支持无参调用或注入 dictionary.Repository 字典仓储。
 func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.ActivityRoutine {
@@ -356,7 +386,7 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 					}
 					seedOwned[targetSeedID]++
 					slog.Info("药园种子自动购买成功（单次铜钱档）",
-						"seed_id", targetSeedID, "seed_name", sName,
+						"role_id", session.RoleID(), "seed_id", targetSeedID, "seed_name", sName,
 						"buy_need_coin", meta.BuyNeedCoin, "buy_need_ingot", meta.BuyNeedIngot)
 					// 每次运行最多购买 1 颗：首购后服务端可能把后续购买切换为
 					// 元宝计价，旧列表价格不再可信。剩余补仓交给下一轮。
@@ -391,14 +421,24 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 
 			// 5. 遍历土地列表并执行智能处理
 			for _, field := range infoRes.Fields {
-				slog.Info("巡检土地状态", "land_id", field.LandID, "state", field.State, "cooldown", field.Cooldown, "seed_id", field.SeedOrRoleID)
-				// 未开垦土地 (State == 0) 跳过
-				if field.State == 0 {
+				slog.Info("巡检土地状态", "role_id", session.RoleID(), "land_id", field.LandID, "state", field.State, "cooldown", field.Cooldown, "seed_id", field.SeedOrRoleID)
+				// 未开垦土地 (State == 0) 或非新版作物占位土地 (State == 4) 跳过
+				if field.State == 0 || field.State == protocol.FarmLandStateSpecial {
+					clearFarmHarvestBlock(session.RoleID(), field.LandID)
 					continue
+				}
+				if field.State != 3 {
+					clearFarmHarvestBlock(session.RoleID(), field.LandID)
 				}
 
 				// 1. 若土地成熟待采摘 (State == 3)
 				if field.State == 3 {
+					if until := farmHarvestBlockedUntil(session.RoleID(), field.LandID); until > time.Now().Unix() {
+						slog.Debug("药园土地处于不可采摘退避期，跳过本轮采摘",
+							"role_id", session.RoleID(), "land_id", field.LandID,
+							"blocked_until", time.Unix(until, 0))
+						continue
+					}
 					harvestPkt, hErr := protocol.BuildFarmHarvestPacket(protocol.FarmHarvestRequest{
 						LandID: field.LandID,
 						// 使用最近一次成功往返的动作号。旧实现硬编码 ActionIDFarmPlant，
@@ -429,8 +469,11 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 						// 采摘后地块变为空闲状态，可继续播种
 						field.State = 1
 					} else {
-						slog.Info("药园土地暂不可采摘",
-							"role_id", session.RoleID(), "land_id", field.LandID)
+						until := time.Now().Add(6 * time.Hour).Unix()
+						blockFarmHarvest(session.RoleID(), field.LandID, until)
+						slog.Info("药园土地暂不可采摘，6 小时内跳过重复采摘",
+							"role_id", session.RoleID(), "land_id", field.LandID,
+							"blocked_until", time.Unix(until, 0))
 					}
 				}
 

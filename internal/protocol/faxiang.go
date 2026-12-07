@@ -78,6 +78,54 @@ const (
 	FaxiangPackageFull      uint8 = 30 // PACKAGE_FULL
 )
 
+// FaxiangPanelInfo 法相主面板信息 (518/0)。
+//
+// 实机抓包结构 (docs/research/faxiang-module518-recon.md)：
+//
+//	[Int function_open_flag][Int main_role_fa_xiang_type]
+//	[Int fight_fo_mission_flag][Int fight_mo_mission_flag]
+//	[Int fo_attr_add][Int mo_attr_add]
+//	[Uint16 task_count][task_count × (Int task_id, Int progress, Int f3, Int f4, Int timestamp)]
+//	[Int se_li_zi_num][Int hmzq_num]
+//
+// 未开放角色 (如 s1 129 级) 返回 34 字节 (task_count=0 且各开放标志为 0)；
+// 已开放角色返回 194 字节 (8 条法相任务，function_open_flag/fight_fo/fight_mo > 0)。
+type FaxiangPanelInfo struct {
+	// FunctionOpenFlag 法相功能总开放标志 (>0 已开放)
+	FunctionOpenFlag int32
+	// MainRoleFaxiangType 主角当前法相侧类型 (1=佛, 2=魔, 0=未选/未开放)
+	MainRoleFaxiangType int32
+	// FightFoMissionFlag 造物佛手侧是否已开放 (>0 可进入 518/11)
+	FightFoMissionFlag int32
+	// FightMoMissionFlag 守护魔兽侧是否已开放 (>0 可进入 518/12)
+	FightMoMissionFlag int32
+	// FoAttrAdd 佛侧属性加成
+	FoAttrAdd int32
+	// MoAttrAdd 魔侧属性加成
+	MoAttrAdd int32
+	// TaskCount 法相任务条目数
+	TaskCount uint16
+	// SeLiZiNum 舍利子数量
+	SeLiZiNum int32
+	// HmzqNum 鸿蒙紫气数量
+	HmzqNum int32
+}
+
+// IsOpen 返回法相主功能是否已开放。
+func (p *FaxiangPanelInfo) IsOpen() bool {
+	return p != nil && p.FunctionOpenFlag > 0
+}
+
+// CanEnterFo 返回造物佛手 (518/11) 是否已开放。
+func (p *FaxiangPanelInfo) CanEnterFo() bool {
+	return p != nil && p.FunctionOpenFlag > 0 && p.FightFoMissionFlag > 0
+}
+
+// CanEnterMo 返回守护魔兽 (518/12) 是否已开放。
+func (p *FaxiangPanelInfo) CanEnterMo() bool {
+	return p != nil && p.FunctionOpenFlag > 0 && p.FightMoMissionFlag > 0
+}
+
 // FaxiangExtraFoInfo 造物佛手面板 (518/11)。
 type FaxiangExtraFoInfo struct {
 	// Level 造物佛手熟练度等级
@@ -178,6 +226,56 @@ func BuildFaxiangExtraMoChallengePacket() *Packet {
 // BuildFaxiangGainPrayAwardPacket 构造领取炼化完成奖励封包 (518/17)。
 func BuildFaxiangGainPrayAwardPacket() *Packet {
 	return newFaxiangPrevActPacket(ActionIDFaxiangGainPrayAward, nil)
+}
+
+// ParseFaxiangPanelInfo 解析 518/0 法相主面板。
+// 最小合法长度为 34 字节 (6×Int32 + Uint16(0) + 2×Int32)。
+func ParseFaxiangPanelInfo(payload []byte) (*FaxiangPanelInfo, error) {
+	raw := DecompressPayloadIfNeeded(payload)
+	if len(raw) < 34 {
+		return nil, fmt.Errorf("%w: 法相主面板长度不足 (%d < 34)", ErrInvalidPayload, len(raw))
+	}
+	r := NewReader(raw)
+	info := &FaxiangPanelInfo{}
+	var err error
+	if info.FunctionOpenFlag, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板开放标志读取失败: %w", err)
+	}
+	if info.MainRoleFaxiangType, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板类型读取失败: %w", err)
+	}
+	if info.FightFoMissionFlag, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板佛侧开放标志读取失败: %w", err)
+	}
+	if info.FightMoMissionFlag, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板魔侧开放标志读取失败: %w", err)
+	}
+	if info.FoAttrAdd, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板佛属性读取失败: %w", err)
+	}
+	if info.MoAttrAdd, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板魔属性读取失败: %w", err)
+	}
+	if info.TaskCount, err = r.ReadUint16(); err != nil {
+		return nil, fmt.Errorf("法相主面板任务数量读取失败: %w", err)
+	}
+	// 每条法相任务固定 5×Int32 = 20 字节
+	const taskBytes = 20
+	if need := int(info.TaskCount)*taskBytes + 8; r.Remaining() < need {
+		return nil, fmt.Errorf("%w: 法相主面板任务列表截断 (tasks=%d remain=%d)", ErrInvalidPayload, info.TaskCount, r.Remaining())
+	}
+	if info.TaskCount > 0 {
+		if _, err = r.ReadBytes(int(info.TaskCount) * taskBytes); err != nil {
+			return nil, fmt.Errorf("法相主面板任务列表跳过失败: %w", err)
+		}
+	}
+	if info.SeLiZiNum, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板舍利子数量读取失败: %w", err)
+	}
+	if info.HmzqNum, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("法相主面板鸿蒙紫气数量读取失败: %w", err)
+	}
+	return info, nil
 }
 
 // ParseFaxiangExtraFoInfo 解析 518/11 造物佛手面板。

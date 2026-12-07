@@ -245,7 +245,11 @@ func (s *RoleScheduler) runLoop() {
 				continue
 			}
 		}
-		idleLogged = false
+		// system 域高频维护任务（如每 20s 的 cross_keepalive）空巡检不重置待机标记，
+		// 避免每 20 秒重复刷出「本轮任务已全部执行完毕」日志。
+		if !isSystemRoutine(item.routine) {
+			idleLogged = false
+		}
 
 		// 零假动作铁律：会话未处于 StateActive 激活态时严禁触发业务 Routine。
 		// 使用事件驱动的 AwaitActive 阻塞等待恢复，取代 200ms 轮询，重连后零延迟拉起任务。
@@ -559,4 +563,12 @@ func (s *RoleScheduler) removeItemLocked(target *scheduledItem) {
 			return
 		}
 	}
+}
+
+// isSystemRoutine 判断例程是否属于 system 维护域（如高频保活 cross_keepalive）。
+func isSystemRoutine(r ActivityRoutine) bool {
+	if dr, ok := r.(DetailedRoutine); ok {
+		return dr.Domain() == "system"
+	}
+	return false
 }

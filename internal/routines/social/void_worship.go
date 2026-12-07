@@ -66,11 +66,17 @@ func NewVoidWorshipRoutine() scheduler.ActivityRoutine {
 						liked[uid] = true
 					}
 					attempts := 0
+					skippedLiked := 0
+					gotIsLiked := 0
 					for _, member := range panel.Members {
 						if attempts >= 3 {
 							break
 						}
-						if member.StUID == 0 || liked[member.StUID] {
+						if member.StUID == 0 {
+							continue
+						}
+						if liked[member.StUID] {
+							skippedLiked++
 							continue
 						}
 						attempts++
@@ -93,6 +99,7 @@ func NewVoidWorshipRoutine() scheduler.ActivityRoutine {
 								"awards", got.Awards)
 							return nil
 						case protocol.StVoidResultIsLiked:
+							gotIsLiked++
 							slog.Info("仙界虚空该玩家已膜拜，尝试下一位",
 								"role_id", session.RoleID(), "st_uid", member.StUID)
 							continue
@@ -103,6 +110,15 @@ func NewVoidWorshipRoutine() scheduler.ActivityRoutine {
 								"role_id", session.RoleID(), "st_uid", member.StUID,
 								"result", got.Result, "result_text", protocol.StVoidResultText(got.Result))
 						}
+					}
+					// 仙界虚空面板中全部可见成员均已膜拜（例如 s0 members=1 liked=1），
+					// 说明今日虚空膜拜已完成，无需回退 500/1 大神榜每小时重试。
+					if (attempts == 0 && skippedLiked > 0) || (attempts > 0 && gotIsLiked == attempts) {
+						slog.Info("仙界虚空今日已全部膜拜完成",
+							"role_id", session.RoleID(),
+							"members", len(panel.Members),
+							"liked", len(panel.LikedUIDs))
+						return nil
 					}
 				}
 			} else if abort := caller.AbortErr(); abort != nil {

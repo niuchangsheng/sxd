@@ -30,8 +30,11 @@ const (
 //
 // 先读取每日活跃度面板确认对应任务尚未完成，再执行对应动作，
 // 避免在任务已满时白白消耗免费次数或铜钱。
+// fateHuntCallTimeout 猎命单次协议调用超时（包级变量以便单测缩短超时模拟无回包）。
+var fateHuntCallTimeout = 6 * time.Second
+
 func NewFateHuntRoutine() scheduler.ActivityRoutine {
-	const callTimeout = 6 * time.Second
+	callTimeout := fateHuntCallTimeout
 	return scheduler.NewBaseRoutine(
 		"fate_hunt",
 		"daily",
@@ -135,11 +138,20 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 		"free_appoint_times", panel.FreeAppointTimes,
 		"hunters", len(panel.Hunters))
 
-	// 猎命前先清空临时命格背包，否则 accumulate 满后 appoint 永远返回 13。
-	if ok, reason := clearTempFates(ctx, session, callTimeout); !ok {
-		slog.Warn("猎命临时命格无法清空，跳过免费猎命",
-			"role_id", session.RoleID(), "reason", reason)
-		return scheduler.NewCooldown(6*time.Hour, "猎命临时命格无法领取（"+reason+"）")
+	// 猎命前尝试清空临时命格背包，避免累积满 20 格后 appoint 返回 FULL_TEMP_BAG(13)。
+	// 若 22/2 批量领取无回包但临时背包仍有空位 (count < 20)，不阻塞当日免费猎命。
+	const fateTempBagMaxCapacity = 20
+	pickupDropped := false
+	if ok, tempCount, reason := clearTempFates(ctx, session, callTimeout); !ok {
+		if reason == "领取临时命格无回包" && tempCount < fateTempBagMaxCapacity {
+			pickupDropped = true
+			slog.Info("临时命格领取无回包但临时背包未满，继续尝试免费猎命",
+				"role_id", session.RoleID(), "temp_count", tempCount, "capacity", fateTempBagMaxCapacity)
+		} else {
+			slog.Warn("猎命临时命格无法清空，跳过免费猎命",
+				"role_id", session.RoleID(), "temp_count", tempCount, "reason", reason)
+			return scheduler.NewCooldown(6*time.Hour, "猎命临时命格无法领取（"+reason+"）")
+		}
 	}
 
 	appointOnce := func(npcID uint8) (*protocol.AppointFateResult, error) {
@@ -168,9 +180,14 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 
 		// 临时背包仍满（极端情况：清空后立刻又被占满）：清理后重试同一猎命师一次。
 		if result.Result == protocol.FateHuntResultFullTempBag {
+			if pickupDropped {
+				slog.Warn("猎命临时背包已满且本轮领取已无回包，进入冷却",
+					"role_id", session.RoleID(), "npc_id", npcID)
+				return scheduler.NewCooldown(6*time.Hour, "猎命临时背包已满且领取无回包")
+			}
 			slog.Info("猎命临时背包已满，领取后重试当前猎命师",
 				"role_id", session.RoleID(), "npc_id", npcID)
-			if ok, reason := clearTempFates(ctx, session, callTimeout); !ok {
+			if ok, _, reason := clearTempFates(ctx, session, callTimeout); !ok {
 				return scheduler.NewCooldown(6*time.Hour, reason)
 			}
 			result, aErr = appointOnce(npcID)
@@ -188,8 +205,8 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 				"npc_id", result.NpcID,
 				"fate_id", result.FateID,
 				"temp_fate_id", result.TempFateID)
-			// 立即领取本次临时命格，避免临时背包累积到满。
-			if result.TempFateID != 0 {
+			// 立即领取本次临时命格，避免临时背包累积到满（若本轮 22/2 已确认无回包则跳过重复等待）。
+			if result.TempFateID != 0 && !pickupDropped {
 				code, ok := pickupTempFate(ctx, session, callTimeout, result.TempFateID)
 				if !ok {
 					slog.Info("本次临时命格领取无回包，留待下次清理",
@@ -232,30 +249,32 @@ func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTi
 //
 // 临时命格必须先领取进命格背包（22/2）；命格背包已满时领取会返回
 // 1/30/33，此时无法通过重试解决，需要玩家或其它玩法先整理命格背包。
-func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) (bool, string) {
+func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) (bool, int, string) {
 	fates, ok := fetchTempFates(ctx, session, callTimeout)
 	if !ok {
 		// 临时背包查询无回包：不阻塞猎命（服务端可能对该查询静默丢弃），
 		// 交给 appoint 的结果码判断是否需要清理。
 		slog.Info("临时命格列表无回包，跳过清理", "role_id", session.RoleID())
-		return true, ""
+		return true, 0, ""
 	}
 	if len(fates) == 0 {
-		return true, ""
+		return true, 0, ""
 	}
-	slog.Info("临时命格背包有待领取命格",
-		"role_id", session.RoleID(), "count", len(fates))
 	ids := make([]int64, 0, len(fates))
+	fateIDs := make([]int16, 0, len(fates))
 	for _, tf := range fates {
 		ids = append(ids, tf.TempFateID)
+		fateIDs = append(fateIDs, tf.FateID)
 	}
+	slog.Info("临时命格背包有待领取命格",
+		"role_id", session.RoleID(), "count", len(fates), "fate_ids", fateIDs)
 	// 官方抓包 (/tmp/fate.pcapng)：22/2 是批量数组形态，客户端一次领取全部
 	// 临时命格，回包 [UByte msg][Uint16 count][count × Int64 入库实例]。
 	res, ok := pickupTempFates(ctx, session, callTimeout, ids)
 	if !ok {
 		slog.Info("批量领取临时命格无回包，留待下次清理",
 			"role_id", session.RoleID(), "count", len(ids))
-		return false, "领取临时命格无回包"
+		return false, len(fates), "领取临时命格无回包"
 	}
 	switch {
 	case res.Result == protocol.FateHuntResultSuccess:
@@ -265,12 +284,12 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 		slog.Warn("命格背包已满，无法领取临时命格",
 			"role_id", session.RoleID(), "count", len(ids),
 			"result", res.Result, "result_text", protocol.FateResultText(res.Result))
-		return false, "命格背包已满"
+		return false, len(fates), "命格背包已满"
 	default:
 		slog.Info("领取临时命格未成功",
 			"role_id", session.RoleID(), "count", len(ids),
 			"result", res.Result, "result_text", protocol.FateResultText(res.Result))
-		return false, "领取临时命格被拒绝"
+		return false, len(fates), "领取临时命格被拒绝"
 	}
 
 	// 领取回包 SUCCESS 不代表命格已入库：命格背包无空位时服务端仍返回
@@ -282,9 +301,9 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 		// 同上：命格背包未必已满（2026-12-01 实测 5/20），此处是 22/2 未生效。
 		slog.Warn("临时命格领取未生效（服务端成功但临时背包未减少）",
 			"role_id", session.RoleID(), "before", len(fates), "after", len(after))
-		return false, "临时命格领取未生效"
+		return false, len(after), "临时命格领取未生效"
 	}
-	return true, ""
+	return true, 0, ""
 }
 
 // fateTempListPrevActMode 记录每个会话上 22/1 临时命格列表可用的尾链形态。

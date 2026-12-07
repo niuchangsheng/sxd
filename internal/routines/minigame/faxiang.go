@@ -183,31 +183,66 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 				return resp
 			}
 
-			// 官方客户端先打开法相主面板，再按开放状态请求 518/11、518/12。
-			// 主面板无回包不阻塞后续子面板：部分会话状态下子面板仍可独立查询。
+			// 官方客户端先打开法相主面板，再按开放状态 (function_open_flag / fight_fo / fight_mo)
+			// 请求 518/11、518/12；未开放角色 (如 s1 34 字节回包) 直接长冷却跳过，
+			// 避免在子面板超时分支反复触发 EnsureFreshConnection 拆毁主服连接。
+			foEnabled, moEnabled := true, true
 			if panelResp := call(protocol.BuildFaxiangGetPanelInfoPacket(),
 				protocol.ActionIDFaxiangGetPanelInfo, "法相主面板"); panelResp == nil {
 				if abortErr := caller.AbortErr(); abortErr != nil {
 					return abortErr
 				}
 				slog.Info("法相主面板无回包，继续尝试子面板", "role_id", session.RoleID())
+			} else if panel, pErr := protocol.ParseFaxiangPanelInfo(panelResp.Payload); pErr == nil {
+				foEnabled = panel.CanEnterFo()
+				moEnabled = panel.CanEnterMo()
+				slog.Info("法相主面板已加载",
+					"role_id", session.RoleID(),
+					"payload_len", len(panelResp.Payload),
+					"function_open", panel.FunctionOpenFlag,
+					"faxiang_type", panel.MainRoleFaxiangType,
+					"fo_open", panel.FightFoMissionFlag,
+					"mo_open", panel.FightMoMissionFlag,
+					"tasks", panel.TaskCount,
+				)
+				if !foEnabled && !moEnabled {
+					slog.Info("法相功能未开放，跳过本轮子面板查询",
+						"role_id", session.RoleID(),
+						"function_open", panel.FunctionOpenFlag,
+						"fo_open", panel.FightFoMissionFlag,
+						"mo_open", panel.FightMoMissionFlag,
+					)
+					return scheduler.NewCooldown(6*time.Hour, "法相功能未开放")
+				}
 			} else {
 				slog.Info("法相主面板已加载", "role_id", session.RoleID(), "payload_len", len(panelResp.Payload))
 			}
 
-			pendingRefine, foErr := runFaxiangFo(session, call)
-			if abortErr := caller.AbortErr(); abortErr != nil {
-				return abortErr
+			var pendingRefine bool
+			var foErr, moErr error
+			if foEnabled {
+				pendingRefine, foErr = runFaxiangFo(session, call)
+				if abortErr := caller.AbortErr(); abortErr != nil {
+					return abortErr
+				}
+				if errors.Is(foErr, scheduler.ErrBagFull) {
+					return foErr
+				}
 			}
-			if errors.Is(foErr, scheduler.ErrBagFull) {
-				return foErr
+			if moEnabled {
+				moErr = runFaxiangMo(ctx, session, call)
+				if abortErr := caller.AbortErr(); abortErr != nil {
+					return abortErr
+				}
+				if errors.Is(moErr, scheduler.ErrBagFull) {
+					return moErr
+				}
 			}
-			moErr := runFaxiangMo(ctx, session, call)
-			if abortErr := caller.AbortErr(); abortErr != nil {
-				return abortErr
-			}
-			if errors.Is(moErr, scheduler.ErrBagFull) {
-				return moErr
+			// 若本轮已主动重建过新会话，但全部启用的子面板仍均无回包，说明该角色/区服
+			// 实际未开放子玩法，拉长冷却至 6 小时避免每 30 分钟拆毁一次主连接。
+			if refreshedOnce && faxiangSubpanelsAllNoResponse(foEnabled, foErr, moEnabled, moErr) {
+				slog.Info("法相重建新会话后子面板仍均无回包，延长冷却 6 小时", "role_id", session.RoleID())
+				return scheduler.NewCooldown(6*time.Hour, "法相子面板新建会话仍无回包")
 			}
 			if retry := earliestFaxiangCooldown(foErr, moErr); retry != nil {
 				return retry
@@ -441,4 +476,26 @@ func runFaxiangMo(ctx context.Context, session *client.RoleSession, call faxiang
 			"result_text", protocol.FaxiangResultText(res.Result))
 	}
 	return nil
+}
+
+// faxiangSubpanelsAllNoResponse 判断所有启用的子面板是否全部返回「面板无回包」冷却。
+func faxiangSubpanelsAllNoResponse(foEnabled bool, foErr error, moEnabled bool, moErr error) bool {
+	isNoResp := func(err error, reason string) bool {
+		var cd *scheduler.CooldownError
+		return errors.As(err, &cd) && cd.Reason == reason
+	}
+	checked := false
+	if foEnabled {
+		checked = true
+		if !isNoResp(foErr, "法相造物佛手面板无回包") {
+			return false
+		}
+	}
+	if moEnabled {
+		checked = true
+		if !isNoResp(moErr, "法相守护魔兽面板无回包") {
+			return false
+		}
+	}
+	return checked
 }

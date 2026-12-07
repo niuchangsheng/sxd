@@ -23,9 +23,16 @@ import (
 // 2. Module 0, Action 99 (0x00000063) 场景进阶状态同步 (携带前序 0x48)
 // 3. Module 165, Action 0 (0x00A50000) 扩展业务模块初始化 (携带前序 0x63)
 // 4. Module 0, Action 2 (0x00000002) 全量角色资产拉取 (携带前序 0x00A50000) 并更新真实资产快照
+// 网关认证与初始化各阶段独立超时预算（包级变量以便单测覆盖）。
+// 避免慢网关在 0/0 登录阶段耗尽 15s 后，导致步 1 / 步 4 资产同步仅剩 1~3 秒而超时。
+var (
+	gatewayLoginTimeout    = 15 * time.Second
+	gatewayInitStepTimeout = 8 * time.Second
+)
+
 func DefaultGatewayAuthenticator(s *RoleSession) error {
-	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
-	defer cancel()
+	loginCtx, loginCancel := context.WithTimeout(s.ctx, gatewayLoginTimeout)
+	defer loginCancel()
 
 	cfg := s.snapshotConfig()
 	connCtx := s.currentConnCtx()
@@ -146,7 +153,7 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		connCtx = regConnCtx
 	}
 
-	if err := s.sendOnTransport(ctx, t, loginPkt); err != nil {
+	if err := s.sendOnTransport(loginCtx, t, loginPkt); err != nil {
 		return fmt.Errorf("client: failed to send login packet: %w", err)
 	}
 
@@ -162,8 +169,8 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 
 	var respPkt *protocol.Packet
 	select {
-	case <-ctx.Done():
-		return fmt.Errorf("client: login handshake timeout or failed: %w", ctx.Err())
+	case <-loginCtx.Done():
+		return fmt.Errorf("client: login handshake timeout or failed: %w", loginCtx.Err())
 	case <-connDone:
 		return fmt.Errorf("%w: %w", ErrLoginHandshakeClosed, ErrNotConnected)
 	case p, ok := <-respCh:
@@ -248,9 +255,11 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		}
 	}
 
-	// 1. Step 1: 自动执行 Action 72 城镇场景初始化同步
+	// 1. Step 1: 自动执行 Action 72 城镇场景初始化同步（独立超时预算，不受 0/0 耗时挤压）
+	step1Ctx, step1Cancel := context.WithTimeout(s.ctx, gatewayInitStepTimeout)
 	step1Pkt := protocol.BuildPlayerInitStep1Packet(0x0048)
-	step1Resp, err := s.Call(ctx, step1Pkt, protocol.ActionIDPlayerInitStep1)
+	step1Resp, err := s.Call(step1Ctx, step1Pkt, protocol.ActionIDPlayerInitStep1)
+	step1Cancel()
 	if err != nil {
 		if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrSessionClosed) || (connCtx != nil && connCtx.Err() != nil) {
 			return fmt.Errorf("client: init step 1 failed (connection lost): %w", err)
@@ -280,9 +289,17 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 		return fmt.Errorf("client: init step 3 send failed: %w", err)
 	}
 
-	// 4. Step 4: 全量角色资产快照获取 (ActionID 0x00000002，携带前序动作 0x00A50000)
-	step4Pkt := protocol.BuildPlayerGetInfoPacket(0x00A50000)
-	step4Resp, err := s.Call(ctx, step4Pkt, protocol.ActionIDPlayerGetInfo)
+	// 4. Step 4: 全量角色资产快照获取 (ActionID 0x00000002，独立超时预算；非断线超时单次重试)
+	callStep4 := func() (*protocol.Packet, error) {
+		s4Ctx, s4Cancel := context.WithTimeout(s.ctx, gatewayInitStepTimeout)
+		defer s4Cancel()
+		return s.Call(s4Ctx, protocol.BuildPlayerGetInfoPacket(0x00A50000), protocol.ActionIDPlayerGetInfo)
+	}
+	step4Resp, err := callStep4()
+	if err != nil && !errors.Is(err, ErrNotConnected) && !errors.Is(err, ErrSessionClosed) && (connCtx == nil || connCtx.Err() == nil) {
+		slog.Info("握手步 4 全量资产同步超时，单次重试", "role_id", s.cfg.RoleID, "error", err)
+		step4Resp, err = callStep4()
+	}
 	if err != nil {
 		if errors.Is(err, ErrNotConnected) || errors.Is(err, ErrSessionClosed) || (connCtx != nil && connCtx.Err() != nil) {
 			return fmt.Errorf("client: init step 4 failed (connection lost): %w", err)

@@ -30,6 +30,11 @@ func SelectSoftPersimmonOpponent(opponents []protocol.ArenaOpponent) protocol.Ar
 	return best
 }
 
+// arenaChallengeTimeout 本服竞技场单场挑战结算超时上限（包级变量以便单测覆盖）。
+// 满级账号单场战报可达 ~90KB，服务端结算+回传耗时常在 4.3~7.5s；原 5s 超时
+// 会将正常完成的战斗误判为静默丢包并触发 6 小时挂起。
+var arenaChallengeTimeout = 20 * time.Second
+
 const (
 	// arenaFailCooldown 挑战失败 (战败) 且服务端未下发冷却计时的兜底等待时长。
 	arenaFailCooldown = 30 * time.Second
@@ -236,7 +241,7 @@ func NewArenaRoutine() scheduler.ActivityRoutine {
 					return fmt.Errorf("构造竞技场挑战封包失败: %w", err)
 				}
 
-				chCtx, chCancel := context.WithTimeout(ctx, 5*time.Second)
+				chCtx, chCancel := context.WithTimeout(ctx, arenaChallengeTimeout)
 				chRespPkt, err := session.Call(chCtx, challengePkt, protocol.ActionIDArenaChallenge)
 				chCancel()
 

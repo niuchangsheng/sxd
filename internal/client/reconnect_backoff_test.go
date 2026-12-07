@@ -145,3 +145,45 @@ func TestReconnectWait_HandshakeTimeout(t *testing.T) {
 		t.Fatalf("长退避不应被缩短, got %s", got)
 	}
 }
+
+// TestShouldRefreshCredentials_HandshakeClosedFastRefresh 验证 0/0 登录超时后
+// 连续遇到 ErrLoginHandshakeClosed 时，超过 15s 防抖即提前换票，避免 2 分钟死循环。
+func TestShouldRefreshCredentials_HandshakeClosedFastRefresh(t *testing.T) {
+	s := NewRoleSession(SessionConfig{RoleID: "t-hs-closed", ServerAddr: "mock"})
+	hsErr := fmt.Errorf("%w: %w", ErrLoginHandshakeClosed, ErrNotConnected)
+
+	// 仅失败 1 次：暂不提前换票。
+	s.credRefreshMu.Lock()
+	s.lastCredRefresh = time.Now().Add(-30 * time.Second)
+	s.lastConnectErr = hsErr
+	s.failuresSinceRefresh = 1
+	s.credRefreshMu.Unlock()
+	if s.shouldRefreshCredentials() {
+		t.Fatal("单次握手被断不应提前换票")
+	}
+
+	// 连续失败 2 次但仍在 15s 防抖内：不换票。
+	s.credRefreshMu.Lock()
+	s.lastCredRefresh = time.Now().Add(-5 * time.Second)
+	s.failuresSinceRefresh = 2
+	s.credRefreshMu.Unlock()
+	if s.shouldRefreshCredentials() {
+		t.Fatal("15s 防抖内不应提前换票")
+	}
+
+	// 连续失败 2 次且超过 15s 防抖：立即换票，无需等满 2 分钟保护期。
+	s.credRefreshMu.Lock()
+	s.lastCredRefresh = time.Now().Add(-30 * time.Second)
+	s.credRefreshMu.Unlock()
+	if !s.shouldRefreshCredentials() {
+		t.Fatal("连续 2 次握手被断且超 15s 防抖应立即换票")
+	}
+
+	// 普通 io.EOF 失败 2 次仍受 2 分钟最小间隔与 3 次阈值保护。
+	s.credRefreshMu.Lock()
+	s.lastConnectErr = io.EOF
+	s.credRefreshMu.Unlock()
+	if s.shouldRefreshCredentials() {
+		t.Fatal("普通 io.EOF 失败 2 次不应走握手被断快速换票路径")
+	}
+}

@@ -263,3 +263,55 @@ func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
 		t.Fatalf("主服会话不应发送膜拜请求, got %d", n)
 	}
 }
+
+// TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership 验证仙盟城镇
+// 面板总次数为 0 时，413/4 圣盟成员查询走主服会话而非城镇会话（避免城镇服 8s 超时）。
+func TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership(t *testing.T) {
+	var townMembershipCalls, mainMembershipCalls atomic.Int32
+	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionWorshipPanel:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+		case protocol.ActionIDSaUnionPlayerInfo:
+			townMembershipCalls.Add(1)
+			// 模拟城镇服不响应 413/4
+		}
+	})
+	defer town.Close()
+
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		return town, nil
+	})
+
+	mainSess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDSaUnionPlayerInfo:
+			mainMembershipCalls.Add(1)
+			w := protocol.NewWriter()
+			w.WriteInt32(0)
+			w.WriteString("")
+			w.WriteInt16(0)
+			w.WriteInt16(0)
+			w.WriteInt16(0)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDSaUnionPlayerInfo, w.Bytes()))
+		}
+	})
+	defer mainSess.Close()
+
+	err := NewSaUnionWorshipRoutine().Execute(context.Background(), mainSess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("应返回 CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 11*time.Hour || d > 13*time.Hour {
+		t.Fatalf("未加入圣盟应冷却约 12 小时, got %v", d)
+	}
+	if townMembershipCalls.Load() != 0 {
+		t.Fatalf("413/4 不应发往仙盟城镇会话, got %d", townMembershipCalls.Load())
+	}
+	if mainMembershipCalls.Load() != 1 {
+		t.Fatalf("413/4 应通过主服会话查询 1 次, got %d", mainMembershipCalls.Load())
+	}
+}

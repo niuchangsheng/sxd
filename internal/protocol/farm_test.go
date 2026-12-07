@@ -308,3 +308,36 @@ func TestParseFarmGetInfoResult_RealVariableLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestParseFarmPlantStateResult_SpecialState2NotMature(t *testing.T) {
+	// 3 块真实 19 字节土地：
+	// - 161476: cooldown=0, rawSeedOrState=2 (特殊/非新版作物占位 -> State=4，非 State=3)
+	// - 182296: cooldown=0, rawSeedOrState=176 (真实成熟种子 -> State=3)
+	// - 182297: cooldown=0, rawSeedOrState=1 (空闲 -> State=1)
+	w := NewWriter()
+	w.WriteUint16(3)
+	// 土地 1: rawSeedOrState=2
+	w.WriteInt32(161476).WriteInt32(0).WriteInt32(0).WriteInt32(2).WriteBytes([]byte{1, 0, 0})
+	// 土地 2: rawSeedOrState=176
+	w.WriteInt32(182296).WriteInt32(0).WriteInt32(0).WriteInt32(176).WriteBytes([]byte{1, 0, 0})
+	// 土地 3: rawSeedOrState=1
+	w.WriteInt32(182297).WriteInt32(0).WriteInt32(0).WriteInt32(1).WriteBytes([]byte{1, 0, 0})
+	w.WriteInt32(100)
+
+	res, err := ParseFarmPlantStateResult(w.Bytes())
+	if err != nil {
+		t.Fatalf("ParseFarmPlantStateResult: %v", err)
+	}
+	if len(res.Fields) != 3 {
+		t.Fatalf("fields = %d, want 3", len(res.Fields))
+	}
+	if res.Fields[0].State != FarmLandStateSpecial {
+		t.Errorf("land 161476 (raw=2) state = %d, want %d (FarmLandStateSpecial)", res.Fields[0].State, FarmLandStateSpecial)
+	}
+	if res.Fields[1].State != 3 || res.Fields[1].SeedOrRoleID != 176 {
+		t.Errorf("land 182296 (raw=176) = %+v, want state=3 seed=176", res.Fields[1])
+	}
+	if res.Fields[2].State != 1 {
+		t.Errorf("land 182297 (raw=1) state = %d, want 1", res.Fields[2].State)
+	}
+}

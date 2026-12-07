@@ -102,3 +102,36 @@ func TestVoidWorshipRoutine_BothPanelsSilentDropCooldown(t *testing.T) {
 		t.Fatalf("两条膜拜链路无回包应返回 CooldownError, 实际: %v", err)
 	}
 }
+
+func TestVoidWorshipRoutine_AllMembersAlreadyLikedSkipsGodRank(t *testing.T) {
+	var likeCalls, godRankCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDStVoidOpen:
+			_ = protocol.WritePacket(conn, protocol.BuildStVoidPanelResultPacket(protocol.StVoidPanel{
+				Result: protocol.StVoidResultSuccess,
+				StName: "super_town_s00",
+				StUID:  100,
+				Members: []protocol.StVoidMember{
+					{StID: 1, StUID: 200, MatchRank: 1, Nickname: "已膜拜"},
+				},
+				LikedUIDs: []int32{200},
+			}))
+		case protocol.ActionIDStVoidLike:
+			likeCalls.Add(1)
+		case protocol.ActionIDGodRankWorship:
+			godRankCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	if err := NewVoidWorshipRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("全部成员已膜拜应正常返回 nil, got %v", err)
+	}
+	if likeCalls.Load() != 0 {
+		t.Fatalf("不应重复点赞已膜拜成员, got %d", likeCalls.Load())
+	}
+	if godRankCalls.Load() != 0 {
+		t.Fatalf("虚空膜拜已完成不应回退 500/1 大神榜, got %d", godRankCalls.Load())
+	}
+}

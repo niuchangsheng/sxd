@@ -14,6 +14,14 @@ const (
 	FarmStatusSuccess uint8 = 0x08
 	// FarmStatusFailed 药园操作失败或未就绪返回码 (0x21)
 	FarmStatusFailed uint8 = 0x21
+
+	// FarmLandStateSpecial 药园特殊/非新版作物占位状态 (如 rawSeedOrState=2)，
+	// 既不能用 harvest_new (13/25) 采摘，也不能直接新版播种，避免每 15 分钟无效采摘。
+	FarmLandStateSpecial int32 = 4
+
+	// FarmMinRealSeedID 新版药园真实草药种子 ID 下界 (线上实测 169..176)。
+	// 小于该值且 >1 的字段 (如 2) 为土地/旧作物状态标记而非成熟新版作物。
+	FarmMinRealSeedID int32 = 100
 )
 
 // FarmField 代表药园中的单块种植土地状态。
@@ -217,9 +225,14 @@ func ParseFarmPlantStateResult(payload []byte) (*FarmPlantStateResult, error) {
 			state := int32(1) // 默认空闲可种植
 			if cooldown > 0 {
 				state = 2 // 种植生长中 / 冷却中
-			} else if rawSeedOrState > 1 {
+			} else if rawSeedOrState >= FarmMinRealSeedID {
 				seedID = rawSeedOrState
-				state = 3 // 成熟待采摘
+				state = 3 // 成熟待采摘 (真实草药种子 ID >= 100)
+			} else if rawSeedOrState > 1 {
+				// 非真实种子 ID (如 s0 线上固定返回的 rawSeedOrState=2)：
+				// 属特殊/旧版地块状态，harvest_new (13/25) 恒返回不可采摘，不能标为 state=3。
+				seedID = rawSeedOrState
+				state = FarmLandStateSpecial
 			} else {
 				state = 1 // 空闲可播种 (未种植，rawSeedOrState <= 1)
 			}

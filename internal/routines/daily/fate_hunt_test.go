@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
@@ -307,5 +308,80 @@ func TestFateHuntRoutine_TempPickupIneffectiveBacksOff(t *testing.T) {
 	}
 	if got := pickupCalls.Load(); got > 2 {
 		t.Fatalf("应只尝试领取一轮（%d 个），实际 %d 次", len(tempFates), got)
+	}
+}
+
+// TestFateHuntRoutine_PickupNoResponseContinuesWhenTempBagNotFull 验证 22/2 批量领取
+// 无回包但临时背包未满 (<20) 时，不阻塞当日免费猎命。
+func TestFateHuntRoutine_PickupNoResponseContinuesWhenTempBagNotFull(t *testing.T) {
+	prev := fateHuntCallTimeout
+	fateHuntCallTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { fateHuntCallTimeout = prev })
+
+	var appointCalls, pickupCalls atomic.Int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, []protocol.TempFate{{TempFateID: 55, FateID: 3}}) {
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFateMingGongInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildFateMingGongInfoResultPacket(protocol.MingGongInfo{}))
+		case protocol.ActionIDFatePickup:
+			pickupCalls.Add(1)
+			// 模拟服务端静默丢弃 22/2，不回包。
+		case protocol.ActionIDFateAppointNPC:
+			appointCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildFateAppointResultPacket(protocol.AppointFateResult{
+				Result: protocol.FateHuntResultSuccess, FateID: 8, NpcID: 1, TempFateID: 77,
+			}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewFateHuntRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("临时背包未满时不应因 22/2 无回包阻断免费猎命, got %v", err)
+	}
+	if got := appointCalls.Load(); got != 1 {
+		t.Fatalf("应继续发起 1 次免费猎命, got %d", got)
+	}
+	if got := pickupCalls.Load(); got != 1 {
+		t.Fatalf("本轮已确认 22/2 无回包，猎命成功后不应再次重复等待 22/2, got %d", got)
+	}
+}
+
+// TestFateHuntRoutine_PickupNoResponseBacksOffWhenTempBagFull 验证临时背包已满 (20 格)
+// 且 22/2 批量领取无回包时，应熔断退避 6 小时而不是继续无效猎命。
+func TestFateHuntRoutine_PickupNoResponseBacksOffWhenTempBagFull(t *testing.T) {
+	prev := fateHuntCallTimeout
+	fateHuntCallTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { fateHuntCallTimeout = prev })
+
+	full := make([]protocol.TempFate, 20)
+	for i := range full {
+		full[i] = protocol.TempFate{TempFateID: int64(100 + i), FateID: 1}
+	}
+	var appointCalls atomic.Int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if fateHuntBaseMock(conn, pkt, full) {
+			return
+		}
+		switch pkt.ActionID {
+		case protocol.ActionIDFateMingGongInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildFateMingGongInfoResultPacket(protocol.MingGongInfo{}))
+		case protocol.ActionIDFatePickup:
+			// 模拟静默无回包
+		case protocol.ActionIDFateAppointNPC:
+			appointCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewFateHuntRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("临时背包满且领取无回包应返回 CooldownError, got %v", err)
+	}
+	if appointCalls.Load() != 0 {
+		t.Fatalf("临时背包满时不应发起猎命, got %d", appointCalls.Load())
 	}
 }

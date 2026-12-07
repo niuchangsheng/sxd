@@ -121,28 +121,36 @@ type stPracticeRoomCandidate struct {
 	rob     bool
 }
 
+// trainingRoomLogger 返回附带 role_id 的日志记录器，避免多角色同日志时难以区分练功房归属。
+func trainingRoomLogger(api stPracticeRoomAPI) *slog.Logger {
+	if r, ok := api.(interface{ RoleID() string }); ok && r.RoleID() != "" {
+		return slog.Default().With("role_id", r.RoleID())
+	}
+	return slog.Default()
+}
+
 // runStPracticeRoomMaintenance 在已激活的仙界跨服会话上完成一轮练功房收益维护。
 func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cfg TrainingRoomConfig) error {
 	// 1. 进入练功房面板。功能未开放时直接熔断本轮。
 	enterResult, err := api.EnterStPracticeRoom(ctx)
 	if err != nil {
-		slog.Warn("进入仙界练功房面板失败", "error", err)
+		trainingRoomLogger(api).Warn("进入仙界练功房面板失败", "error", err)
 		return nil
 	}
 	switch enterResult {
 	case protocol.StPracticeRoomSuccess:
 	case protocol.StPracticeRoomFunctionNoOpen:
-		slog.Info("仙界练功房功能未开放")
+		trainingRoomLogger(api).Info("仙界练功房功能未开放")
 		return scheduler.ErrConditionNotMet
 	default:
-		slog.Warn("进入仙界练功房面板返回业务失败", "result", enterResult)
+		trainingRoomLogger(api).Warn("进入仙界练功房面板返回业务失败", "result", enterResult)
 		return nil
 	}
 	defer func() {
 		if result, err := api.ExitStPracticeRoom(ctx); err != nil {
-			slog.Debug("退出仙界练功房面板失败", "error", err)
+			trainingRoomLogger(api).Debug("退出仙界练功房面板失败", "error", err)
 		} else if result != protocol.StPracticeRoomSuccess {
-			slog.Debug("退出仙界练功房面板返回非成功状态", "result", result)
+			trainingRoomLogger(api).Debug("退出仙界练功房面板返回非成功状态", "result", result)
 		}
 	}()
 
@@ -151,7 +159,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 	if err != nil {
 		// 房间列表被静默丢弃时，已累积经验仍需领取（游戏按日结算，
 		// 每日未领取会损失当天收益）。
-		slog.Warn("查询仙界练功房房间列表失败，先领取已累积经验", "error", err)
+		trainingRoomLogger(api).Warn("查询仙界练功房房间列表失败，先领取已累积经验", "error", err)
 		claimStPracticeRoomExp(ctx, api, 0)
 		return nil
 	}
@@ -161,7 +169,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 	if seated {
 		currentRank = protocol.StPracticeRoomQualityRank(currentQuality)
 	}
-	slog.Info("仙界练功房当前状态",
+	trainingRoomLogger(api).Info("仙界练功房当前状态",
 		"in_practice", seated,
 		"quality", currentQuality,
 		"rooms", len(list.Rooms),
@@ -170,7 +178,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 	// 3. 查找空闲席位; 若允许争夺, 同时查找收益更高且已满员的星级房间。
 	emptyCandidate, err := findBestEmptyStPracticeRoom(ctx, api, list)
 	if err != nil {
-		slog.Warn("查询仙界练功房空闲席位失败", "error", err)
+		trainingRoomLogger(api).Warn("查询仙界练功房空闲席位失败", "error", err)
 		// 查询失败也要保证经验领取，避免当天经验因巡检失败而丢失。
 		claimStPracticeRoomExp(ctx, api, currentQuality)
 		return nil
@@ -179,7 +187,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 	if cfg.AllowRobSeat {
 		robCandidate, err = findBestRobStPracticeRoom(ctx, api, list, currentRank)
 		if err != nil {
-			slog.Debug("查询仙界练功房可争夺席位失败", "error", err)
+			trainingRoomLogger(api).Debug("查询仙界练功房可争夺席位失败", "error", err)
 		}
 	}
 
@@ -195,7 +203,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 	// 4. 当前房间收益不低于所有更优候选时原地保持，仅领取经验。
 	if seated && currentRank >= emptyRank && currentRank >= robRank {
 		claimStPracticeRoomExp(ctx, api, currentQuality)
-		slog.Info("仙界练功房当前席位收益已是最佳，保持挂机", "quality", currentQuality)
+		trainingRoomLogger(api).Info("仙界练功房当前席位收益已是最佳，保持挂机", "quality", currentQuality)
 		return nil
 	}
 
@@ -227,10 +235,10 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 			return robErr
 		}
 		if robOK {
-			slog.Info("仙界练功房争夺席位成功", "quality", target.quality)
+			trainingRoomLogger(api).Info("仙界练功房争夺席位成功", "quality", target.quality)
 			return nil
 		}
-		slog.Info("仙界练功房争夺席位未成功，准备回落", "quality", target.quality)
+		trainingRoomLogger(api).Info("仙界练功房争夺席位未成功，准备回落", "quality", target.quality)
 		if emptyCandidate != nil {
 			target = emptyCandidate
 		} else {
@@ -243,16 +251,16 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 			// 星级房间不可用（功能未开放/条件不符/业务失败）时一律回落普通练功场：
 			// 服务端对部分星级房间会在特定时段返回 FUNCTION_NO_OPEN，
 			// 直接跳过会让角色整段时间无收益、当天经验也无法累积。
-			slog.Info("仙界练功房星级入座未成功，回落普通练功场",
+			trainingRoomLogger(api).Info("仙界练功房星级入座未成功，回落普通练功场",
 				"quality", target.quality, "error", err)
 			fallbackErr := sitDownStPracticeRoomFree(ctx, api)
 			if fallbackErr == nil {
 				return nil
 			}
 			if errors.Is(fallbackErr, scheduler.ErrConditionNotMet) {
-				slog.Info("仙界练功房普通练功场同样不可用，尝试恢复原席位", "error", fallbackErr)
+				trainingRoomLogger(api).Info("仙界练功房普通练功场同样不可用，尝试恢复原席位", "error", fallbackErr)
 			} else {
-				slog.Warn("仙界练功房回落普通练功场失败", "error", fallbackErr)
+				trainingRoomLogger(api).Warn("仙界练功房回落普通练功场失败", "error", fallbackErr)
 			}
 			restoreStPracticeRoomSeat(ctx, api, currentQuality)
 			return nil
@@ -261,16 +269,16 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 		if errors.Is(err, scheduler.ErrConditionNotMet) {
 			// 服务端以 FUNCTION_NO_OPEN 表达当前资格/条件不满足（如等级或跨服限制），
 			// 属于正常业务状态，本轮跳过等待下次调度即可。
-			slog.Info("仙界练功房暂不可入座，跳过本轮", "quality", target.quality, "error", err)
+			trainingRoomLogger(api).Info("仙界练功房暂不可入座，跳过本轮", "quality", target.quality, "error", err)
 		} else {
-			slog.Warn("仙界练功房入座失败", "quality", target.quality, "error", err)
+			trainingRoomLogger(api).Warn("仙界练功房入座失败", "quality", target.quality, "error", err)
 		}
 		// 入座前已离开原席位，尽最大努力恢复，避免整段时间无收益。
 		restoreStPracticeRoomSeat(ctx, api, currentQuality)
 		return nil
 	}
 
-	slog.Info("仙界练功房席位维护完成", "quality", target.quality, "candidate_seats", len(target.seats))
+	trainingRoomLogger(api).Info("仙界练功房席位维护完成", "quality", target.quality, "candidate_seats", len(target.seats))
 	return nil
 }
 
@@ -278,7 +286,7 @@ func runStPracticeRoomMaintenance(ctx context.Context, api stPracticeRoomAPI, cf
 func leaveStPracticeRoomSeat(ctx context.Context, api stPracticeRoomAPI, currentQuality uint8) bool {
 	result, err := api.LeaveStPracticeRoomSeat(ctx)
 	if err != nil {
-		slog.Warn("离开仙界练功房当前席位失败", "error", err)
+		trainingRoomLogger(api).Warn("离开仙界练功房当前席位失败", "error", err)
 		return false
 	}
 	switch result {
@@ -286,21 +294,21 @@ func leaveStPracticeRoomSeat(ctx context.Context, api stPracticeRoomAPI, current
 		return true
 	case protocol.StPracticeRoomExpNotGotten:
 		if !claimStPracticeRoomExp(ctx, api, currentQuality) {
-			slog.Warn("仙界练功房仍有未领取经验，跳过本轮换房", "result", result)
+			trainingRoomLogger(api).Warn("仙界练功房仍有未领取经验，跳过本轮换房", "result", result)
 			return false
 		}
 		retryResult, retryErr := api.LeaveStPracticeRoomSeat(ctx)
 		if retryErr != nil {
-			slog.Warn("重试离开仙界练功房席位失败", "error", retryErr)
+			trainingRoomLogger(api).Warn("重试离开仙界练功房席位失败", "error", retryErr)
 			return false
 		}
 		if retryResult == protocol.StPracticeRoomSuccess || retryResult == protocol.StPracticeRoomNoInPractice {
 			return true
 		}
-		slog.Warn("重试离开仙界练功房席位返回业务失败", "result", retryResult)
+		trainingRoomLogger(api).Warn("重试离开仙界练功房席位返回业务失败", "result", retryResult)
 		return false
 	default:
-		slog.Warn("离开仙界练功房当前席位返回业务失败", "result", result)
+		trainingRoomLogger(api).Warn("离开仙界练功房当前席位返回业务失败", "result", result)
 		return false
 	}
 }
@@ -311,23 +319,23 @@ func leaveStPracticeRoomSeat(ctx context.Context, api stPracticeRoomAPI, current
 func claimStPracticeRoomExp(ctx context.Context, api stPracticeRoomAPI, quality uint8) bool {
 	result, err := api.ClaimStPracticeRoomExp(ctx)
 	if err != nil {
-		slog.Warn("领取仙界练功房经验失败", "quality", quality, "error", err)
+		trainingRoomLogger(api).Warn("领取仙界练功房经验失败", "quality", quality, "error", err)
 		return false
 	}
 	switch result.Result {
 	case protocol.StPracticeRoomSuccess:
-		slog.Info("仙界练功房经验领取成功", "quality", quality, "gain_exp", result.Exp)
+		trainingRoomLogger(api).Info("仙界练功房经验领取成功", "quality", quality, "gain_exp", result.Exp)
 		return true
 	case protocol.StPracticeRoomNoExpToGet:
 		return true
 	case protocol.StPracticeRoomFunctionNoOpen:
-		slog.Info("仙界练功房功能未开放，无法领取经验", "quality", quality)
+		trainingRoomLogger(api).Info("仙界练功房功能未开放，无法领取经验", "quality", quality)
 		return false
 	case protocol.StPracticeRoomExpNotGotten:
-		slog.Debug("仙界练功房经验尚未结算", "quality", quality, "result", result.Result)
+		trainingRoomLogger(api).Debug("仙界练功房经验尚未结算", "quality", quality, "result", result.Result)
 		return false
 	default:
-		slog.Warn("仙界练功房经验领取返回业务失败", "quality", quality, "result", result.Result)
+		trainingRoomLogger(api).Warn("仙界练功房经验领取返回业务失败", "quality", quality, "result", result.Result)
 		return false
 	}
 }
@@ -347,7 +355,7 @@ func tryRobStPracticeRoomSeats(ctx context.Context, api stPracticeRoomAPI, quali
 		seat := seats[i]
 		result, err := api.RobStPracticeRoomSeat(ctx, quality, seat)
 		if err != nil {
-			slog.Warn("争夺仙界练功房席位失败", "quality", quality, "seat", seat, "error", err)
+			trainingRoomLogger(api).Warn("争夺仙界练功房席位失败", "quality", quality, "seat", seat, "error", err)
 			return false, nil
 		}
 		switch result {
@@ -357,31 +365,31 @@ func tryRobStPracticeRoomSeats(ctx context.Context, api stPracticeRoomAPI, quali
 			if stPracticeRoomSeatAcquired(ctx, api, quality) {
 				return true, nil
 			}
-			slog.Info("仙界练功房争夺战未取得席位", "quality", quality, "seat", seat, "attempt", i+1)
+			trainingRoomLogger(api).Info("仙界练功房争夺战未取得席位", "quality", quality, "seat", seat, "attempt", i+1)
 		case protocol.StPracticeRoomNoWar:
 			// 目标席位在争夺前已空出, 直接入座。
 			sitResult, sitErr := api.SitDownStPracticeRoom(ctx, quality, seat)
 			if sitErr == nil && (sitResult == protocol.StPracticeRoomSuccess || sitResult == protocol.StPracticeRoomAlreadySatDown) {
 				return true, nil
 			}
-			slog.Info("仙界练功房目标席位已空出但入座失败", "quality", quality, "seat", seat, "result", sitResult)
+			trainingRoomLogger(api).Info("仙界练功房目标席位已空出但入座失败", "quality", quality, "seat", seat, "result", sitResult)
 		case protocol.StPracticeRoomRobTimeUsedUp:
-			slog.Info("仙界练功房今日争夺次数已用完", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("仙界练功房今日争夺次数已用完", "quality", quality, "seat", seat)
 			return false, nil
 		case protocol.StPracticeRoomCDTime:
-			slog.Info("仙界练功房争夺冷却中，查询剩余冷却秒数", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("仙界练功房争夺冷却中，查询剩余冷却秒数", "quality", quality, "seat", seat)
 			return false, stPracticeRoomRobCooldown(ctx, api)
 		case protocol.StPracticeRoomNoEnoughIngot:
-			slog.Info("仙界练功房争夺需要元宝，自动化不主动消耗", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("仙界练功房争夺需要元宝，自动化不主动消耗", "quality", quality, "seat", seat)
 			return false, nil
 		case protocol.StPracticeRoomFunctionNoOpen:
-			slog.Info("仙界练功房功能未开放", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("仙界练功房功能未开放", "quality", quality, "seat", seat)
 			return false, nil
 		case protocol.StPracticeRoomExpNotGotten:
-			slog.Warn("仙界练功房仍有未领取经验，无法争夺席位", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Warn("仙界练功房仍有未领取经验，无法争夺席位", "quality", quality, "seat", seat)
 			return false, nil
 		default:
-			slog.Warn("争夺仙界练功房席位返回业务失败", "quality", quality, "seat", seat, "result", result)
+			trainingRoomLogger(api).Warn("争夺仙界练功房席位返回业务失败", "quality", quality, "seat", seat, "result", result)
 			return false, nil
 		}
 	}
@@ -394,7 +402,7 @@ func stPracticeRoomRobCooldown(ctx context.Context, api stPracticeRoomAPI) error
 	if api != nil {
 		if cd, err := api.GetStPracticeRoomRobCD(ctx); err == nil && cd != nil && cd.CD > 0 {
 			until := time.Now().Add(time.Duration(cd.CD) * time.Second).Add(time.Second)
-			slog.Info("仙界练功房争夺冷却结束时间", "cd_seconds", cd.CD, "wake_at", until)
+			trainingRoomLogger(api).Info("仙界练功房争夺冷却结束时间", "cd_seconds", cd.CD, "wake_at", until)
 			return scheduler.NewCooldownUntil(until, "仙界练功房争夺冷却中")
 		}
 	}
@@ -405,7 +413,7 @@ func stPracticeRoomRobCooldown(ctx context.Context, api stPracticeRoomAPI) error
 func stPracticeRoomSeatAcquired(ctx context.Context, api stPracticeRoomAPI, quality uint8) bool {
 	list, err := api.GetStPracticeRoomList(ctx)
 	if err != nil {
-		slog.Debug("复核仙界练功房席位归属失败", "quality", quality, "error", err)
+		trainingRoomLogger(api).Debug("复核仙界练功房席位归属失败", "quality", quality, "error", err)
 		return false
 	}
 	currentQuality, seated := stPracticeRoomCurrentQuality(list)
@@ -431,7 +439,7 @@ func sitDownStPracticeRoomFree(ctx context.Context, api stPracticeRoomAPI) error
 	}
 	switch result {
 	case protocol.StPracticeRoomSuccess, protocol.StPracticeRoomAlreadySatDown:
-		slog.Info("已进入普通练功场挂机", "quality", protocol.StPracticeRoomFreeQuality)
+		trainingRoomLogger(api).Info("已进入普通练功场挂机", "quality", protocol.StPracticeRoomFreeQuality)
 		return nil
 	case protocol.StPracticeRoomFunctionNoOpen:
 		return scheduler.ErrConditionNotMet
@@ -451,7 +459,7 @@ func sitDownStPracticeRoomStar(ctx context.Context, api stPracticeRoomAPI, quali
 			continue
 		}
 		if status != protocol.StPracticeRoomNobody {
-			slog.Warn("仙界练功房席位状态未知", "quality", quality, "seat", seat, "status", status)
+			trainingRoomLogger(api).Warn("仙界练功房席位状态未知", "quality", quality, "seat", seat, "status", status)
 			continue
 		}
 
@@ -461,10 +469,10 @@ func sitDownStPracticeRoomStar(ctx context.Context, api stPracticeRoomAPI, quali
 		}
 		switch result {
 		case protocol.StPracticeRoomSuccess:
-			slog.Info("已坐上仙界练功房高星席位", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("已坐上仙界练功房高星席位", "quality", quality, "seat", seat)
 			return nil
 		case protocol.StPracticeRoomAlreadySatDown:
-			slog.Info("角色已在练功席位中", "quality", quality, "seat", seat)
+			trainingRoomLogger(api).Info("角色已在练功席位中", "quality", quality, "seat", seat)
 			return nil
 		case protocol.StPracticeRoomAlreadyInUsed, protocol.StPracticeRoomRoomSeatError:
 			// 席位在查询与入座之间被抢走，继续尝试下一个空闲席位。
@@ -477,7 +485,7 @@ func sitDownStPracticeRoomStar(ctx context.Context, api stPracticeRoomAPI, quali
 	}
 
 	// 所有候选席位都在竞态中被占用，回落到普通练功场。
-	slog.Info("仙界练功房星级席位已满，回落普通练功场", "quality", quality)
+	trainingRoomLogger(api).Info("仙界练功房星级席位已满，回落普通练功场", "quality", quality)
 	return sitDownStPracticeRoomFree(ctx, api)
 }
 
@@ -495,19 +503,19 @@ func restoreStPracticeRoomSeat(ctx context.Context, api stPracticeRoomAPI, quali
 	}
 	info, err := api.GetStPracticeRoomInfo(ctx, quality)
 	if err != nil {
-		slog.Debug("恢复原练功房席位时查询房间失败", "quality", quality, "error", err)
+		trainingRoomLogger(api).Debug("恢复原练功房席位时查询房间失败", "quality", quality, "error", err)
 		return false
 	}
 	seats := stPracticeRoomFreeSeats(info.Seats, seatCount)
 	if len(seats) == 0 {
-		slog.Info("原练功房暂无空闲席位，无法恢复", "quality", quality)
+		trainingRoomLogger(api).Info("原练功房暂无空闲席位，无法恢复", "quality", quality)
 		return false
 	}
 	if err := sitDownStPracticeRoomStar(ctx, api, quality, seats); err != nil {
-		slog.Warn("恢复原练功房席位失败", "quality", quality, "error", err)
+		trainingRoomLogger(api).Warn("恢复原练功房席位失败", "quality", quality, "error", err)
 		return false
 	}
-	slog.Info("已恢复原练功房席位", "quality", quality)
+	trainingRoomLogger(api).Info("已恢复原练功房席位", "quality", quality)
 	return true
 }
 
@@ -557,7 +565,7 @@ func findBestEmptyStPracticeRoom(ctx context.Context, api stPracticeRoomAPI, lis
 		info, err := api.GetStPracticeRoomInfo(ctx, q)
 		if err != nil {
 			// 单个房间查询失败不应阻断其他候选房间。
-			slog.Debug("查询仙界练功房星级房间失败", "quality", q, "error", err)
+			trainingRoomLogger(api).Debug("查询仙界练功房星级房间失败", "quality", q, "error", err)
 			continue
 		}
 		freeSeats := stPracticeRoomFreeSeats(info.Seats, seatCount)
@@ -595,7 +603,7 @@ func findBestRobStPracticeRoom(ctx context.Context, api stPracticeRoomAPI, list 
 
 		info, err := api.GetStPracticeRoomInfo(ctx, q)
 		if err != nil {
-			slog.Debug("查询仙界练功房可争夺房间失败", "quality", q, "error", err)
+			trainingRoomLogger(api).Debug("查询仙界练功房可争夺房间失败", "quality", q, "error", err)
 			continue
 		}
 		occupied := stPracticeRoomOccupiedSeats(info.Seats)

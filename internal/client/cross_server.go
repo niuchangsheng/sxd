@@ -239,7 +239,9 @@ func (s *RoleSession) OpenCrossServerSessionWithInfo(ctx context.Context, cred *
 		return nil, err
 	}
 	cross.onBeforeClose = func() {
-		leaveTimeout := 2 * time.Second
+		// 线上跨服 RTT 约 30ms；服务端多数场景不对 95/2 回复确认，
+		// 400ms 既足以接住正常回包，又避免每次跨服收尾固定空等 2 秒。
+		leaveTimeout := 400 * time.Millisecond
 		if s.isCustomDialer {
 			leaveTimeout = 50 * time.Millisecond
 		}

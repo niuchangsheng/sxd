@@ -112,7 +112,19 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 				if vals[2] <= 0 {
 					// 面板总次数为 0 时再区分两种原因：未加入圣盟（永远不可用）
 					// 与当前时段祭祀未开放。前者 12 小时复查一次即可。
-					if info := querySaUnionMembership(target, call); info != nil {
+					// 注意：Mod_SaUnion_Base (413/4) 是主服协议，发往仙盟城镇会话 (sect_town)
+					// 必然超时无回包；此处强制走主服会话查询。
+					mainCaller := kit.NewCaller(ctx, session, callTimeout)
+					mainCall := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
+						resp, err := mainCaller.Call(pkt, act)
+						if err != nil {
+							slog.Info("圣盟膜拜协议无回包", "role_id", session.RoleID(),
+								"action", act, "session", "main", "err", err)
+							return nil
+						}
+						return resp
+					}
+					if info := querySaUnionMembership(session, mainCall); info != nil {
 						slog.Info("圣盟信息", "role_id", session.RoleID(),
 							"sa_union_id", info.SaUnionID, "name", info.Name,
 							"level", info.Level, "member_count", info.MemberCount)

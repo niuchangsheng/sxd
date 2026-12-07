@@ -389,3 +389,71 @@ func TestRunFaxiangMo_ChallengeCDUsesNextFightTime(t *testing.T) {
 		t.Fatalf("唤醒时间 = %s, want %s", cd.Until, want)
 	}
 }
+
+func faxiangMainPanelPayload(open, typ, foOpen, moOpen int32) []byte {
+	return protocol.NewWriter().
+		WriteInt32(open).WriteInt32(typ).
+		WriteInt32(foOpen).WriteInt32(moOpen).
+		WriteInt32(0).WriteInt32(0).
+		WriteUint16(0).
+		WriteInt32(0).WriteInt32(0).
+		Bytes()
+}
+
+func TestFaxiangRoutine_SkipsWhenPanelReportsClosed(t *testing.T) {
+	var foCalls, moCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDFaxiangGetPanelInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangMainPanelPayload(0, 0, 0, 0)))
+		case protocol.ActionIDFaxiangExtraFoInfo:
+			foCalls.Add(1)
+		case protocol.ActionIDFaxiangExtraMoInfo:
+			moCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewFaxiangRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("未开放法相应返回 CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 5*time.Hour || d > 7*time.Hour {
+		t.Fatalf("未开放冷却应约 6 小时, got %v", d)
+	}
+	if foCalls.Load() != 0 || moCalls.Load() != 0 {
+		t.Fatalf("未开放时不应请求 518/11 或 518/12, fo=%d mo=%d", foCalls.Load(), moCalls.Load())
+	}
+}
+
+func TestFaxiangRoutine_OnlyQueriesOpenSide(t *testing.T) {
+	var foCalls, moCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDFaxiangGetPanelInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangMainPanelPayload(1, 2, 0, 1)))
+		case protocol.ActionIDFaxiangExtraFoInfo:
+			foCalls.Add(1)
+		case protocol.ActionIDFaxiangExtraMoInfo:
+			moCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangMoInfoPayload(1, 0, int32(time.Now().Add(time.Hour).Unix()), 0, 0, 0)))
+		}
+	})
+	defer sess.Close()
+
+	err := NewFaxiangRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("魔侧冷却应返回 CooldownError, got %v", err)
+	}
+	if foCalls.Load() != 0 {
+		t.Fatalf("佛侧未开放不应请求 518/11, got %d", foCalls.Load())
+	}
+	if moCalls.Load() != 1 {
+		t.Fatalf("魔侧已开放应请求 518/12 一次, got %d", moCalls.Load())
+	}
+}

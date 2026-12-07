@@ -171,3 +171,58 @@ func TestFaxiangResultText_KnownCodes(t *testing.T) {
 		t.Fatalf("挑战冷却结果文本 = %q", got)
 	}
 }
+
+func TestParseFaxiangPanelInfo_Golden194B(t *testing.T) {
+	// 来自 docs/research/faxiang-module518-recon.md 实机抓包：
+	// function_open=1, type=2, fo=1, mo=1, fo_attr=0, mo_attr=0, tasks=8, seLiZi=9, hmzq=35 (共 194B)
+	w := protocol.NewWriter().
+		WriteInt32(1).WriteInt32(2).
+		WriteInt32(1).WriteInt32(1).
+		WriteInt32(0).WriteInt32(0).
+		WriteUint16(8)
+	for i := int32(1); i <= 8; i++ {
+		w.WriteInt32(i).WriteInt32(1).WriteInt32(1).WriteInt32(1).WriteInt32(1640000000 + i)
+	}
+	w.WriteInt32(9).WriteInt32(35)
+	raw := w.Bytes()
+	if len(raw) != 194 {
+		t.Fatalf("len = %d, want 194", len(raw))
+	}
+	info, err := protocol.ParseFaxiangPanelInfo(raw)
+	if err != nil {
+		t.Fatalf("parse 194B: %v", err)
+	}
+	if !info.IsOpen() || !info.CanEnterFo() || !info.CanEnterMo() {
+		t.Fatalf("expected open fo+mo, got %+v", info)
+	}
+	if info.MainRoleFaxiangType != 2 || info.TaskCount != 8 || info.SeLiZiNum != 9 || info.HmzqNum != 35 {
+		t.Fatalf("unexpected panel fields: %+v", info)
+	}
+}
+
+func TestParseFaxiangPanelInfo_Closed34B(t *testing.T) {
+	// s1 未开放角色实机返回 34B：全部开放标志为 0、task_count=0。
+	raw := protocol.NewWriter().
+		WriteInt32(0).WriteInt32(0).
+		WriteInt32(0).WriteInt32(0).
+		WriteInt32(0).WriteInt32(0).
+		WriteUint16(0).
+		WriteInt32(0).WriteInt32(0).
+		Bytes()
+	if len(raw) != 34 {
+		t.Fatalf("len = %d, want 34", len(raw))
+	}
+	info, err := protocol.ParseFaxiangPanelInfo(raw)
+	if err != nil {
+		t.Fatalf("parse 34B: %v", err)
+	}
+	if info.IsOpen() || info.CanEnterFo() || info.CanEnterMo() {
+		t.Fatalf("expected closed panel, got %+v", info)
+	}
+}
+
+func TestParseFaxiangPanelInfo_TooShort(t *testing.T) {
+	if _, err := protocol.ParseFaxiangPanelInfo([]byte{0, 0, 0, 0}); err == nil {
+		t.Fatal("expected error for <34B payload")
+	}
+}

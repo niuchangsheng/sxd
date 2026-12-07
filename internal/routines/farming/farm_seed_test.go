@@ -355,3 +355,153 @@ func TestHerbGardenRoutine_RetriesAnotherSeedAfterDrop(t *testing.T) {
 		t.Fatalf("成功补仓后不应退避, blocked_until=%d", until)
 	}
 }
+
+// TestHerbGardenRoutine_SkipsSpecialLandAndBacksOffUnharvestable 验证：
+//  1. 13/21 返回 rawSeedOrState=2 的特殊占位地块会被识别为 FarmLandStateSpecial，
+//     既不触发 13/25 采摘，也不会被误判为空地去触发买种子或播种；
+//  2. 真实成熟地块 (rawSeedOrState=176) 采摘返回失败后会按 (role_id, land_id) 进入 6h 退避，
+//     下一次巡检不再重复发送必然失败的 13/25 采摘请求。
+func TestHerbGardenRoutine_SkipsSpecialLandAndBacksOffUnharvestable(t *testing.T) {
+	const (
+		roleID      = "role-farm-special-and-backoff"
+		specialLand = int32(161476)
+		stuckLand   = int32(182296)
+	)
+	oldTimeout := farmCallTimeout
+	farmCallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() {
+		farmCallTimeout = oldTimeout
+		clearFarmHarvestBlock(roleID, specialLand)
+		clearFarmHarvestBlock(roleID, stuckLand)
+	})
+
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	var buyCalls atomic.Int32
+	var harvestCalls atomic.Int32
+	var harvestMu sync.Mutex
+	var harvestedLands []int32
+
+	var serverWg sync.WaitGroup
+	serverWg.Add(1)
+	go func() {
+		defer serverWg.Done()
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerLogin:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDPlayerLogin, []byte{
+					0x00, 0x00, 0x00, 0x00, 0x04, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+					0x00, 0x00, 0x01, 0x00, 0x0b, 0x00, 0x00, 0x10, 0x85, 0x01,
+				}))
+			case protocol.ActionIDPlayerInitStep1:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDPlayerInitStep1,
+					[]byte{0x00, 0x00, 0x13, 0x0f, 0x00, 0x02, 0x00, 0x00, 0x13, 0x0f, 0x00, 0x00, 0x13, 0x12}))
+			case protocol.ActionIDPlayerInitStep2:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDPlayerInitStep2, []byte{0x00}))
+			case protocol.ActionIDPlayerInitStep3:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDPlayerInitStep3, make([]byte, 8)))
+			case protocol.ActionIDPlayerGetInfo:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDPlayerGetInfo, []byte{
+					0x00, 0x09, 0xe6, 0xa2, 0xa6, 0xe4, 0xb8, 0x80, 0xe5, 0x9c, 0xba,
+					0x00, 0x00, 0x01, 0x2c,
+					0x00, 0x00, 0x9a, 0x37,
+					0x00, 0x00, 0x00, 0x08, 0x6f, 0x93, 0xac, 0xf8,
+					0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x0a, 0xd1,
+					0x00, 0x00, 0x00, 0x00, 0x00, 0x8c, 0x0f, 0x99,
+					0x00, 0x00, 0x01, 0x2c,
+				}))
+			case protocol.ActionHeartbeat:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x06, 0x00, 0x0a, 0x28}))
+			case protocol.ActionIDSaintAreaStatus:
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.SaintAreaStatusClose)
+				w.WriteUint16(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
+			case protocol.ActionIDFarmGetInfo:
+				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{Fields: []protocol.FarmField{
+					{LandID: specialLand, State: 1},
+					{LandID: stuckLand, State: 1},
+				}})
+				_ = protocol.WritePacket(c2, resp)
+			case protocol.ActionIDFarmGetPlantState:
+				w := protocol.NewWriter()
+				w.WriteUint16(2)
+				// 特殊占位地块: cooldown=0, rawSeedOrState=2 -> FarmLandStateSpecial(4)
+				w.WriteInt32(specialLand).WriteInt32(0).WriteInt32(0).WriteInt32(2).WriteBytes([]byte{1, 0, 0})
+				// 真实成熟地块: cooldown=0, rawSeedOrState=176 -> State=3
+				w.WriteInt32(stuckLand).WriteInt32(0).WriteInt32(0).WriteInt32(176).WriteBytes([]byte{1, 0, 0})
+				w.WriteInt32(100)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDFarmGetPlantState, w.Bytes()))
+			case protocol.ActionIDFarmGetSeeds:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt32(176).WriteInt32(0).WriteInt32(3).WriteInt32(100).WriteInt32(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDFarmGetSeeds, w.Bytes()))
+			case protocol.ActionIDFarmBuySeed:
+				buyCalls.Add(1)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDFarmBuySeed, []byte{protocol.FarmStatusSuccess}))
+			case protocol.ActionIDFarmHarvest:
+				harvestCalls.Add(1)
+				r := protocol.NewReader(pkt.Payload)
+				landID, _ := r.ReadInt32()
+				harvestMu.Lock()
+				harvestedLands = append(harvestedLands, landID)
+				harvestMu.Unlock()
+				resp, _ := protocol.BuildFarmHarvestResultPacket(protocol.FarmHarvestResult{Success: false})
+				_ = protocol.WritePacket(c2, resp)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID: roleID, RoleName: "特殊地块回归", Username: "farm_special",
+		Hash: "dummy", ServerAddr: "farm-special-pipe",
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("session.Start 失败: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if sess.State() != client.StateActive {
+		t.Fatalf("会话未进入激活态: %s", sess.State())
+	}
+
+	routine := NewHerbGardenRoutine()
+	for round := 1; round <= 2; round++ {
+		execCtx, execCancel := context.WithTimeout(context.Background(), 4*time.Second)
+		err := routine.Execute(execCtx, sess, nil)
+		execCancel()
+		if err != nil {
+			t.Fatalf("第 %d 轮执行失败: %v", round, err)
+		}
+	}
+
+	if got := buyCalls.Load(); got != 0 {
+		t.Fatalf("特殊占位地块不应触发买种子, buyCalls=%d", got)
+	}
+	if got := harvestCalls.Load(); got != 1 {
+		t.Fatalf("仅应尝试采摘真实成熟地块 1 次（第二轮命中退避）, harvestCalls=%d", got)
+	}
+	harvestMu.Lock()
+	gotLands := append([]int32(nil), harvestedLands...)
+	harvestMu.Unlock()
+	if len(gotLands) != 1 || gotLands[0] != stuckLand {
+		t.Fatalf("harvestedLands = %v, want [%d]", gotLands, stuckLand)
+	}
+	if until := farmHarvestBlockedUntil(roleID, stuckLand); until <= time.Now().Unix() {
+		t.Fatalf("采摘失败后应记录 6h 退避, until=%d", until)
+	}
+	if until := farmHarvestBlockedUntil(roleID, specialLand); until != 0 {
+		t.Fatalf("特殊占位地块不应误记采摘退避, until=%d", until)
+	}
+}
