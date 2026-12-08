@@ -80,7 +80,7 @@ stateDiagram-v2
 - **拒绝无谓重试**：当执行中服务端返回特定错误码（例如：`体力不足`、`今日挑战次数已用完`、`等级未达到解锁要求`）时，该 Routine 必须立即进入 **语义智能熔断状态**。
 - **自动对齐恢复窗口**：系统将任务挂起至下一个逻辑重置时间点（如次日 `00:00`，或根据体力回复速率计算的具体时刻），而非在短时间内频繁重试消耗带宽与触发防挂检测。
 - **定点批量唤醒不得提前拉起语义冷却**：Routine 返回 `CooldownError` / `ErrAttemptsExhausted` / 体力或背包熔断后，调度器记录 `holdUntil`；`TriggerBatch`（`cron_times` 定点批量唤醒）在 `holdUntil` 到期前必须跳过该任务，否则「冷却结束再唤醒」「活动开启后再唤醒」的语义会被盘中重置覆盖（2026-11-16 18:01 魔王试炼 4 小时冷却被 18:01 批量唤醒抹掉、44 分钟后重复请求的实例）。到期后批量唤醒自动恢复，执行成功时清除 `holdUntil`。
-- **功能开放状态必须原生探测**：新增玩法在发业务请求前，先用 `RoleSession.CheckFunctionOpen` 调用 `Mod_Player_Base.check_function_open`（Module 0, Action 69），功能编号取自客户端 `FunctionTypeData.List`。回包 `TRUE=119` 才继续；`FALSE=120` 记 `INFO` 后跳过；未知标志位或协议异常按失败处理。禁止用“业务请求超时”反推功能未开放。若需要一次性获取全部已开放功能，可改用 `get_player_function`（Module 0, Action 6），其回包为 `[Int id, Byte isPlayed]` 列表。
+- **功能开放与前置条件必须探针前置（防静默丢包）**：发业务请求前必须优先使用 `RoleSession.IsFunctionOpen(functionID)`（底层 `0/6 get_player_function`，会话内缓存 30 分钟、角色升级自动失效、刷新超时沿用旧缓存并进入 2 分钟退避、冷启动超时 30 秒退避防风暴）；调度器中间件 `scheduler.WithFunctionID(id)` 亦优先零发包查询 `CachedFunctionOpen(id)`，仅当缓存冷启动或未命中时才回退 `CheckFunctionOpen`（`0/69`，回包 `119=开放 / 120=未开放`）。业务例程**严禁丢弃 `IsFunctionOpen` 错误**，严禁用“业务请求超时”反推功能未开放；对模块特有的静态/状态约束亦须前置过滤（例如 `dungeon_sweep` 仅向 Module 25 投递 `Missions.MissionType == 0` 普通关卡、`sa_union_worship` 优先读取 `572/1 SectMainInfo.AllianceID` 替代主服必丢包的 `413/4`、`herb_garden` 按 `15/171` 门控新旧药园、`st_union_ritual` 按 `119/145` 门控仙盟与威望、`void_worship` 按 `96` 门控混沌虚空、`jieyuan_box` 零发包复用 `CachedFunctionOpen(140/142)` 并在首次丢包后探测 `0/6`）。
 - **静默无回包的边界**：仅当原生探测本身无回包时，才按会话异常记录 `WARN` 并跳过本轮；主服只读探测必须使用独立短超时（见 `SessionConfig.SectQueryTimeout`），不得占用城镇/跨服会话的长超时预算。
 - **协议封装必须自带超时**：`RoleSession` 的每个协议封装方法都**不得**以调用方透传的 ctx 直接调用 `s.Call`。Routine 拿到的是调度器上下文（无 deadline），服务端静默丢包时会永久阻塞并冻结该角色的**全部**后续玩法（2026-11-10 叶公好龙 `check_function_open` 事故：调度协程挂死 24 分钟）。业务封装应设置 3~8 秒业务超时；`s.Call` 另对无 deadline 的调用兜底 30 秒，仅作最后防线。
 - **连续失败/静默丢包阈值（N 次失败退出）**：同一玩法连续 N 次（默认 3）失败后必须熔断本轮并挂起，禁止把整张目标/关卡列表逐个打一遍。计数**只能在业务动作真正成功时清零**：面板、进度、功能开放等前置探测成功不得清零，否则「面板正常、业务动作被丢弃」时计数每轮被重置，永远达不到阈值（2026-11-21 飞升灌注 / 万古神墟 / 无量劫海 / 灵域猎妖 / 轮回图录 / 叶公好龙 均出现此缺陷）。达到阈值后挂起至 `min(次日 00:05, 6 小时)`，到期后自动恢复探测。
@@ -186,7 +186,7 @@ stateDiagram-v2
   2. `session.GetPlayerState().BagCapacity > 0`（防止背包满导致掉落装备损毁）。
 - **关卡寻址算法**：
   1. 若配置中指定了 `TargetMissionID`，优先扫荡该关卡；
-  2. 若未指定，查询本地数据库 `data/gamedata.db` 中的 `Missions` 表，按 `01.ini` 的 `从高等级扫起=是` 选取当前等级允许的最高收益 BOSS 关卡。
+  2. 若未指定，查询本地数据库 `data/gamedata.db` 中的 `Missions` 表，按 `01.ini` 的 `从高等级扫起=是` 选取当前等级允许的最高收益 BOSS 关卡；`sweepEliteMissionsWithoutTown` 强制过滤 `MissionType == 0`（普通关卡），`MissionType == 1` 的精英首领（如 `457` 精英巫毒教主）统一交由 Module 35 城镇扫荡处理，严禁发往 `25/1` 触发静默丢包。
 - **发包时序**：
   1. 发送 `Module 25, Action 1 (0x00190001)` 发起扫荡；
   2. 解析回包扣减本地体力记录。若体力不足，触发熔断挂起。
@@ -220,6 +220,7 @@ stateDiagram-v2
 
 ### 3.2 药园农场 (`herb_garden`)
 - **调度策略**：`ScheduleLoop`，每 15 分钟巡视一次。
+- **功能探针门控**：入口先探测 `FunctionIDFarm (15)`，未开放直接跳过整个 Module 13 链路；购买新药园种子（`13/23`）前额外探测 `FunctionIDFarmNew (171)`，未开放直接跳过买种避免静默丢包。
 - **发包时序**：
   1. **查询状态**：发送 `Module 13, Action 0 (0x000D0000)`，获取 6 块土地的成熟计时；
   2. **收获作物**：遍历所有成熟土地，依次发送 `Module 13, Action 25 (0x000D0019)`；
