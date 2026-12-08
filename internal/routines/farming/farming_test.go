@@ -106,6 +106,10 @@ func TestHerbGardenRoutine_FullBusinessFlow(t *testing.T) {
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
 
 			// 药园核心业务流响应
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm, protocol.FunctionIDFarmNew, protocol.FunctionIDAgate,
+				}))
 			case protocol.ActionIDFarmGetInfo:
 				queryCalls.Add(1)
 				// 返回 3 块土地: 10(空闲), 11(成熟可摘), 12(种植中)
@@ -296,6 +300,10 @@ func TestHerbGardenRoutine_AbortsOnSilentDrop(t *testing.T) {
 				w.WriteUint8(protocol.SaintAreaStatusClose)
 				w.WriteUint16(0)
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm, protocol.FunctionIDFarmNew, protocol.FunctionIDAgate,
+				}))
 			case protocol.ActionIDFarmGetInfo:
 				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{Fields: []protocol.FarmField{
 					{LandID: 10, State: 1},
@@ -407,6 +415,10 @@ func TestHerbGardenRoutine_SkipsNonCoinSeed(t *testing.T) {
 				w.WriteUint8(protocol.SaintAreaStatusClose)
 				w.WriteUint16(0)
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm, protocol.FunctionIDFarmNew, protocol.FunctionIDAgate,
+				}))
 			case protocol.ActionIDFarmGetInfo:
 				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{Fields: []protocol.FarmField{
 					{LandID: 10, State: 1},

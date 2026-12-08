@@ -20,7 +20,7 @@ import (
 func TestVoidWorshipRoutine_OpenPanelThenLikeUnlikedMember(t *testing.T) {
 	var likeCalls, godRankCalls atomic.Int32
 	var likedUID atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStVoidOpen:
 			_ = protocol.WritePacket(conn, protocol.BuildStVoidPanelResultPacket(protocol.StVoidPanel{
@@ -64,7 +64,7 @@ func TestVoidWorshipRoutine_OpenPanelThenLikeUnlikedMember(t *testing.T) {
 
 func TestVoidWorshipRoutine_FallsBackToGodRankWhenPanelFails(t *testing.T) {
 	var godRankCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStVoidOpen:
 			_ = protocol.WritePacket(conn, protocol.BuildStVoidPanelResultPacket(protocol.StVoidPanel{
@@ -89,7 +89,7 @@ func TestVoidWorshipRoutine_FallsBackToGodRankWhenPanelFails(t *testing.T) {
 }
 
 func TestVoidWorshipRoutine_BothPanelsSilentDropCooldown(t *testing.T) {
-	sess := newSocialMockSession(t, func(net.Conn, *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(net.Conn, *protocol.Packet) {
 		// 652 与 500/1 均模拟服务端静默丢包。
 	})
 	defer sess.Close()
@@ -105,7 +105,7 @@ func TestVoidWorshipRoutine_BothPanelsSilentDropCooldown(t *testing.T) {
 
 func TestVoidWorshipRoutine_AllMembersAlreadyLikedSkipsGodRank(t *testing.T) {
 	var likeCalls, godRankCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStVoidOpen:
 			_ = protocol.WritePacket(conn, protocol.BuildStVoidPanelResultPacket(protocol.StVoidPanel{
@@ -133,5 +133,34 @@ func TestVoidWorshipRoutine_AllMembersAlreadyLikedSkipsGodRank(t *testing.T) {
 	}
 	if godRankCalls.Load() != 0 {
 		t.Fatalf("虚空膜拜已完成不应回退 500/1 大神榜, got %d", godRankCalls.Load())
+	}
+}
+
+// TestVoidWorshipRoutine_ChaosVoidClosedSkips652DirectlyToGodRank 验证混沌虚空(96)未开放时
+// 跳过 652/1 直接走 500/1 大神榜，零静默丢包。
+func TestVoidWorshipRoutine_ChaosVoidClosedSkips652DirectlyToGodRank(t *testing.T) {
+	var voidOpenCalls, godRankCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(nil))
+		case protocol.ActionIDStVoidOpen:
+			voidOpenCalls.Add(1)
+		case protocol.ActionIDGodRankWorship:
+			godRankCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildNpcFriendshipActionCodePacket(
+				protocol.ActionIDGodRankWorship, protocol.GodRankResultSuccess))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewVoidWorshipRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("void worship: %v", err)
+	}
+	if voidOpenCalls.Load() != 0 {
+		t.Fatalf("混沌虚空未开放时不得发送 652/1，实际 %d 次", voidOpenCalls.Load())
+	}
+	if godRankCalls.Load() != 1 {
+		t.Fatalf("混沌虚空未开放时应直接走 500/1 大神榜，实际 %d 次", godRankCalls.Load())
 	}
 }

@@ -303,6 +303,23 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFaction)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("仙盟功能开放状态查询失败，稍后重试", "role_id", session.RoleID(), "err", fErr)
+				return scheduler.NewCooldown(10*time.Minute, "仙盟功能开放状态查询失败")
+			}
+			if !open {
+				slog.Info("仙盟功能未开放，跳过仙盟上香与魔神挑战",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDFaction)
+				return scheduler.ErrConditionNotMet
+			}
+			// 威望功能(145)门控 179/10 神像面板与 179/11 上香：未开放时 179/10 会被静默丢弃 2×8s，
+			// 179/11 返回 21(POWER_FAME_FUN_NOT_OPEN)（2026-12-08 s1 实测）。提前由 0/6 缓存判定可彻底避免丢包。
+			powerFameOpen, _ := session.IsFunctionOpen(ctx, protocol.FunctionIDPowerFame)
+
 			cross, err := openStUnionSession(ctx, session)
 			if err != nil {
 				slog.Info("仙盟跨服会话建立失败，稍后重试",
@@ -324,17 +341,23 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 1. 仙盟上香（仅铜钱档）。抓包顺序：179/0 许愿树 → 179/10 神像 → 179/11 上香。
-			// 179/0 首字节是活动状态；HAS_FINISH(6) 时活动已结束，179/10 仍返回
-			// 历史记录，但 179/11 必然被静默丢弃，故直接跳过写请求。
-			treeResp := call(protocol.BuildStUnionTreeInfoPacket(), protocol.ActionIDStUnionTreeInfo)
-			activityFinished := false
-			if treeResp != nil {
-				if st, stErr := protocol.ParseStUnionTreeStatus(treeResp.Payload); stErr == nil {
-					if st == protocol.StUnionActivityHasFinish {
-						activityFinished = true
-						scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
-						slog.Info("仙盟上香活动已结束，跳过 179/10/179/11",
-							"role_id", session.RoleID(), "status", st)
+			// 威望功能(145)未开放时直接跳过 179/0、179/10、179/11，继续检查 337 魔神挑战。
+			activityFinished := !powerFameOpen
+			if !powerFameOpen {
+				slog.Info("威望功能未开放，跳过仙盟神像上香(179/10、179/11)",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDPowerFame)
+			} else {
+				// 179/0 首字节是活动状态；HAS_FINISH(6) 时活动已结束，179/10 仍返回
+				// 历史记录，但 179/11 必然被静默丢弃，故直接跳过写请求。
+				treeResp := call(protocol.BuildStUnionTreeInfoPacket(), protocol.ActionIDStUnionTreeInfo)
+				if treeResp != nil {
+					if st, stErr := protocol.ParseStUnionTreeStatus(treeResp.Payload); stErr == nil {
+						if st == protocol.StUnionActivityHasFinish {
+							activityFinished = true
+							scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
+							slog.Info("仙盟上香活动已结束，跳过 179/10/179/11",
+								"role_id", session.RoleID(), "status", st)
+						}
 					}
 				}
 			}

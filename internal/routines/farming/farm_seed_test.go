@@ -268,6 +268,10 @@ func TestHerbGardenRoutine_RetriesAnotherSeedAfterDrop(t *testing.T) {
 				w.WriteUint8(protocol.SaintAreaStatusClose)
 				w.WriteUint16(0)
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm, protocol.FunctionIDFarmNew, protocol.FunctionIDAgate,
+				}))
 			case protocol.ActionIDFarmGetInfo:
 				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{Fields: []protocol.FarmField{
 					{LandID: 10, State: 1},
@@ -423,6 +427,10 @@ func TestHerbGardenRoutine_SkipsSpecialLandAndBacksOffUnharvestable(t *testing.T
 				w.WriteUint8(protocol.SaintAreaStatusClose)
 				w.WriteUint16(0)
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDSaintAreaStatus, w.Bytes()))
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm, protocol.FunctionIDFarmNew, protocol.FunctionIDAgate,
+				}))
 			case protocol.ActionIDFarmGetInfo:
 				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{Fields: []protocol.FarmField{
 					{LandID: specialLand, State: 1},
@@ -503,5 +511,121 @@ func TestHerbGardenRoutine_SkipsSpecialLandAndBacksOffUnharvestable(t *testing.T
 	}
 	if until := farmHarvestBlockedUntil(roleID, specialLand); until != 0 {
 		t.Fatalf("特殊占位地块不应误记采摘退避, until=%d", until)
+	}
+}
+
+// TestHerbGardenRoutine_SkipsSeedBuyWhenFarmNewClosed 验证果园(171)未开放时跳过 13/23 购种，
+// 不触发静默丢包，同时仍继续巡检土地。
+func TestHerbGardenRoutine_SkipsSeedBuyWhenFarmNewClosed(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	var buyCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				// 仅开放基础药园(15)，未开放果园(171)
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm,
+				}))
+			case protocol.ActionIDFarmGetInfo:
+				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{
+					Fields: []protocol.FarmField{{LandID: 10, State: 1}},
+				})
+				_ = protocol.WritePacket(c2, resp)
+			case protocol.ActionIDFarmGetPlantState:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDFarmGetPlantState, w.Bytes()))
+			case protocol.ActionIDFarmGetSeeds:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt32(176).WriteInt32(0).WriteInt32(3).WriteInt32(100).WriteInt32(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionIDFarmGetSeeds, w.Bytes()))
+			case protocol.ActionIDFarmBuySeed:
+				buyCalls.Add(1)
+			case protocol.ActionIDFarmPlant:
+				resp, _ := protocol.BuildFarmPlantResultPacket(protocol.FarmPlantResult{Success: false, LandID: 10})
+				_ = protocol.WritePacket(c2, resp)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role-farm-no-farmnew",
+		RoleName:      "未开果园角色",
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Coins = 10_000_000 })
+
+	if err := NewHerbGardenRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := buyCalls.Load(); got != 0 {
+		t.Fatalf("果园(171)未开放时不得发送 13/23 购种请求，实际发送 %d 次", got)
+	}
+}
+
+// TestRuneRefineRoutine_SkipsWhenAgateClosed 验证聚宝盆(88)未开放时跳过 16/3 查询，避免 8s 静默丢包。
+func TestRuneRefineRoutine_SkipsWhenAgateClosed(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	var runeCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDRune,
+				}))
+			case protocol.ActionIDRuneBatchList:
+				runeCalls.Add(1)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role-rune-no-agate",
+		RoleName:      "未开聚宝盆角色",
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := NewRuneRefineRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := runeCalls.Load(); got != 0 {
+		t.Fatalf("聚宝盆(88)未开放时不得发送 16/3，实际发送 %d 次", got)
 	}
 }

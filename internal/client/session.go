@@ -259,9 +259,11 @@ type RoleSession struct {
 	factionAvailable atomic.Bool
 
 	// functionMu 保护已开放功能列表缓存 (Mod_Player_Base.get_player_function)。
-	functionMu   sync.RWMutex
-	functionOpen map[int32]bool
-	functionAt   time.Time
+	functionMu         sync.RWMutex
+	functionOpen       map[int32]bool
+	functionAt         time.Time
+	functionLevel      int
+	functionRetryAfter time.Time
 }
 
 // NewRoleSession 构造一个新的角色会话实例。
@@ -1361,6 +1363,10 @@ func (s *RoleSession) runLoop() {
 		// 全量资产同步标志按连接计算：新连接握手步 4 成功前保持 false。
 		s.playerStateSynced.Store(false)
 		s.transportMu.Unlock()
+		// 新连接建立后立即解除 0/6 失败退避，保留已开放功能缓存（已解锁功能不会回退）。
+		s.functionMu.Lock()
+		s.functionRetryAfter = time.Time{}
+		s.functionMu.Unlock()
 
 		// 2. 启动本代连接的读循环
 		t.startReadLoop(func(pkt *protocol.Packet) {

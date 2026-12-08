@@ -700,6 +700,12 @@ func sweepEliteMissionsWithoutTown(
 			if mErr != nil || mi == nil {
 				continue
 			}
+			// Module 25 (Mod_MissionPractice_Base 25/1) 仅受理普通副本子关卡 (MissionType=0)；
+			// MissionType=1 为精英 Boss 关卡（归属 Module 35），发往 25/1 会被服务端静默丢弃
+			// （2026-12-08 qq.log 实测 dungeon_id=312 -> mission_id=457 精英巫毒教主恒定 10s 超时并误报体力耗尽）。
+			if mi.Type != 0 {
+				continue
+			}
 			if maxQuestMap > 0 && mi.MapID > maxQuestMap {
 				continue
 			}

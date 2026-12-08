@@ -40,6 +40,18 @@ func NewFindImmortalRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFindImmortal)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("喜从天降功能开放状态查询失败，本轮跳过", "role_id", session.RoleID(), "err", fErr)
+				return scheduler.NewCooldown(10*time.Minute, "喜从天降功能开放状态查询失败")
+			}
+			if !open {
+				slog.Info("喜从天降功能未开放，跳过", "role_id", session.RoleID(), "function_id", protocol.FunctionIDFindImmortal)
+				return nil
+			}
 			slog.Info("正在执行益智任务: 喜从天降画龙鱼 (免费流程)", "role_id", session.RoleID())
 
 			executeFindImmortalFish(ctx, session, jitter)

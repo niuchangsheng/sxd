@@ -207,6 +207,17 @@ func NewJieYuanBoxRoutine(cfgs ...JieYuanBoxConfig) scheduler.ActivityRoutine {
 				return nil
 			}
 
+			// 零发包复用已有 0/6 功能缓存：若此前已确认结缘(140)与结缘宝箱(142)均未开放，
+			// 不再触发 528/1 + 232/34（docs/protocol-spec.md 4.27：功能未开放时 232/30 仍返回
+			// 背包内宝箱，但 232/34 会被服务端静默丢弃）。
+			if open140, known := session.CachedFunctionOpen(protocol.FunctionIDLinkFate); known && !open140 {
+				if open142, _ := session.CachedFunctionOpen(protocol.FunctionIDLinkFateBox); !open142 {
+					slog.Info("结缘功能未开放（复用 0/6 缓存），跳过结缘宝箱开启以避免静默丢包",
+						"role_id", session.RoleID(), "boxes", len(openable))
+					return scheduler.NewCooldown(12*time.Hour, "结缘功能未开放")
+				}
+			}
+
 			var totalOpened int
 
 			// altQualityTried 记录已做过「0 档自动合成」变体探测的箱型，每进程每种一次。
@@ -279,6 +290,17 @@ func NewJieYuanBoxRoutine(cfgs ...JieYuanBoxConfig) scheduler.ActivityRoutine {
 							remaining = afterCount
 							kit.Sleep(ctx, 50*time.Millisecond)
 							continue
+						}
+						// 首次 232/34 静默丢包且库存未变化时，先用 0/6 探针核实结缘(140/142)是否已开放：
+						// 若未开放（如 s1 lv130），直接跳过 8s 的 0 档重试并冷却 12 小时，同时缓存 0/6 供后续轮次零丢包跳过。
+						if ok && afterCount >= remaining {
+							if open140, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDLinkFate); fErr == nil && !open140 {
+								if open142, _ := session.CachedFunctionOpen(protocol.FunctionIDLinkFateBox); !open142 {
+									slog.Info("结缘宝箱开箱无回包且 0/6 确认结缘(140/142)未开放，跳过 0 档重试并暂缓 12 小时",
+										"role_id", session.RoleID(), "item_id", box.ItemID, "before", remaining)
+									return scheduler.NewCooldown(12*time.Hour, "结缘功能未开放")
+								}
+							}
 						}
 						// 变体探测：普通结缘宝箱 (3937) 在 autoMergeQuality=4 下长期被
 						// 静默丢弃，而同轮的 3938/3941 正常。用 0 档（不自动合成）对

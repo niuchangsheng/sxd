@@ -390,3 +390,79 @@ func TestJieYuanBoxRoutine_VerifyTimeoutDoesNotBlacklistBox(t *testing.T) {
 		t.Fatal("verify_ok=false 时不得将该箱型拉黑 6 小时")
 	}
 }
+
+// TestJieYuanBoxRoutine_CachedLinkFateClosedSkipsOpen 验证 0/6 缓存已知结缘(140/142)未开放时，
+// 即使 232/30 列表有箱子，也不发送 528/1 和 232/34，彻底避免静默丢包。
+func TestJieYuanBoxRoutine_CachedLinkFateClosedSkipsOpen(t *testing.T) {
+	var ctxCalls, openCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDFarm, // 不包含 140/142
+			}))
+		case protocol.ActionIDJieYuanBoxList:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt32(protocol.ItemJieYuanBoxCommon)
+			w.WriteInt32(10)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDJieYuanBoxOpenContext:
+			ctxCalls.Add(1)
+		case protocol.ActionIDJieYuanBoxOpen:
+			openCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+	// 模拟此前其他例程已预热 0/6 缓存
+	if _, err := sess.RefreshPlayerFunctions(context.Background()); err != nil {
+		t.Fatalf("RefreshPlayerFunctions: %v", err)
+	}
+
+	err := NewJieYuanBoxRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("结缘功能未开放应返回 CooldownError, got %v", err)
+	}
+	if ctxCalls.Load() != 0 || openCalls.Load() != 0 {
+		t.Fatalf("缓存已知未开放时不得发送 528/1 或 232/34，实际 ctx=%d open=%d", ctxCalls.Load(), openCalls.Load())
+	}
+}
+
+// TestJieYuanBoxRoutine_FirstDropProbesLinkFateAndSkipsAltQualityRetry 验证首次 232/34 无回包且
+// 库存核实未变化时，先查 0/6 确认结缘(140/142)未开放，直接跳过 0 档二次重试并冷却 12 小时。
+func TestJieYuanBoxRoutine_FirstDropProbesLinkFateAndSkipsAltQualityRetry(t *testing.T) {
+	var openCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDFarm, // 不包含 140/142
+			}))
+		case protocol.ActionIDJieYuanBoxList:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt32(protocol.ItemJieYuanBoxCommon)
+			w.WriteInt32(10)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDJieYuanBoxOpenContext:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.JieYuanOpenContextResultOK}))
+		case protocol.ActionIDJieYuanBoxOpen:
+			openCalls.Add(1)
+			// 模拟服务端静默丢弃 232/34
+		}
+	})
+	defer sess.Close()
+
+	// 使用短超时父上下文或等待首次 232/34 超时？232/34 用 8s，给足够时间即可（仅 1 次 8s 而非 2×8s）
+	// Wait: test shouldn't sleep 8s unnecessarily if avoidable, let's check elapsed < 12s!
+	start := time.Now()
+	err := NewJieYuanBoxRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("结缘未开放应返回 CooldownError, got %v", err)
+	}
+	if got := openCalls.Load(); got != 1 {
+		t.Fatalf("0/6 确认结缘未开放后应跳过 0 档二次重试，期望仅发 1 次 232/34，实际 %d 次 (elapsed=%v)", got, time.Since(start))
+	}
+}

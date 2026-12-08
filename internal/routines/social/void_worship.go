@@ -49,8 +49,22 @@ func NewVoidWorshipRoutine() scheduler.ActivityRoutine {
 				return resp
 			}
 
+			// 0. 先用 0/6 缓存探测混沌虚空(96)是否开放：
+			//   - 查询本身失败时直接退避，避免在连接抖动期连续叠加 652/1 + 500/1 两次 8s 超时；
+			//   - 明确未开放时直接跳过 652/1 进入 500/1 大神榜兜底，零静默丢包。
+			chaosVoidOpen, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDChaosVoid)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("仙界虚空功能开放状态查询失败，稍后重试", "role_id", session.RoleID(), "err", fErr)
+				return scheduler.NewCooldown(10*time.Minute, "仙界虚空功能开放状态查询失败")
+			}
+
 			// 1. 优先走仙界虚空 652：open_panel 取 st_info_list → like 膜拜。
-			if openResp := call(protocol.BuildStVoidOpenPacket(), protocol.ActionIDStVoidOpen); openResp != nil {
+			if !chaosVoidOpen {
+				slog.Info("混沌虚空功能(96)未开放，直接走大神榜膜拜", "role_id", session.RoleID())
+			} else if openResp := call(protocol.BuildStVoidOpenPacket(), protocol.ActionIDStVoidOpen); openResp != nil {
 				panel, pErr := protocol.ParseStVoidPanelResult(openResp.Payload)
 				if pErr != nil {
 					slog.Warn("解析仙界虚空面板失败", "role_id", session.RoleID(), "err", pErr)
@@ -124,7 +138,10 @@ func NewVoidWorshipRoutine() scheduler.ActivityRoutine {
 			} else if abort := caller.AbortErr(); abort != nil {
 				return abort
 			} else {
-				slog.Info("仙界虚空主面板无回包，回退大神榜膜拜", "role_id", session.RoleID())
+				// 混沌虚空功能已开放但 652/1 无回包，说明当前存在服务端抖动或静默丢包，
+				// 直接进入冷却重试，不再继续向同条会话叠加一次 8s 的 500/1 超时。
+				slog.Info("仙界虚空主面板无回包，稍后重试", "role_id", session.RoleID())
+				return scheduler.NewCooldown(30*time.Minute, "仙界虚空主面板无回包")
 			}
 
 			// 2. 兜底：大神榜 500/1 worship。

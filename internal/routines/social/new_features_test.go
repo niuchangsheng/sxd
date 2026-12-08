@@ -12,6 +12,27 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
+
+// newSocialOpenMockSession 与 newSocialMockSession 相同，但自动响应 0/6 (get_player_function)，
+// 默认开放仙盟(119)、威望(145)、圣域(165)、混沌虚空(96)、结缘(140/142)等社交功能。
+func newSocialOpenMockSession(t *testing.T, handler func(net.Conn, *protocol.Packet)) *client.RoleSession {
+	t.Helper()
+	return newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDPlayerGetFunctions {
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDFaction,
+				protocol.FunctionIDPowerFame,
+				protocol.FunctionIDSaintArea,
+				protocol.FunctionIDChaosVoid,
+				protocol.FunctionIDLinkFate,
+				protocol.FunctionIDLinkFateBox,
+			}))
+			return
+		}
+		handler(conn, pkt)
+	})
+}
+
 func newSocialMockSession(t *testing.T, handler func(net.Conn, *protocol.Packet)) *client.RoleSession {
 	return newSocialMockSessionWithItemNum(t, 100, handler)
 }

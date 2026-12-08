@@ -40,7 +40,7 @@ func TestSaUnionWorshipRoutine_FailureCooldown(t *testing.T) {
 	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
 		return nil, errors.New("未加入仙盟")
 	})
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -65,7 +65,7 @@ func TestSaUnionWorshipRoutine_BusinessFailureNotCounted(t *testing.T) {
 	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
 		return nil, errors.New("未加入仙盟")
 	})
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -93,7 +93,7 @@ func TestSaUnionWorshipRoutine_Success(t *testing.T) {
 	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
 		return nil, errors.New("未加入仙盟")
 	})
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -117,7 +117,7 @@ func TestSaUnionWorshipRoutine_ActivityClosed(t *testing.T) {
 		return nil, errors.New("未加入仙盟")
 	})
 	var worshipCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -157,7 +157,7 @@ func TestSaUnionWorshipRoutine_ActivityClosedJoinedUnion(t *testing.T) {
 		return nil, errors.New("未加入仙盟")
 	})
 	var worshipCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -196,7 +196,7 @@ func TestSaUnionWorshipRoutine_NoCoinTimes(t *testing.T) {
 		return nil, errors.New("未加入仙盟")
 	})
 	var worshipCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -219,7 +219,7 @@ func TestSaUnionWorshipRoutine_NoCoinTimes(t *testing.T) {
 // 都走城镇会话；主服会话不应再收到膜拜写请求。
 func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
 	var townWorshipCalls atomic.Int32
-	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -243,7 +243,7 @@ func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
 	})
 
 	var mainWorshipCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -269,7 +269,7 @@ func TestSaUnionWorshipRoutine_UsesSectTownSession(t *testing.T) {
 // 面板总次数为 0 时，413/4 圣盟成员查询走主服会话而非城镇会话（避免城镇服 8s 超时）。
 func TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership(t *testing.T) {
 	var townMembershipCalls, mainMembershipCalls atomic.Int32
-	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionWorshipPanel:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(
@@ -285,7 +285,7 @@ func TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership(t *tes
 		return town, nil
 	})
 
-	mainSess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	mainSess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDSaUnionPlayerInfo:
 			mainMembershipCalls.Add(1)
@@ -322,7 +322,7 @@ func TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership(t *tes
 func TestSaUnionWorshipRoutine_MembershipProbeMutedAfterDrop(t *testing.T) {
 	var mainProbeCalls atomic.Int32
 	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
-		town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 			if pkt.ActionID == protocol.ActionIDSaUnionWorshipPanel {
 				_ = protocol.WritePacket(conn, protocol.NewPacket(
 					protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
@@ -332,7 +332,7 @@ func TestSaUnionWorshipRoutine_MembershipProbeMutedAfterDrop(t *testing.T) {
 		return town, nil
 	})
 
-	mainSess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	mainSess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		if pkt.ActionID == protocol.ActionIDSaUnionPlayerInfo {
 			mainProbeCalls.Add(1)
 			// 模拟主服静默丢弃 413/4
@@ -351,5 +351,85 @@ func TestSaUnionWorshipRoutine_MembershipProbeMutedAfterDrop(t *testing.T) {
 	}
 	if got := mainProbeCalls.Load(); got != 1 {
 		t.Fatalf("413/4 首次无回包后应缓存静默，仅探测 1 次, got %d", got)
+	}
+}
+
+// TestSaUnionWorshipRoutine_UsesSectMainInfoAllianceAvoids413Drop 验证仙盟城镇面板全 0 时，
+// 优先在已打开的城镇会话上查询 572/1 (SectMainInfo.AllianceID) 并缓存，彻底不发会静默丢包的主服 413/4。
+func TestSaUnionWorshipRoutine_UsesSectMainInfoAllianceAvoids413Drop(t *testing.T) {
+	buildSectMainInfoPayload := func(sectID, allianceID int32) []byte {
+		w := protocol.NewWriter()
+		w.WriteUint8(0)       // result=0
+		w.WriteInt32(sectID)  // self_sect_id
+		w.WriteInt32(1)       // self_job_id
+		w.WriteString("烟雨阁") // sect_name
+		w.WriteInt32(10)      // sect_level
+		w.WriteInt32(0).WriteInt32(0).WriteInt32(0) // exp, salary, pos_id
+		w.WriteString("").WriteString("")           // stunt, purpose
+		w.WriteInt32(0).WriteInt32(0)               // create_ts, leader_app_id
+		w.WriteString("").WriteString("")           // leader_name, creater_name
+		for i := 0; i < 6; i++ {
+			w.WriteInt32(0)
+		}
+		w.WriteUint16(0)         // top players count = 0
+		w.WriteInt32(allianceID) // alliance_id
+		w.WriteInt32(1)          // sect_scene
+		return w.Bytes()
+	}
+
+	for _, tc := range []struct {
+		name       string
+		allianceID int32
+		wantMin    time.Duration
+		wantMax    time.Duration
+	}{
+		{name: "已加入圣盟活动未开放6h", allianceID: 12, wantMin: 5 * time.Hour, wantMax: 7 * time.Hour},
+		{name: "未加入圣盟12h", allianceID: 0, wantMin: 11 * time.Hour, wantMax: 13 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var main413Calls, town572Calls atomic.Int32
+			stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+				town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+					switch pkt.ActionID {
+					case protocol.ActionIDSaUnionWorshipPanel:
+						_ = protocol.WritePacket(conn, protocol.NewPacket(
+							protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+					case 0x023C0001:
+						town572Calls.Add(1)
+						_ = protocol.WritePacket(conn, protocol.NewPacket(0x023C0001, buildSectMainInfoPayload(20, tc.allianceID)))
+					}
+				})
+				saUnionTownSectID.Store(town, int32(20))
+				t.Cleanup(func() {
+					saUnionTownSectID.Delete(town)
+					town.Close()
+				})
+				return town, nil
+			})
+
+			mainSess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+				if pkt.ActionID == protocol.ActionIDSaUnionPlayerInfo {
+					main413Calls.Add(1)
+				}
+			})
+			defer mainSess.Close()
+			sectAllianceCache.Delete(mainSess.RoleID())
+			t.Cleanup(func() { sectAllianceCache.Delete(mainSess.RoleID()) })
+
+			err := NewSaUnionWorshipRoutine().Execute(context.Background(), mainSess, nil)
+			var cd *scheduler.CooldownError
+			if !errors.As(err, &cd) {
+				t.Fatalf("期望 CooldownError, got %v", err)
+			}
+			if d := time.Until(cd.Until); d < tc.wantMin || d > tc.wantMax {
+				t.Fatalf("冷却时间 = %v, want [%v, %v]", d, tc.wantMin, tc.wantMax)
+			}
+			if town572Calls.Load() != 1 {
+				t.Fatalf("应通过城镇会话查询 572/1 一次，实际 %d 次", town572Calls.Load())
+			}
+			if main413Calls.Load() != 0 {
+				t.Fatalf("不应再向主服发 413/4，实际 %d 次", main413Calls.Load())
+			}
+		})
 	}
 }

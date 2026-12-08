@@ -11,6 +11,7 @@ import (
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -145,6 +146,19 @@ func NewRuneRefineRoutine() scheduler.ActivityRoutine {
 
 			if _, blocked := runeRefineBlocked.Load(session); blocked {
 				slog.Debug("符文批量炼化本会话不可用，跳过", "role_id", session.RoleID())
+				return nil
+			}
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDAgate)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("聚宝盆/批量神符功能开放状态查询失败，本轮跳过", "role_id", session.RoleID(), "err", fErr)
+				return nil
+			}
+			if !open {
+				slog.Info("聚宝盆/批量神符功能未开放，跳过 16/3 查询",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDAgate)
 				return nil
 			}
 			cCtx, cCancel := context.WithTimeout(ctx, callTimeout)

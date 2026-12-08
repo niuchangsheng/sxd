@@ -19,7 +19,7 @@ var dailyAutomationFunctionIDs = []int32{
 	protocol.FunctionIDShanhaiWorld, protocol.FunctionIDEudemons,
 	protocol.FunctionIDDestinySword, protocol.FunctionIDLinkFate,
 	protocol.FunctionIDPartnerLink, protocol.FunctionIDSaintArea,
-	protocol.FunctionIDFaction, protocol.FunctionIDTreasureHouse,
+	protocol.FunctionIDFateHunt, protocol.FunctionIDFaction, protocol.FunctionIDTreasureHouse,
 	protocol.FunctionIDStTrials, protocol.FunctionIDStPracticeRoom,
 	protocol.FunctionIDTravelEvent, protocol.FunctionIDRollCake,
 	protocol.FunctionIDPartnerPractice, protocol.FunctionIDPartnerExpedition,

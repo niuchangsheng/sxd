@@ -124,6 +124,24 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 				_ = jitter.Wait(ctx)
 			}
 
+			// 1.5 在进入 Module 13 强 PrevAct 链前先用 0/6 缓存探测药园(15)与新版果园(171)开放状态：
+			//   - 药园未开放时直接跳过，避免无谓发包；
+			//   - 果园(171)未开放时跳过 13/23 购种（2026-12-08 s1 lv130 实测 13/23 连续 2×8s 静默丢包，
+			//     s0 lv300 正常购种），仍继续采摘与使用库存种子/摇钱树。
+			farmOpen, fnErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFarm)
+			if fnErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fnErr); ok {
+					return abortErr
+				}
+				slog.Info("药园功能开放状态查询失败，本轮跳过", "role_id", session.RoleID(), "err", fnErr)
+				return scheduler.NewCooldown(10*time.Minute, "药园功能开放状态查询失败")
+			}
+			if !farmOpen {
+				slog.Info("药园功能未开放，跳过", "role_id", session.RoleID(), "function_id", protocol.FunctionIDFarm)
+				return nil
+			}
+			farmNewOpen, _ := session.IsFunctionOpen(ctx, protocol.FunctionIDFarmNew)
+
 			slog.Info("正在执行资源任务: 药园土地巡检、成熟采摘与播种", "role_id", session.RoleID())
 
 			callWithTimeout := func(pkt *protocol.Packet, expectedAct uint32) (*protocol.Packet, error) {
@@ -278,6 +296,11 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 				buyDrops := 0
 			seedBuy:
 				for _, targetSeedID := range farmPurchaseCandidates(seedsRes.Seeds) {
+					if !farmNewOpen {
+						slog.Info("果园功能未开放，跳过 13/23 药园种子补仓（继续巡检土地与库存播种）",
+							"role_id", session.RoleID(), "function_id", protocol.FunctionIDFarmNew)
+						break
+					}
 					if blockedUntil := farmSeedBuyBlockedUntil(session.RoleID()); blockedUntil > time.Now().Unix() {
 						slog.Info("药园种子购买近期被服务端静默丢弃，退避期间跳过补仓",
 							"role_id", session.RoleID(),

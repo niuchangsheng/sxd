@@ -394,13 +394,18 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 		}
 	}
 
-	// 横切前置守卫：原生功能开放探测 (Mod_Player_Base.check_function_open)
+	// 横切前置守卫：原生功能开放探测。
+	// 优先复用会话内 0/6 (get_player_function) 已确认开放的缓存，避免向服务端发送
+	// 易被间歇性静默丢弃的 0/69 (check_function_open) 探测包。
 	if b.functionID > 0 && session != nil {
-		// 0/69 探测被静默丢弃多为 PrevAct 链失步（2026-11-29 回忆之境实测），
-		// 新会话设计下不再用 EnsureFreshConnection 拆毁健康 transport：改用重
-		// 同步锚点在同一代连接上重试一次，仍失败则按断线/丢包语义交回调度器。
 		probeInconclusive := false
-		open, err := session.CheckFunctionOpenResync(ctx, b.functionID)
+		var open bool
+		var err error
+		if cachedOpen, known := session.CachedFunctionOpen(b.functionID); known && cachedOpen {
+			open = true
+		} else {
+			open, err = session.CheckFunctionOpenResync(ctx, b.functionID)
+		}
 		if err != nil {
 			if errors.Is(err, client.ErrNotConnected) || errors.Is(err, client.ErrSessionClosed) {
 				return client.ErrNotConnected

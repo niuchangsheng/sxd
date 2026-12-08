@@ -118,10 +118,15 @@ func NewBeelzebubTrialsRoutine(cfg BeelzebubTrialsConfig) scheduler.ActivityRout
 			if err != nil {
 				if errors.Is(err, client.ErrBeelzebubTrialsNoResponse) {
 					// 已根因定位为 s0 服务端账号/版本限制（详见 docs/protocol-spec.md 4.12），
-					// 换载荷/换关卡/换会话均无法恢复；延长冷却，减少无效请求。
-					slog.Info("魔王试炼建队被服务端拒绝（账号/版本限制），稍后重试",
-						"role_id", session.RoleID())
-					return scheduler.NewCooldown(4*time.Hour, "魔王试炼建队被服务端拒绝")
+					// 换载荷/换关卡/换会话均无法恢复；当日挂起至次日 00:05 复查，避免每 4 小时反复触发 3×4s 静默丢包。
+					now := time.Now()
+					nextReset := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 5, 0, 0, now.Location())
+					if nextReset.Sub(now) < 4*time.Hour {
+						nextReset = now.Add(4 * time.Hour)
+					}
+					slog.Info("魔王试炼建队被服务端拒绝（账号/版本限制），挂起至次日复查",
+						"role_id", session.RoleID(), "wake_at", nextReset)
+					return scheduler.NewCooldownUntil(nextReset, "魔王试炼建队被服务端拒绝")
 				}
 				if errors.Is(err, client.ErrBeelzebubTrialsChallengeFailed) {
 					// 连续多关被业务码拒绝（如 code=6 试炼ID无效）：

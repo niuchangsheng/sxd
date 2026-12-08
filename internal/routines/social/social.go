@@ -86,6 +86,9 @@ func NewGuildActivitiesRoutine() scheduler.ActivityRoutine {
 			} else if mainInfo, pErr := protocol.ParseSectMainInfoResult(mainResp.Payload); pErr != nil {
 				slog.Warn("解析仙盟主页失败", "role_id", session.RoleID(), "err", pErr)
 			} else {
+				if mainInfo.Result == 0 {
+					recordSectAlliance(session.RoleID(), mainInfo.SelfSectID, mainInfo.AllianceID)
+				}
 				slog.Info("仙盟主页",
 					"role_id", session.RoleID(),
 					"result", mainInfo.Result,
@@ -446,13 +449,17 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 0. 功能开放检查：使用 Mod 0 Act 6 的会话缓存。
-			// 逐功能的 check_function_open 会被服务端静默丢弃，探测失败时继续走面板查询，
-			// 由面板结果判定玩法可用性 (线上 s0 已实测面板可正常返回)。
+			// 查询失败时严禁继续发业务请求，避免在服务端抖动期放大静默超时。
 			open, chkErr := session.IsFunctionOpen(ctx, protocol.FunctionIDWorshipMars)
 			if chkErr != nil {
-				slog.Info("查询膜拜功能开放状态失败，继续尝试面板查询",
+				if abortErr, ok := kit.IsAbortErr(chkErr); ok {
+					return abortErr
+				}
+				slog.Info("查询膜拜功能开放状态失败，本轮跳过",
 					"role_id", session.RoleID(), "err", chkErr)
-			} else if !open {
+				return scheduler.NewCooldown(10*time.Minute, "膜拜功能开放状态查询失败")
+			}
+			if !open {
 				slog.Info("膜拜功能未开启，跳过", "role_id", session.RoleID())
 				return nil
 			}

@@ -41,8 +41,9 @@ const (
 	StUnionIncenseNoCoin     uint8 = 17
 	StUnionIncenseNoIngot    uint8 = 18
 	StUnionIncenseNoVip      uint8 = 19
-	StUnionIncenseLevelLimit uint8 = 20
-	StUnionIncenseTodayLimit uint8 = 22
+	StUnionIncenseLevelLimit       uint8 = 20
+	StUnionIncensePowerFameNotOpen uint8 = 21
+	StUnionIncenseTodayLimit       uint8 = 22
 )
 
 // 337 魔神挑战结果码。
@@ -330,6 +331,8 @@ func StUnionIncenseResultText(code uint8) string {
 		return "VIP 不足"
 	case StUnionIncenseLevelLimit:
 		return "仙盟等级不足"
+	case StUnionIncensePowerFameNotOpen:
+		return "威望功能未开放"
 	case StUnionIncenseTodayLimit:
 		return "今日已达上限"
 	default:

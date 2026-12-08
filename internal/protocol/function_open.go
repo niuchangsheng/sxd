@@ -43,8 +43,24 @@ const (
 	FunctionIDPartnerLink int32 = 166
 	// FunctionIDSaintArea 圣域功能编号 (FunctionTypeData: SaintArea)
 	FunctionIDSaintArea int32 = 165
-	// FunctionIDFaction 帮派功能编号 (FunctionTypeData: Faction)
+	// FunctionIDFaction 仙盟功能编号 (FunctionTypeData: st_union=119，历史沿用名)
 	FunctionIDFaction int32 = 119
+	// FunctionIDFactionClassic 传统帮派功能编号 (FunctionTypeData: Faction=13)
+	FunctionIDFactionClassic int32 = 13
+	// FunctionIDFarm 药园基础功能编号 (FunctionTypeData: Farm=15)
+	FunctionIDFarm int32 = 15
+	// FunctionIDFarmNew 新版果园/药园种子商店功能编号 (FunctionTypeData: FarmNew=171，门控 13/23 购种)
+	FunctionIDFarmNew int32 = 171
+	// FunctionIDRune 招财神符功能编号 (FunctionTypeData: Rune=26)
+	FunctionIDRune int32 = 26
+	// FunctionIDAgate 聚宝盆/批量神符功能编号 (FunctionTypeData: Agate=88，门控 16/3 批量神符)
+	FunctionIDAgate int32 = 88
+	// FunctionIDChaosVoid 混沌虚空功能编号 (FunctionTypeData: ChaosVoid=96，门控 652 仙界虚空膜拜)
+	FunctionIDChaosVoid int32 = 96
+	// FunctionIDLinkFateBox 结缘宝箱功能编号 (FunctionTypeData: LinkFateBox=142)
+	FunctionIDLinkFateBox int32 = 142
+	// FunctionIDPowerFame 威望功能编号 (FunctionTypeData: PowerFame=145，门控 179/10、179/11 仙盟神像上香)
+	FunctionIDPowerFame int32 = 145
 	// FunctionIDTreasureHouse 天帝宝库功能编号 (FunctionTypeData: TreasureHouse)
 	FunctionIDTreasureHouse int32 = 231
 	// FunctionIDStTrials 秘境探宝功能编号 (FunctionTypeData: StTrials)

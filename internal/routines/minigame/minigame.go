@@ -877,12 +877,17 @@ func NewWuFaRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 0. 功能开放检查：使用 Mod 0 Act 6 的会话缓存 (一次查询覆盖整轮日常)。
-			// 逐功能的 check_function_open 在部分状态下会被服务端静默丢弃，不能再作为唯一判定。
+			// 查询失败时严禁继续发业务面板包，避免在服务端抖动期放大静默超时。
 			open, chkErr := session.IsFunctionOpen(ctx, protocol.FunctionIDWuFaField)
 			if chkErr != nil {
-				slog.Info("查询悟法领域功能开放状态失败，继续尝试面板查询",
+				if abortErr, ok := kit.IsAbortErr(chkErr); ok {
+					return abortErr
+				}
+				slog.Info("查询悟法领域功能开放状态失败，本轮跳过",
 					"role_id", session.RoleID(), "err", chkErr)
-			} else if !open {
+				return scheduler.NewCooldown(10*time.Minute, "悟法领域功能开放状态查询失败")
+			}
+			if !open {
 				slog.Info("悟法领域功能未开启，跳过", "role_id", session.RoleID())
 				return nil
 			}

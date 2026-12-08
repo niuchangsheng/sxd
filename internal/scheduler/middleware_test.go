@@ -447,3 +447,44 @@ func TestBaseRoutine_MinLevelGate(t *testing.T) {
 		t.Fatalf("未达等级不应发送功能探测, got %d 次", probes.Load())
 	}
 }
+
+func TestBaseRoutine_WithFunctionIDUsesCachedPlayerFunctionsBypassing069(t *testing.T) {
+	const testFuncID int32 = 216
+	var check069Calls atomic.Int32
+	sess := newMockPipeSession(t, "role-mw-fn-cached", func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{testFuncID}))
+		case protocol.ActionIDPlayerCheckFunctionOpen:
+			check069Calls.Add(1)
+		}
+	})
+	// 先通过 0/6 预热缓存
+	open, err := sess.IsFunctionOpen(context.Background(), testFuncID)
+	if err != nil || !open {
+		t.Fatalf("预热 0/6 失败: open=%v err=%v", open, err)
+	}
+
+	var ran atomic.Bool
+	r := scheduler.NewBaseRoutine(
+		"guarded_cached_open",
+		"daily",
+		scheduler.ScheduleCron,
+		scheduler.PriorityNormal,
+		0,
+		func(ctx context.Context, s *client.RoleSession, j *scheduler.Jitter) error {
+			ran.Store(true)
+			return nil
+		},
+		scheduler.WithFunctionID(testFuncID),
+	)
+	if err := r.Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("缓存已开放时应直接放行, got %v", err)
+	}
+	if !ran.Load() {
+		t.Fatal("缓存已开放时业务闭包必须执行")
+	}
+	if got := check069Calls.Load(); got != 0 {
+		t.Fatalf("0/6 缓存已确认开放时不应再发 0/69，实际发包 %d 次", got)
+	}
+}

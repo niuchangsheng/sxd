@@ -15,6 +15,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -102,7 +103,51 @@ func fateBagFullResult(code uint8) bool {
 //   - 猎命前先清空临时背包；
 //   - 成功产出后立即领取本次临时命格；
 //   - 命格背包已满（1/30/33）无法领取时，按 2 小时冷却退避并明确上报。
+// fatePickupDropMutedUntil 按角色记录 22/2 批量领取临时命格静默丢包的退避截止时间。
+// 2026-12-02 矩阵实测（docs/research/silent-drop-after-daily-usage.md）表明服务端对全有效 ID
+// 列表会稳定静默丢弃 22/2；按角色缓存 6 小时，避免每轮在临时背包未满时仍空等 6 秒超时。
+var fatePickupDropMutedUntil sync.Map // roleID -> time.Time
+
+const fatePickupDropMuteTTL = 6 * time.Hour
+
+func isFatePickupDropMuted(roleID string) bool {
+	if roleID == "" {
+		return false
+	}
+	v, ok := fatePickupDropMutedUntil.Load(roleID)
+	if !ok {
+		return false
+	}
+	until, ok := v.(time.Time)
+	return ok && time.Now().Before(until)
+}
+
+func markFatePickupDropMuted(roleID string) {
+	if roleID == "" {
+		return
+	}
+	fatePickupDropMutedUntil.Store(roleID, time.Now().Add(fatePickupDropMuteTTL))
+}
+
+func clearFatePickupDropMuted(roleID string) {
+	if roleID != "" {
+		fatePickupDropMutedUntil.Delete(roleID)
+	}
+}
+
 func runFreeFateAppoint(ctx context.Context, session *client.RoleSession, callTimeout time.Duration) error {
+	open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFateHunt)
+	if fErr != nil {
+		if abortErr, ok := kit.IsAbortErr(fErr); ok {
+			return abortErr
+		}
+		slog.Info("猎命功能开放状态查询失败，跳过免费猎命", "role_id", session.RoleID(), "err", fErr)
+		return nil
+	}
+	if !open {
+		slog.Info("猎命功能未开放，跳过免费猎命", "role_id", session.RoleID(), "function_id", protocol.FunctionIDFateHunt)
+		return nil
+	}
 	cCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	resp, err := session.Call(cCtx, protocol.BuildFateGetNPCPacket(), protocol.ActionIDFateGetNPC)
 	cancel()
@@ -268,14 +313,21 @@ func clearTempFates(ctx context.Context, session *client.RoleSession, callTimeou
 	}
 	slog.Info("临时命格背包有待领取命格",
 		"role_id", session.RoleID(), "count", len(fates), "fate_ids", fateIDs)
+	if isFatePickupDropMuted(session.RoleID()) {
+		slog.Info("临时命格批量领取近期无回包，6 小时缓存期内跳过 22/2",
+			"role_id", session.RoleID(), "count", len(ids))
+		return false, len(fates), "领取临时命格无回包"
+	}
 	// 官方抓包 (/tmp/fate.pcapng)：22/2 是批量数组形态，客户端一次领取全部
 	// 临时命格，回包 [UByte msg][Uint16 count][count × Int64 入库实例]。
 	res, ok := pickupTempFates(ctx, session, callTimeout, ids)
 	if !ok {
-		slog.Info("批量领取临时命格无回包，留待下次清理",
+		markFatePickupDropMuted(session.RoleID())
+		slog.Info("批量领取临时命格无回包，6 小时内跳过 22/2 并留待下次清理",
 			"role_id", session.RoleID(), "count", len(ids))
 		return false, len(fates), "领取临时命格无回包"
 	}
+	clearFatePickupDropMuted(session.RoleID())
 	switch {
 	case res.Result == protocol.FateHuntResultSuccess:
 		slog.Info("临时命格批量领取回包",

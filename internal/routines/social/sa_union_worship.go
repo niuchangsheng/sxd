@@ -33,9 +33,61 @@ import (
 // saUnionWorshipTownTimeout 仙盟城镇会话建立预算（含凭据查询与登录）。
 const saUnionWorshipTownTimeout = 25 * time.Second
 
+// saUnionTownSectID 记录由默认建立器创建的仙盟城镇会话对应的宗门 ID，
+// 供 419/1 全 0 时直接在已建立的城镇会话上查询 572/1 (SectMainInfo.AllianceID)，
+// 彻底避免向主服发送恒定静默丢包的 413/4 探测。
+var saUnionTownSectID sync.Map // *client.RoleSession -> int32
+
+type cachedAllianceEntry struct {
+	sectID     int32
+	allianceID int32
+	expiresAt  time.Time
+}
+
+var sectAllianceCache sync.Map // roleID -> cachedAllianceEntry
+
+const sectAllianceCacheTTL = 6 * time.Hour
+
+func recordSectAlliance(roleID string, sectID, allianceID int32) {
+	if roleID == "" {
+		return
+	}
+	sectAllianceCache.Store(roleID, cachedAllianceEntry{
+		sectID:     sectID,
+		allianceID: allianceID,
+		expiresAt:  time.Now().Add(sectAllianceCacheTTL),
+	})
+}
+
+func cachedSectAlliance(roleID string) (sectID, allianceID int32, ok bool) {
+	if roleID == "" {
+		return 0, 0, false
+	}
+	v, exists := sectAllianceCache.Load(roleID)
+	if !exists {
+		return 0, 0, false
+	}
+	entry, valid := v.(cachedAllianceEntry)
+	if !valid || time.Now().After(entry.expiresAt) {
+		return 0, 0, false
+	}
+	return entry.sectID, entry.allianceID, true
+}
+
 // openSaUnionWorshipTownSession 建立仙盟城镇会话；单测可替换。
 var openSaUnionWorshipTownSession = func(ctx context.Context, s *client.RoleSession) (*client.RoleSession, error) {
-	return s.OpenSectTownSession(ctx)
+	cred, err := s.FetchSectTownCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	town, err := s.OpenSectTownSessionWithCredentials(ctx, cred)
+	if err != nil {
+		return nil, err
+	}
+	if town != nil && cred.SectID > 0 {
+		saUnionTownSectID.Store(town, cred.SectID)
+	}
+	return town, nil
 }
 
 // NewSaUnionWorshipRoutine 构造圣盟膜拜任务。
@@ -59,6 +111,19 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFaction)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("仙盟功能开放状态查询失败，稍后重试", "role_id", session.RoleID(), "err", fErr)
+				return scheduler.NewCooldown(10*time.Minute, "仙盟功能开放状态查询失败")
+			}
+			if !open {
+				slog.Info("仙盟功能未开放，跳过圣盟膜拜",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDFaction)
+				return scheduler.ErrConditionNotMet
+			}
 
 			// 注意：仙盟城镇会话的**生命周期**绑定在传入 ctx 上，ctx 一旦取消
 			// 子会话立即关闭，因此超时 ctx 必须覆盖整轮任务（不能建完就 cancel，
@@ -67,7 +132,10 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			defer townCancel()
 			target, town, townErr := openSaUnionWorshipSession(townCtx, session)
 			if town != nil {
-				defer town.Close()
+				defer func() {
+					saUnionTownSectID.Delete(town)
+					town.Close()
+				}()
 			}
 			usingTown := town != nil
 			if townErr != nil {
@@ -111,11 +179,38 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 			// 不再发送必然失败的膜拜写请求。
 			if len(vals) >= 3 {
 				if vals[2] <= 0 {
-					// 面板总次数为 0 时再区分两种原因：未加入圣盟（永远不可用）
-					// 与当前时段祭祀未开放。前者 12 小时复查一次即可。
-					// 413/4 仅用于区分 6h 与 12h 冷却；线上实测主服与城镇服均可能静默丢弃
-					// (2026-12-08 qq.log 3 次 8s 超时)。改用 3s 短超时探测并在无回包时缓存
-					// 6 小时，避免每轮空等 8 秒并向主服追加静默丢包。
+					// 面板总次数为 0 时区分「未加入圣盟 (12h)」与「已入盟但活动未开放 (6h)」。
+					// 优先复用仙盟主页 572/1 (SectMainInfo.AllianceID) 的缓存或在已建立的仙盟城镇会话
+					// 上直接查询 572/1（30ms 回包），彻底替代主服上恒定静默丢包的 413/4 探测。
+					allianceKnown := false
+					var allianceID int32
+					if _, cachedAlliance, ok := cachedSectAlliance(session.RoleID()); ok {
+						allianceKnown = true
+						allianceID = cachedAlliance
+					} else if usingTown {
+						if v, ok := saUnionTownSectID.Load(town); ok {
+							if sectID, ok := v.(int32); ok && sectID > 0 {
+								if mResp := call(protocol.BuildSectMainInfoPacket(sectID), 0x023C0001); mResp != nil {
+									if mainInfo, mErr := protocol.ParseSectMainInfoResult(mResp.Payload); mErr == nil && mainInfo.Result == 0 {
+										allianceKnown = true
+										allianceID = mainInfo.AllianceID
+										recordSectAlliance(session.RoleID(), mainInfo.SelfSectID, mainInfo.AllianceID)
+									}
+								}
+							}
+						}
+					}
+					if allianceKnown {
+						if allianceID <= 0 {
+							slog.Info("仙盟主页确认未加入圣盟，圣盟膜拜不可用，12 小时后复查",
+								"role_id", session.RoleID(), "session", sessionKind(usingTown))
+							return scheduler.NewCooldown(12*time.Hour, "未加入圣盟")
+						}
+						slog.Info("已加入圣盟但当前圣盟膜拜活动未开放（面板总次数为 0），6 小时后重试",
+							"role_id", session.RoleID(), "session", sessionKind(usingTown), "alliance_id", allianceID)
+						return scheduler.NewCooldown(6*time.Hour, "圣盟膜拜活动未开放")
+					}
+					// 兜底：无仙盟城镇主页信息时才退回 3s 短超时 413/4 探测（失败即静默 6 小时）。
 					if !isSaUnionMembershipProbeMuted(session.RoleID()) {
 						mainCaller := kit.NewCaller(ctx, session, 3*time.Second)
 						mainCall := func(pkt *protocol.Packet, act uint32) *protocol.Packet {

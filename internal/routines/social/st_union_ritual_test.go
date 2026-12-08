@@ -15,7 +15,7 @@ import (
 
 func TestStUnionRitualRoutine_IncenseAndFights(t *testing.T) {
 	var incenseCalls, fightCalls, buyCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionGodInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -67,7 +67,7 @@ func TestStUnionRitualRoutine_IncenseAndFights(t *testing.T) {
 func TestStUnionRitualRoutine_BuysTicketThenFights(t *testing.T) {
 	var fightCalls, buyCalls atomic.Int32
 	stUnionTicketBuyDisabled.Store(false)
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo, protocol.ActionIDStUnionGodInfo, protocol.ActionIDStUnionTaskInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -113,7 +113,7 @@ func TestStUnionRitualRoutine_BuysTicketThenFights(t *testing.T) {
 func TestStUnionRitualRoutine_IncenseFallsBackToSectTownSession(t *testing.T) {
 	// 跨服会话：面板可读，但 179/11 被静默丢弃（不回包）。
 	var sectTree, sectGod, sectIncense atomic.Int32
-	cross := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	cross := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo, protocol.ActionIDStUnionGodInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -126,7 +126,7 @@ func TestStUnionRitualRoutine_IncenseFallsBackToSectTownSession(t *testing.T) {
 				[]byte{protocol.StUnionTaskNoTicket, 0, 0, 0, 0, 0}))
 		}
 	})
-	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
 			sectTree.Add(1)
@@ -161,7 +161,7 @@ func TestStUnionRitualRoutine_IncenseFallsBackToSectTownSession(t *testing.T) {
 }
 
 func TestStUnionRitualRoutine_CrossSessionFailed(t *testing.T) {
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {})
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {})
 	restore := SetStUnionSessionOpenerForTest(func(_ context.Context, _ *client.RoleSession) (*client.RoleSession, error) {
 		return nil, errors.New("cross unavailable")
 	})
@@ -189,7 +189,7 @@ func stUnionGodPanelWithRecords(records []protocol.StUnionGodRecord) *protocol.P
 func TestStUnionRitualRoutine_SkipsIncenseWhenOfferedToday(t *testing.T) {
 	var incenseCalls, fightCalls atomic.Int32
 	now := time.Now()
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -243,7 +243,7 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenOfferedToday(t *testing.T) {
 func TestStUnionRitualRoutine_AttemptsIncenseWhenOnlyOthersOffered(t *testing.T) {
 	var incenseCalls atomic.Int32
 	now := time.Now()
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -286,7 +286,7 @@ func TestStUnionRitualRoutine_AttemptsIncenseWhenOnlyOthersOffered(t *testing.T)
 func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing.T) {
 	var sectIncense atomic.Int32
 	now := time.Now()
-	cross := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	cross := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo, protocol.ActionIDStUnionGodInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -298,7 +298,7 @@ func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing
 				[]byte{protocol.StUnionTaskTimesUsed, 0, 0, 0, 0, 0}))
 		}
 	})
-	town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	town := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
@@ -336,7 +336,7 @@ func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing
 // 但仍继续魔神挑战。
 func TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished(t *testing.T) {
 	var godCalls, incenseCalls, fightCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
@@ -397,7 +397,7 @@ func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
 		}
 	})
 	var infoCalls, fightCalls atomic.Int32
-	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionGodInfo:
 			// 上香面板无回包：模拟未加入仙盟时的跨服表现。
@@ -437,5 +437,81 @@ func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
 	if infoCalls.Load() != infoBefore || fightCalls.Load() != fightBefore {
 		t.Fatalf("缓存期内不应再发协议, info %d->%d fight %d->%d",
 			infoBefore, infoCalls.Load(), fightBefore, fightCalls.Load())
+	}
+}
+
+// TestStUnionRitualRoutine_SkipsWhenStUnionClosed 验证仙盟功能(119)未开放时直接跳过，不建立跨服会话。
+func TestStUnionRitualRoutine_SkipsWhenStUnionClosed(t *testing.T) {
+	var openCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDPlayerGetFunctions {
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(nil))
+		}
+	})
+	defer sess.Close()
+	restore := SetStUnionSessionOpenerForTest(func(_ context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+		openCalls.Add(1)
+		return s, nil
+	})
+	defer restore()
+
+	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("仙盟功能未开放期望 ErrConditionNotMet, got %v", err)
+	}
+	if got := openCalls.Load(); got != 0 {
+		t.Fatalf("仙盟功能未开放时不得建立跨服会话，实际调用 %d 次", got)
+	}
+}
+
+// TestStUnionRitualRoutine_SkipsGodInfoWhenPowerFameClosed 验证仙盟(119)已开放但威望(145)未开放时，
+// 跳过 179/0、179/10、179/11（消除 2×8s 静默丢包），同时继续检查 337 魔神挑战。
+func TestStUnionRitualRoutine_SkipsGodInfoWhenPowerFameClosed(t *testing.T) {
+	oldPath := stUnionNoFactionFilePath
+	stUnionNoFactionFilePath = ""
+	var cacheKey string
+	t.Cleanup(func() {
+		stUnionNoFactionFilePath = oldPath
+		if cacheKey != "" {
+			stUnionNoFactionUntil.Delete(cacheKey)
+		}
+	})
+
+	var treeCalls, godCalls, incenseCalls, taskCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			// 开放 119(st_union)，未开放 145(PowerFame)
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDFaction,
+			}))
+		case protocol.ActionIDStUnionTreeInfo:
+			treeCalls.Add(1)
+		case protocol.ActionIDStUnionGodInfo:
+			godCalls.Add(1)
+		case protocol.ActionIDStUnionGodIncense:
+			incenseCalls.Add(1)
+		case protocol.ActionIDStUnionTaskInfo:
+			taskCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}))
+		case protocol.ActionIDStUnionTaskFight:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.StUnionTaskNotInUnion, 0, 0, 0, 0, 0}))
+		}
+	})
+	defer sess.Close()
+	cacheKey = sess.RoleID()
+	restore := SetStUnionSessionOpenerForTest(func(_ context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+		return s, nil
+	})
+	defer restore()
+
+	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if treeCalls.Load() != 0 || godCalls.Load() != 0 || incenseCalls.Load() != 0 {
+		t.Fatalf("威望未开放时不得发送 179/0/10/11，实际 tree=%d god=%d incense=%d",
+			treeCalls.Load(), godCalls.Load(), incenseCalls.Load())
+	}
+	if taskCalls.Load() != 1 {
+		t.Fatalf("仍应查询 337 魔神面板，实际 %d 次", taskCalls.Load())
 	}
 }
