@@ -186,7 +186,7 @@ type StArenaPanel struct {
 	AwardFeats int32
 	// AwardGetTime 荣誉奖励领取时间戳
 	AwardGetTime int32
-	// ReduceRefreshTime 剩余刷新对手次数
+	// ReduceRefreshTime 刷新对手冷却时间戳（线上 s0 实测为 Unix 时间戳，如 1543837353；0 表示无冷却）
 	ReduceRefreshTime int32
 	// Proficiency 竞技场熟练度 (用于客户端自动跳过战斗，非刷新次数)
 	Proficiency int32

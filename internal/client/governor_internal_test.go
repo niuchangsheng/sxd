@@ -152,3 +152,19 @@ func TestSession_CallQuarantinesUnresponsiveRoutine(t *testing.T) {
 		t.Fatalf("RoutineHealth 未包含被隔离例程: %+v", health)
 	}
 }
+
+// TestRestoreCrossKeepalive_DoesNotQuarantineUnknown 回归验证：
+// restoreCrossKeepalive 与未挂 routine 标签的 EnsureCrossSessionAlive 产生的
+// 96/0 控制面调用应归属 cross_keepalive（豁免配额），不得累积到 unknown 导致误隔离。
+func TestRestoreCrossKeepalive_DoesNotQuarantineUnknown(t *testing.T) {
+	sess := NewRoleSession(SessionConfig{RoleID: "role-keepalive-quota"})
+	for i := 0; i < routineControlCallLimit+5; i++ {
+		sess.noteControlCall(WithRoutineID(context.Background(), "cross_keepalive"))
+	}
+	if sess.IsRoutineQuarantined("unknown") {
+		t.Fatal("cross_keepalive 恢复调用不应导致 unknown 被隔离")
+	}
+	if sess.IsRoutineQuarantined("cross_keepalive") {
+		t.Fatal("cross_keepalive 应豁免控制面配额隔离")
+	}
+}

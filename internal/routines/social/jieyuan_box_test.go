@@ -2,6 +2,7 @@ package social
 
 import (
 	"context"
+	"errors"
 	"encoding/binary"
 	"encoding/hex"
 	"net"
@@ -12,6 +13,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 // TestJieYuanBoxRoutine_SendsBatchOpenRequest 验证官方抓包链路：
@@ -349,5 +351,42 @@ func TestJieYuanBoxRoutine_ForcesFreshConnectionOnContextDrop(t *testing.T) {
 	}
 	if openCalls.Load() != 1 {
 		t.Fatalf("新连接握手成功后应开箱 1 次, opened=%d", openCalls.Load())
+	}
+}
+
+// TestJieYuanBoxRoutine_VerifyTimeoutDoesNotBlacklistBox 回归验证：
+// 开箱无回包且复核库存同样超时 (verify_ok=false) 时，返回 10 分钟短冷却，
+// 绝不把该箱型拉黑 6 小时。
+func TestJieYuanBoxRoutine_VerifyTimeoutDoesNotBlacklistBox(t *testing.T) {
+	var listCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDJieYuanBoxList:
+			if listCalls.Add(1) == 1 {
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt32(protocol.ItemJieYuanBoxCommon)
+				w.WriteInt32(15)
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			}
+			// 第二次库存复核模拟超时不回包
+		case protocol.ActionIDJieYuanBoxOpenContext:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				[]byte{protocol.JieYuanOpenContextResultOK}))
+		case protocol.ActionIDJieYuanBoxOpen:
+			// 模拟开箱超时不回包
+		}
+	})
+	defer sess.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	err := NewJieYuanBoxRoutine().Execute(ctx, sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("复核超时应返回 10 分钟 CooldownError, got %v", err)
+	}
+	if jiYuanBoxSkippedToday(sess.RoleID(), protocol.ItemJieYuanBoxCommon) {
+		t.Fatal("verify_ok=false 时不得将该箱型拉黑 6 小时")
 	}
 }

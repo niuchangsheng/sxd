@@ -461,9 +461,7 @@ func isEliteSweepStackType(dictRepo dictionary.Repository, it protocol.ItemRecor
 // fetchHeroMissionList 查询指定城镇的英雄副本列表 (Module 35, Action 0)。
 func fetchHeroMissionList(ctx context.Context, session *client.RoleSession, townID int) (*protocol.HeroMissionList, error) {
 	pkt := protocol.BuildHeroMissionListPacket(uint16(townID))
-	c, cancel := context.WithTimeout(ctx, 8*time.Second)
-	resp, err := session.Call(c, pkt, protocol.ActionHeroMissionList)
-	cancel()
+	resp, err := kit.NewCaller(ctx, session, 8*time.Second).Call(pkt, protocol.ActionHeroMissionList)
 	if err != nil {
 		return nil, err
 	}
@@ -829,11 +827,16 @@ func executeEliteMissionSweep(
 		heroCfg.Sweep.GlobalElite = false
 		heroSwept, heroErr := executeEliteMissionSweep(ctx, session, dictRepo, heroCfg,
 			sweepHasStamina, totalCostStamina, totalGainExp, totalGainCoins)
+		if session.IsRoutineQuarantined("dungeon_sweep") {
+			slog.Info("扫荡例程已触发静默丢包隔离，跳过全局精英扫荡阶段", "role_id", session.RoleID())
+			return heroSwept, heroErr
+		}
 		// Module 25 的 auto_sale 只覆盖白绿蓝装；抓包中官方客户端没有额外出售请求，
 		// 但本服 auto_sale 可能漏掉部分掉落。这里在全局扫荡前后做背包差量，
 		// 把新增的可出售物品补卖掉，避免背包被扫荡物堆满。
+		// 若体力已耗尽，跳过无意义的背包查询（避免在会话退化时额外触发 8s 超时）。
 		var globalPackBase *packItemSnapshot
-		if cfg.Sweep.SellSweptItems {
+		if cfg.Sweep.SellSweptItems && sweepHasStamina() {
 			globalPackBase = capturePackSnapshot(ctx, session)
 		}
 		globalSwept, globalErr := sweepEliteMissionsWithoutTown(ctx, session, dictRepo)
@@ -875,11 +878,21 @@ func executeEliteMissionSweep(
 	if cfg.Sweep.SellSweptItems {
 		packBase = capturePackSnapshot(ctx, session)
 	}
+	if session.IsRoutineQuarantined("dungeon_sweep") {
+		slog.Info("扫荡例程已触发静默丢包隔离，跳过多城镇英雄副本扫荡", "role_id", session.RoleID())
+		return 0, nil
+	}
 
 	successRounds := 0
+	consecutiveListFailures := 0
 	for _, townID := range towns {
 		if ctx.Err() != nil {
 			return successRounds, ctx.Err()
+		}
+		if session.IsRoutineQuarantined("dungeon_sweep") {
+			slog.Info("扫荡例程已触发静默丢包隔离，提前结束多城镇英雄副本扫荡",
+				"role_id", session.RoleID(), "swept_towns", successRounds)
+			return successRounds, nil
 		}
 		// 城镇 5 (MissionLock=1101600) 与 55 (71031) 在当前账号上未解锁/无英雄副本，
 		// 官方抓包同样从 54 开始扫荡。请求这两城会被静默丢弃并污染 PrevAct 链，
@@ -917,10 +930,19 @@ func executeEliteMissionSweep(
 					return successRounds, listErr
 				}
 				// 服务端未回包时同样已推进期望 tmpBuff，绝不调用 SetLastActionID 回退。
+				consecutiveListFailures++
 				slog.Info("查询英雄副本列表失败，跳过该城镇",
-					"role_id", session.RoleID(), "town_id", townID, "err", listErr)
+					"role_id", session.RoleID(), "town_id", townID,
+					"consecutive_failures", consecutiveListFailures, "err", listErr)
+				if session.IsRoutineQuarantined("dungeon_sweep") || consecutiveListFailures >= 2 {
+					slog.Info("英雄副本列表连续查询失败或例程已隔离，提前结束本轮多城镇扫荡",
+						"role_id", session.RoleID(), "town_id", townID,
+						"consecutive_failures", consecutiveListFailures, "swept_towns", successRounds)
+					return successRounds, nil
+				}
 				break
 			}
+			consecutiveListFailures = 0
 			if list == nil || len(list.Missions) == 0 {
 				break
 			}
@@ -1449,7 +1471,10 @@ func newDungeonRoutine(
 						}
 						// 大循环兜底：精英副本扫荡结束后出售背包内全部装备制作卷
 						//（s0/s1 均执行；丹药制作卷 TypeID 1001 不在出售范围）。
-						sellEquipmentScrollsAfterEliteSweep(ctx, session, dictRepo)
+						// 例程已触发静默丢包隔离时跳过，避免继续追加 2/41 超时。
+						if !session.IsRoutineQuarantined("dungeon_sweep") {
+							sellEquipmentScrollsAfterEliteSweep(ctx, session, dictRepo)
+						}
 						if eliteErr != nil {
 							return eliteErr
 						}

@@ -11,6 +11,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -496,15 +497,22 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 			}
 
 			// 3. 使用免费供品 (白檀香) 上香，直到次数耗尽或失败。
-			// 严格 tmpBuff 下不再按 30 秒主动重建，写操作前直接复位城镇场景。
-			_ = session.ReturnToTown(ctx, 4*time.Second)
+			// 遵循 ADR-0016：先紧随 41/0 → 41/4 直接发 41/1，不预先插入 1/0 打断模块序列；
+			// 仅当首次 41/1 无回包时，先用带参 ReturnToTown (1/0) 复位并探活，成功后再单次重试。
 			done := int32(0)
 			dropped := false
+			townResetTried := false
 			for done < remain {
-				cCtx, cCancel := context.WithTimeout(ctx, callTimeout)
-				resp, cErr := session.Call(cCtx, protocol.BuildWorshipMarsIncensePacket(protocol.WorshipMarsOfferingFree), protocol.ActionIDWorshipMarsIncense)
-				cCancel()
+				resp, cErr := kit.NewCaller(ctx, session, callTimeout).Call(
+					protocol.BuildWorshipMarsIncensePacket(protocol.WorshipMarsOfferingFree),
+					protocol.ActionIDWorshipMarsIncense,
+				)
 				if cErr != nil {
+					if !townResetTried && ctx.Err() == nil && session.ReturnToTown(ctx, 4*time.Second) {
+						townResetTried = true
+						slog.Info("上香首次无应答，已复位城镇并单次重试", "role_id", session.RoleID(), "done", done, "err", cErr)
+						continue
+					}
 					slog.Info("上香无应答", "role_id", session.RoleID(), "done", done, "err", cErr)
 					dropped = true
 					break
@@ -540,8 +548,11 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 				}
 			}
 			slog.Info("膜拜完成", "role_id", session.RoleID(), "free_incense_done", done)
+			if done > 0 {
+				scheduler.ResetSilentDropsCtx(ctx, session, "fame_blessing")
+			}
 			if done == 0 && dropped {
-				return scheduler.NewCooldown(10*time.Minute, "膜拜上香无回包")
+				return scheduler.HandleSilentDropCtx(ctx, session, "fame_blessing", 3, 30*time.Minute, "膜拜上香无回包")
 			}
 			return nil
 		},

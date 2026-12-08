@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -156,5 +157,35 @@ func TestXindongAuthenticator_Login_Unauthenticated(t *testing.T) {
 	_, err = auth.Login(context.Background(), "user", "pass", "s0")
 	if err == nil {
 		t.Fatal("expected error for unauthenticated page, got nil")
+	}
+}
+
+func TestXindongAuthenticator_Login_PortalRedirectDetectedAsAuthRequired(t *testing.T) {
+	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/games/play" {
+			// 模拟 Cookie 过期时被重定向回官网落地页（无 flashVars）
+			http.Redirect(w, r, "/sxd.xd.com?app=sxd&server=S0", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, `<html><body>神仙道官网首页</body></html>`)
+	}))
+	defer mockServer.Close()
+
+	auth, err := NewXindongAuthenticator(
+		WithXindongHTTPClient(mockServer.Client()),
+		WithXindongPlayURL(mockServer.URL+"/games/play"),
+		WithXindongCookie("A1=expired"),
+	)
+	if err != nil {
+		t.Fatalf("failed to create xindong authenticator: %v", err)
+	}
+
+	_, err = auth.Login(context.Background(), "user", "pass", "s0")
+	if err == nil {
+		t.Fatal("expected error for portal redirect without flashVars, got nil")
+	}
+	if !strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("expected authentication required error, got %v", err)
 	}
 }

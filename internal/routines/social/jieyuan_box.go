@@ -317,8 +317,21 @@ func NewJieYuanBoxRoutine(cfgs ...JieYuanBoxConfig) scheduler.ActivityRoutine {
 								return scheduler.ErrBagFull
 							}
 						}
-						// 库存不变：该箱型可能本身需要元宝/其他条件（如高级/至尊箱），
-						// 服务端静默丢弃。按错误记录并标记当天跳过，继续开启其余箱型。
+						if !ok {
+							// 复核库存同样超时说明当前连接/服务端短暂抖动（2026-12-08 00:01 实测
+							// 3937 复核超时后误拉黑 6 小时，06:02 正常全部开启），不得把箱型拉黑 6 小时。
+							slog.Warn("结缘宝箱开箱与库存复核均无回包，暂不跳过该箱型，10 分钟后重试",
+								"role_id", session.RoleID(),
+								"item_id", box.ItemID,
+								"before", remaining,
+								"recent_rx", fmt.Sprintf("%X", session.RecentRxActions()),
+								"last_sent", fmt.Sprintf("0x%08X", session.LastActionID()),
+								"err", oErr,
+							)
+							return scheduler.NewCooldown(10*time.Minute, "结缘宝箱开箱与库存复核无回包")
+						}
+						// 库存确已核实未变化：该箱型可能本身需要元宝/其他条件（如高级/至尊箱），
+						// 服务端静默丢弃。按错误记录并标记 6 小时跳过，继续开启其余箱型。
 						slog.Warn("结缘宝箱开箱无回包且库存数量未变化，6 小时内跳过该箱型",
 							"role_id", session.RoleID(),
 							"item_id", box.ItemID,

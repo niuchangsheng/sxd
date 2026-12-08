@@ -118,10 +118,13 @@ func (a *XindongAuthenticator) Login(ctx context.Context, username, password, se
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	// 0. 若未配置有效 Cookie 且提供了账号密码，优先尝试全自治登录换票流水线 (集成图形验证码 OCR)
+	var scriptErr error
 	if a.playURL == "https://www.xd.com/games/play" && (a.cookie == "" || strings.Contains(a.cookie, "YOUR_A1_VALUE")) && username != "" && password != "" {
-		if t, err := a.loginViaScript(ctx, username, password, serverID); err == nil && t != nil {
+		t, err := a.loginViaScript(ctx, username, password, serverID)
+		if err == nil && t != nil {
 			return t, nil
 		}
+		scriptErr = err
 	}
 
 	// 1. 规范化区服标识: 例如 "s0" 或 "0" -> "S0" (xd.com games/play 参数要求大写 S)
@@ -264,13 +267,22 @@ func (a *XindongAuthenticator) Login(ctx context.Context, username, password, se
 	if len(flashVars) == 0 || flashVars["hash_code"] == "" {
 		// 未能提取到凭据，若提供了账号密码，尝试全自治脚本换票
 		if a.playURL == "https://www.xd.com/games/play" && username != "" && password != "" {
-			if t, err := a.loginViaScript(ctx, username, password, serverID); err == nil && t != nil {
+			t, err := a.loginViaScript(ctx, username, password, serverID)
+			if err == nil && t != nil {
 				return t, nil
 			}
+			scriptErr = err
 		}
 		finalURL := resp.Request.URL.String()
-		if strings.Contains(finalURL, "users/login") || strings.Contains(html, "login_v5.js") {
-			return nil, errors.New("xindong: authentication required, please provide a valid cookie in config or verify credentials")
+		isPortalRedirect := strings.Contains(finalURL, "sxd.xd.com") && strings.Contains(finalURL, "app=sxd")
+		if strings.Contains(finalURL, "users/login") || strings.Contains(html, "login_v5.js") || isPortalRedirect {
+			if scriptErr != nil {
+				return nil, fmt.Errorf("xindong: authentication required (cookie may be expired, redirected to %s); script fallback failed: %w", finalURL, scriptErr)
+			}
+			return nil, fmt.Errorf("xindong: authentication required, please provide a valid cookie in config or verify credentials (redirected to %s)", finalURL)
+		}
+		if scriptErr != nil {
+			return nil, fmt.Errorf("xindong: failed to extract flashVars credentials from %s (length %d); script fallback failed: %w", finalURL, len(html), scriptErr)
 		}
 		return nil, fmt.Errorf("xindong: failed to extract flashVars credentials from %s (length %d)", finalURL, len(html))
 	}

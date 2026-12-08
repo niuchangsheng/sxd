@@ -10,6 +10,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -313,5 +314,42 @@ func TestSaUnionWorshipRoutine_ActivityClosedUsesMainSessionForMembership(t *tes
 	}
 	if mainMembershipCalls.Load() != 1 {
 		t.Fatalf("413/4 应通过主服会话查询 1 次, got %d", mainMembershipCalls.Load())
+	}
+}
+
+// TestSaUnionWorshipRoutine_MembershipProbeMutedAfterDrop 回归验证：
+// 主服 413/4 探测无回包后，6 小时内同角色再次遇到全 0 面板时跳过 413/4，不再重复超时。
+func TestSaUnionWorshipRoutine_MembershipProbeMutedAfterDrop(t *testing.T) {
+	var mainProbeCalls atomic.Int32
+	stubSaUnionWorshipTown(t, func(context.Context, *client.RoleSession) (*client.RoleSession, error) {
+		town := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+			if pkt.ActionID == protocol.ActionIDSaUnionWorshipPanel {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(
+					protocol.ActionIDSaUnionWorshipPanel, make([]byte, 44)))
+			}
+		})
+		t.Cleanup(town.Close)
+		return town, nil
+	})
+
+	mainSess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDSaUnionPlayerInfo {
+			mainProbeCalls.Add(1)
+			// 模拟主服静默丢弃 413/4
+		}
+	})
+	defer mainSess.Close()
+	t.Cleanup(func() { saUnionMembershipProbeMuted.Delete(mainSess.RoleID()) })
+
+	ctx := kit.WithTimeoutOverride(context.Background(), 50*time.Millisecond)
+	for i := 0; i < 2; i++ {
+		err := NewSaUnionWorshipRoutine().Execute(ctx, mainSess, nil)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("round %d: 期望 CooldownError, got %v", i, err)
+		}
+	}
+	if got := mainProbeCalls.Load(); got != 1 {
+		t.Fatalf("413/4 首次无回包后应缓存静默，仅探测 1 次, got %d", got)
 	}
 }

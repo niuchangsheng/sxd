@@ -96,7 +96,7 @@ type AbyssClashPanel struct {
 	Score int32
 	// FightNum 今日剩余挑战次数
 	FightNum int32
-	// CostPower 单次挑战消耗体力
+	// CostPower 当日累计已消耗体力（用于解锁每日挑战次数，非单次挑战所需体力）
 	CostPower int32
 	// NextStepTS 下一阶段时间戳
 	NextStepTS int32

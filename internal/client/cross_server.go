@@ -107,6 +107,9 @@ func (s *RoleSession) EnsureCrossSessionAlive(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if routineID(ctx) == "unknown" {
+		ctx = WithRoutineID(ctx, "cross_keepalive")
+	}
 
 	curGen := s.ConnectionGeneration()
 
@@ -283,7 +286,7 @@ func (s *RoleSession) restoreCrossKeepalive() {
 			"role_id", s.RoleID(), "conn_age", time.Since(since).Round(time.Second))
 		return
 	}
-	rCtx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
+	rCtx, cancel := context.WithTimeout(WithRoutineID(s.ctx, "cross_keepalive"), 8*time.Second)
 	defer cancel()
 	if err := s.EnsureCrossSessionAlive(rCtx); err != nil && s.ctx.Err() == nil {
 		slog.Debug("跨服业务结束后恢复常驻辅助连接未成功，交由保活例程重试",

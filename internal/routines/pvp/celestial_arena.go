@@ -91,7 +91,7 @@ func runStArenaChallenge(ctx context.Context, session *client.RoleSession, jitte
 		"role_id", session.RoleID(),
 		"integral", panel.Integral,
 		"remain_challenge_times", panel.ReduceChallengeCount,
-		"remain_refresh_times", panel.ReduceRefreshTime,
+		"reduce_refresh_time", panel.ReduceRefreshTime,
 		"opponents", len(panel.ChallengeList),
 		"war_reports", len(panel.ReportList),
 		"rank_entries", len(panel.IntegralRankList),
@@ -104,10 +104,12 @@ func runStArenaChallenge(ctx context.Context, session *client.RoleSession, jitte
 		return scheduler.NewCooldown(time.Hour, "仙界竞技场面板次数为 0")
 	}
 
-	// 3. 对手列表为空且仍有刷新次数时，主动刷新一次。
+	// 3. 对手列表为空且刷新未处于冷却中时，主动刷新一次。
+	// ReduceRefreshTime 在线上实测为 Unix 时间戳（如 1543837353），<= 当前时间或为 0 均可刷新。
 	if len(panel.ChallengeList) == 0 {
-		if panel.ReduceRefreshTime <= 0 {
-			slog.Info("仙界竞技场暂无可挑战对手且刷新次数已用尽", "role_id", session.RoleID())
+		if panel.ReduceRefreshTime > 0 && int64(panel.ReduceRefreshTime) > time.Now().Unix() {
+			slog.Info("仙界竞技场暂无可挑战对手且刷新冷却中",
+				"role_id", session.RoleID(), "reduce_refresh_time", panel.ReduceRefreshTime)
 			return nil
 		}
 		panel, err = refreshStArenaOpponents(call, panel)
@@ -336,7 +338,7 @@ func refreshStArenaOpponents(call stArenaCallFunc, panel *protocol.StArenaPanel)
 	}
 	slog.Info("仙界竞技场对手列表已刷新",
 		"opponents", len(result.ChallengeList),
-		"remain_refresh_times", result.ReduceRefreshTime,
+		"reduce_refresh_time", result.ReduceRefreshTime,
 		"previous_opponents", len(panel.ChallengeList),
 	)
 	return loadStArenaPanel(call)

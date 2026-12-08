@@ -18,6 +18,7 @@ package social
 
 import (
 	"context"
+	"sync"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -112,26 +113,30 @@ func NewSaUnionWorshipRoutine() scheduler.ActivityRoutine {
 				if vals[2] <= 0 {
 					// 面板总次数为 0 时再区分两种原因：未加入圣盟（永远不可用）
 					// 与当前时段祭祀未开放。前者 12 小时复查一次即可。
-					// 注意：Mod_SaUnion_Base (413/4) 是主服协议，发往仙盟城镇会话 (sect_town)
-					// 必然超时无回包；此处强制走主服会话查询。
-					mainCaller := kit.NewCaller(ctx, session, callTimeout)
-					mainCall := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
-						resp, err := mainCaller.Call(pkt, act)
-						if err != nil {
-							slog.Info("圣盟膜拜协议无回包", "role_id", session.RoleID(),
-								"action", act, "session", "main", "err", err)
-							return nil
+					// 413/4 仅用于区分 6h 与 12h 冷却；线上实测主服与城镇服均可能静默丢弃
+					// (2026-12-08 qq.log 3 次 8s 超时)。改用 3s 短超时探测并在无回包时缓存
+					// 6 小时，避免每轮空等 8 秒并向主服追加静默丢包。
+					if !isSaUnionMembershipProbeMuted(session.RoleID()) {
+						mainCaller := kit.NewCaller(ctx, session, 3*time.Second)
+						mainCall := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
+							resp, err := mainCaller.Call(pkt, act)
+							if err != nil {
+								markSaUnionMembershipProbeMuted(session.RoleID())
+								slog.Info("圣盟膜拜成员探测无回包，6 小时内跳过 413/4 探测",
+									"role_id", session.RoleID(), "action", act, "session", "main", "err", err)
+								return nil
+							}
+							return resp
 						}
-						return resp
-					}
-					if info := querySaUnionMembership(session, mainCall); info != nil {
-						slog.Info("圣盟信息", "role_id", session.RoleID(),
-							"sa_union_id", info.SaUnionID, "name", info.Name,
-							"level", info.Level, "member_count", info.MemberCount)
-						if info.SaUnionID <= 0 {
-							slog.Info("当前角色未加入圣盟，圣盟膜拜不可用，12 小时后复查",
-								"role_id", session.RoleID(), "session", sessionKind(usingTown))
-							return scheduler.NewCooldown(12*time.Hour, "未加入圣盟")
+						if info := querySaUnionMembership(session, mainCall); info != nil {
+							slog.Info("圣盟信息", "role_id", session.RoleID(),
+								"sa_union_id", info.SaUnionID, "name", info.Name,
+								"level", info.Level, "member_count", info.MemberCount)
+							if info.SaUnionID <= 0 {
+								slog.Info("当前角色未加入圣盟，圣盟膜拜不可用，12 小时后复查",
+									"role_id", session.RoleID(), "session", sessionKind(usingTown))
+								return scheduler.NewCooldown(12*time.Hour, "未加入圣盟")
+							}
 						}
 					}
 					slog.Info("圣盟膜拜活动未开放（面板总次数为 0），6 小时后重试",
@@ -240,4 +245,25 @@ func sessionKind(usingTown bool) string {
 		return "sect_town"
 	}
 	return "main"
+}
+
+var saUnionMembershipProbeMuted sync.Map // roleID -> time.Time
+
+func isSaUnionMembershipProbeMuted(roleID string) bool {
+	if roleID == "" {
+		return false
+	}
+	v, ok := saUnionMembershipProbeMuted.Load(roleID)
+	if !ok {
+		return false
+	}
+	until, ok := v.(time.Time)
+	return ok && time.Now().Before(until)
+}
+
+func markSaUnionMembershipProbeMuted(roleID string) {
+	if roleID == "" {
+		return
+	}
+	saUnionMembershipProbeMuted.Store(roleID, time.Now().Add(6*time.Hour))
 }

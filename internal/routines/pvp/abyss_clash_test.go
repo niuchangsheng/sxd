@@ -257,37 +257,49 @@ func TestAbyssClashRoutine_MonsterInfoDroppedStillFights(t *testing.T) {
 	}
 }
 
-// TestAbyssClashRoutine_NoStaminaCooldown 验证体力不足且无体力道具时返回冷却，
-// 不发送挑战请求 (服务端会静默丢弃)。
-func TestAbyssClashRoutine_NoStaminaCooldown(t *testing.T) {
+// TestAbyssClashRoutine_HighCostPowerDoesNotConsumeStaminaItems 回归验证：
+// panel.CostPower 为当日累计已消耗体力而非单次耗体，即便当前体力为 0 且
+// CostPower 很高，也不得查询背包/消耗体力道具，应直接按 FightNum 正常挑战。
+func TestAbyssClashRoutine_HighCostPowerDoesNotConsumeStaminaItems(t *testing.T) {
 	stubAbyssClashSession(t)
-	var fightCalls atomic.Int32
+	var panelCalls, packCalls, fightCalls atomic.Int32
 	sess := newAbyssMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDAbyssClashFuncOpen:
 			_ = protocol.WritePacket(conn, protocol.BuildAbyssClashFuncOpenResultPacket(
 				&protocol.AbyssClashFuncOpen{OpenFlag: 1, Step: 1}))
 		case protocol.ActionIDAbyssClashStep1Panel:
+			n := panelCalls.Add(1)
+			remain := int32(2 - (n - 1))
+			if remain < 0 {
+				remain = 0
+			}
 			_ = protocol.WritePacket(conn, protocol.BuildAbyssClashStep1PanelResultPacket(
 				&protocol.AbyssClashPanel{
-					Result: protocol.AbyssClashResultSuccess, Step: 1, FightNum: 3, CostPower: 40,
+					Result: protocol.AbyssClashResultSuccess, Step: 1, FightNum: remain, CostPower: 985,
 					Monsters: []protocol.AbyssClashMonster{{StepMonsterID: 31, MonsterTeamID: 12936}},
 				}))
+		case protocol.ActionIDAbyssClashMonsterTeam:
+			_ = protocol.WritePacket(conn, protocol.BuildAbyssClashMonsterTeamResultPacket(
+				protocol.AbyssClashResultSuccess))
 		case protocol.ActionIDItemGetPackList:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, make([]byte, 8)))
+			packCalls.Add(1)
 		case protocol.ActionIDAbyssClashStartFight:
 			fightCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildAbyssClashFightResultPacket(
+				protocol.AbyssClashResultSuccess, 100, 1))
 		}
 	})
 	defer sess.Close()
 	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Stamina = 0 })
 
-	err := NewAbyssClashRoutine().Execute(context.Background(), sess, nil)
-	var cd *scheduler.CooldownError
-	if !errors.As(err, &cd) {
-		t.Fatalf("体力不足应返回 CooldownError, got %v", err)
+	if err := NewAbyssClashRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("高 CostPower + 0 体力应正常挑战, got %v", err)
 	}
-	if fightCalls.Load() != 0 {
-		t.Fatalf("体力不足不应挑战, fights=%d", fightCalls.Load())
+	if packCalls.Load() != 0 {
+		t.Fatalf("界渊之战不得拉取背包/消耗体力道具, packCalls=%d", packCalls.Load())
+	}
+	if fightCalls.Load() != 2 {
+		t.Fatalf("应按 FightNum 正常挑战 2 次, got %d", fightCalls.Load())
 	}
 }
