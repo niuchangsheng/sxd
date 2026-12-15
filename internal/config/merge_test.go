@@ -319,3 +319,94 @@ scheduler:
 		t.Fatal("expected invalid mountain to fail Load")
 	}
 }
+
+func TestDaoyuanVipShopDefaultsAndServerOverride(t *testing.T) {
+	path := writeTempConfig(t, `
+scheduler:
+  daoyuan_vip_shop:
+    vip5_items: [7089, 6192, 7298]
+    vip8_items: [7089, 6192]
+  server_overrides:
+    s0:
+      daoyuan_vip_shop:
+        vip5_items: [7089, 6192]
+    s1:
+      daoyuan_vip_shop:
+        vip8_items: []
+`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	s0, err := cfg.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s0) failed: %v", err)
+	}
+	if len(s0.DaoyuanVipShop.VIP5Items) != 2 || s0.DaoyuanVipShop.VIP5Items[0] != 7089 || s0.DaoyuanVipShop.VIP5Items[1] != 6192 {
+		t.Fatalf("s0 vip5_items = %v, want [7089 6192]", s0.DaoyuanVipShop.VIP5Items)
+	}
+	if len(s0.DaoyuanVipShop.VIP8Items) != 2 {
+		t.Fatalf("s0 vip8_items should inherit global [7089 6192], got %v", s0.DaoyuanVipShop.VIP8Items)
+	}
+	s1, err := cfg.EffectiveScheduler("s1")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s1) failed: %v", err)
+	}
+	if len(s1.DaoyuanVipShop.VIP5Items) != 3 {
+		t.Fatalf("s1 vip5_items should inherit global [7089 6192 7298], got %v", s1.DaoyuanVipShop.VIP5Items)
+	}
+	if s1.DaoyuanVipShop.VIP8Items == nil || len(s1.DaoyuanVipShop.VIP8Items) != 0 {
+		t.Fatalf("s1 vip8_items should be explicitly empty, got %#v", s1.DaoyuanVipShop.VIP8Items)
+	}
+
+	badPath := writeTempConfig(t, `
+scheduler:
+  server_overrides:
+    s1:
+      daoyuan_vip_shop:
+        vip8_items: [-5]
+`)
+	if _, err := config.Load(badPath); err == nil {
+		t.Fatal("expected invalid server_overrides daoyuan_vip_shop item_id to fail Load")
+	}
+}
+
+func TestCurrencyModeServerOverrides(t *testing.T) {
+	path := writeTempConfig(t, `
+scheduler:
+  currency_mode: coin_and_daoyuan
+  server_overrides:
+    s0:
+      currency_mode: coin_and_daoyuan
+    s1:
+      currency_mode: coin_only
+`)
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	s0, err := cfg.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s0) failed: %v", err)
+	}
+	if s0.CurrencyMode != config.CurrencyModeCoinAndDaoYuan || !s0.AllowDaoYuan() {
+		t.Fatalf("s0 currency_mode = %q (allow=%v), want coin_and_daoyuan/true", s0.CurrencyMode, s0.AllowDaoYuan())
+	}
+	s1, err := cfg.EffectiveScheduler("s1")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s1) failed: %v", err)
+	}
+	if s1.CurrencyMode != config.CurrencyModeCoinOnly || s1.AllowDaoYuan() {
+		t.Fatalf("s1 currency_mode = %q (allow=%v), want coin_only/false", s1.CurrencyMode, s1.AllowDaoYuan())
+	}
+
+	badPath := writeTempConfig(t, `
+scheduler:
+  server_overrides:
+    s1:
+      currency_mode: invalid_mode
+`)
+	if _, err := config.Load(badPath); err == nil {
+		t.Fatal("expected invalid server_overrides currency_mode to fail Load")
+	}
+}

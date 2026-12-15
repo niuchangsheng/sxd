@@ -263,3 +263,21 @@ func TestPhantomGemLotteryRoutine_StaleRemainStopsLoop(t *testing.T) {
 		t.Fatalf("findCalls = %d, want 1 (must break when remain does not decrease)", findCalls.Load())
 	}
 }
+
+func TestPhantomGemLotteryRoutine_CoinOnlySkips(t *testing.T) {
+	var calls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		calls.Add(1)
+	})
+	defer sess.Close()
+
+	if err := NewPhantomGemLotteryRoutine(PhantomGemLotteryConfig{
+		Mountain: "灵玉",
+		CoinOnly: true,
+	}).Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("coin_only 跳过应返回 nil, 实际: %v", err)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("coin_only 模式下多宝山寻宝不应发送任何封包, 实际 %d 次", got)
+	}
+}

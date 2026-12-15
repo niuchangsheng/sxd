@@ -20,10 +20,20 @@ import (
 // DailyTaskPartnerLinkBox 每日开启魂缘宝箱任务编号。
 const DailyTaskPartnerLinkBox int32 = 55
 
+// PartnerLinkBoxConfig 缘魂宝箱购买策略配置。
+type PartnerLinkBoxConfig struct {
+	// CoinOnly 为 true 时仅购买铜钱结算宝箱，禁止消耗道缘。
+	CoinOnly bool
+}
+
 // NewPartnerLinkBoxRoutine 构造缘魂宝箱购买任务。
-func NewPartnerLinkBoxRoutine() scheduler.ActivityRoutine {
+func NewPartnerLinkBoxRoutine(cfgs ...PartnerLinkBoxConfig) scheduler.ActivityRoutine {
 	const callTimeout = 6 * time.Second
 	const maxBuys = 9
+	var cfg PartnerLinkBoxConfig
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
 	return scheduler.NewBaseRoutine(
 		"partner_link_box",
 		"daily",
@@ -90,10 +100,14 @@ func NewPartnerLinkBoxRoutine() scheduler.ActivityRoutine {
 					return scheduler.NewCooldown(10*time.Minute, "缘魂宝箱商店解析失败")
 				}
 				// 优先铜钱结算，其次道缘；元宝档与售罄档一律跳过。
+				// 若配置为 coin_only (仅花铜钱)，同时跳过非铜钱结算档（禁止消耗道缘）。
 				var target *protocol.PartnerLinkBox
 				for i := range boxes {
 					b := &boxes[i]
 					if b.MoneyType == protocol.PartnerLinkMoneyIngot || b.Times <= 0 {
+						continue
+					}
+					if cfg.CoinOnly && b.MoneyType != protocol.PartnerLinkMoneyCoin {
 						continue
 					}
 					if target == nil || b.MoneyType == protocol.PartnerLinkMoneyCoin {
@@ -102,10 +116,15 @@ func NewPartnerLinkBoxRoutine() scheduler.ActivityRoutine {
 				}
 				if target == nil {
 					if bought == 0 {
-						slog.Info("没有道缘/铜钱结算的可购缘魂宝箱，跳过", "role_id", session.RoleID())
+						if cfg.CoinOnly {
+							slog.Info("当前区服配置为仅花铜钱 (coin_only)，没有铜钱结算的可购缘魂宝箱，跳过",
+								"role_id", session.RoleID())
+						} else {
+							slog.Info("没有道缘/铜钱结算的可购缘魂宝箱，跳过", "role_id", session.RoleID())
+						}
 					} else {
-						slog.Info("缘魂宝箱已切换为元宝档或售罄，停止购买",
-							"role_id", session.RoleID(), "bought", bought)
+						slog.Info("缘魂宝箱已切换为不可用货币档或售罄，停止购买",
+							"role_id", session.RoleID(), "bought", bought, "coin_only", cfg.CoinOnly)
 					}
 					break
 				}

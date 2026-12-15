@@ -127,7 +127,23 @@ scheduler:
 ### 4.5 粗铁淬炼池 (`scheduler.spirit_pool`)
 - `refine_target: "xuantie"`（淬炼玄铁）或 `"lingcai"`（提炼灵材），仅消耗铜钱。
 
-### 4.6 多区服差异化覆盖 (`scheduler.server_overrides`)
+### 4.6 货币消耗模式 (`scheduler.currency_mode`)
+- `coin_and_daoyuan`（默认）：允许自动消耗**铜钱**与**道源/道缘**（仍严守 0 元宝红线）。
+- `coin_only`：仅允许免费操作与**铜钱**消耗，禁止一切道源/道缘消耗，统一作用于 5 项涉及道源的玩法：
+  - `daoyuan_vip_shop`（精品杂货 VIP5/VIP8 商店：跳过道缘档，仍买铜钱档）
+  - `partner_link_box`（缘魂宝箱：仅买铜钱档，跳过道缘档）
+  - `phantom_gem_lottery`（多宝山普通寻宝：跳过）
+  - `faxiang_trial`（法相试炼：保留免费领奖与守护魔兽挑战，跳过造物佛手道缘炼化）
+  - `st_union_ritual`（仙盟上香/魔神：保留上香与已有券挑战，跳过道源买挑战券）
+- 支持在 `scheduler.server_overrides.<server_id>.currency_mode` 下按区服独立覆盖（例如 `s0: coin_and_daoyuan`、`s1: coin_only`）。
+
+### 4.7 精品杂货 VIP5/VIP8 商店 (`scheduler.daoyuan_vip_shop`)
+- `vip5_items`（默认 `[7089, 6192, 7298]`）：VIP5 页签每周自动购买目标道具 ID 列表（天魂自选包 / 屠魔令 / 神甲晶石），按列表顺序优先购买；设为 `[]` 可单独跳过 VIP5。
+- `vip8_items`（默认 `[7089, 6192]`）：VIP8 页签每周自动购买目标道具 ID 列表（天魂自选包 / 屠魔令）；设为 `[]` 可单独跳过 VIP8。
+- **双重门禁（必须同时满足）**：进入每个商店先拉取全部商品列表，仅购买同时满足「在 YAML 购买清单中」且「符合 `currency_mode` 且 `ingot_price == 0`」的商品；未列入清单的绝不买，`coin_only` 下即使清单包含道缘商品也会跳过。
+- **按库存购买**：直接按服务端返回的剩余库存 `RemainCount` 发起批量购买；若因道缘不足无法买齐整批库存，自动降级为逐个购买直到道缘耗尽。
+
+### 4.8 多区服差异化覆盖 (`scheduler.server_overrides`)
 当同一账号在多个区服运行，希望某区服使用不同开关或策略时，只需写需要覆盖的字段，其余字段自动继承全局配置：
 
 ```yaml
@@ -199,7 +215,7 @@ scheduler:
 | `expedition` | 仙界远征任务 | 定时 (`Cron`) | 默认开启 | 派遣 5 条远征任务 (免费, 不消耗元宝) |
 | `courtyard_pet` | 宠物灵符召唤 | 定时 (`Cron`) | 默认开启 | 循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝) |
 | `weekend_event` | 周末狂欢礼与水果机 | 定时 (`Cron`) | 默认开启 | 周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝) |
-| `daoyuan_vip_shop` | 精品杂货 VIP 商店 | 定时 (`Cron`) | 默认开启 | VIP5/VIP8 购买神甲晶石/天魂自选包 (仅低价货币档) |
+| `daoyuan_vip_shop` | 精品杂货 VIP 商店 | 定时 (`Cron`) | 默认开启 | VIP5/VIP8 每周自动购买天魂自选包/屠魔令/神甲晶石 (可配置, 仅0元宝道缘/铜钱档) |
 | `device_bind_reward` | 设备绑定奖励 | 定时 (`Cron`) | 默认开启 | 手机绑定后领取首绑200元宝与月度50元宝 (不代绑定) |
 | `town_practice` | 城镇打坐练功 | 定时 (`Cron`) | 默认开启 | 上线自动结算并领取离线城镇打坐练功经验 |
 | `destiny_sword` | 飞剑 | 定时 (`Cron`) | 默认开启 | 自动一键淬炼飞剑剑意 (不消耗元宝) |

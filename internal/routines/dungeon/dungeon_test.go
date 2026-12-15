@@ -625,6 +625,9 @@ func (m *mockQuestDungeonRepo) GetBeelzebubBoss(id int32) (*dictionary.Beelzebub
 func (m *mockQuestDungeonRepo) GetFaxiangPrayAward(id int32) (*dictionary.FaxiangPrayAward, error) {
 	return nil, dictionary.ErrNotFound
 }
+func (m *mockQuestDungeonRepo) GetDaoyuanShopItem(id int32) (*dictionary.DaoyuanShopItem, error) {
+	return nil, dictionary.ErrNotFound
+}
 func (m *mockQuestDungeonRepo) SearchItems(keyword string) ([]*dictionary.Item, error) {
 	return nil, nil
 }

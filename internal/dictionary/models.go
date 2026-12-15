@@ -79,3 +79,18 @@ type FaxiangPrayAward struct {
 	CostTime    int32 `json:"cost_time"`
 	AddExp      int32 `json:"add_exp"`
 }
+
+// DaoyuanShopItem 代表道缘/精品杂货 VIP 商店商品元数据 (来源 StDaoYuanShopType.DaoYuanData)。
+type DaoyuanShopItem struct {
+	ID           int32  `json:"id"`
+	Sign         string `json:"sign"`
+	Name         string `json:"name"`
+	ItemID       int32  `json:"item_id"`
+	ItemCount    int32  `json:"item_count"`
+	ItemNum      int32  `json:"item_num"`
+	DaoYuanPrice int32  `json:"daoyuan_price"`
+	IngotPrice   int32  `json:"ingot_price"`
+	CoinPrice    int32  `json:"coin_price"`
+	NeedVIP      int    `json:"need_vip"`
+	VipItemID    int32  `json:"vip_item_id"`
+}

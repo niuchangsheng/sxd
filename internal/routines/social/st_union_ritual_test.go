@@ -515,3 +515,45 @@ func TestStUnionRitualRoutine_SkipsGodInfoWhenPowerFameClosed(t *testing.T) {
 		t.Fatalf("仍应查询 337 魔神面板，实际 %d 次", taskCalls.Load())
 	}
 }
+
+func TestStUnionRitualRoutine_CoinOnlySkipsTicketBuy(t *testing.T) {
+	oldPath := stUnionNoFactionFilePath
+	stUnionNoFactionFilePath = ""
+	var cacheKey string
+	t.Cleanup(func() {
+		stUnionNoFactionFilePath = oldPath
+		if cacheKey != "" {
+			stUnionNoFactionUntil.Delete(cacheKey)
+		}
+	})
+
+	var buyCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDFaction,
+			}))
+		case protocol.ActionIDStUnionTaskInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, make([]byte, 16)))
+		case protocol.ActionIDStUnionTaskFight:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.StUnionTaskNoTicket, 0, 0, 0, 0, 0}))
+		case protocol.ActionIDStUnionTaskBuyTicket:
+			buyCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.StUnionTaskSuccess}))
+		}
+	})
+	defer sess.Close()
+	cacheKey = sess.RoleID()
+	restore := SetStUnionSessionOpenerForTest(func(_ context.Context, s *client.RoleSession) (*client.RoleSession, error) {
+		return s, nil
+	})
+	defer restore()
+
+	if err := NewStUnionRitualRoutine(StUnionRitualConfig{CoinOnly: true}).Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if got := buyCalls.Load(); got != 0 {
+		t.Fatalf("coin_only 模式不得消耗道源购买挑战券, 实际 buyCalls=%d", got)
+	}
+}

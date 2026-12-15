@@ -31,6 +31,8 @@ const (
 type PhantomGemLotteryConfig struct {
 	// Mountain 目标宝山：沧溟 / 玄晖 / 翠青 / 灵玉（也支持拼音或 1~4），留空默认 "灵玉"。
 	Mountain string
+	// CoinOnly 为 true 时禁止消耗道源；因普通寻宝纯消耗道源，将直接跳过。
+	CoinOnly bool
 }
 
 // DefaultPhantomGemLotteryConfig 返回默认配置（默认灵玉宝山）。
@@ -43,8 +45,11 @@ func DefaultPhantomGemLotteryConfig() PhantomGemLotteryConfig {
 // NewPhantomGemLotteryRoutine 构造山海幻兽·多宝山普通寻宝任务。
 func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.ActivityRoutine {
 	cfg := DefaultPhantomGemLotteryConfig()
-	if len(cfgs) > 0 && cfgs[0].Mountain != "" {
-		cfg.Mountain = cfgs[0].Mountain
+	if len(cfgs) > 0 {
+		if cfgs[0].Mountain != "" {
+			cfg.Mountain = cfgs[0].Mountain
+		}
+		cfg.CoinOnly = cfgs[0].CoinOnly
 	}
 
 	return scheduler.NewBaseRoutine(
@@ -56,6 +61,11 @@ func NewPhantomGemLotteryRoutine(cfgs ...PhantomGemLotteryConfig) scheduler.Acti
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
+			}
+			if cfg.CoinOnly {
+				slog.Info("当前区服配置为仅花铜钱 (coin_only)，多宝山普通寻宝需消耗道源，跳过",
+					"role_id", session.RoleID())
+				return nil
 			}
 			if jitter != nil {
 				if err := jitter.Wait(ctx); err != nil {

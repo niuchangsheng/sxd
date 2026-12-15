@@ -125,8 +125,19 @@ func faxiangMoCooldown(nextFightTime int32) error {
 // faxiangCall 统一封装带超时的 518 请求。
 type faxiangCall func(pkt *protocol.Packet, act uint32, name string) *protocol.Packet
 
+// FaxiangConfig 主角法相日常策略配置。
+type FaxiangConfig struct {
+	// CoinOnly 为 true 时仅执行免费操作（领取已完成炼化奖励、守护魔兽免费挑战），
+	// 跳过消耗道缘的造物佛手「祈愿并炼化」。
+	CoinOnly bool
+}
+
 // NewFaxiangRoutine 构造法相（造物佛手 / 守护魔兽）日常任务。
-func NewFaxiangRoutine() scheduler.ActivityRoutine {
+func NewFaxiangRoutine(cfgs ...FaxiangConfig) scheduler.ActivityRoutine {
+	var cfg FaxiangConfig
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
 	return scheduler.NewBaseRoutine(
 		"faxiang_trial",
 		"minigame",
@@ -221,7 +232,7 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 			var pendingRefine bool
 			var foErr, moErr error
 			if foEnabled {
-				pendingRefine, foErr = runFaxiangFo(session, call)
+				pendingRefine, foErr = runFaxiangFo(session, call, cfg.CoinOnly)
 				if abortErr := caller.AbortErr(); abortErr != nil {
 					return abortErr
 				}
@@ -257,8 +268,9 @@ func NewFaxiangRoutine() scheduler.ActivityRoutine {
 }
 
 // runFaxiangFo 执行造物佛手：领奖 →（必要时）祈愿 → 选择炼化。
+// coinOnly 为 true 时仅免费领取已完成炼化奖励，不开启新的道缘炼化。
 // 返回是否存在进行中的炼化，以及需要调度器延后重试的错误。
-func runFaxiangFo(session *client.RoleSession, call faxiangCall) (bool, error) {
+func runFaxiangFo(session *client.RoleSession, call faxiangCall, coinOnly bool) (bool, error) {
 	foResp := call(protocol.BuildFaxiangExtraFoInfoPacket(), protocol.ActionIDFaxiangExtraFoInfo, "造物佛手面板")
 	if foResp == nil {
 		return false, scheduler.NewCooldown(30*time.Minute, "法相造物佛手面板无回包")
@@ -314,6 +326,11 @@ func runFaxiangFo(session *client.RoleSession, call faxiangCall) (bool, error) {
 	// 面板里已带历史候选也会先发 518/13。实测 s0 上只凭面板候选直接发 518/15
 	// 会被服务端静默丢弃；518/13 免费，先祈愿可消除这一状态差异。
 	if !pendingRefine {
+		if coinOnly {
+			slog.Info("当前区服配置为仅花铜钱 (coin_only)，跳过造物佛手道缘炼化",
+				"role_id", session.RoleID())
+			return false, nil
+		}
 		awards := fo.AwardList
 		prayResp := call(protocol.BuildFaxiangExtraPrayPacket(), protocol.ActionIDFaxiangExtraPray, "祈愿炼化奖励")
 		if prayResp == nil {

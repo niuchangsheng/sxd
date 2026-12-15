@@ -281,9 +281,20 @@ func tryStUnionIncenseOnSectSession(ctx context.Context, session *client.RoleSes
 }
 
 // NewStUnionRitualRoutine 构造仙盟上香 + 魔神挑战任务。
-func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
+// StUnionRitualConfig 仙盟上香与仙盟魔神挑战策略配置。
+type StUnionRitualConfig struct {
+	// CoinOnly 为 true 时禁止在挑战券不足时消耗道源购买仙盟魔神挑战券；
+	// 免费/铜钱上香与已有挑战券的魔神挑战仍正常执行。
+	CoinOnly bool
+}
+
+func NewStUnionRitualRoutine(cfgs ...StUnionRitualConfig) scheduler.ActivityRoutine {
 	const callTimeout = 10 * time.Second
 	const fightTimeout = 30 * time.Second
+	var cfg StUnionRitualConfig
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
 	return scheduler.NewBaseRoutine(
 		"st_union_ritual",
 		"social",
@@ -452,6 +463,11 @@ func NewStUnionRitualRoutine() scheduler.ActivityRoutine {
 				code, fErr := protocol.ParseStUnionResult(fightResp.Payload)
 				if fErr != nil {
 					return scheduler.NewCooldown(10*time.Minute, "仙盟魔神挑战回包解析失败")
+				}
+				if code == protocol.StUnionTaskNoTicket && cfg.CoinOnly {
+					slog.Info("当前区服配置为仅花铜钱 (coin_only)，跳过消耗道源购买仙盟魔神挑战券",
+						"role_id", session.RoleID(), "fights", fights)
+					return nil
 				}
 				if code == protocol.StUnionTaskNoTicket && buys < maxStUnionTicketBuys &&
 					!stUnionTicketBuyDisabled.Load() && !buyIneffectiveToday() {

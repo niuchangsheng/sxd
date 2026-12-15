@@ -335,3 +335,128 @@ scheduler:
 			cfg.Scheduler.SpiritPool.RefineTarget)
 	}
 }
+
+func TestConfig_DaoyuanVipShopDefaultsAndOverride(t *testing.T) {
+	minimalYaml := `
+server:
+  port: 9090
+`
+	tmpFile := filepath.Join(t.TempDir(), "daoyuan_shop_default.yaml")
+	if err := os.WriteFile(tmpFile, []byte(minimalYaml), 0644); err != nil {
+		t.Fatalf("write tmpFile failed: %v", err)
+	}
+	cfg, err := config.Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load minimal config failed: %v", err)
+	}
+	wantVIP5 := []int32{7089, 6192, 7298}
+	wantVIP8 := []int32{7089, 6192}
+	if len(cfg.Scheduler.DaoyuanVipShop.VIP5Items) != len(wantVIP5) ||
+		cfg.Scheduler.DaoyuanVipShop.VIP5Items[0] != 7089 ||
+		cfg.Scheduler.DaoyuanVipShop.VIP5Items[1] != 6192 ||
+		cfg.Scheduler.DaoyuanVipShop.VIP5Items[2] != 7298 {
+		t.Errorf("default vip5_items = %v, want %v", cfg.Scheduler.DaoyuanVipShop.VIP5Items, wantVIP5)
+	}
+	if len(cfg.Scheduler.DaoyuanVipShop.VIP8Items) != len(wantVIP8) ||
+		cfg.Scheduler.DaoyuanVipShop.VIP8Items[0] != 7089 ||
+		cfg.Scheduler.DaoyuanVipShop.VIP8Items[1] != 6192 {
+		t.Errorf("default vip8_items = %v, want %v", cfg.Scheduler.DaoyuanVipShop.VIP8Items, wantVIP8)
+	}
+	overrideYaml := `
+server:
+  port: 9090
+scheduler:
+  daoyuan_vip_shop:
+    vip5_items: [7089, 6192]
+    vip8_items: []
+`
+	overrideFile := filepath.Join(t.TempDir(), "daoyuan_shop_override.yaml")
+	if err := os.WriteFile(overrideFile, []byte(overrideYaml), 0644); err != nil {
+		t.Fatalf("write overrideFile failed: %v", err)
+	}
+	cfg, err = config.Load(overrideFile)
+	if err != nil {
+		t.Fatalf("Load override config failed: %v", err)
+	}
+	if len(cfg.Scheduler.DaoyuanVipShop.VIP5Items) != 2 ||
+		cfg.Scheduler.DaoyuanVipShop.VIP5Items[0] != 7089 ||
+		cfg.Scheduler.DaoyuanVipShop.VIP5Items[1] != 6192 {
+		t.Errorf("override vip5_items = %v, want [7089 6192]", cfg.Scheduler.DaoyuanVipShop.VIP5Items)
+	}
+	if cfg.Scheduler.DaoyuanVipShop.VIP8Items == nil || len(cfg.Scheduler.DaoyuanVipShop.VIP8Items) != 0 {
+		t.Errorf("explicit empty vip8_items should stay empty non-nil slice, got %#v", cfg.Scheduler.DaoyuanVipShop.VIP8Items)
+	}
+
+
+	badYaml := `
+server:
+  port: 9090
+scheduler:
+  daoyuan_vip_shop:
+    vip5_items: [7089, 0]
+`
+	badFile := filepath.Join(t.TempDir(), "daoyuan_shop_bad.yaml")
+	if err := os.WriteFile(badFile, []byte(badYaml), 0644); err != nil {
+		t.Fatalf("write badFile failed: %v", err)
+	}
+	if _, err := config.Load(badFile); err == nil {
+		t.Fatal("expected non-positive item_id to fail Load")
+	}
+}
+
+func TestConfig_CurrencyModeDefaultsAndValidation(t *testing.T) {
+	minimalFile := filepath.Join(t.TempDir(), "currency_default.yaml")
+	if err := os.WriteFile(minimalFile, []byte("server:\n  port: 9090\n"), 0644); err != nil {
+		t.Fatalf("write minimalFile failed: %v", err)
+	}
+	cfg, err := config.Load(minimalFile)
+	if err != nil {
+		t.Fatalf("Load minimal failed: %v", err)
+	}
+	if cfg.Scheduler.CurrencyMode != config.CurrencyModeCoinAndDaoYuan || !cfg.Scheduler.AllowDaoYuan() {
+		t.Fatalf("default currency_mode = %q (allow=%v), want %q",
+			cfg.Scheduler.CurrencyMode, cfg.Scheduler.AllowDaoYuan(), config.CurrencyModeCoinAndDaoYuan)
+	}
+
+	coinOnlyFile := filepath.Join(t.TempDir(), "currency_coin_only.yaml")
+	if err := os.WriteFile(coinOnlyFile, []byte("scheduler:\n  currency_mode: coin_only\n"), 0644); err != nil {
+		t.Fatalf("write coinOnlyFile failed: %v", err)
+	}
+	cfg, err = config.Load(coinOnlyFile)
+	if err != nil {
+		t.Fatalf("Load coin_only failed: %v", err)
+	}
+	if cfg.Scheduler.CurrencyMode != config.CurrencyModeCoinOnly || cfg.Scheduler.AllowDaoYuan() {
+		t.Fatalf("coin_only currency_mode = %q (allow=%v), want coin_only/false",
+			cfg.Scheduler.CurrencyMode, cfg.Scheduler.AllowDaoYuan())
+	}
+
+	badFile := filepath.Join(t.TempDir(), "currency_bad.yaml")
+	if err := os.WriteFile(badFile, []byte("scheduler:\n  currency_mode: ingot_allowed\n"), 0644); err != nil {
+		t.Fatalf("write badFile failed: %v", err)
+	}
+	if _, err := config.Load(badFile); err == nil {
+		t.Fatal("expected invalid currency_mode to fail Load")
+	}
+}
+
+func TestConfig_ExampleYAMLValid(t *testing.T) {
+	cfg, err := config.Load(filepath.Join("..", "..", "configs", "config.example.yaml"))
+	if err != nil {
+		t.Fatalf("Load config.example.yaml failed: %v", err)
+	}
+	s0, err := cfg.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s0) failed: %v", err)
+	}
+	if s0.CurrencyMode != config.CurrencyModeCoinAndDaoYuan || !s0.AllowDaoYuan() {
+		t.Fatalf("example s0 currency_mode = %q, want coin_and_daoyuan", s0.CurrencyMode)
+	}
+	s1, err := cfg.EffectiveScheduler("s1")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler(s1) failed: %v", err)
+	}
+	if s1.CurrencyMode != config.CurrencyModeCoinOnly || s1.AllowDaoYuan() {
+		t.Fatalf("example s1 currency_mode = %q, want coin_only", s1.CurrencyMode)
+	}
+}

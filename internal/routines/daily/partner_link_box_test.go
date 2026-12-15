@@ -145,3 +145,37 @@ func TestPartnerLinkBoxRoutine_StopsWhenPriceSwitchesToIngot(t *testing.T) {
 		t.Fatalf("切换元宝计价后应立即停止, 实际购买 %d 次", got)
 	}
 }
+
+func TestPartnerLinkBoxRoutine_CoinOnlySkipsDaoYuanBox(t *testing.T) {
+	var buyCalls atomic.Int32
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDGameAssistantInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildGameAssistantInfoResultPacket([]protocol.DailyActivityTask{
+				{TaskID: DailyTaskPartnerLinkBox, CurTimes: 0, MaxTimes: 9, PerActiveAdd: 5},
+			}))
+		case protocol.ActionIDPartnerLinkShop:
+			// 首购时同时提供铜钱档与道缘档；次购时只剩道缘档。
+			boxes := []protocol.PartnerLinkBox{
+				{BoxType: 6, Times: 5, MoneyType: protocol.PartnerLinkMoneyDaoYuan, MoneyNum: 200},
+			}
+			if buyCalls.Load() == 0 {
+				boxes = append(boxes, protocol.PartnerLinkBox{
+					BoxType: 5, Times: 1, MoneyType: protocol.PartnerLinkMoneyCoin, MoneyNum: 500000,
+				})
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildPartnerLinkShopResultPacket(boxes))
+		case protocol.ActionIDPartnerLinkBuy:
+			buyCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDPartnerLinkBuy, []byte{protocol.PartnerLinkResultSuccess}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewPartnerLinkBoxRoutine(PartnerLinkBoxConfig{CoinOnly: true}).Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if got := buyCalls.Load(); got != 1 {
+		t.Fatalf("coin_only 模式应仅买下 1 次铜钱宝箱并跳过道缘宝箱, 实际 buyCalls=%d", got)
+	}
+}

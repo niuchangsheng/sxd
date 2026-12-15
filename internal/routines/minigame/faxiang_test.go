@@ -457,3 +457,46 @@ func TestFaxiangRoutine_OnlyQueriesOpenSide(t *testing.T) {
 		t.Fatalf("魔侧已开放应请求 518/12 一次, got %d", moCalls.Load())
 	}
 }
+
+func TestFaxiangRoutine_CoinOnlyClaimsAndChallengesWithoutRefine(t *testing.T) {
+	var claimCalls, prayCalls, chooseCalls, challengeCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDFaxiangGetPanelInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangMainPanelPayload(1, 2, 1, 1)))
+		case protocol.ActionIDFaxiangExtraFoInfo:
+			// 已有一笔完成的炼化待领取；领取后无进行中炼化。
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangFoInfoPayload(3, 1604, nil, 14, 1780000000)))
+		case protocol.ActionIDFaxiangGainPrayAward:
+			claimCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.FaxiangSuccess}))
+		case protocol.ActionIDFaxiangExtraPray:
+			prayCalls.Add(1)
+		case protocol.ActionIDFaxiangExtraChoosePrayAward:
+			chooseCalls.Add(1)
+		case protocol.ActionIDFaxiangExtraMoInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				faxiangMoInfoPayload(1, 0, 0, 0, 0, 0)))
+		case protocol.ActionIDFaxiangExtraMoChallenge:
+			challengeCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
+				protocol.NewWriter().WriteUint8(protocol.FaxiangSuccess).WriteInt32(28).Bytes()))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewFaxiangRoutine(FaxiangConfig{CoinOnly: true}).Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if claimCalls.Load() != 1 {
+		t.Fatalf("coin_only 仍应免费领取已完成炼化奖励, claimCalls=%d", claimCalls.Load())
+	}
+	if prayCalls.Load() != 0 || chooseCalls.Load() != 0 {
+		t.Fatalf("coin_only 禁止消耗道缘开启新炼化, pray=%d choose=%d", prayCalls.Load(), chooseCalls.Load())
+	}
+	if challengeCalls.Load() != 1 {
+		t.Fatalf("coin_only 仍应免费挑战守护魔兽, challengeCalls=%d", challengeCalls.Load())
+	}
+}

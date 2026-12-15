@@ -1,7 +1,7 @@
 // Package protocol 提供道缘商店/精品杂货 VIP 商店协议 (Mod_StDaoyuanShop_Base, Module 132)。
 //
 //	daoyuan_vip_shop_item_list 132/3 request=[UByte vip_level]
-//	  response=[[Byte index, Int item_id, Short price, Short limit]]
+//	  response=[[Byte index, Int item_id, Short remain_count, Short discount]]
 //	buy_daoyuan_shop_item 132/1 request=[Byte index, Short count]
 //	  response=[UByte result, Short]
 package protocol
@@ -23,26 +23,37 @@ const (
 	DaoyuanVipShopTabEight uint8 = 11
 )
 
-// 道缘商店结果码。
+// 道缘商店结果码 (Mod_StDaoyuanShop_Base consts)。
 const (
-	DaoyuanShopResultSuccess      uint8 = 0
-	DaoyuanShopResultItemNotExist uint8 = 1
-	DaoyuanShopResultNoDaoYuan    uint8 = 2
-	DaoyuanShopResultNoIngot      uint8 = 3
-	DaoyuanShopResultPackFull     uint8 = 8
-	DaoyuanShopResultVipTwo       uint8 = 9
-	DaoyuanShopResultVipFive      uint8 = 10
-	DaoyuanShopResultVipEight     uint8 = 11
+	DaoyuanShopResultSuccess         uint8 = 0
+	DaoyuanShopResultItemNotExist    uint8 = 1
+	DaoyuanShopResultNoDaoYuan       uint8 = 2
+	DaoyuanShopResultNoIngot         uint8 = 3
+	DaoyuanShopResultSpeakerLimit    uint8 = 4
+	DaoyuanShopResultSystemError     uint8 = 5
+	DaoyuanShopResultLinkFatePackFul uint8 = 6
+	DaoyuanShopResultFunctionNotOpen uint8 = 7
+	DaoyuanShopResultPackFull        uint8 = 8
+	DaoyuanShopResultVipTwo          uint8 = 9
+	DaoyuanShopResultVipFive         uint8 = 10
+	DaoyuanShopResultVipEight        uint8 = 11
 )
 
-// DaoyuanShopItem 表示 VIP 商店中的一个条目。
+// DaoyuanShopItem 表示 VIP 商店 (132/3) 中的一个商品条目。
+//
+// 线上回包对照 data/gamedata.db :: daoyuanshop.item_num 证实：
+//   - Index: 对应 daoyuanshop.id (商品主键索引，用于 132/1 购买请求)
+//   - ItemID: 对应 daoyuanshop.item_id (道具 ID)
+//   - RemainCount: 本周剩余可购买次数 (买 1 次减 1，归零表示本周已售罄)
+//   - Discount: 折扣百分比 (100 表示原价)
+//
+// 实际价格与货币类型 (道缘/铜钱/元宝) 不在 132/3 中下发，必须结合
+// data/gamedata.db :: daoyuanshop 按 Index 查询判定，严禁仅凭网络字段猜元宝档。
 type DaoyuanShopItem struct {
-	Index  int8
-	ItemID int32
-	// Price 价格；具体货币由服务端商店配置决定，高位价格按元宝档处理。
-	Price int16
-	// Limit 剩余限购数量。
-	Limit int16
+	Index       int8
+	ItemID      int32
+	RemainCount int16
+	Discount    int16
 }
 
 // BuildDaoyuanVipShopListPacket 构造 VIP 商店列表查询封包。
@@ -79,11 +90,11 @@ func ParseDaoyuanVipShopList(payload []byte) ([]DaoyuanShopItem, error) {
 		if it.ItemID, err = r.ReadInt32(); err != nil {
 			return nil, fmt.Errorf("道缘商店条目[%d].item_id 读取失败: %w", i, err)
 		}
-		if it.Price, err = r.ReadInt16(); err != nil {
-			return nil, fmt.Errorf("道缘商店条目[%d].price 读取失败: %w", i, err)
+		if it.RemainCount, err = r.ReadInt16(); err != nil {
+			return nil, fmt.Errorf("道缘商店条目[%d].remain_count 读取失败: %w", i, err)
 		}
-		if it.Limit, err = r.ReadInt16(); err != nil {
-			return nil, fmt.Errorf("道缘商店条目[%d].limit 读取失败: %w", i, err)
+		if it.Discount, err = r.ReadInt16(); err != nil {
+			return nil, fmt.Errorf("道缘商店条目[%d].discount 读取失败: %w", i, err)
 		}
 		items = append(items, it)
 	}
@@ -109,6 +120,14 @@ func DaoyuanShopResultText(code uint8) string {
 		return "道缘不足"
 	case DaoyuanShopResultNoIngot:
 		return "元宝不足"
+	case DaoyuanShopResultSpeakerLimit:
+		return "喇叭次数上限"
+	case DaoyuanShopResultSystemError:
+		return "系统错误"
+	case DaoyuanShopResultLinkFatePackFul:
+		return "缘魂背包已满"
+	case DaoyuanShopResultFunctionNotOpen:
+		return "功能未开放"
 	case DaoyuanShopResultPackFull:
 		return "背包已满"
 	case DaoyuanShopResultVipTwo:

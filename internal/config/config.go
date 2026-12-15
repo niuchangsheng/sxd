@@ -7,6 +7,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"regexp"
 	"time"
 
@@ -107,6 +108,10 @@ type RoleConfig struct {
 type SchedulerConfig struct {
 	Jitter    JitterConfig    `yaml:"jitter"`
 	Preset    string          `yaml:"preset"`
+	// CurrencyMode 货币消耗策略 (全局或 server_overrides 按区服覆盖，永不消耗元宝):
+	//   - "coin_and_daoyuan" (默认): 允许消耗铜钱与道源/道缘
+	//   - "coin_only": 仅允许免费操作与铜钱消耗，禁止所有消耗道源/道缘的玩法行为
+	CurrencyMode string `yaml:"currency_mode"`
 	CronTimes []string        `yaml:"cron_times"`
 	Routines  map[string]bool `yaml:"routines"`
 	// CanaryRoutines 灰度玩法清单：仅 role.canary=true 的角色会运行这些玩法。
@@ -131,6 +136,7 @@ type SchedulerConfig struct {
 	TreasureHouse     TreasureHouseConfig     `yaml:"treasure_house"`
 	LuckyStar         LuckyStarConfig         `yaml:"lucky_star"`
 	OnlineGift        OnlineGiftConfig        `yaml:"online_gift"`
+	DaoyuanVipShop    DaoyuanVipShopConfig    `yaml:"daoyuan_vip_shop"`
 	MasterPractice    MasterPracticeConfig    `yaml:"master_practice"`
 	PhantomGemLottery PhantomGemLotteryConfig `yaml:"phantom_gem_lottery"`
 	Expert            map[string]interface{}  `yaml:"expert"`
@@ -310,6 +316,19 @@ type OnlineGiftConfig struct {
 	ClaimFunctionEndGifts *bool `yaml:"claim_function_end_gifts"`
 	// MaxClaimsPerGift 单个终结礼包连续领取次数上限 (默认 20)。
 	MaxClaimsPerGift int `yaml:"max_claims_per_gift"`
+}
+
+// DaoyuanVipShopConfig 精品杂货 VIP5/VIP8 商店每周自动购买配置 (Mod 132)。
+// 运行时始终按 data/gamedata.db :: daoyuanshop 校验 ingot_price == 0，永不消耗元宝。
+type DaoyuanVipShopConfig struct {
+	// VIP5Items VIP5 页签 (tab=10) 目标道具 ID 列表，按配置顺序优先购买。
+	// 未配置 (nil) 时默认 [7089, 6192, 7298] (天魂自选包/屠魔令/神甲晶石)；
+	// 显式配置 [] 表示跳过 VIP5 页签。
+	VIP5Items []int32 `yaml:"vip5_items"`
+	// VIP8Items VIP8 页签 (tab=11) 目标道具 ID 列表，按配置顺序优先购买。
+	// 未配置 (nil) 时默认 [7089, 6192] (天魂自选包/屠魔令)；
+	// 显式配置 [] 表示跳过 VIP8 页签。
+	VIP8Items []int32 `yaml:"vip8_items"`
 }
 
 // PilgrimageConfig 西天取经护送与打劫策略配置。
@@ -507,6 +526,13 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: invalid scheduler.phantom_gem_lottery.mountain %q (支持: 沧溟/玄晖/翠青/灵玉)",
 			cfg.Scheduler.PhantomGemLottery.Mountain)
 	}
+	if _, ok := NormalizeCurrencyMode(cfg.Scheduler.CurrencyMode); !ok {
+		return nil, fmt.Errorf("config: invalid scheduler.currency_mode %q (支持: %s / %s)",
+			cfg.Scheduler.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
+	}
+	if err := validateDaoyuanVipShopConfig("scheduler.daoyuan_vip_shop", cfg.Scheduler.DaoyuanVipShop); err != nil {
+		return nil, err
+	}
 
 	// 预校验所有区服覆盖，避免运行期才发现覆盖节点非法。
 	for serverID := range cfg.Scheduler.ServerOverrides {
@@ -517,6 +543,16 @@ func Load(path string) (*Config, error) {
 		if _, ok := protocol.ParsePhantomGemMountain(eff.PhantomGemLottery.Mountain); !ok {
 			return nil, fmt.Errorf("config: invalid server_overrides[%s].phantom_gem_lottery.mountain %q (支持: 沧溟/玄晖/翠青/灵玉)",
 				serverID, eff.PhantomGemLottery.Mountain)
+		}
+		if _, ok := NormalizeCurrencyMode(eff.CurrencyMode); !ok {
+			return nil, fmt.Errorf("config: invalid server_overrides[%s].currency_mode %q (支持: %s / %s)",
+				serverID, eff.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
+		}
+		if err := validateDaoyuanVipShopConfig(
+			fmt.Sprintf("server_overrides[%s].daoyuan_vip_shop", serverID),
+			eff.DaoyuanVipShop,
+		); err != nil {
+			return nil, err
 		}
 	}
 
@@ -547,6 +583,9 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 
 	if sc.Preset == "" {
 		sc.Preset = "recommended"
+	}
+	if mode, ok := NormalizeCurrencyMode(sc.CurrencyMode); ok {
+		sc.CurrencyMode = mode
 	}
 
 	if len(sc.CronTimes) == 0 {
@@ -632,6 +671,15 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 		sc.PhantomGemLottery.Mountain = "灵玉"
 	}
 
+	// 精品杂货 VIP5/VIP8 商店默认每周购买天魂自选包(7089)、屠魔令(6192) 与 VIP5 神甲晶石(7298)。
+	// 仅在字段未配置 (nil) 时填充默认值；显式配置 [] 保留为空切片以允许单独禁用某页签。
+	if sc.DaoyuanVipShop.VIP5Items == nil {
+		sc.DaoyuanVipShop.VIP5Items = []int32{7089, 6192, 7298}
+	}
+	if sc.DaoyuanVipShop.VIP8Items == nil {
+		sc.DaoyuanVipShop.VIP8Items = []int32{7089, 6192}
+	}
+
 	// BeelzebubTrials 默认等级门槛 0 (由服务端资格检查自动决定)
 	if sc.BeelzebubTrials.MinLevel < 0 {
 		sc.BeelzebubTrials.MinLevel = 0
@@ -686,4 +734,43 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 		*sc.Startup.TicketMinIntervalSeconds, *sc.Startup.TicketMaxIntervalSeconds =
 			*sc.Startup.TicketMaxIntervalSeconds, *sc.Startup.TicketMinIntervalSeconds
 	}
+}
+
+func validateDaoyuanVipShopConfig(prefix string, cfg DaoyuanVipShopConfig) error {
+	for _, id := range cfg.VIP5Items {
+		if id <= 0 {
+			return fmt.Errorf("config: invalid %s.vip5_items item_id %d (必须为正整数)", prefix, id)
+		}
+	}
+	for _, id := range cfg.VIP8Items {
+		if id <= 0 {
+			return fmt.Errorf("config: invalid %s.vip8_items item_id %d (必须为正整数)", prefix, id)
+		}
+	}
+	return nil
+}
+
+const (
+	// CurrencyModeCoinAndDaoYuan 允许自动消耗铜钱与道源/道缘 (默认，永不消耗元宝)。
+	CurrencyModeCoinAndDaoYuan = "coin_and_daoyuan"
+	// CurrencyModeCoinOnly 仅允许免费操作与铜钱消耗，禁止一切消耗道源/道缘的行为。
+	CurrencyModeCoinOnly = "coin_only"
+)
+
+// NormalizeCurrencyMode 规范化货币消耗模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
+func NormalizeCurrencyMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", CurrencyModeCoinAndDaoYuan:
+		return CurrencyModeCoinAndDaoYuan, true
+	case CurrencyModeCoinOnly:
+		return CurrencyModeCoinOnly, true
+	default:
+		return "", false
+	}
+}
+
+// AllowDaoYuan 返回当前调度配置是否允许消耗道源/道缘。
+func (sc SchedulerConfig) AllowDaoYuan() bool {
+	mode, ok := NormalizeCurrencyMode(sc.CurrencyMode)
+	return ok && mode == CurrencyModeCoinAndDaoYuan
 }

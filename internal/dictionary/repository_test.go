@@ -222,6 +222,37 @@ func TestRepository_Queries(t *testing.T) {
 		}
 	})
 
+	t.Run("GetDaoyuanShopItem", func(t *testing.T) {
+		checks := []struct {
+			id      int32
+			itemID  int32
+			vip     int
+			daoyuan int32
+			ingot   int32
+			itemNum int32
+		}{
+			{47, 7089, 5, 1000, 0, 1}, // VIP5 天魂自选包
+			{50, 6192, 5, 500, 0, 1},  // VIP5 屠魔令
+			{56, 7298, 5, 150, 0, 10}, // VIP5 神甲晶石
+			{48, 7089, 8, 1000, 0, 1}, // VIP8 天魂自选包
+			{49, 6192, 8, 500, 0, 1},  // VIP8 屠魔令
+			{40, 4431, 8, 0, 500, 1},  // VIP8 轮回石 (元宝档)
+		}
+		for _, tc := range checks {
+			it, err := repo.GetDaoyuanShopItem(tc.id)
+			if err != nil {
+				t.Fatalf("GetDaoyuanShopItem(%d) error: %v", tc.id, err)
+			}
+			if it.ItemID != tc.itemID || it.NeedVIP != tc.vip ||
+				it.DaoYuanPrice != tc.daoyuan || it.IngotPrice != tc.ingot || it.ItemNum != tc.itemNum {
+				t.Errorf("GetDaoyuanShopItem(%d) = %+v, want %+v", tc.id, it, tc)
+			}
+		}
+		if _, err := repo.GetDaoyuanShopItem(99999); err != dictionary.ErrNotFound {
+			t.Errorf("未知商店条目预期 ErrNotFound, 实际: %v", err)
+		}
+	})
+
 	t.Run("GetEliteMissionTowns", func(t *testing.T) {
 		towns, err := repo.GetEliteMissionTowns()
 		if err != nil {

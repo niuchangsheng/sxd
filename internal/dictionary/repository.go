@@ -48,6 +48,7 @@ type Repository interface {
 	GetNPCQuestAnswer(id int) (*NPCQuestAnswer, error)
 	GetBeelzebubBoss(id int32) (*BeelzebubBoss, error)
 	GetFaxiangPrayAward(id int32) (*FaxiangPrayAward, error)
+	GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error)
 	SearchItems(keyword string) ([]*Item, error)
 	Close() error
 }
@@ -111,6 +112,7 @@ type sqliteRepository struct {
 	npcQuestCache    map[int]*NPCQuestAnswer
 	beelzebubCache   map[int32]*BeelzebubBoss
 	faxiangPrayCache map[int32]*FaxiangPrayAward
+	daoyuanShopCache map[int32]*DaoyuanShopItem
 }
 
 // ResolveDatabasePath 智能探测 gamedata.db 数据库物理路径。
@@ -841,5 +843,52 @@ func (r *sqliteRepository) GetFaxiangPrayAward(id int32) (*FaxiangPrayAward, err
 		return nil, ErrNotFound
 	}
 	cp := *a
+	return &cp, nil
+}
+
+// GetDaoyuanShopItem 查询道缘/精品杂货 VIP 商店商品元数据（按表主键 id，带内存缓存）。
+func (r *sqliteRepository) GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error) {
+	r.cacheMu.RLock()
+	cached := r.daoyuanShopCache
+	r.cacheMu.RUnlock()
+
+	if cached == nil {
+		r.mu.RLock()
+		if r.db == nil {
+			r.mu.RUnlock()
+			return nil, errors.New("dictionary: database not connected")
+		}
+		rows, err := r.db.Query(`
+			SELECT id, sign, sxdname, item_id, item_count, item_num,
+			       daoyuan_price, ingot_price, coin_price, need_vip, vip_item_id
+			FROM daoyuanshop
+		`)
+		r.mu.RUnlock()
+		if err != nil {
+			return nil, fmt.Errorf("dictionary: 查询道缘商店表失败: %w", err)
+		}
+		defer rows.Close()
+
+		m := make(map[int32]*DaoyuanShopItem)
+		for rows.Next() {
+			var it DaoyuanShopItem
+			if err := rows.Scan(
+				&it.ID, &it.Sign, &it.Name, &it.ItemID, &it.ItemCount, &it.ItemNum,
+				&it.DaoYuanPrice, &it.IngotPrice, &it.CoinPrice, &it.NeedVIP, &it.VipItemID,
+			); err == nil {
+				m[it.ID] = &it
+			}
+		}
+		r.cacheMu.Lock()
+		r.daoyuanShopCache = m
+		r.cacheMu.Unlock()
+		cached = m
+	}
+
+	it, ok := cached[id]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *it
 	return &cp, nil
 }
