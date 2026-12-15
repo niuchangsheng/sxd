@@ -203,7 +203,7 @@ func (s *ladderWarStats) snapshot() (int, map[uint8]int) {
 }
 
 func NewCrossServerLadderRoutine() scheduler.ActivityRoutine {
-	const callTimeout = 3 * time.Second
+	const callTimeout = 8 * time.Second
 	return scheduler.NewBaseRoutine(
 		"cross_server_ladder",
 		"pvp",
@@ -222,6 +222,9 @@ func NewCrossServerLadderRoutine() scheduler.ActivityRoutine {
 			statusResp, err := session.Call(sCtx, protocol.BuildWorldPkStatusPacket(), protocol.ActionIDWorldPkStatus)
 			sCancel()
 			if err != nil {
+				if abortErr, ok := kit.IsAbortErr(err); ok {
+					return abortErr
+				}
 				// 阶位赛 12:00/20:00 开放；窗口外服务端会把状态查询也静默丢弃
 				// （2026-11-15 19:41 实测）。窗口外直接等下一次开放，窗口内
 				// 才按 10 分钟重试，避免整晚每 30 分钟空等。
@@ -303,6 +306,9 @@ func NewCrossServerLadderRoutine() scheduler.ActivityRoutine {
 				joinResp, jErr := session.Call(jCtx, protocol.BuildWorldPkJoinPacket(), protocol.ActionIDWorldPkJoin)
 				jCancel()
 				if jErr != nil || joinResp == nil {
+					if abortErr, ok := kit.IsAbortErr(jErr); ok {
+						return abortErr
+					}
 					slog.Info("跨服PK加入无回包，结束本轮", "role_id", session.RoleID(), "attempt", i+1, "err", jErr)
 					return scheduler.NewCooldown(10*time.Minute, "跨服PK加入无回包")
 				}

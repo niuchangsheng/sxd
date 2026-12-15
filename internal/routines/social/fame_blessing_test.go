@@ -15,8 +15,11 @@ import (
 
 func TestFameBlessingRoutine_InfoSilentDropCooldown(t *testing.T) {
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
-		if pkt.ActionID == protocol.ActionIDPlayerGetFunctions {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
 			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDWorshipMars}))
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		}
 		// 膜拜信息与剩余次数均模拟静默丢包。
 	})
@@ -37,6 +40,8 @@ func TestFameBlessingRoutine_DirectIncenseSuccessWithoutPrematureTownReset(t *te
 		switch pkt.ActionID {
 		case protocol.ActionIDPlayerGetFunctions:
 			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDWorshipMars}))
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		case protocol.ActionIDWorshipMarsInfo:
 			_ = protocol.WritePacket(conn, protocol.BuildWorshipMarsInfoResultPacket(protocol.WorshipMarsInfo{
 				MarsLevel: 3, IncenseCount: 0, TotalCount: 1,
@@ -70,6 +75,8 @@ func TestFameBlessingRoutine_IncenseDropProbesTownAndBacksOff(t *testing.T) {
 		switch pkt.ActionID {
 		case protocol.ActionIDPlayerGetFunctions:
 			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDWorshipMars}))
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		case protocol.ActionIDWorshipMarsInfo:
 			_ = protocol.WritePacket(conn, protocol.BuildWorshipMarsInfoResultPacket(protocol.WorshipMarsInfo{
 				MarsLevel: 3, IncenseCount: 0, TotalCount: 1,
@@ -100,5 +107,33 @@ func TestFameBlessingRoutine_IncenseDropProbesTownAndBacksOff(t *testing.T) {
 	}
 	if d := time.Until(cd.Until); d < 25*time.Minute {
 		t.Fatalf("应走 HandleSilentDropCtx 至少 30m 冷却, 实际 %v", d)
+	}
+}
+
+func TestFameBlessingRoutine_FunctionEndedSkips(t *testing.T) {
+	var marsCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDWorshipMars}))
+		case protocol.ActionIDIsGameFunctionEnd:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt16(int16(protocol.FunctionIDWorshipMars))
+			w.WriteUint8(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDWorshipMarsInfo, protocol.ActionIDWorshipMarsRemain, protocol.ActionIDWorshipMarsIncense:
+			marsCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewFameBlessingRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("拜关公已终结应返回 CooldownError, got %v", err)
+	}
+	if got := marsCalls.Load(); got != 0 {
+		t.Fatalf("拜关公已终结不应发送 41/x 请求, got %d", got)
 	}
 }

@@ -2441,8 +2441,10 @@ func TestSixRealmsRoutine_BagNum20DoesNotBlock(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	if err := dungeon.NewSixRealmsRoutine().Execute(context.Background(), session, nil); err != nil {
-		t.Fatalf("SixRealmsRoutine.Execute failed: %v", err)
+	err := dungeon.NewSixRealmsRoutine().Execute(context.Background(), session, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("连续 3 次层数未推进应返回 6h CooldownError, got %v", err)
 	}
 	if got := challengeCalls.Load(); got == 0 {
 		t.Fatal("bag_num=20 不应阻止六道挑战, 实际挑战 0 次")
@@ -3403,8 +3405,13 @@ func TestSixRealmsRoutine_AcceptedButNotAdvancedIsRetried(t *testing.T) {
 	})
 
 	routine := dungeon.NewSixRealmsRoutine(dungeon.DefaultSixRealmsConfig())
-	if err := routine.Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("six realms: %v", err)
+	err := routine.Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("连续 3 次层数未推进应返回 6h CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 5*time.Hour {
+		t.Fatalf("战力不足冷却应约 6h, 实际 %v", d)
 	}
 	if got := challenges.Load(); got != 3 {
 		t.Fatalf("层数未推进应按 max_retries=3 重试后退出, 实际挑战 %d 次", got)

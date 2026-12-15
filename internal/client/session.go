@@ -264,6 +264,13 @@ type RoleSession struct {
 	functionAt         time.Time
 	functionLevel      int
 	functionRetryAfter time.Time
+
+	// functionEndMu 保护已终结功能列表缓存 (Mod_FunctionEnd_Base.is_game_function_end, 127/0)。
+	functionEndMu         sync.RWMutex
+	functionEnd           map[int32]bool
+	functionEndAt         time.Time
+	functionEndLevel      int
+	functionEndRetryAfter time.Time
 }
 
 // NewRoleSession 构造一个新的角色会话实例。
@@ -404,6 +411,14 @@ func NewRoleSession(cfg SessionConfig) *RoleSession {
 			return
 		}
 		s.applyPlayerUpdateData(p.Payload)
+	})
+
+	// 注册服务端功能终结实时推送监听器 (Module 127, Action 4)
+	s.RegisterHandler(protocol.ActionIDNotifyFunctionEnd, func(p *protocol.Packet) {
+		if p == nil {
+			return
+		}
+		s.applyFunctionEndNotify(p.Payload)
 	})
 
 	return s
@@ -1363,10 +1378,13 @@ func (s *RoleSession) runLoop() {
 		// 全量资产同步标志按连接计算：新连接握手步 4 成功前保持 false。
 		s.playerStateSynced.Store(false)
 		s.transportMu.Unlock()
-		// 新连接建立后立即解除 0/6 失败退避，保留已开放功能缓存（已解锁功能不会回退）。
+		// 新连接建立后立即解除 0/6 与 127/0 失败退避，保留已缓存的开放/终结状态（二者均单调递增）。
 		s.functionMu.Lock()
 		s.functionRetryAfter = time.Time{}
 		s.functionMu.Unlock()
+		s.functionEndMu.Lock()
+		s.functionEndRetryAfter = time.Time{}
+		s.functionEndMu.Unlock()
 
 		// 2. 启动本代连接的读循环
 		t.startReadLoop(func(pkt *protocol.Packet) {
@@ -1484,9 +1502,11 @@ func (s *RoleSession) shouldRefreshCredentials() bool {
 	consumed := s.ticketConsumed
 	s.credRefreshMu.Unlock()
 
-	// 服务端要求选角：换票无济于事，只会制造登录抖动。
+	// 服务端要求选角：短时间内不重复换票；但满 10 分钟低频复查周期后，
+	// 此前 0/0 返回 FIRST_TIME 时已消费掉一次性 Hash 票据，此时需换新票避免
+	// 每次复查必多触发一次 ErrLoginHandshakeClosed 死连接拨号。
 	if errors.Is(lastErr, ErrRoleSelectionRequired) {
-		return false
+		return since >= roleSelectionRetryInterval
 	}
 	if consumed && since >= consumedTicketRefreshCooldown {
 		return true

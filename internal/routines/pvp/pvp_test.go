@@ -790,6 +790,8 @@ func TestWorldBossRoutine_MaxTimesSuspends(t *testing.T) {
 				}))
 			case protocol.ActionHeartbeat:
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x06, 0x00, 0x0a, 0x28}))
+			case protocol.ActionIDIsGameFunctionEnd:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 			case protocol.ActionIDWorldBossList:
 				_ = protocol.WritePacket(c2, protocol.BuildWorldBossListResultPacket([]protocol.WorldBossEntry{{
 					BossID: 1, MapID: 1, Level: 100, State: protocol.WorldBossStateOpen,
@@ -866,6 +868,8 @@ func TestWorldBossRoutine_ListSilentDropBacksOff(t *testing.T) {
 				}))
 			case protocol.ActionHeartbeat:
 				_ = protocol.WritePacket(c2, protocol.NewPacket(protocol.ActionHeartbeat, []byte{0x06, 0x00, 0x0a, 0x28}))
+			case protocol.ActionIDIsGameFunctionEnd:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 			case protocol.ActionIDWorldBossList:
 				// 静默丢弃：不回包。
 			}
@@ -1044,5 +1048,53 @@ func TestWorldBossRoutine_ConsumesAllAttempts(t *testing.T) {
 func TestArenaChallengeTimeoutSufficientForLargeWarReports(t *testing.T) {
 	if arenaChallengeTimeout < 15*time.Second {
 		t.Fatalf("arenaChallengeTimeout = %v, 必须 >= 15s 以容纳满级 90KB 战报结算耗时", arenaChallengeTimeout)
+	}
+}
+
+func TestWorldBossRoutine_FunctionEndedSkips(t *testing.T) {
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+
+	var bossCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDIsGameFunctionEnd:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt16(int16(protocol.FunctionIDWorldBoss))
+				w.WriteUint8(1)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDWorldBossList, protocol.ActionIDWorldBossFight:
+				bossCalls.Add(1)
+			}
+		}
+	}()
+
+	session := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role_world_boss_ended",
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = session.Start(ctx)
+	t.Cleanup(session.Close)
+	if err := session.AwaitActive(ctx); err != nil {
+		t.Fatalf("AwaitActive: %v", err)
+	}
+
+	err := NewWorldBossRoutine().Execute(ctx, session, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("世界Boss已终结应返回 CooldownError, got %v", err)
+	}
+	if got := bossCalls.Load(); got != 0 {
+		t.Fatalf("世界Boss已终结不应发送 24/0 列表请求, got %d", got)
 	}
 }

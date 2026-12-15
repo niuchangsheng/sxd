@@ -59,6 +59,17 @@ func NewNimbusGatherRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDNimbus); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询灵脉功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("灵脉功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDNimbus)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "灵脉功能已终结")
+			}
 			slog.Info("正在执行日常任务: 每日灵脉采集", "role_id", session.RoleID())
 
 			caller := kit.NewCaller(ctx, session, nimbusCallTimeout)

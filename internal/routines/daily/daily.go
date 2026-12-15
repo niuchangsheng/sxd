@@ -379,6 +379,9 @@ func NewOnlineGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRoutine {
 			// 独立模块，先于在线礼包状态检查执行，避免在线礼包未开放时漏领。
 			if cfg.ClaimFunctionEndGifts {
 				if err := claimFunctionEndGifts(ctx, session, cfg); err != nil {
+					if abortErr, ok := kit.IsAbortErr(err); ok {
+						return abortErr
+					}
 					if errors.Is(err, scheduler.ErrBagFull) {
 						return err
 					}
@@ -393,6 +396,9 @@ func NewOnlineGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRoutine {
 			// 与 712 在线礼包状态无关，必须在状态检查前执行，否则活动未开放时整批漏领。
 			if cfg.ClaimSystemAwards {
 				if err := claimSystemAwards(ctx, session); err != nil {
+					if abortErr, ok := kit.IsAbortErr(err); ok {
+						return abortErr
+					}
 					if errors.Is(err, scheduler.ErrBagFull) {
 						return err
 					}
@@ -411,7 +417,13 @@ func NewOnlineGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRoutine {
 				slog.Info("在线礼包当前不可领取: 活动未开放或无可领礼包，稍后重试",
 					"role_id", session.RoleID(),
 				)
-				return scheduler.NewCooldown(2*time.Hour, "在线礼包活动未开放")
+				// 冷却不超过次日重置点 (00:05)，避免 23:xx 挂起 2h 导致跨天后推迟领取功能终结礼包。
+				now := time.Now()
+				wakeAt := now.Add(2 * time.Hour)
+				if nextReset := scheduler.NextDailyReset(now); nextReset.Before(wakeAt) {
+					wakeAt = nextReset
+				}
+				return scheduler.NewCooldownUntil(wakeAt, "在线礼包活动未开放")
 			case -2:
 				slog.Warn("在线礼包状态尚未同步, 稍后重试",
 					"role_id", session.RoleID(),

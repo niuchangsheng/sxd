@@ -163,8 +163,11 @@ func NewJieYuanBoxRoutine(cfgs ...JieYuanBoxConfig) scheduler.ActivityRoutine {
 			cancel()
 
 			if err != nil || resp == nil {
-				slog.Warn("查询结缘宝箱列表超时或失败", "err", err)
-				return nil
+				if abortErr, ok := kit.IsAbortErr(err); ok {
+					return abortErr
+				}
+				slog.Warn("查询结缘宝箱列表超时或失败", "role_id", session.RoleID(), "err", err)
+				return scheduler.NewCooldown(10*time.Minute, "结缘宝箱列表无回包")
 			}
 
 			boxes, err := protocol.ParseJieYuanBoxListResult(resp.Payload)

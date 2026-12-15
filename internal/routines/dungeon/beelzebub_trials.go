@@ -13,6 +13,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -67,6 +68,9 @@ func NewBeelzebubTrialsRoutine(cfg BeelzebubTrialsConfig) scheduler.ActivityRout
 			// 功能开放检查 (Mod 0 Act 6 会话缓存)：未开放时服务端会静默丢弃 Module 57 请求。
 			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDBeelzebubTrials)
 			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
 				slog.Info("魔王试炼功能开放状态查询失败，本轮跳过",
 					"role_id", session.RoleID(), "error", fErr)
 				return nil
@@ -75,6 +79,18 @@ func NewBeelzebubTrialsRoutine(cfg BeelzebubTrialsConfig) scheduler.ActivityRout
 				slog.Info("魔王试炼功能未开放，跳过",
 					"role_id", session.RoleID(), "function_id", protocol.FunctionIDBeelzebubTrials)
 				return nil
+			}
+			// 功能终结检查 (Mod 127 Act 0 会话缓存)：已终结角色的 57/4 建队会被服务端永久静默丢弃。
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDBeelzebubTrials); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询魔王试炼功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("魔王试炼功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDBeelzebubTrials)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "魔王试炼功能已终结")
 			}
 
 			// 开启时间面板只用于诊断日志：实机 s0/s1 的 State/时间段含义不一致

@@ -6,11 +6,13 @@ package minigame
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync/atomic"
 	"testing"
 
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 func TestShouldRerollRollCake(t *testing.T) {
@@ -74,6 +76,8 @@ func TestRollCakeRoutine_AwardFailureStops(t *testing.T) {
 	var countCalls atomic.Int32
 	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		case protocol.ActionIDRollCakeGetState:
 			w := protocol.NewWriter()
 			w.WriteUint8(protocol.RollCakeCodeHaveRecord)
@@ -96,5 +100,33 @@ func TestRollCakeRoutine_AwardFailureStops(t *testing.T) {
 	}
 	if got := countCalls.Load(); got != 0 {
 		t.Fatalf("补领失败后不应继续查询次数, count calls = %d", got)
+	}
+}
+
+func TestRollCakeRoutine_FunctionEndedSkips(t *testing.T) {
+	var rollCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDRollCake}))
+		case protocol.ActionIDIsGameFunctionEnd:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt16(int16(protocol.FunctionIDRollCake))
+			w.WriteUint8(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDRollCakeGetState, protocol.ActionIDRollCakeGetCount, protocol.ActionIDRollCakeRoll:
+			rollCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewLuckyStarRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("吉星高照已终结应返回 CooldownError, got %v", err)
+	}
+	if got := rollCalls.Load(); got != 0 {
+		t.Fatalf("吉星高照已终结不应发送 38/x 请求, got %d", got)
 	}
 }

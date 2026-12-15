@@ -463,6 +463,19 @@ func NewFameBlessingRoutine() scheduler.ActivityRoutine {
 				slog.Info("膜拜功能未开启，跳过", "role_id", session.RoleID())
 				return nil
 			}
+			// 0.5 功能终结检查 (Mod 127 Act 0)：拜关公终结后奖励转为每日终结礼包 (gift_id=13)，
+			// 领取前 41/4 仍可能返回 remain=1 但 41/1 必被静默丢弃。
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDWorshipMars); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询膜拜功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("拜关公/尊像膜拜功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDWorshipMars)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "拜关公功能已终结")
+			}
 
 			// 1. 膜拜信息：无数据时跳过。
 			iCtx, iCancel := context.WithTimeout(ctx, callTimeout)

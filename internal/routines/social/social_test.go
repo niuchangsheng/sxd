@@ -92,7 +92,10 @@ func TestSocialRoutines_Execute(t *testing.T) {
 			t.Fatalf("结缘宝箱名称不匹配: %s", r3.Name())
 		}
 		if err := r3.Execute(context.Background(), session, nil); err != nil {
-			t.Fatalf("结缘宝箱任务执行异常: %v", err)
+			var cd *scheduler.CooldownError
+			if !errors.As(err, &cd) {
+				t.Fatalf("结缘宝箱任务执行异常: %v", err)
+			}
 		}
 	})
 }

@@ -466,3 +466,18 @@ func TestJieYuanBoxRoutine_FirstDropProbesLinkFateAndSkipsAltQualityRetry(t *tes
 		t.Fatalf("0/6 确认结缘未开放后应跳过 0 档二次重试，期望仅发 1 次 232/34，实际 %d 次 (elapsed=%v)", got, time.Since(start))
 	}
 }
+
+func TestJieYuanBoxRoutine_ListTimeoutReturnsCooldown(t *testing.T) {
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		// 模拟 232/30 列表查询在零点卡顿超时。
+	})
+	defer sess.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := NewJieYuanBoxRoutine().Execute(ctx, sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("232/30 列表查询超时应返回 CooldownError 短重试而非 nil, got %v", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 func TestFarmPurchaseCandidates_PreferredThenOthers(t *testing.T) {
@@ -627,5 +628,87 @@ func TestRuneRefineRoutine_SkipsWhenAgateClosed(t *testing.T) {
 	}
 	if got := runeCalls.Load(); got != 0 {
 		t.Fatalf("聚宝盆(88)未开放时不得发送 16/3，实际发送 %d 次", got)
+	}
+}
+
+func TestPickStMineHole_SkipsProtectedHoles(t *testing.T) {
+	now := int32(1700000000)
+	holes := []protocol.StMineHole{
+		{HoleID: 1, Status: protocol.StMineHoleCanBeRob, PlayerID: 10, PlayerLevel: 100, ProtectOverTimestamp: now + 600},
+		{HoleID: 2, Status: protocol.StMineHoleCanBeRob, PlayerID: 20, PlayerLevel: 200, ProtectOverTimestamp: now - 10},
+	}
+	got, ok := pickStMineHole(holes, 999, now)
+	if !ok || got.HoleID != 2 {
+		t.Fatalf("应跳过保护期内矿洞 1 并选中非保护矿洞 2, got=(%v, %+v)", ok, got)
+	}
+
+	allProtected := []protocol.StMineHole{
+		{HoleID: 1, Status: protocol.StMineHoleRob, PlayerID: 10, PlayerLevel: 100, ProtectOverTimestamp: now + 600},
+	}
+	if _, ok := pickStMineHole(allProtected, 999, now); ok {
+		t.Fatal("全部矿洞均在保护期内时应返回 ok=false")
+	}
+}
+
+func TestRuneRefineRoutine_BlockedByRoleIDPersistsAndReturnsCooldown(t *testing.T) {
+	roleID := "rune-refine-role-block-test"
+	runeRefineBlocked.Delete(roleID)
+	defer runeRefineBlocked.Delete(roleID)
+
+	var batchCalls atomic.Int32
+	makeSess := func() *client.RoleSession {
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+		go func() {
+			for {
+				pkt, err := protocol.ReadPacket(c2)
+				if err != nil {
+					return
+				}
+				switch pkt.ActionID {
+				case protocol.ActionIDPlayerGetFunctions:
+					_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDAgate}))
+				case protocol.ActionIDRuneBatchList:
+					batchCalls.Add(1)
+					// 模拟 16/3 静默丢包。
+				}
+			}
+		}()
+		s := client.NewRoleSession(client.SessionConfig{
+			RoleID:        roleID,
+			ServerAddr:    "mock-pipe",
+			Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+			Authenticator: func(*client.RoleSession) error { return nil },
+		})
+		_ = s.Start(context.Background())
+		t.Cleanup(s.Close)
+		awaitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := s.AwaitActive(awaitCtx); err != nil {
+			t.Fatalf("AwaitActive: %v", err)
+		}
+		return s
+	}
+
+	s1 := makeSess()
+	shortCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	err := NewRuneRefineRoutine().Execute(shortCtx, s1, nil)
+	cancel()
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("16/3 静默超时应返回 12h CooldownError, got %v", err)
+	}
+	if batchCalls.Load() != 1 {
+		t.Fatalf("首次应发起 1 次 16/3 请求, got %d", batchCalls.Load())
+	}
+
+	// 重连后的全新 RoleSession 实例（同 roleID）应直接命中 12h 冷却不再发包。
+	s2 := makeSess()
+	err2 := NewRuneRefineRoutine().Execute(context.Background(), s2, nil)
+	if !errors.As(err2, &cd) {
+		t.Fatalf("同 roleID 重连后应仍返回 CooldownError, got %v", err2)
+	}
+	if batchCalls.Load() != 1 {
+		t.Fatalf("同 roleID 冷却期内不应再发 16/3, got %d", batchCalls.Load())
 	}
 }

@@ -73,6 +73,9 @@ func NewEraRebirthAttrGiftRoutine() scheduler.ActivityRoutine {
 
 			// 先只读检查开关与礼包库存，无可用时间道具时不平白拆毁健康连接。
 			_ = call(protocol.BuildEraRebirthAttrSeasonPacket(), protocol.ActionIDEraRebirthAttrSeason)
+			if abort := caller.AbortErr(); abort != nil {
+				return abort
+			}
 			// 官方客户端只有在 851/1 的 is_auto_use_time_item 开启时才自动
 			// 使用时间道具；关闭时服务端会静默丢弃 851/5，不能盲目发送。
 			autoUse := int32(1) // 解析失败时沿用原流程，避免误阻断
@@ -86,6 +89,9 @@ func NewEraRebirthAttrGiftRoutine() scheduler.ActivityRoutine {
 					slog.Warn("解析修真境界属性面板自动使用开关失败，沿用原流程",
 						"role_id", session.RoleID(), "err", pErr)
 				}
+			}
+			if abort := caller.AbortErr(); abort != nil {
+				return abort
 			}
 			if autoUse != 1 {
 				slog.Info("修真境界未开启自动使用时间道具，跳过 851/5",
@@ -110,6 +116,9 @@ func NewEraRebirthAttrGiftRoutine() scheduler.ActivityRoutine {
 				}
 			}
 			if pkgResp == nil {
+				if abort := caller.AbortErr(); abort != nil {
+					return abort
+				}
 				return scheduler.NewCooldown(time.Hour, "修真境界礼包无回包")
 			}
 			items, autoLevel, err := protocol.ParseEraRebirthAttrTimeItems(pkgResp.Payload)

@@ -123,10 +123,11 @@ func NewGourdRealmRoutine(dictRepo dictionary.Repository) scheduler.ActivityRout
 //
 // 先查询批量炼化信息；字段语义依赖客户端资源 SWF，当前只做数据检测，
 // 语义对齐前不执行 batch_rune_use，避免误消耗符文/元宝。
-// runeRefineBlocked 标记本会话内符文批量炼化不可用。
-// s1（95 级）16/3 稳定超时，而 s0（300 级）正常返回；按会话缓存避免每
-// 45 分钟固定丢包。
-var runeRefineBlocked sync.Map // *client.RoleSession -> bool
+// runeRefineBlocked 按角色记录 16/3 批量神符接口静默丢包后的冷却截止时间。
+// s1（141 级，已开 88 聚宝盆）16/3 仍稳定超时，按 roleID 缓存 12 小时避免重连后复撞。
+var runeRefineBlocked sync.Map // roleID (string) -> time.Time
+
+const runeRefineBlockedTTL = 12 * time.Hour
 
 func NewRuneRefineRoutine() scheduler.ActivityRoutine {
 	const callTimeout = 8 * time.Second
@@ -144,9 +145,11 @@ func NewRuneRefineRoutine() scheduler.ActivityRoutine {
 				_ = jitter.Wait(ctx)
 			}
 
-			if _, blocked := runeRefineBlocked.Load(session); blocked {
-				slog.Debug("符文批量炼化本会话不可用，跳过", "role_id", session.RoleID())
-				return nil
+			if v, ok := runeRefineBlocked.Load(session.RoleID()); ok {
+				if until, _ := v.(time.Time); time.Now().Before(until) {
+					slog.Debug("符文批量炼化冷却中，跳过", "role_id", session.RoleID(), "retry_at", until.Format(time.RFC3339))
+					return scheduler.NewCooldownUntil(until, "符文批量炼化接口暂不可用")
+				}
 			}
 			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDAgate)
 			if fErr != nil {
@@ -165,9 +168,14 @@ func NewRuneRefineRoutine() scheduler.ActivityRoutine {
 			resp, err := session.Call(cCtx, protocol.BuildRuneBatchListPacket(), protocol.ActionIDRuneBatchList)
 			cCancel()
 			if err != nil {
-				runeRefineBlocked.Store(session, true)
-				slog.Info("符文炼化功能不可用，本会话跳过", "role_id", session.RoleID(), "err", err)
-				return nil
+				if abortErr, ok := kit.IsAbortErr(err); ok {
+					return abortErr
+				}
+				until := time.Now().Add(runeRefineBlockedTTL)
+				runeRefineBlocked.Store(session.RoleID(), until)
+				slog.Info("符文炼化功能不可用，12 小时后再复查",
+					"role_id", session.RoleID(), "retry_at", until.Format(time.RFC3339), "err", err)
+				return scheduler.NewCooldownUntil(until, "符文批量炼化接口暂不可用")
 			}
 			info, err := protocol.ParseRuneBatchListResult(resp.Payload)
 			if err != nil {

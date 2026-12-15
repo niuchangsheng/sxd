@@ -2,7 +2,9 @@ package dungeon_test
 
 import (
 	"context"
+	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -124,6 +126,10 @@ func TestBeelzebubTrialsRoutine_NoAttempts(t *testing.T) {
 				return
 			}
 			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDBeelzebubTrials}))
+			case protocol.ActionIDIsGameFunctionEnd:
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 			case protocol.ActionIDBeelzebubTrialsCheckCanChallenge:
 				// 返回无法挑战 (Failed = 14)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
@@ -171,5 +177,56 @@ func TestBeelzebubTrialsRoutine_NoAttempts(t *testing.T) {
 	err := rt.Execute(ctx, s, nil)
 	if err != nil {
 		t.Fatalf("expected nil when no attempts, got: %v", err)
+	}
+}
+
+func TestBeelzebubTrialsRoutine_FunctionEndedSkips(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	var trialCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDBeelzebubTrials}))
+			case protocol.ActionIDIsGameFunctionEnd:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt16(int16(protocol.FunctionIDBeelzebubTrials))
+				w.WriteUint8(1)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			default:
+				trialCalls.Add(1)
+			}
+		}
+	}()
+
+	s := client.NewRoleSession(client.SessionConfig{
+		ServerAddr:    "mock-pipe",
+		RoleID:        "beel-ended",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return clientConn, nil },
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = s.Start(ctx)
+	defer s.Close()
+	if err := s.AwaitActive(ctx); err != nil {
+		t.Fatalf("AwaitActive: %v", err)
+	}
+
+	err := dungeon.NewBeelzebubTrialsRoutine(dungeon.DefaultBeelzebubTrialsConfig()).Execute(ctx, s, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("功能已终结应返回次日 CooldownError, got %v", err)
+	}
+	if got := trialCalls.Load(); got != 0 {
+		t.Fatalf("功能已终结不应发起 Mod 57 请求, got %d", got)
 	}
 }

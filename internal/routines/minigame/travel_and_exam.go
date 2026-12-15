@@ -471,10 +471,18 @@ func logGuessPartnerPackFull(ctx context.Context, session *client.RoleSession, s
 		return -1
 	}
 	freeSlots := int(pack.PackCapacity) - len(pack.PackItems)
-	slog.Warn("伙伴猜猜看返回背包已满", "role_id", session.RoleID(),
-		"stage", stage, "remain_times", remainTimes,
-		"capacity", pack.PackCapacity, "pack_items", len(pack.PackItems),
-		"free_slots", freeSlots, "empty_grids", pack.PackEmptyGrids)
+	if freeSlots > 0 {
+		// 本服 369 在背包仍有充足空格时亦常返回 PACK_FULL 兜底拒码，降级为 INFO 减少告警噪音。
+		slog.Info("伙伴猜猜看返回背包已满（但背包仍有空格，按活动条件未满足退避）", "role_id", session.RoleID(),
+			"stage", stage, "remain_times", remainTimes,
+			"capacity", pack.PackCapacity, "pack_items", len(pack.PackItems),
+			"free_slots", freeSlots, "empty_grids", pack.PackEmptyGrids)
+	} else {
+		slog.Warn("伙伴猜猜看返回背包已满", "role_id", session.RoleID(),
+			"stage", stage, "remain_times", remainTimes,
+			"capacity", pack.PackCapacity, "pack_items", len(pack.PackItems),
+			"free_slots", freeSlots, "empty_grids", pack.PackEmptyGrids)
+	}
 	return freeSlots
 }
 
@@ -487,8 +495,8 @@ func guessPartnerPackFullError(ctx context.Context, session *client.RoleSession,
 	}
 	if freeSlots > 0 {
 		// 背包仍有空格却返回 PACK_FULL：该码在本服并非严格的背包判据，
-		// 不再每 10 分钟空转，改为 2 小时语义冷却。
-		return scheduler.NewCooldown(2*time.Hour, "伙伴猜猜看返回背包已满但背包仍有空格")
+		// 拉长至 6 小时语义冷却，避免整日反复空转。
+		return scheduler.NewCooldown(6*time.Hour, "伙伴猜猜看返回背包已满但背包仍有空格")
 	}
 	return scheduler.ErrBagFull
 }

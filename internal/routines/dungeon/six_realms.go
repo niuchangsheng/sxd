@@ -314,8 +314,9 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 						if afterCh != nil {
 							afterSeq = int32(afterCh.SequenceWar)
 						}
-						slog.Warn("六道轮回挑战已受理但层数未推进，按本层失败重试",
+						slog.Info("六道轮回挑战已受理但层数未推进，按本层失败重试",
 							"role_id", session.RoleID(),
+							"layer", info.Layer,
 							"floor", floor,
 							"before_seq", info.SequenceWar,
 							"after_seq", afterSeq,
@@ -324,12 +325,13 @@ func NewSixRealmsRoutine(cfgs ...SixRealmsConfig) scheduler.ActivityRoutine {
 							"err", chErr,
 						)
 						if floorRetries >= maxRetries {
-							slog.Warn("六道轮回当前层挑战失败已达最大重试次数，终止爬塔",
+							slog.Info("六道轮回当前层连续未推进，战力不足，6 小时后再试",
 								"role_id", session.RoleID(),
+								"layer", info.Layer,
 								"floor", floor,
 								"retries", floorRetries,
 							)
-							return nil
+							return scheduler.NewCooldown(6*time.Hour, "六道轮回当前层战力不足")
 						}
 						continue
 					}

@@ -187,3 +187,25 @@ func TestShouldRefreshCredentials_HandshakeClosedFastRefresh(t *testing.T) {
 		t.Fatal("普通 io.EOF 失败 2 次不应走握手被断快速换票路径")
 	}
 }
+
+// TestShouldRefreshCredentials_RoleSelectionRequired 验证 FIRST_TIME (未建角) 场景：
+// 10 分钟低频复查窗口内不重复换票；满 10 分钟复查到期时需刷新已被 0/0 消费的一次性 Hash，
+// 避免每次复查必多触发一次 ErrLoginHandshakeClosed 死连接拨号。
+func TestShouldRefreshCredentials_RoleSelectionRequired(t *testing.T) {
+	s := NewRoleSession(SessionConfig{RoleID: "t-first-time", ServerAddr: "mock"})
+	s.credRefreshMu.Lock()
+	s.lastCredRefresh = time.Now().Add(-5 * time.Minute)
+	s.lastConnectErr = fmt.Errorf("%w: resultCode=2", ErrRoleSelectionRequired)
+	s.failuresSinceRefresh = 1
+	s.credRefreshMu.Unlock()
+	if s.shouldRefreshCredentials() {
+		t.Fatal("未满 10 分钟选角复查间隔不应换票")
+	}
+
+	s.credRefreshMu.Lock()
+	s.lastCredRefresh = time.Now().Add(-roleSelectionRetryInterval - time.Second)
+	s.credRefreshMu.Unlock()
+	if !s.shouldRefreshCredentials() {
+		t.Fatal("满 10 分钟选角复查周期后应刷新已消费票据")
+	}
+}

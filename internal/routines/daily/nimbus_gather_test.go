@@ -43,6 +43,8 @@ func TestNimbusGatherRoutine_ConsumesThirtyUses(t *testing.T) {
 	var badPayload bool
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		case protocol.ActionIDTownEnter:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
 		case protocol.ActionIDNimbusInfo:
@@ -73,6 +75,10 @@ func TestNimbusGatherRoutine_ConsumesThirtyUses(t *testing.T) {
 func TestNimbusGatherRoutine_RemainZeroWaitsNextReset(t *testing.T) {
 	var gatherCalls int
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDIsGameFunctionEnd {
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
+			return
+		}
 		if pkt.ActionID != protocol.ActionIDNimbusInfo {
 			return
 		}
@@ -95,6 +101,8 @@ func TestNimbusGatherRoutine_BusinessFailureStops(t *testing.T) {
 	var gatherCalls int
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDIsGameFunctionEnd:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0}))
 		case protocol.ActionIDTownEnter:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
 		case protocol.ActionIDNimbusInfo:
@@ -125,5 +133,29 @@ func TestNimbusGatherRoutine_PanelSilentDropBacksOff(t *testing.T) {
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
 		t.Fatalf("面板无回包应返回 CooldownError, got %v", err)
+	}
+}
+
+func TestNimbusGatherRoutine_FunctionEndedSkips(t *testing.T) {
+	var infoCalls int
+	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDIsGameFunctionEnd:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt16(int16(protocol.FunctionIDNimbus))
+			w.WriteUint8(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDNimbusInfo:
+			infoCalls++
+		}
+	})
+	err := NewNimbusGatherRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("灵脉已终结应返回 CooldownError, got %v", err)
+	}
+	if infoCalls != 0 {
+		t.Fatalf("灵脉已终结不应发送 104/0 面板请求, got %d", infoCalls)
 	}
 }

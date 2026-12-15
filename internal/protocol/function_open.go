@@ -17,8 +17,14 @@ const (
 
 	// FunctionIDRefinePool 粗铁淬炼池功能编号 (FunctionTypeData: RefinePool)
 	FunctionIDRefinePool int32 = 163
+	// FunctionIDWorldBoss 世界Boss功能编号 (FunctionTypeData: WorldBoss)
+	FunctionIDWorldBoss int32 = 39
 	// FunctionIDWorshipMars 尊像膜拜功能编号 (FunctionTypeData: WorshipMars)
 	FunctionIDWorshipMars int32 = 55
+	// FunctionIDNimbus 灵脉功能编号 (FunctionTypeData: Nimbus)
+	FunctionIDNimbus int32 = 85
+	// FunctionIDJuLing 聚灵功能编号 (FunctionTypeData: JuLing)
+	FunctionIDJuLing int32 = 147
 	// FunctionIDWuFaField 悟法领域功能编号 (FunctionTypeData: WuFaField)
 	FunctionIDWuFaField int32 = 245
 	// FunctionIDFateHunt 猎命功能编号 (FunctionTypeData: Fate)

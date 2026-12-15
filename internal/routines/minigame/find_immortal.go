@@ -52,6 +52,17 @@ func NewFindImmortalRoutine() scheduler.ActivityRoutine {
 				slog.Info("喜从天降功能未开放，跳过", "role_id", session.RoleID(), "function_id", protocol.FunctionIDFindImmortal)
 				return nil
 			}
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDFindImmortal); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询喜从天降功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("喜从天降功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDFindImmortal)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "喜从天降功能已终结")
+			}
 			slog.Info("正在执行益智任务: 喜从天降画龙鱼 (免费流程)", "role_id", session.RoleID())
 
 			executeFindImmortalFish(ctx, session, jitter)

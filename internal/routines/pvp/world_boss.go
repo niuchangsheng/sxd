@@ -13,6 +13,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -48,6 +49,19 @@ func NewWorldBossRoutine() scheduler.ActivityRoutine {
 			}
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
+			}
+
+			// 0. 功能终结检查 (Mod 127 Act 0)：世界 Boss 终结后 24/0 列表会静默丢包。
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDWorldBoss); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询世界Boss功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("世界Boss功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDWorldBoss)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "世界Boss功能已终结")
 			}
 
 			// 1. 查询世界 Boss 列表

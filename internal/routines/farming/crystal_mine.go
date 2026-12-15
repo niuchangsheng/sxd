@@ -72,16 +72,25 @@ func NewCrystalMineRoutine() scheduler.ActivityRoutine {
 
 // runCrystalMine 在仙界跨服会话上执行矿山查询、进入、领取与抢夺。
 func runCrystalMine(ctx context.Context, session *client.RoleSession) error {
-	const callTimeout = 8 * time.Second
+	const (
+		callTimeout = 8 * time.Second
+		// 264/3 抢夺有人矿洞与 264/5 抢回矿洞在跨服节点需要执行完整 PvP 战斗演算与大战报，
+		// 实测耗时可达 7.7~15s，需显著高于普通面板查询超时。
+		robCallTimeout = 20 * time.Second
+	)
 	caller := kit.NewCaller(ctx, session, callTimeout)
-	call := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
-		resp, err := caller.Call(pkt, act)
+	robCaller := kit.NewCaller(ctx, session, robCallTimeout)
+	callWith := func(c *kit.Caller, pkt *protocol.Packet, act uint32) *protocol.Packet {
+		resp, err := c.Call(pkt, act)
 		if err != nil {
 			slog.Info("仙界矿山协议无回包", "role_id", session.RoleID(),
 				"action", act, "err", err)
 			return nil
 		}
 		return resp
+	}
+	call := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
+		return callWith(caller, pkt, act)
 	}
 
 	infoResp := call(protocol.BuildStMineInfoPacket(), protocol.ActionIDStMineInfo)
@@ -194,8 +203,11 @@ func runCrystalMine(ctx context.Context, session *client.RoleSession) error {
 	if ph := holes.PlayerHole; ph.HoleID > 0 &&
 		ph.Status == protocol.StMineHoleBeRobbed &&
 		ph.RecaptureTimestamp > now {
-		recapResp := call(protocol.BuildStMineRecapturePacket(), protocol.ActionIDStMineRecapture)
+		recapResp := callWith(robCaller, protocol.BuildStMineRecapturePacket(), protocol.ActionIDStMineRecapture)
 		if recapResp == nil {
+			if abort := robCaller.AbortErr(); abort != nil {
+				return abort
+			}
 			return scheduler.NewCooldown(10*time.Minute, "抢回矿洞无回包")
 		}
 		code, pErr := protocol.ParseStMineActionResult(recapResp.Payload)
@@ -256,16 +268,27 @@ func runCrystalMine(ctx context.Context, session *client.RoleSession) error {
 		return scheduler.NewCooldown(wait, "仙界矿山抢夺冷却")
 	}
 
-	target, ok := pickStMineHole(holes.Holes, session.PlayerID())
+	target, ok := pickStMineHole(holes.Holes, session.PlayerID(), now)
 	if !ok {
 		slog.Info("仙界矿山暂无可占领矿洞", "role_id", session.RoleID())
 		return scheduler.NewCooldown(30*time.Minute, "仙界矿山暂无可占领矿洞")
 	}
-	robResp := call(protocol.BuildStMineRobHolePacket(target.HoleID, target.PlayerID),
+	robResp := callWith(robCaller, protocol.BuildStMineRobHolePacket(target.HoleID, target.PlayerID),
 		protocol.ActionIDStMineRobHole)
 	if robResp == nil {
-		return scheduler.NewCooldown(10*time.Minute, "抢夺矿洞无回包")
+		if abort := robCaller.AbortErr(); abort != nil {
+			return abort
+		}
+		slog.Info("仙界矿山抢夺矿洞目标无回包",
+			"role_id", session.RoleID(),
+			"hole_id", target.HoleID,
+			"owner_player_id", target.PlayerID,
+			"owner_level", target.PlayerLevel,
+			"status", target.Status,
+			"protect_over_ts", target.ProtectOverTimestamp)
+		return scheduler.HandleSilentDropCtx(ctx, session, "crystal_mine", 3, 10*time.Minute, "抢夺矿洞无回包")
 	}
+	scheduler.ResetSilentDropsCtx(ctx, session, "crystal_mine")
 	robCode, pErr := protocol.ParseStMineActionResult(robResp.Payload)
 	if pErr != nil {
 		return scheduler.NewCooldown(10*time.Minute, "抢夺矿洞回包解析失败")
@@ -339,8 +362,8 @@ var openCrystalMineSession = func(ctx context.Context, s *client.RoleSession) (*
 	return s.OpenCrossServerSession(ctx)
 }
 
-// pickStMineHole 选择可占领矿洞：优先空矿洞，其次等级最低的可抢矿洞。
-func pickStMineHole(holes []protocol.StMineHole, selfPlayerID int32) (protocol.StMineHole, bool) {
+// pickStMineHole 选择可占领矿洞：优先空矿洞，其次非保护期内等级最低的可抢矿洞。
+func pickStMineHole(holes []protocol.StMineHole, selfPlayerID int32, now int32) (protocol.StMineHole, bool) {
 	var empty *protocol.StMineHole
 	var weakest *protocol.StMineHole
 	for i := range holes {
@@ -358,6 +381,9 @@ func pickStMineHole(holes []protocol.StMineHole, selfPlayerID int32) (protocol.S
 			continue
 		}
 		if h.Status == protocol.StMineHoleRob || h.Status == protocol.StMineHoleCanBeRob {
+			if now > 0 && h.ProtectOverTimestamp > now {
+				continue
+			}
 			if weakest == nil || h.PlayerLevel < weakest.PlayerLevel {
 				weakest = h
 			}

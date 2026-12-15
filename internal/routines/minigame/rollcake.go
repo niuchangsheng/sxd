@@ -87,6 +87,19 @@ func NewLuckyStarRoutine(cfgs ...LuckyStarConfig) scheduler.ActivityRoutine {
 					"role_id", session.RoleID(), "function_id", protocol.FunctionIDRollCake)
 				return nil
 			}
+			// 功能终结检查 (Mod 127 Act 0)：达到终结条件（如 roll_count=6000）后转为每日终结礼包，
+			// 领完前 12/1 投掷会被服务端静默丢弃。
+			if ended, eErr := session.IsFunctionEnded(ctx, protocol.FunctionIDRollCake); eErr != nil {
+				if abortErr, ok := kit.IsAbortErr(eErr); ok {
+					return abortErr
+				}
+				slog.Debug("查询吉星高照功能终结状态失败，继续原流程",
+					"role_id", session.RoleID(), "err", eErr)
+			} else if ended {
+				slog.Info("吉星高照功能已终结（奖励转为功能终结礼包），跳过",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDRollCake)
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "吉星高照功能已终结")
+			}
 
 			caller := kit.NewCaller(ctx, session, rollCakeCallTimeout)
 			call := func(pkt *protocol.Packet, actionID uint32) ([]byte, error) {
