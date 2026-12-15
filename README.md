@@ -48,6 +48,7 @@
 | [网络协议规范白皮书](docs/protocol-spec.md) | 二进制帧格式、编解码契约、回包解析铁律与黄金报文 |
 | [玩法自动化规范白皮书](docs/routine-spec.md) | 任务状态机、语义智能熔断、连续丢包退避与工程原语规范 |
 | [数据字典规范](docs/database-dictionary.md) | `data/gamedata.db` 官方静态表结构说明 |
+| [商店商品映射表](docs/shop-items.md) | `scheduler.shop.items` 可配置道具 `item_id`、货币档位与全商店明细速查 |
 | [架构决策记录 (ADR)](docs/adr/) | 关键工程决策与演进历史 |
 
 ---
