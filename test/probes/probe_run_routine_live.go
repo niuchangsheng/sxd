@@ -174,8 +174,8 @@ func buildRoutine(name string) scheduler.ActivityRoutine {
 		return daily.NewCourtyardPetRoutine()
 	case "weekend_event":
 		return daily.NewWeekendEventRoutine()
-	case "daoyuan_vip_shop":
-		return daily.NewDaoyuanVipShopRoutine()
+	case "shop", "daoyuan_shop", "daoyuan_vip_shop":
+		return daily.NewShopRoutine()
 	case "void_worship":
 		return social.NewVoidWorshipRoutine()
 	case "friendship":

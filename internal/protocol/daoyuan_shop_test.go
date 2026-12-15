@@ -2,7 +2,36 @@ package protocol
 
 import "testing"
 
-func TestDaoyuanVipShopListAndBuyCodec(t *testing.T) {
+func TestDaoyuanShopNormalAndVipListCodec(t *testing.T) {
+	normalPkt := BuildDaoyuanShopListPacket()
+	if normalPkt.ActionID != ActionIDDaoyuanShopList || len(normalPkt.Payload) != 0 {
+		t.Fatalf("normal list pkt = (0x%08X, %v), want (0x%08X, empty)",
+			normalPkt.ActionID, normalPkt.Payload, ActionIDDaoyuanShopList)
+	}
+
+	nw := NewWriter()
+	nw.WriteUint16(2)
+	nw.WriteInt8(4)
+	nw.WriteInt16(150)
+	nw.WriteInt16(100)
+	nw.WriteInt8(18)
+	nw.WriteInt16(3)
+	nw.WriteInt16(80)
+	nw.WriteUint8(1)
+	normalItems, flag, err := ParseDaoyuanShopList(nw.Bytes())
+	if err != nil {
+		t.Fatalf("ParseDaoyuanShopList error: %v", err)
+	}
+	if flag != 1 || len(normalItems) != 2 {
+		t.Fatalf("normal list = (len=%d, flag=%d), want (2, 1)", len(normalItems), flag)
+	}
+	if normalItems[0] != (DaoyuanShopItem{Index: 4, ItemID: 0, RemainCount: 150, Discount: 100}) {
+		t.Fatalf("normalItems[0] = %+v", normalItems[0])
+	}
+	if normalItems[1] != (DaoyuanShopItem{Index: 18, ItemID: 0, RemainCount: 3, Discount: 80}) {
+		t.Fatalf("normalItems[1] = %+v", normalItems[1])
+	}
+
 	listPkt := BuildDaoyuanVipShopListPacket(DaoyuanVipShopTabFive)
 	if listPkt.ActionID != ActionIDDaoyuanVipShopList {
 		t.Fatalf("ActionID = 0x%08X, want 0x%08X", listPkt.ActionID, ActionIDDaoyuanVipShopList)

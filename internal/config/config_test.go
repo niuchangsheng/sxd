@@ -336,12 +336,12 @@ scheduler:
 	}
 }
 
-func TestConfig_DaoyuanVipShopDefaultsAndOverride(t *testing.T) {
+func TestConfig_ShopDefaultsOverrideAndLegacyCompat(t *testing.T) {
 	minimalYaml := `
 server:
   port: 9090
 `
-	tmpFile := filepath.Join(t.TempDir(), "daoyuan_shop_default.yaml")
+	tmpFile := filepath.Join(t.TempDir(), "shop_default.yaml")
 	if err := os.WriteFile(tmpFile, []byte(minimalYaml), 0644); err != nil {
 		t.Fatalf("write tmpFile failed: %v", err)
 	}
@@ -349,28 +349,22 @@ server:
 	if err != nil {
 		t.Fatalf("Load minimal config failed: %v", err)
 	}
-	wantVIP5 := []int32{7089, 6192, 7298}
-	wantVIP8 := []int32{7089, 6192}
-	if len(cfg.Scheduler.DaoyuanVipShop.VIP5Items) != len(wantVIP5) ||
-		cfg.Scheduler.DaoyuanVipShop.VIP5Items[0] != 7089 ||
-		cfg.Scheduler.DaoyuanVipShop.VIP5Items[1] != 6192 ||
-		cfg.Scheduler.DaoyuanVipShop.VIP5Items[2] != 7298 {
-		t.Errorf("default vip5_items = %v, want %v", cfg.Scheduler.DaoyuanVipShop.VIP5Items, wantVIP5)
+	wantDefault := []int32{7089, 6192, 7298}
+	if len(cfg.Scheduler.Shop.Items) != len(wantDefault) ||
+		cfg.Scheduler.Shop.Items[0] != 7089 ||
+		cfg.Scheduler.Shop.Items[1] != 6192 ||
+		cfg.Scheduler.Shop.Items[2] != 7298 {
+		t.Errorf("default items = %v, want %v", cfg.Scheduler.Shop.Items, wantDefault)
 	}
-	if len(cfg.Scheduler.DaoyuanVipShop.VIP8Items) != len(wantVIP8) ||
-		cfg.Scheduler.DaoyuanVipShop.VIP8Items[0] != 7089 ||
-		cfg.Scheduler.DaoyuanVipShop.VIP8Items[1] != 6192 {
-		t.Errorf("default vip8_items = %v, want %v", cfg.Scheduler.DaoyuanVipShop.VIP8Items, wantVIP8)
-	}
+
 	overrideYaml := `
 server:
   port: 9090
 scheduler:
-  daoyuan_vip_shop:
-    vip5_items: [7089, 6192]
-    vip8_items: []
+  shop:
+    items: [7089, 6192, 347]
 `
-	overrideFile := filepath.Join(t.TempDir(), "daoyuan_shop_override.yaml")
+	overrideFile := filepath.Join(t.TempDir(), "shop_override.yaml")
 	if err := os.WriteFile(overrideFile, []byte(overrideYaml), 0644); err != nil {
 		t.Fatalf("write overrideFile failed: %v", err)
 	}
@@ -378,24 +372,66 @@ scheduler:
 	if err != nil {
 		t.Fatalf("Load override config failed: %v", err)
 	}
-	if len(cfg.Scheduler.DaoyuanVipShop.VIP5Items) != 2 ||
-		cfg.Scheduler.DaoyuanVipShop.VIP5Items[0] != 7089 ||
-		cfg.Scheduler.DaoyuanVipShop.VIP5Items[1] != 6192 {
-		t.Errorf("override vip5_items = %v, want [7089 6192]", cfg.Scheduler.DaoyuanVipShop.VIP5Items)
-	}
-	if cfg.Scheduler.DaoyuanVipShop.VIP8Items == nil || len(cfg.Scheduler.DaoyuanVipShop.VIP8Items) != 0 {
-		t.Errorf("explicit empty vip8_items should stay empty non-nil slice, got %#v", cfg.Scheduler.DaoyuanVipShop.VIP8Items)
+	if len(cfg.Scheduler.Shop.Items) != 3 || cfg.Scheduler.Shop.Items[2] != 347 {
+		t.Errorf("override items = %v, want [7089 6192 347]", cfg.Scheduler.Shop.Items)
 	}
 
+	emptyYaml := `
+server:
+  port: 9090
+scheduler:
+  shop:
+    items: []
+`
+	emptyFile := filepath.Join(t.TempDir(), "shop_empty.yaml")
+	if err := os.WriteFile(emptyFile, []byte(emptyYaml), 0644); err != nil {
+		t.Fatalf("write emptyFile failed: %v", err)
+	}
+	cfg, err = config.Load(emptyFile)
+	if err != nil {
+		t.Fatalf("Load empty config failed: %v", err)
+	}
+	if cfg.Scheduler.Shop.Items == nil || len(cfg.Scheduler.Shop.Items) != 0 {
+		t.Errorf("explicit empty items should stay empty non-nil slice, got %#v", cfg.Scheduler.Shop.Items)
+	}
+
+	// 兼容旧版 daoyuan_vip_shop 开关和分商店清单
+	legacyYaml := `
+server:
+  port: 9090
+scheduler:
+  routines:
+    daoyuan_vip_shop: false
+  daoyuan_vip_shop:
+    vip5_items: [7089, 347]
+    vip8_items: [7089, 6192]
+`
+	legacyFile := filepath.Join(t.TempDir(), "shop_legacy.yaml")
+	if err := os.WriteFile(legacyFile, []byte(legacyYaml), 0644); err != nil {
+		t.Fatalf("write legacyFile failed: %v", err)
+	}
+	cfg, err = config.Load(legacyFile)
+	if err != nil {
+		t.Fatalf("Load legacy config failed: %v", err)
+	}
+	if val, ok := cfg.Scheduler.Routines["shop"]; !ok || val {
+		t.Errorf("legacy routine toggle should migrate to shop=false, got (%v, %v)", val, ok)
+	}
+	if len(cfg.Scheduler.Shop.Items) != 3 ||
+		cfg.Scheduler.Shop.Items[0] != 7089 ||
+		cfg.Scheduler.Shop.Items[1] != 347 ||
+		cfg.Scheduler.Shop.Items[2] != 6192 {
+		t.Errorf("legacy items migration = %v, want [7089 347 6192]", cfg.Scheduler.Shop.Items)
+	}
 
 	badYaml := `
 server:
   port: 9090
 scheduler:
-  daoyuan_vip_shop:
-    vip5_items: [7089, 0]
+  shop:
+    items: [7089, 0]
 `
-	badFile := filepath.Join(t.TempDir(), "daoyuan_shop_bad.yaml")
+	badFile := filepath.Join(t.TempDir(), "shop_bad.yaml")
 	if err := os.WriteFile(badFile, []byte(badYaml), 0644); err != nil {
 		t.Fatalf("write badFile failed: %v", err)
 	}

@@ -273,15 +273,12 @@ func newRegistryFactory(
 	// 12. 全局/区服货币消耗模式 (coin_only=仅花铜钱, coin_and_daoyuan=铜钱+道源)
 	factory.SetAllowDaoYuan(sc.AllowDaoYuan())
 
-	// 13. 精品杂货 VIP5/VIP8 商店每周自动购买配置 (仅允许 0 元宝道缘/铜钱档)
-	dvsCfg := daily.DefaultDaoyuanVipShopConfig()
-	if sc.DaoyuanVipShop.VIP5Items != nil {
-		dvsCfg.VIP5Items = append([]int32(nil), sc.DaoyuanVipShop.VIP5Items...)
+	// 13. 通用商店全商店统一购买配置 (仅允许 0 元宝道缘/铜钱档)
+	shopCfg := daily.DefaultShopConfig()
+	if sc.Shop.Items != nil {
+		shopCfg.Items = append([]int32(nil), sc.Shop.Items...)
 	}
-	if sc.DaoyuanVipShop.VIP8Items != nil {
-		dvsCfg.VIP8Items = append([]int32(nil), sc.DaoyuanVipShop.VIP8Items...)
-	}
-	factory.SetDaoyuanVipShopConfig(dvsCfg)
+	factory.SetShopConfig(shopCfg)
 
 	return factory
 }

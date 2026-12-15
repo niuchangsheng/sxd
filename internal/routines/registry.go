@@ -44,7 +44,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
-		{ID: "daoyuan_vip_shop", Name: "精品杂货 VIP 商店", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "VIP5/VIP8 每周自动购买天魂自选包/屠魔令/神甲晶石 (可配置, 仅0元宝道缘/铜钱档)", DefaultOn: true},
+		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部可访问商店 (普通/VIP2/VIP5/VIP8)，按统一商品清单与货币策略按库存自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
 		{ID: "destiny_sword", Name: "飞剑", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键淬炼飞剑剑意 (不消耗元宝)", DefaultOn: true},
@@ -185,9 +185,9 @@ type RegistryFactory struct {
 	phantomGemLotteryCfg minigame.PhantomGemLotteryConfig
 	pilgrimageCfg        farming.PilgrimageConfig
 	spiritPoolCfg     farming.SpiritPoolConfig
-	onlineGiftCfg     daily.OnlineGiftConfig
-	daoyuanVipShopCfg daily.DaoyuanVipShopConfig
-	coinOnly          bool
+	onlineGiftCfg daily.OnlineGiftConfig
+	shopCfg       daily.ShopConfig
+	coinOnly      bool
 }
 
 // NewRegistryFactory 创建注册工厂实例。
@@ -212,8 +212,8 @@ func NewRegistryFactory(qaEngine qa.Engine, dictRepo dictionary.Repository) *Reg
 		pilgrimageCfg:        farming.DefaultPilgrimageConfig(),
 		spiritPoolCfg:     farming.DefaultSpiritPoolConfig(),
 		onlineGiftCfg:     daily.DefaultOnlineGiftConfig(),
-		daoyuanVipShopCfg: func() daily.DaoyuanVipShopConfig {
-			c := daily.DefaultDaoyuanVipShopConfig()
+		shopCfg: func() daily.ShopConfig {
+			c := daily.DefaultShopConfig()
 			c.DictRepo = dictRepo
 			return c
 		}(),
@@ -291,12 +291,12 @@ func (f *RegistryFactory) SetOnlineGiftConfig(cfg daily.OnlineGiftConfig) {
 	f.onlineGiftCfg = cfg
 }
 
-// SetDaoyuanVipShopConfig 设置精品杂货 VIP5/VIP8 商店每周自动购买配置。
-func (f *RegistryFactory) SetDaoyuanVipShopConfig(cfg daily.DaoyuanVipShopConfig) {
+// SetShopConfig 设置通用商店自动购买配置。
+func (f *RegistryFactory) SetShopConfig(cfg daily.ShopConfig) {
 	if cfg.DictRepo == nil {
 		cfg.DictRepo = f.dictRepo
 	}
-	f.daoyuanVipShopCfg = cfg
+	f.shopCfg = cfg
 }
 
 // SetAllowDaoYuan 设置是否允许玩法消耗道源/道缘 (false 等价于 coin_only 仅花铜钱模式)。
@@ -379,10 +379,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewFairylandDispatchRoutine()
 	case "three_world":
 		return daily.NewThreeWorldRoutine()
-	case "daoyuan_vip_shop":
-		cfg := f.daoyuanVipShopCfg
+	case "shop":
+		cfg := f.shopCfg
 		cfg.CoinOnly = cfg.CoinOnly || f.coinOnly
-		return daily.NewDaoyuanVipShopRoutine(cfg)
+		return daily.NewShopRoutine(cfg)
 	case "device_bind_reward":
 		return daily.NewDeviceBindRewardRoutine()
 	case "town_practice":

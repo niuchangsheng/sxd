@@ -320,19 +320,18 @@ scheduler:
 	}
 }
 
-func TestDaoyuanVipShopDefaultsAndServerOverride(t *testing.T) {
+func TestShopDefaultsAndServerOverride(t *testing.T) {
 	path := writeTempConfig(t, `
 scheduler:
-  daoyuan_vip_shop:
-    vip5_items: [7089, 6192, 7298]
-    vip8_items: [7089, 6192]
+  shop:
+    items: [7089, 6192, 7298]
   server_overrides:
     s0:
-      daoyuan_vip_shop:
-        vip5_items: [7089, 6192]
+      shop:
+        items: [7089, 6192, 7298, 347]
     s1:
-      daoyuan_vip_shop:
-        vip8_items: []
+      shop:
+        items: []
 `)
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -342,32 +341,26 @@ scheduler:
 	if err != nil {
 		t.Fatalf("EffectiveScheduler(s0) failed: %v", err)
 	}
-	if len(s0.DaoyuanVipShop.VIP5Items) != 2 || s0.DaoyuanVipShop.VIP5Items[0] != 7089 || s0.DaoyuanVipShop.VIP5Items[1] != 6192 {
-		t.Fatalf("s0 vip5_items = %v, want [7089 6192]", s0.DaoyuanVipShop.VIP5Items)
-	}
-	if len(s0.DaoyuanVipShop.VIP8Items) != 2 {
-		t.Fatalf("s0 vip8_items should inherit global [7089 6192], got %v", s0.DaoyuanVipShop.VIP8Items)
+	if len(s0.Shop.Items) != 4 || s0.Shop.Items[3] != 347 {
+		t.Fatalf("s0 items = %v, want [7089 6192 7298 347]", s0.Shop.Items)
 	}
 	s1, err := cfg.EffectiveScheduler("s1")
 	if err != nil {
 		t.Fatalf("EffectiveScheduler(s1) failed: %v", err)
 	}
-	if len(s1.DaoyuanVipShop.VIP5Items) != 3 {
-		t.Fatalf("s1 vip5_items should inherit global [7089 6192 7298], got %v", s1.DaoyuanVipShop.VIP5Items)
-	}
-	if s1.DaoyuanVipShop.VIP8Items == nil || len(s1.DaoyuanVipShop.VIP8Items) != 0 {
-		t.Fatalf("s1 vip8_items should be explicitly empty, got %#v", s1.DaoyuanVipShop.VIP8Items)
+	if s1.Shop.Items == nil || len(s1.Shop.Items) != 0 {
+		t.Fatalf("s1 items should be explicitly empty, got %#v", s1.Shop.Items)
 	}
 
 	badPath := writeTempConfig(t, `
 scheduler:
   server_overrides:
     s1:
-      daoyuan_vip_shop:
-        vip8_items: [-5]
+      shop:
+        items: [-5]
 `)
 	if _, err := config.Load(badPath); err == nil {
-		t.Fatal("expected invalid server_overrides daoyuan_vip_shop item_id to fail Load")
+		t.Fatal("expected invalid server_overrides shop item_id to fail Load")
 	}
 }
 

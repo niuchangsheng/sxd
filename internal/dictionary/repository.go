@@ -859,7 +859,7 @@ func (r *sqliteRepository) GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error
 			return nil, errors.New("dictionary: database not connected")
 		}
 		rows, err := r.db.Query(`
-			SELECT id, sign, sxdname, item_id, item_count, item_num,
+			SELECT id, sign, sxdname, item_id, item_count, item_num, is_max_limit,
 			       daoyuan_price, ingot_price, coin_price, need_vip, vip_item_id
 			FROM daoyuanshop
 		`)
@@ -872,10 +872,12 @@ func (r *sqliteRepository) GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error
 		m := make(map[int32]*DaoyuanShopItem)
 		for rows.Next() {
 			var it DaoyuanShopItem
+			var isMaxLimit int
 			if err := rows.Scan(
-				&it.ID, &it.Sign, &it.Name, &it.ItemID, &it.ItemCount, &it.ItemNum,
+				&it.ID, &it.Sign, &it.Name, &it.ItemID, &it.ItemCount, &it.ItemNum, &isMaxLimit,
 				&it.DaoYuanPrice, &it.IngotPrice, &it.CoinPrice, &it.NeedVIP, &it.VipItemID,
 			); err == nil {
+				it.IsMaxLimit = isMaxLimit != 0
 				m[it.ID] = &it
 			}
 		}

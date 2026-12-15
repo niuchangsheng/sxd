@@ -88,6 +88,7 @@ type DaoyuanShopItem struct {
 	ItemID       int32  `json:"item_id"`
 	ItemCount    int32  `json:"item_count"`
 	ItemNum      int32  `json:"item_num"`
+	IsMaxLimit   bool   `json:"is_max_limit"`
 	DaoYuanPrice int32  `json:"daoyuan_price"`
 	IngotPrice   int32  `json:"ingot_price"`
 	CoinPrice    int32  `json:"coin_price"`

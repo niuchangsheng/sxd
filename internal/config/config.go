@@ -135,9 +135,11 @@ type SchedulerConfig struct {
 	ServerChatRoom    ServerChatRoomConfig    `yaml:"server_chat_room"`
 	TreasureHouse     TreasureHouseConfig     `yaml:"treasure_house"`
 	LuckyStar         LuckyStarConfig         `yaml:"lucky_star"`
-	OnlineGift        OnlineGiftConfig        `yaml:"online_gift"`
-	DaoyuanVipShop    DaoyuanVipShopConfig    `yaml:"daoyuan_vip_shop"`
-	MasterPractice    MasterPracticeConfig    `yaml:"master_practice"`
+	OnlineGift           OnlineGiftConfig            `yaml:"online_gift"`
+	Shop                 ShopConfig                  `yaml:"shop"`
+	LegacyDaoyuanShop    *ShopConfig                 `yaml:"daoyuan_shop,omitempty"`
+	LegacyDaoyuanVipShop *LegacyDaoyuanVipShopConfig `yaml:"daoyuan_vip_shop,omitempty"`
+	MasterPractice       MasterPracticeConfig        `yaml:"master_practice"`
 	PhantomGemLottery PhantomGemLotteryConfig `yaml:"phantom_gem_lottery"`
 	Expert            map[string]interface{}  `yaml:"expert"`
 }
@@ -318,16 +320,18 @@ type OnlineGiftConfig struct {
 	MaxClaimsPerGift int `yaml:"max_claims_per_gift"`
 }
 
-// DaoyuanVipShopConfig 精品杂货 VIP5/VIP8 商店每周自动购买配置 (Mod 132)。
-// 运行时始终按 data/gamedata.db :: daoyuanshop 校验 ingot_price == 0，永不消耗元宝。
-type DaoyuanVipShopConfig struct {
-	// VIP5Items VIP5 页签 (tab=10) 目标道具 ID 列表，按配置顺序优先购买。
+// ShopConfig 通用商店自动购买配置 (scheduler.shop)。
+// 运行时遍历角色有权限的全部商店页签，按统一 Items 清单叠加 currency_mode 与 0 元宝红线过滤，按库存全量购买。
+type ShopConfig struct {
+	// Items 统一目标道具 ID 列表（不分商店），按配置顺序优先购买。
 	// 未配置 (nil) 时默认 [7089, 6192, 7298] (天魂自选包/屠魔令/神甲晶石)；
-	// 显式配置 [] 表示跳过 VIP5 页签。
+	// 显式配置 [] 表示不购买任何商品。
+	Items []int32 `yaml:"items"`
+}
+
+// LegacyDaoyuanVipShopConfig 兼容旧版 scheduler.daoyuan_vip_shop (vip5_items/vip8_items) 配置结构。
+type LegacyDaoyuanVipShopConfig struct {
 	VIP5Items []int32 `yaml:"vip5_items"`
-	// VIP8Items VIP8 页签 (tab=11) 目标道具 ID 列表，按配置顺序优先购买。
-	// 未配置 (nil) 时默认 [7089, 6192] (天魂自选包/屠魔令)；
-	// 显式配置 [] 表示跳过 VIP8 页签。
 	VIP8Items []int32 `yaml:"vip8_items"`
 }
 
@@ -530,7 +534,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: invalid scheduler.currency_mode %q (支持: %s / %s)",
 			cfg.Scheduler.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
 	}
-	if err := validateDaoyuanVipShopConfig("scheduler.daoyuan_vip_shop", cfg.Scheduler.DaoyuanVipShop); err != nil {
+	if err := validateShopConfig("scheduler.shop", cfg.Scheduler.Shop); err != nil {
 		return nil, err
 	}
 
@@ -548,9 +552,9 @@ func Load(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: invalid server_overrides[%s].currency_mode %q (支持: %s / %s)",
 				serverID, eff.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
 		}
-		if err := validateDaoyuanVipShopConfig(
-			fmt.Sprintf("server_overrides[%s].daoyuan_vip_shop", serverID),
-			eff.DaoyuanVipShop,
+		if err := validateShopConfig(
+			fmt.Sprintf("server_overrides[%s].shop", serverID),
+			eff.Shop,
 		); err != nil {
 			return nil, err
 		}
@@ -671,13 +675,36 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 		sc.PhantomGemLottery.Mountain = "灵玉"
 	}
 
-	// 精品杂货 VIP5/VIP8 商店默认每周购买天魂自选包(7089)、屠魔令(6192) 与 VIP5 神甲晶石(7298)。
-	// 仅在字段未配置 (nil) 时填充默认值；显式配置 [] 保留为空切片以允许单独禁用某页签。
-	if sc.DaoyuanVipShop.VIP5Items == nil {
-		sc.DaoyuanVipShop.VIP5Items = []int32{7089, 6192, 7298}
+	// 兼容旧版玩法开关名 daoyuan_shop / daoyuan_vip_shop -> shop。
+	if _, hasShop := sc.Routines["shop"]; !hasShop {
+		if v, ok := sc.Routines["daoyuan_shop"]; ok {
+			sc.Routines["shop"] = v
+		} else if v, ok := sc.Routines["daoyuan_vip_shop"]; ok {
+			sc.Routines["shop"] = v
+		}
 	}
-	if sc.DaoyuanVipShop.VIP8Items == nil {
-		sc.DaoyuanVipShop.VIP8Items = []int32{7089, 6192}
+
+	// 通用商店统一购买清单默认 [7089, 6192, 7298] (天魂自选包/屠魔令/神甲晶石)。
+	// 若未配置新版 shop.items 但存在旧版 daoyuan_shop / daoyuan_vip_shop，则自动迁移；
+	// 显式配置 items: [] 保留为空切片以允许清空购买目标。
+	if sc.Shop.Items == nil {
+		if sc.LegacyDaoyuanShop != nil && sc.LegacyDaoyuanShop.Items != nil {
+			sc.Shop.Items = append([]int32(nil), sc.LegacyDaoyuanShop.Items...)
+		} else if sc.LegacyDaoyuanVipShop != nil &&
+			(sc.LegacyDaoyuanVipShop.VIP5Items != nil || sc.LegacyDaoyuanVipShop.VIP8Items != nil) {
+			merged := make([]int32, 0, len(sc.LegacyDaoyuanVipShop.VIP5Items)+len(sc.LegacyDaoyuanVipShop.VIP8Items))
+			seen := make(map[int32]bool)
+			for _, id := range append(append([]int32(nil), sc.LegacyDaoyuanVipShop.VIP5Items...), sc.LegacyDaoyuanVipShop.VIP8Items...) {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
+				merged = append(merged, id)
+			}
+			sc.Shop.Items = merged
+		} else {
+			sc.Shop.Items = []int32{7089, 6192, 7298}
+		}
 	}
 
 	// BeelzebubTrials 默认等级门槛 0 (由服务端资格检查自动决定)
@@ -736,15 +763,10 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 	}
 }
 
-func validateDaoyuanVipShopConfig(prefix string, cfg DaoyuanVipShopConfig) error {
-	for _, id := range cfg.VIP5Items {
+func validateShopConfig(prefix string, cfg ShopConfig) error {
+	for _, id := range cfg.Items {
 		if id <= 0 {
-			return fmt.Errorf("config: invalid %s.vip5_items item_id %d (必须为正整数)", prefix, id)
-		}
-	}
-	for _, id := range cfg.VIP8Items {
-		if id <= 0 {
-			return fmt.Errorf("config: invalid %s.vip8_items item_id %d (必须为正整数)", prefix, id)
+			return fmt.Errorf("config: invalid %s.items item_id %d (必须为正整数)", prefix, id)
 		}
 	}
 	return nil
