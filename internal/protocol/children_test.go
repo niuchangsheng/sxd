@@ -113,4 +113,12 @@ func TestParseChildrenPanel_LivePayload(t *testing.T) {
 	if len(panel.ChildIDs) != 1 || panel.ChildIDs[0] != 1812 {
 		t.Fatalf("child ids = %v", panel.ChildIDs)
 	}
+	if panel.GrowthGold != 0x00251363 {
+		t.Fatalf("growth_gold = %d, want %d", panel.GrowthGold, 0x00251363)
+	}
+	if len(panel.Children) != 1 || panel.Children[0].PlayerChildID != 1812 ||
+		panel.Children[0].PlayerID != 106732 || panel.Children[0].GrowthStep != protocol.ChildrenGrowthStepQingNian ||
+		panel.Children[0].Nickname != "团团" || panel.Children[0].RoleID != 357 {
+		t.Fatalf("children = %+v", panel.Children)
+	}
 }

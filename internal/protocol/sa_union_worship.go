@@ -1,28 +1,36 @@
-// Package protocol 提供圣盟膜拜协议 (Mod_SaUnionWorship_Base, Module 419)。
+// Package protocol 提供圣盟膜拜/圣盟祭祀灵兽 (Mod_SaUnionWorship_Base, Module 419) 协议编解码。
 //
-// 注意: 万古神墟是另一个模块 Mod_EternalGamesPresent_Base (840)，
-// 见 wangu_shenxu.go；419 仅对应圣盟内部膜拜。
+// 客户端 SaUnionWorshipView 全部动作均走圣域跨服会话 (SOCKETSAINTAREA = 2, Mod 293):
 //
-//	open_panel 419/1 request=[] response=[Int×11]
-//	worship    419/2 request=[UByte type] response=[UByte result, [Int,Int]]
-//	type: COIN=0 铜钱/免费；INGOT=1 元宝（自动化禁用）。
+//	419/1 open_panel req=[]            -> [Int×11]
+//	419/2 worship    req=[UByte type]  -> [UByte result, Array<[Int item_id, Int count]>]
+//	  type=0(COIN) 为铜钱档；type=1(INGOT) 为元宝档，自动化永久禁止。
 package protocol
 
 import "fmt"
 
+// ModuleSaUnionWorship 圣盟膜拜模块编号 (Mod_SaUnionWorship_Base)。
+const ModuleSaUnionWorship uint16 = 419
+
+// 圣盟膜拜动作 ID (Module 419)。
 const (
-	// ActionIDSaUnionWorshipPanel 圣盟膜拜面板 (419/1 -> 0x01A30001)
+	// ActionIDSaUnionWorshipPanel 打开面板 (419/1 open_panel)
 	ActionIDSaUnionWorshipPanel uint32 = 0x01A30001
-	// ActionIDSaUnionWorship 圣盟膜拜 (419/2 -> 0x01A30002)
+	// ActionIDSaUnionWorship 执行祭祀/膜拜 (419/2 worship)
 	ActionIDSaUnionWorship uint32 = 0x01A30002
+	// ActionIDSaUnionWorshipVotePanel 圣盟祭祀奖励投票面板 (419/4 vote_panel)
+	ActionIDSaUnionWorshipVotePanel uint32 = 0x01A30004
 )
 
+// 圣盟膜拜消耗类型。
 const (
-	SaUnionWorshipUseCoin  uint8 = 0
+	// SaUnionWorshipUseCoin 铜钱祭祀（自动化唯一允许档位）
+	SaUnionWorshipUseCoin uint8 = 0
+	// SaUnionWorshipUseIngot 元宝祭祀（永久禁用）
 	SaUnionWorshipUseIngot uint8 = 1
 )
 
-// 圣盟膜拜结果码。
+// 圣盟膜拜结果码 (Mod_SaUnionWorship_Base.consts)。
 const (
 	SaUnionWorshipResultSuccess   uint8 = 2
 	SaUnionWorshipResultNoCoin    uint8 = 3
@@ -34,10 +42,42 @@ const (
 	SaUnionWorshipResultIsVoted   uint8 = 9
 )
 
-// ParseSaUnionWorshipPanel 解析 419/1 面板回包（[Int×11]）。
-//
-// 面板用于判断「今日是否已膜拜 / 当前是否可膜拜」，仅作诊断与前置判断，
-// 不改变膜拜请求本身的 [UByte type] 载荷。
+// SaUnionWorshipPanel 对应 419/1 open_panel 返回的 11 个整型字段（对齐 SaUnionWorshipData.open_panel）。
+type SaUnionWorshipPanel struct {
+	LeftCoinTimes   int32 // 今日剩余铜钱祭祀次数
+	LeftIngotTimes  int32 // 今日剩余元宝祭祀次数（只读参考，禁止消费）
+	TotalTimes      int32 // 本周圣盟累计祭祀次数
+	CoinCost        int32 // 单次铜钱祭祀消耗铜钱
+	IngotCost       int32 // 单次元宝祭祀消耗元宝
+	CoinAddTimes    int32 // 铜钱祭祀增加的圣盟祭祀次数
+	IngotAddTimes   int32 // 元宝祭祀增加的圣盟祭祀次数
+	CoinExp         int32 // 铜钱祭祀获得圣盟经验
+	IngotExp        int32 // 元宝祭祀获得圣盟经验
+	CoinContribute  int32 // 铜钱祭祀获得贡献
+	IngotContribute int32 // 元宝祭祀获得贡献
+}
+
+// IsUnavailable 返回面板是否为全零无效状态（未加入圣盟或活动未开放）。
+func (p *SaUnionWorshipPanel) IsUnavailable() bool {
+	if p == nil {
+		return true
+	}
+	return p.LeftCoinTimes <= 0 && p.LeftIngotTimes <= 0 && p.TotalTimes <= 0 && p.CoinCost <= 0
+}
+
+// SaUnionWorshipAward 描述 419/2 worship 成功时返回的单条奖励。
+type SaUnionWorshipAward struct {
+	ItemID int32
+	Count  int32
+}
+
+// SaUnionWorshipResponse 描述 419/2 worship 完整回包。
+type SaUnionWorshipResponse struct {
+	Result uint8
+	Awards []SaUnionWorshipAward
+}
+
+// ParseSaUnionWorshipPanel 解析 419/1 open_panel 响应中的 11 个 Int32 字段。
 func ParseSaUnionWorshipPanel(payload []byte) ([]int32, error) {
 	p := DecompressPayloadIfNeeded(payload)
 	if len(p) < 4 || len(p)%4 != 0 {
@@ -55,17 +95,42 @@ func ParseSaUnionWorshipPanel(payload []byte) ([]int32, error) {
 	return out, nil
 }
 
-// BuildSaUnionWorshipPanelPacket 构造面板查询封包。
-func BuildSaUnionWorshipPanelPacket() *Packet {
-	pkt := NewPacket(ActionIDSaUnionWorshipPanel, []byte{0, 0, 0, 0})
-	pkt.HasPrevAct = true
-	return pkt
+// ParseSaUnionWorshipPanelInfo 将 419/1 open_panel 响应解析为具名结构体。
+func ParseSaUnionWorshipPanelInfo(payload []byte) (*SaUnionWorshipPanel, error) {
+	vals, err := ParseSaUnionWorshipPanel(payload)
+	if err != nil {
+		return nil, err
+	}
+	if len(vals) < 3 {
+		return nil, fmt.Errorf("%w: sa union worship panel fields=%d < 3", ErrInvalidPayload, len(vals))
+	}
+	get := func(i int) int32 {
+		if i < len(vals) {
+			return vals[i]
+		}
+		return 0
+	}
+	return &SaUnionWorshipPanel{
+		LeftCoinTimes:   get(0),
+		LeftIngotTimes:  get(1),
+		TotalTimes:      get(2),
+		CoinCost:        get(3),
+		IngotCost:       get(4),
+		CoinAddTimes:    get(5),
+		IngotAddTimes:   get(6),
+		CoinExp:         get(7),
+		IngotExp:        get(8),
+		CoinContribute:  get(9),
+		IngotContribute: get(10),
+	}, nil
 }
 
-// BuildSaUnionWorshipPanelPacketWithPrev 构造携带 PrevAct 的面板查询封包。
-//
-// 线上实测空载荷会被静默丢弃，必须携带 4 字节 PrevAct；prevAct 为占位/兜底值，
-// 实际发包时由会话层用最新业务锚点覆盖。
+// BuildSaUnionWorshipPanelPacket 构造 419/1 open_panel 查询封包（空参数，PrevAct 由会话层自动补齐）。
+func BuildSaUnionWorshipPanelPacket() *Packet {
+	return NewPacket(ActionIDSaUnionWorshipPanel, nil)
+}
+
+// BuildSaUnionWorshipPanelPacketWithPrev 构造携带 PrevAct 的面板查询封包（兼容旧调用点）。
 func BuildSaUnionWorshipPanelPacketWithPrev(prevAct uint32) *Packet {
 	w := NewWriter()
 	if prevAct == 0 {
@@ -75,17 +140,48 @@ func BuildSaUnionWorshipPanelPacketWithPrev(prevAct uint32) *Packet {
 	return NewPacketWithAutoPrevActTail(ActionIDSaUnionWorshipPanel, w.Bytes())
 }
 
-// BuildSaUnionWorshipPacket 构造膜拜封包。
+// BuildSaUnionWorshipPacket 构造 419/2 worship 封包：[UByte type]。
 func BuildSaUnionWorshipPacket(useType uint8) *Packet {
 	return NewPacket(ActionIDSaUnionWorship, []byte{useType})
 }
 
-// ParseSaUnionWorshipResult 解析膜拜结果。
+// ParseSaUnionWorshipResult 解析膜拜结果码。
 func ParseSaUnionWorshipResult(payload []byte) (uint8, error) {
 	if len(payload) == 0 {
 		return 0, fmt.Errorf("圣盟膜拜结果码为空")
 	}
 	return payload[0], nil
+}
+
+// ParseSaUnionWorshipResponse 解析 419/2 worship 完整响应 ([UByte result, Array<[Int, Int]>])。
+func ParseSaUnionWorshipResponse(payload []byte) (*SaUnionWorshipResponse, error) {
+	p := DecompressPayloadIfNeeded(payload)
+	if len(p) == 0 {
+		return nil, fmt.Errorf("%w: sa union worship response is empty", ErrInvalidPayload)
+	}
+	r := NewReader(p)
+	resCode, err := r.ReadUint8()
+	if err != nil {
+		return nil, fmt.Errorf("%w: sa union worship result: %v", ErrInvalidPayload, err)
+	}
+	out := &SaUnionWorshipResponse{Result: resCode}
+	if resCode != SaUnionWorshipResultSuccess || r.Remaining() < 2 {
+		return out, nil
+	}
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return out, nil
+	}
+	out.Awards = make([]SaUnionWorshipAward, 0, cnt)
+	for i := 0; i < int(cnt); i++ {
+		itemID, e1 := r.ReadInt32()
+		num, e2 := r.ReadInt32()
+		if e1 != nil || e2 != nil {
+			break
+		}
+		out.Awards = append(out.Awards, SaUnionWorshipAward{ItemID: itemID, Count: num})
+	}
+	return out, nil
 }
 
 // SaUnionWorshipResultText 返回结果码文本。
@@ -102,11 +198,11 @@ func SaUnionWorshipResultText(code uint8) string {
 	case SaUnionWorshipResultPackFull:
 		return "背包已满"
 	case SaUnionWorshipResultJoinToday:
-		return "今日已参与"
+		return "第一天加入不能祭祀"
 	case SaUnionWorshipResultFailed:
 		return "失败"
 	case SaUnionWorshipResultIsVoted:
-		return "已膜拜"
+		return "已投票"
 	default:
 		return fmt.Sprintf("未知结果码(%d)", code)
 	}

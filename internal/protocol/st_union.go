@@ -44,6 +44,9 @@ const (
 	StUnionIncenseLevelLimit       uint8 = 20
 	StUnionIncensePowerFameNotOpen uint8 = 21
 	StUnionIncenseTodayLimit       uint8 = 22
+
+	// StUnionIncenseCoinCost 仙盟白檀香 (offer_id=1) 单次消耗铜钱 (StUnionGodType.GodOfferings[1])。
+	StUnionIncenseCoinCost int64 = 100000
 )
 
 // 337 魔神挑战结果码。
@@ -116,7 +119,8 @@ type StUnionIncenseResult struct {
 	C      int32
 }
 
-// ParseStUnionIncenseResult 解析 179/11。
+// ParseStUnionIncenseResult 解析 179/11 ([UByte result, Short fame, Short contribute, Int ticket_num])。
+// 非成功结果码若未附带完整尾部，仍返回 Result 供调用方按结果码分流。
 func ParseStUnionIncenseResult(payload []byte) (*StUnionIncenseResult, error) {
 	p := DecompressPayloadIfNeeded(payload)
 	r := NewReader(p)
@@ -124,6 +128,9 @@ func ParseStUnionIncenseResult(payload []byte) (*StUnionIncenseResult, error) {
 	var err error
 	if out.Result, err = r.ReadUint8(); err != nil {
 		return nil, fmt.Errorf("%w: st union incense result: %v", ErrInvalidPayload, err)
+	}
+	if out.Result != StUnionIncenseSuccess && r.Remaining() < 8 {
+		return out, nil
 	}
 	if out.A, err = r.ReadUint16(); err != nil {
 		return nil, fmt.Errorf("%w: st union incense a: %v", ErrInvalidPayload, err)
@@ -190,13 +197,53 @@ type StUnionGodRecord struct {
 	Time     int64
 }
 
-// StUnionGodInfo 表示 179/10 神像面板。
+// StUnionGodInfo 表示 179/10 神像面板（对齐 Main.swf::StUnionActivityController.getStUnionGodInfoData）。
+//
+// 线格式: [Byte god_level, Int god_exp, Byte incense_count, Byte total_count, Array<Record>]。
+// 保留既有字段名 Flag/Exp/C/D 以兼容旧测试，并提供语义化访问方法。
 type StUnionGodInfo struct {
-	Flag    uint8
-	Exp     int32
-	C       uint8
-	D       uint8
+	Flag    uint8 // god_level: 神像等级
+	Exp     int32 // god_exp: 神像当前经验
+	C       uint8 // incense_count: 今日已上香次数
+	D       uint8 // total_count: 今日可上香总次数上限
 	Records []StUnionGodRecord
+}
+
+// GodLevel 返回神像等级。
+func (g *StUnionGodInfo) GodLevel() uint8 {
+	if g == nil {
+		return 0
+	}
+	return g.Flag
+}
+
+// IncenseCount 返回今日已上香次数。
+func (g *StUnionGodInfo) IncenseCount() uint8 {
+	if g == nil {
+		return 0
+	}
+	return g.C
+}
+
+// TotalCount 返回今日可上香总次数上限。
+func (g *StUnionGodInfo) TotalCount() uint8 {
+	if g == nil {
+		return 0
+	}
+	return g.D
+}
+
+// HasCountInfo 返回服务端是否下发了有效的今日次数上限 (total_count > 0)。
+func (g *StUnionGodInfo) HasCountInfo() bool {
+	return g != nil && g.D > 0
+}
+
+// RemainingCount 返回今日剩余上香次数 (total_count - incense_count)。
+func (g *StUnionGodInfo) RemainingCount() int {
+	if g == nil || g.D <= g.C {
+		return 0
+	}
+	return int(g.D) - int(g.C)
 }
 
 // ParseStUnionGodInfo 解析 179/10：

@@ -71,6 +71,7 @@ scheduler:
     shop: true                    # 商店自动购买 (遍历普通/VIP2/VIP5/VIP8 全部商店, 按统一清单, 永不消耗元宝)
     void_worship: true            # 仙界虚空/大神榜膜拜 (每日免费一次)
     sa_union_worship: true        # 圣盟膜拜面板 (仅铜钱/免费档, 不使用元宝档)
+    sa_union_tower: true          # 圣盟幻魔塔每周免费挑战 10 次 (0 元宝)
     wangu_shenxu: true            # 万古神墟膜拜 (膜拜免费; 奖励归被膜拜榜一)
     sa_world_tower: true          # 全网幻魔塔 (免费挑战, 不买次数)
     tower_room: true              # 全服伏魔塔房间 (创建→解除封印→进入战斗, 不耗元宝)
@@ -87,6 +88,7 @@ scheduler:
     dragonball_offer: true        # 神龙普通上供 (铜钱)
     fate_hunt: true               # 免费猎命 + 命宫碎片兑换
     children_daily: false         # 孩子功能: 按用户要求关闭
+    children_practice: true       # 孩子修行每日炼体 5 次 (仅培养金，0 元宝)
     rebirth_land: true             # 轮回净地免费挂机奖励 (不消耗元宝)
     era_rebirth_attr_gift: true    # 修真境界礼包时间道具 (851/4→851/5)
     levitate_perfusion: true       # 飞升页面伙伴灌注经验 (357/1, 不耗元宝)
@@ -124,6 +126,8 @@ scheduler:
     dungeon: true                 # 剧情推图 + 精英副本扫荡
     six_realms: true              # 六道轮回爬塔与灵件处理
     demon_tower: true             # 伏魔锁妖塔挑战
+    era_demon_tower: true         # 纪元锁妖塔自动首通爬塔 (不买挑战券, 不耗元宝)
+    fushi_pve: true               # 符灵秘境主线/支线自动逐波通关 (零体力, 零元宝)
     training_room: true           # 仙界练功房挂机收益
     zodiac_challenge: true        # 生肖挑战与金油炼化
     spirit_trial: true            # 精灵试炼扫荡

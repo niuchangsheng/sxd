@@ -29,6 +29,16 @@ const (
 	ActionIDChildrenTaskAward uint32 = 0x013B0001
 )
 
+// 孩子成长阶段 (Mod_Children_Base)。
+const (
+	// ChildrenGrowthStepYouNian 幼年期
+	ChildrenGrowthStepYouNian uint8 = 0
+	// ChildrenGrowthStepShaoNian 少年期
+	ChildrenGrowthStepShaoNian uint8 = 1
+	// ChildrenGrowthStepQingNian 青年期（开放孩子学堂、任务与修行炼体）
+	ChildrenGrowthStepQingNian uint8 = 2
+)
+
 // 孩子玩法结果码 (Mod_Children_Base)。
 const (
 	// ChildrenResultSuccess 成功
@@ -65,12 +75,36 @@ const (
 	ChildrenTaskResultHadComplete uint8 = 7
 )
 
-// ChildrenPanel 表示孩子主面板中的最小可用信息。
+// ChildInfo 表示孩子主面板 (312/0) 中的单条孩子基础信息。
+type ChildInfo struct {
+	// PlayerChildID 孩子实例 ID (player_child_id，供 312/315/343 子协议传参)
+	PlayerChildID int32
+	// PlayerID 孩子归属玩家 ID (player_id；仅当等于当前角色 PlayerID 时本人可操作)
+	PlayerID int32
+	// GrowthStep 成长阶段 (0=幼年, 1=少年, 2=青年)
+	GrowthStep uint8
+	// GenderType 性别 (3=男, 4=女)
+	GenderType uint8
+	// Nickname 孩子昵称
+	Nickname string
+	// IsOnDeploy 是否已上阵 (5=YES, 6=NO)
+	IsOnDeploy uint8
+	// IsOnSchool 是否在学堂 (5=YES, 6=NO)
+	IsOnSchool uint8
+	// RoleID 孩子角色模板 ID (role_id)
+	RoleID int16
+}
+
+// ChildrenPanel 表示孩子主面板中的可用信息。
 type ChildrenPanel struct {
 	// Result 结果码 (SUCCESS=7)
 	Result uint8
-	// ChildIDs 孩子角色 ID 列表
+	// GrowthGold 当前培养金数量
+	GrowthGold int32
+	// ChildIDs 孩子实例 ID 列表（与 Children 一一对应）
 	ChildIDs []int32
+	// Children 孩子详情列表（含归属 player_id 与成长阶段）
+	Children []ChildInfo
 }
 
 // ChildrenSchool 表示孩子学堂中的一个学堂状态。
@@ -167,15 +201,17 @@ func ParseChildrenPanel(payload []byte) (*ChildrenPanel, error) {
 	if result != ChildrenResultSuccess {
 		return panel, nil
 	}
-	if _, err = r.ReadInt32(); err != nil { // 面板公共 Int 字段
-		return nil, fmt.Errorf("孩子面板公共字段读取失败: %w", err)
+	growthGold, err := r.ReadInt32()
+	if err != nil {
+		return nil, fmt.Errorf("孩子面板培养金读取失败: %w", err)
 	}
-	for i := 0; i < 2; i++ { // 两个 UByte 公共字段
+	panel.GrowthGold = growthGold
+	for i := 0; i < 2; i++ { // day_buy_count, day_buy_limit
 		if _, err = r.ReadUint8(); err != nil {
 			return nil, fmt.Errorf("孩子面板公共字段[%d]读取失败: %w", i, err)
 		}
 	}
-	if _, err = r.ReadInt16(); err != nil { // Short 公共字段
+	if _, err = r.ReadInt16(); err != nil { // buy_need_ingot
 		return nil, fmt.Errorf("孩子面板公共 Short 字段读取失败: %w", err)
 	}
 	count, err := r.ReadUint16()
@@ -183,92 +219,108 @@ func ParseChildrenPanel(payload []byte) (*ChildrenPanel, error) {
 		return nil, fmt.Errorf("孩子数量读取失败: %w", err)
 	}
 	panel.ChildIDs = make([]int32, 0, count)
+	panel.Children = make([]ChildInfo, 0, count)
 	for i := 0; i < int(count); i++ {
-		roleID, readErr := r.ReadInt32()
+		childID, readErr := r.ReadInt32()
 		if readErr != nil {
-			return nil, fmt.Errorf("孩子[%d] role_id 读取失败: %w", i, readErr)
+			return nil, fmt.Errorf("孩子[%d] player_child_id 读取失败: %w", i, readErr)
 		}
-		panel.ChildIDs = append(panel.ChildIDs, roleID)
-		if err := skipChildrenRecord(r); err != nil {
-			return nil, fmt.Errorf("孩子[%d] 记录解析失败: %w", i, err)
+		entry, recErr := readChildrenRecord(r, childID)
+		if recErr != nil {
+			return nil, fmt.Errorf("孩子[%d] 记录解析失败: %w", i, recErr)
 		}
+		panel.ChildIDs = append(panel.ChildIDs, childID)
+		panel.Children = append(panel.Children, entry)
 	}
 	return panel, nil
 }
 
-// skipChildrenRecord 跳过孩子记录中除 role_id 之外的剩余字段。
-func skipChildrenRecord(r *Reader) error {
-	if _, err := r.ReadInt32(); err != nil { // parent_id
-		return err
+// readChildrenRecord 解析孩子记录中除 player_child_id 之外的剩余字段。
+func readChildrenRecord(r *Reader, childID int32) (ChildInfo, error) {
+	entry := ChildInfo{PlayerChildID: childID}
+	var err error
+	if entry.PlayerID, err = r.ReadInt32(); err != nil { // player_id
+		return entry, err
 	}
-	for i := 0; i < 2; i++ { // age, sex
-		if _, err := r.ReadUint8(); err != nil {
-			return err
+	if entry.GrowthStep, err = r.ReadUint8(); err != nil { // growth_step
+		return entry, err
+	}
+	if entry.GenderType, err = r.ReadUint8(); err != nil { // gender_type
+		return entry, err
+	}
+	if entry.Nickname, err = r.ReadString(); err != nil { // nickname
+		return entry, err
+	}
+	for i := 0; i < 2; i++ { // father_nickname, mother_nickname
+		if _, err = r.ReadString(); err != nil {
+			return entry, err
 		}
 	}
-	for i := 0; i < 3; i++ { // name, parent_name, other_name
-		if _, err := r.ReadString(); err != nil {
-			return err
-		}
-	}
-	if err := skipChildrenArray(r, func() error {
-		if _, err := r.ReadUint8(); err != nil {
-			return err
+	if err = skipChildrenArray(r, func() error { // child_attribute_info_list
+		if _, e := r.ReadUint8(); e != nil {
+			return e
 		}
 		for i := 0; i < 2; i++ {
-			if _, err := r.ReadInt32(); err != nil {
-				return err
+			if _, e := r.ReadInt32(); e != nil {
+				return e
 			}
 		}
 		return nil
 	}); err != nil {
-		return err
+		return entry, err
 	}
-	if _, err := r.ReadInt32(); err != nil {
-		return err
+	if _, err = r.ReadInt32(); err != nil { // skill_point
+		return entry, err
 	}
-	if _, err := r.ReadInt16(); err != nil {
-		return err
+	if _, err = r.ReadInt16(); err != nil { // reset_cost_ingot
+		return entry, err
 	}
-	if err := skipChildrenArray(r, func() error {
-		if _, err := r.ReadUint8(); err != nil {
-			return err
+	if err = skipChildrenArray(r, func() error { // child_war_attribute_info
+		if _, e := r.ReadUint8(); e != nil {
+			return e
 		}
-		if _, err := r.ReadInt32(); err != nil {
-			return err
+		if _, e := r.ReadInt32(); e != nil {
+			return e
 		}
-		_, err := r.ReadInt16()
-		return err
+		_, e := r.ReadInt16()
+		return e
 	}); err != nil {
-		return err
+		return entry, err
 	}
-	for i := 0; i < 2; i++ { // 两个 [UByte] 数组
-		if err := skipChildrenArray(r, func() error {
-			_, err := r.ReadUint8()
-			return err
+	for i := 0; i < 2; i++ { // activity_info_list, stunt_info_list
+		if err = skipChildrenArray(r, func() error {
+			_, e := r.ReadUint8()
+			return e
 		}); err != nil {
-			return err
+			return entry, err
 		}
 	}
-	// UByte, Int, UByte, UByte, UByte (线上实测 5 个字段，共 8 字节)
-	if _, err := r.ReadUint8(); err != nil {
-		return err
+	// learn_type(Byte), learn_over_timestamp(Int), is_on_deploy(UByte), is_followed(UByte), is_on_school(UByte)
+	if _, err = r.ReadUint8(); err != nil {
+		return entry, err
 	}
-	if _, err := r.ReadInt32(); err != nil {
-		return err
+	if _, err = r.ReadInt32(); err != nil {
+		return entry, err
 	}
-	for i := 0; i < 3; i++ {
-		if _, err := r.ReadUint8(); err != nil {
-			return err
+	if entry.IsOnDeploy, err = r.ReadUint8(); err != nil {
+		return entry, err
+	}
+	if _, err = r.ReadUint8(); err != nil { // is_followed
+		return entry, err
+	}
+	if entry.IsOnSchool, err = r.ReadUint8(); err != nil {
+		return entry, err
+	}
+	if entry.RoleID, err = r.ReadInt16(); err != nil { // role_id
+		return entry, err
+	}
+	for i := 0; i < 2; i++ { // stunt_id, supernatural_id
+		if _, err = r.ReadInt16(); err != nil {
+			return entry, err
 		}
 	}
-	for i := 0; i < 3; i++ { // Short x3
-		if _, err := r.ReadInt16(); err != nil {
-			return err
-		}
-	}
-	_, err := r.ReadInt32()
-	return err
+	_, err = r.ReadInt32() // is_grow_up_speed_up
+	return entry, err
 }
 
 func skipChildrenArray(r *Reader, readElem func() error) error {
@@ -419,6 +471,45 @@ func BuildChildrenPanelResultPacket(result uint8, childIDs []int32) *Packet {
 	}
 	w.WriteUint8(0)
 	w.WriteUint8(0)
+	w.WriteUint8(0)
+	return NewPacket(ActionIDChildrenInfo, w.Bytes())
+}
+
+// BuildChildrenPanelResultPacketWithEntries 构造携带完整孩子归属与培养金的主面板回包，供离线单测使用。
+func BuildChildrenPanelResultPacketWithEntries(result uint8, growthGold int32, entries []ChildInfo) *Packet {
+	w := NewWriter()
+	w.WriteUint8(result)
+	w.WriteInt32(growthGold)
+	w.WriteUint8(0)
+	w.WriteUint8(5)
+	w.WriteInt16(50)
+	w.WriteUint16(uint16(len(entries)))
+	for _, c := range entries {
+		w.WriteInt32(c.PlayerChildID)
+		w.WriteInt32(c.PlayerID)
+		w.WriteUint8(c.GrowthStep)
+		w.WriteUint8(c.GenderType)
+		w.WriteString(c.Nickname)
+		w.WriteString("")
+		w.WriteString("")
+		w.WriteUint16(0)
+		w.WriteInt32(0)
+		w.WriteInt16(0)
+		w.WriteUint16(0)
+		w.WriteUint16(0)
+		w.WriteUint16(0)
+		w.WriteUint8(0)
+		w.WriteInt32(0)
+		w.WriteUint8(c.IsOnDeploy)
+		w.WriteUint8(6)
+		w.WriteUint8(c.IsOnSchool)
+		w.WriteInt16(c.RoleID)
+		w.WriteInt16(0)
+		w.WriteInt16(0)
+		w.WriteInt32(0)
+	}
+	w.WriteUint8(0)
+	w.WriteUint8(1)
 	w.WriteUint8(0)
 	return NewPacket(ActionIDChildrenInfo, w.Bytes())
 }

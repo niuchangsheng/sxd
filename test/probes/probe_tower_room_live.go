@@ -1,16 +1,11 @@
 //go:build probe
 
-// 目标协议: [Module 341, Action 1] 入口/面板 + [Action 4] 创建房间 + [Action 12] 解除封印 + [Action 13] 待确认
-// 运行命令: go run -tags=probe test/probes/probe_tower_room_live.go
-// 可选执行: TOWER_ROOM_EXECUTE=1 go run -tags=probe test/probes/probe_tower_room_live.go
-// 可选配置: SXD_CONFIG=configs/qq.yaml (默认 configs/config.yaml)
-// 预期表现: 默认只读 341/1 并打印回包; 显式设置 TOWER_ROOM_EXECUTE=1 后依次执行
+// 目标协议: Mod_ServerTower_Base (Module 341) 全网伏魔塔实机探针
+// 运行命令: SXD_CONFIG=configs/niuchangsheng.yaml SXD_PROBE_ROLE_INDEX=0 go run -tags=probe test/probes/probe_tower_room_live.go
+// 可选执行: TOWER_ROOM_EXECUTE=1 直接运行生产例程 social.NewTowerRoomRoutine() 并打印返回错误与资产变化
+// 预期表现: 默认只读 341/0 get_open_flag、341/1 open_panel、341/9 helper_role_list、341/2 close_panel；
 //
-//	创建房间(341/4) → 解除封印(341/12) → 下一步(341/13)，并打印每次结果码。
-//
-// 说明: 所有请求载荷仅 4 字节 PrevAct，由会话在发送时填充最新动作号；
-//
-//	本探针不调用任何元宝购买类动作。
+//	TOWER_ROOM_EXECUTE=1 执行完整自动挑战流程（不消耗元宝，结束主动退队与关面板）。
 package main
 
 import (
@@ -19,16 +14,18 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/config"
 	"sxd-pie-ng/internal/platform"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/routines/social"
 )
 
 func main() {
-	slog.SetLogLoggerLevel(slog.LevelDebug)
+	slog.SetLogLoggerLevel(slog.LevelInfo)
 	cfgPath := os.Getenv("SXD_CONFIG")
 	if cfgPath == "" {
 		cfgPath = "configs/config.yaml"
@@ -40,7 +37,13 @@ func main() {
 	}
 
 	acc := cfg.Accounts[0]
-	role := acc.Roles[0]
+	idx := 0
+	if v := os.Getenv("SXD_PROBE_ROLE_INDEX"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n >= 0 && n < len(acc.Roles) {
+			idx = n
+		}
+	}
+	role := acc.Roles[idx]
 
 	ticketCache := platform.NewTicketCache(90 * time.Minute)
 	xdAuth, err := platform.NewXindongAuthenticator()
@@ -87,7 +90,18 @@ func main() {
 		slog.Error("会话未能在时限内激活", "state", sess.State())
 		return
 	}
-	slog.Info("会话已激活", "role_id", sess.RoleID(), "ingots", sess.GetPlayerState().Ingots, "coins", sess.GetPlayerState().Coins)
+	before := sess.GetPlayerState()
+	slog.Info("会话已激活", "role_id", sess.RoleID(), "level", before.Level,
+		"ingots", before.Ingots, "coins", before.Coins)
+
+	if os.Getenv("TOWER_ROOM_EXECUTE") == "1" {
+		rt := social.NewTowerRoomRoutine()
+		runErr := rt.Execute(ctx, sess, nil)
+		after := sess.GetPlayerState()
+		slog.Info("例程执行完成", "role_id", sess.RoleID(), "err", runErr,
+			"coins_delta", after.Coins-before.Coins, "ingots_delta", after.Ingots-before.Ingots)
+		return
+	}
 
 	call := func(pkt *protocol.Packet, d time.Duration) *protocol.Packet {
 		cCtx, cancel := context.WithTimeout(ctx, d)
@@ -97,71 +111,23 @@ func main() {
 			slog.Warn("请求无应答", "action", fmt.Sprintf("0x%08X", pkt.ActionID), "err", err)
 			return nil
 		}
-		dumpPacket("回包", resp)
 		return resp
 	}
 
-	// 1. 只读入口/面板 (341/1)
-	openPkt := protocol.BuildTowerRoomOpenPacket(sess.LastActionID())
-	slog.Info("发送房间入口查询", "action", fmt.Sprintf("0x%08X", openPkt.ActionID),
-		"payload_hex", hex.EncodeToString(openPkt.Payload))
-	call(openPkt, 8*time.Second)
-
-	if os.Getenv("TOWER_ROOM_EXECUTE") != "1" {
-		slog.Info("只读模式结束 (设置 TOWER_ROOM_EXECUTE=1 可执行创建/解除封印)")
-		return
+	if resp := call(protocol.BuildTowerRoomOpenFlagPacket(), 8*time.Second); resp != nil {
+		flag, err := protocol.ParseTowerRoomOpenFlag(resp.Payload)
+		slog.Info("341/0 get_open_flag", "flag", flag, "text", protocol.TowerRoomResultText(flag), "err", err)
 	}
-
-	// 2. 创建房间 (341/4)
-	createPkt := protocol.BuildTowerRoomCreatePacket(sess.LastActionID())
-	slog.Info("发送创建房间", "action", fmt.Sprintf("0x%08X", createPkt.ActionID),
-		"payload_hex", hex.EncodeToString(createPkt.Payload))
-	if resp := call(createPkt, 8*time.Second); resp != nil {
-		if res, err := protocol.ParseTowerRoomCreateResult(resp.Payload); err != nil {
-			slog.Warn("解析创建房间回包失败", "err", err)
-		} else {
-			slog.Info("创建房间结果", "result", res.Result,
-				"result_text", protocol.TowerRoomResultText(res.Result), "room_id", res.RoomID)
-		}
+	if resp := call(protocol.BuildTowerRoomOpenPacket(sess.LastActionID()), 8*time.Second); resp != nil {
+		panel, err := protocol.ParseTowerRoomPanel(resp.Payload)
+		slog.Info("341/1 open_panel", "panel", fmt.Sprintf("%+v", panel), "hex", hex.EncodeToString(resp.Payload), "err", err)
 	}
-
-	time.Sleep(500 * time.Millisecond)
-
-	// 3. 解除封印 (341/12)
-	unsealPkt := protocol.BuildTowerRoomUnsealPacket(sess.LastActionID())
-	slog.Info("发送解除封印", "action", fmt.Sprintf("0x%08X", unsealPkt.ActionID),
-		"payload_hex", hex.EncodeToString(unsealPkt.Payload))
-	if resp := call(unsealPkt, 8*time.Second); resp != nil && len(resp.Payload) > 0 {
-		slog.Info("解除封印结果", "result", resp.Payload[0],
-			"result_text", protocol.TowerRoomResultText(resp.Payload[0]))
+	if resp := call(protocol.BuildTowerRoomHelperRolesPacket(), 8*time.Second); resp != nil {
+		roles, err := protocol.ParseTowerRoomHelperRoles(resp.Payload)
+		slog.Info("341/9 helper_role_list", "roles", fmt.Sprintf("%+v", roles), "err", err)
 	}
-
-	time.Sleep(500 * time.Millisecond)
-
-	// 4. 解除封印后的下一步 (341/13，语义待确认)
-	nextPkt := protocol.BuildTowerRoomNextPacket(sess.LastActionID())
-	slog.Info("发送下一步动作", "action", fmt.Sprintf("0x%08X", nextPkt.ActionID),
-		"payload_hex", hex.EncodeToString(nextPkt.Payload))
-	call(nextPkt, 15*time.Second)
-
-	slog.Info("结束资产", "ingots", sess.GetPlayerState().Ingots, "coins", sess.GetPlayerState().Coins)
-}
-
-func dumpPacket(label string, pkt *protocol.Packet) {
-	if pkt == nil {
-		fmt.Printf("%s: <nil>\n", label)
-		return
+	if resp := call(protocol.BuildTowerRoomClosePacket(), 8*time.Second); resp != nil {
+		slog.Info("341/2 close_panel", "hex", hex.EncodeToString(resp.Payload))
 	}
-	fmt.Printf("\n=== %s ===\n", label)
-	fmt.Printf("ActionID: 0x%08X (Mod %d, Act %d)\n", pkt.ActionID, pkt.ActionID>>16, pkt.ActionID&0xFFFF)
-	fmt.Printf("PayloadLen: %d\n", len(pkt.Payload))
-	fmt.Printf("PayloadHex: %s\n", hex.EncodeToString(pkt.Payload))
-	fmt.Printf("Bytes:")
-	for i, b := range pkt.Payload {
-		if i%16 == 0 {
-			fmt.Printf("\n  %04x:", i)
-		}
-		fmt.Printf(" %02x", b)
-	}
-	fmt.Println()
+	slog.Info("只读模式结束 (设置 TOWER_ROOM_EXECUTE=1 可执行完整例程)")
 }

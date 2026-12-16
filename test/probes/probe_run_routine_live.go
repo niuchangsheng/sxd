@@ -102,6 +102,8 @@ func buildRoutine(name string) scheduler.ActivityRoutine {
 		return pvp.NewHolyArenaRoutine()
 	case "children_daily":
 		return daily.NewChildrenDailyRoutine()
+	case "children_practice":
+		return daily.NewChildrenPracticeRoutine()
 	case "activity_report":
 		return daily.NewDailyActivityReportRoutine()
 	case "jieyuan_box":
@@ -158,6 +160,10 @@ func buildRoutine(name string) scheduler.ActivityRoutine {
 		return dungeon.NewSixRealmsRoutine(dungeon.DefaultSixRealmsConfig())
 	case "demon_tower":
 		return dungeon.NewDemonTowerRoutine()
+	case "era_demon_tower":
+		return dungeon.NewEraDemonTowerRoutine()
+	case "fushi_pve":
+		return dungeon.NewFuShiPveRoutine()
 	case "online_gift":
 		return daily.NewOnlineGiftRoutine(daily.DefaultOnlineGiftConfig())
 	case "online_reward":
@@ -182,6 +188,8 @@ func buildRoutine(name string) scheduler.ActivityRoutine {
 		return social.NewFriendshipRoutine()
 	case "sa_union_worship":
 		return social.NewSaUnionWorshipRoutine()
+	case "sa_union_tower":
+		return social.NewSaUnionTowerRoutine()
 	case "homestead":
 		return social.NewHomesteadRoutine()
 	case "marry_home":

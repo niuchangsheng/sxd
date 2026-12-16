@@ -2,6 +2,7 @@ package social
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"sync/atomic"
@@ -12,125 +13,272 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-// 缩短步骤间隔，避免单测等待 7 秒。
+// shortenTowerRoomGaps 缩短步骤间隔与推送超时，避免单测等待。
 func shortenTowerRoomGaps(t *testing.T) {
 	t.Helper()
-	oldStep, oldEnter, oldNow := towerRoomStepGap, towerRoomEnterGap, towerRoomNow
-	towerRoomStepGap, towerRoomEnterGap = 0, 0
-	// 固定为开放日（2026-11-12 周四）避免测试受当天星期影响。
-	towerRoomNow = func() time.Time { return time.Date(2026, 11, 12, 20, 0, 0, 0, time.Local) }
+	oldStep, oldEnter, oldWar, oldNext, oldNow :=
+		towerRoomStepGap, towerRoomEnterGap, towerRoomWarTimeout, towerRoomNextFloorTimeout, towerRoomNow
+	towerRoomStepGap = 0
+	towerRoomEnterGap = 0
+	towerRoomWarTimeout = 2 * time.Second
+	towerRoomNextFloorTimeout = 200 * time.Millisecond
+	towerRoomNow = func() time.Time { return time.Date(2026, 12, 15, 20, 0, 0, 0, time.Local) }
 	t.Cleanup(func() {
-		towerRoomStepGap, towerRoomEnterGap = oldStep, oldEnter
+		towerRoomStepGap = oldStep
+		towerRoomEnterGap = oldEnter
+		towerRoomWarTimeout = oldWar
+		towerRoomNextFloorTimeout = oldNext
 		towerRoomNow = oldNow
 	})
 }
 
-// 正常路径：创建房间 -> 解除封印 -> 进入战斗，三步都应以结果码 4 通过。
-func TestTowerRoomRoutine_HappyPath(t *testing.T) {
+func buildMockTowerPanel(result uint8, score int32, rewardTimes, boxTimes int8) []byte {
+	w := protocol.NewWriter()
+	w.WriteUint8(result)
+	w.WriteInt32(score)
+	w.WriteUint8(uint8(rewardTimes))
+	w.WriteUint8(uint8(boxTimes))
+	w.WriteUint16(0) // teams count = 0
+	return w.Bytes()
+}
+
+func buildMockTowerCreate(result uint8, roomID int32, partnerRoleID uint16) []byte {
+	w := protocol.NewWriter()
+	w.WriteUint8(result)
+	w.WriteInt32(roomID)
+	w.WriteUint8(1)      // status
+	w.WriteUint16(1)     // 1 member
+	w.WriteUint8(1)      // pos
+	w.WriteInt32(100001) // player_id
+	w.WriteString("测试角色")
+	w.WriteString("s0")
+	w.WriteString("verycd")
+	w.WriteUint16(300) // level
+	w.WriteUint16(100) // stamina
+	w.WriteUint16(partnerRoleID)
+	w.WriteUint8(0)
+	w.WriteInt32(0)
+	w.WriteUint8(0)
+	return w.Bytes()
+}
+
+func buildMockTowerWarResult(winnerID int32, nextFloor uint8) []byte {
+	buf := make([]byte, 9)
+	binary.BigEndian.PutUint16(buf[0:2], 1)
+	buf[2] = 3
+	binary.BigEndian.PutUint32(buf[3:7], uint32(winnerID))
+	buf[8] = nextFloor
+	return buf
+}
+
+// 正常路径：1~10 层通关 -> quit_team -> 面板确认 10/10 熔断至次日 -> close_panel。
+func TestTowerRoomRoutine_HappyPath_TenFloorsAndExhausted(t *testing.T) {
 	shortenTowerRoomGaps(t)
 
-	var createCalls, unsealCalls, enterCalls, battleCalls atomic.Int32
+	var openCalls, createCalls, enterCalls, challengeCalls, nextFloorCalls, quitCalls, closeCalls, helperCalls atomic.Int32
+	var floor atomic.Int32
+	const roomID int32 = 2001
+
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
 		case protocol.ActionIDTowerRoomOpen:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			n := openCalls.Add(1)
+			if n == 1 {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 0, 0, 0)))
+			} else {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 1000, 10, 10)))
+			}
 		case protocol.ActionIDTowerRoomCreate:
 			createCalls.Add(1)
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
-				[]byte{4, 0x00, 0x00, 0x07, 0xd1}))
-		case protocol.ActionIDTowerRoomUnseal:
-			unsealCalls.Add(1)
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
-		case protocol.ActionIDTowerRoomNext:
+			floor.Store(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerCreate(4, roomID, 0x0326)))
+		case protocol.ActionIDTowerRoomHelperRoles:
+			helperCalls.Add(1)
+		case protocol.ActionIDTowerRoomEnterTower:
 			enterCalls.Add(1)
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
-		case protocol.ActionIDTowerRoomStartBattle:
-			battleCalls.Add(1)
+		case protocol.ActionIDTowerRoomStartChallenge:
+			challengeCalls.Add(1)
+			cur := floor.Load()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			nextF := uint8(cur + 1)
+			if cur >= 10 {
+				nextF = 0
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomBattleReport, buildMockTowerWarResult(roomID, nextF)))
+		case protocol.ActionIDTowerRoomEnterNextFloor:
+			nextFloorCalls.Add(1)
+			nf := uint8(floor.Add(1))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomResultNotify, []byte{nf}))
+		case protocol.ActionIDTowerRoomQuitTeam:
+			quitCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomClose:
+			closeCalls.Add(1)
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
 		}
 	})
 	defer sess.Close()
 
-	if err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("tower room routine: %v", err)
+	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("err = %v, want ErrAttemptsExhausted", err)
 	}
-	// 首场进入 1 次 + 两场之间各进入 1 次 = 3 次；开始战斗 3 场。
-	if createCalls.Load() != 1 || unsealCalls.Load() != 1 || enterCalls.Load() != 3 || battleCalls.Load() != 3 {
-		t.Fatalf("调用次数 create=%d unseal=%d enter=%d battle=%d, 期望 1/1/3/3",
-			createCalls.Load(), unsealCalls.Load(), enterCalls.Load(), battleCalls.Load())
+	if createCalls.Load() != 1 || enterCalls.Load() != 1 || challengeCalls.Load() != 10 || nextFloorCalls.Load() != 9 {
+		t.Fatalf("calls create=%d enter=%d challenge=%d next=%d, want 1/1/10/9",
+			createCalls.Load(), enterCalls.Load(), challengeCalls.Load(), nextFloorCalls.Load())
+	}
+	if quitCalls.Load() != 1 || closeCalls.Load() != 1 || helperCalls.Load() != 0 {
+		t.Fatalf("quit=%d close=%d helper=%d, want 1/1/0",
+			quitCalls.Load(), closeCalls.Load(), helperCalls.Load())
 	}
 }
 
-// 创建房间失败（结果码非 4）时不得继续解除封印。
-func TestTowerRoomRoutine_CreateFailureStops(t *testing.T) {
+// 首轮 10 层后宝箱 7/10 未满，应自动开启第 2 轮直至 10/10 熔断。
+func TestTowerRoomRoutine_MultiRunForBoxes(t *testing.T) {
 	shortenTowerRoomGaps(t)
 
-	var unsealCalls atomic.Int32
+	var openCalls, createCalls, quitCalls atomic.Int32
+	var floor atomic.Int32
+	const roomID int32 = 3001
+
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
 		case protocol.ActionIDTowerRoomOpen:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			switch openCalls.Add(1) {
+			case 1:
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 0, 0, 0)))
+			case 2:
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 1000, 10, 7)))
+			default:
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 1000, 10, 10)))
+			}
 		case protocol.ActionIDTowerRoomCreate:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
-				[]byte{0, 0x00, 0x00, 0x07, 0xd1}))
-		case protocol.ActionIDTowerRoomUnseal:
-			unsealCalls.Add(1)
+			createCalls.Add(1)
+			floor.Store(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerCreate(4, roomID, 0x0326)))
+		case protocol.ActionIDTowerRoomEnterTower:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomStartChallenge:
+			cur := floor.Load()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			nextF := uint8(cur + 1)
+			if cur >= 10 {
+				nextF = 0
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomBattleReport, buildMockTowerWarResult(roomID, nextF)))
+		case protocol.ActionIDTowerRoomEnterNextFloor:
+			nf := uint8(floor.Add(1))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomResultNotify, []byte{nf}))
+		case protocol.ActionIDTowerRoomQuitTeam:
+			quitCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomClose:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
 		}
 	})
 	defer sess.Close()
 
-	if err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("tower room routine: %v", err)
+	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("err = %v, want ErrAttemptsExhausted", err)
 	}
-	if unsealCalls.Load() != 0 {
-		t.Fatalf("创建失败后不应解除封印, unseal=%d", unsealCalls.Load())
+	if createCalls.Load() != 2 || quitCalls.Load() != 2 {
+		t.Fatalf("create=%d quit=%d, want 2/2", createCalls.Load(), quitCalls.Load())
 	}
 }
 
-// 解除封印失败时不得进入战斗。
-func TestTowerRoomRoutine_UnsealFailureStops(t *testing.T) {
+// 面板已显示 10/10 满额时，不得创建队伍，直接熔断并关闭面板。
+func TestTowerRoomRoutine_AlreadyExhaustedSkips(t *testing.T) {
 	shortenTowerRoomGaps(t)
 
-	var enterCalls atomic.Int32
+	var createCalls, closeCalls atomic.Int32
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
 		case protocol.ActionIDTowerRoomOpen:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 1000, 10, 10)))
 		case protocol.ActionIDTowerRoomCreate:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
-				[]byte{4, 0x00, 0x00, 0x07, 0xd1}))
-		case protocol.ActionIDTowerRoomUnseal:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{1}))
-		case protocol.ActionIDTowerRoomNext:
-			enterCalls.Add(1)
+			createCalls.Add(1)
+		case protocol.ActionIDTowerRoomClose:
+			closeCalls.Add(1)
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
 		}
 	})
 	defer sess.Close()
 
-	if err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("tower room routine: %v", err)
+	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("err = %v, want ErrAttemptsExhausted", err)
 	}
-	if enterCalls.Load() != 0 {
-		t.Fatalf("解除封印失败后不应进入战斗, enter=%d", enterCalls.Load())
+	if createCalls.Load() != 0 || closeCalls.Load() != 1 {
+		t.Fatalf("create=%d close=%d, want 0/1", createCalls.Load(), closeCalls.Load())
 	}
 }
 
-// 非活动时间（341/1 与 341/4 均返回 5）应进入 1 小时冷却并停止后续动作。
-func TestTowerRoomRoutine_NotOpenCooldown(t *testing.T) {
+// 队长未选助战伙伴 (partner=0) 时自动选择最高等级助战伙伴；若首层战败 (winner=-1) 应主动 quit_team 并冷却 6 小时。
+func TestTowerRoomRoutine_AutoChooseHelperAndFirstFloorLossCooldown(t *testing.T) {
 	shortenTowerRoomGaps(t)
 
-	var unsealCalls atomic.Int32
+	var chosenID atomic.Int32
+	var nextFloorCalls, quitCalls, closeCalls atomic.Int32
+	const roomID int32 = 686
+
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
 		case protocol.ActionIDTowerRoomOpen:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomResultNotOpen}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 0, 0, 0)))
 		case protocol.ActionIDTowerRoomCreate:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
-				[]byte{protocol.TowerRoomResultNotOpen, 0, 0, 0, 0}))
-		case protocol.ActionIDTowerRoomUnseal:
-			unsealCalls.Add(1)
+			// partnerRoleID = 0 触发自动选助战伙伴
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerCreate(4, roomID, 0)))
+		case protocol.ActionIDTowerRoomHelperRoles:
+			w := protocol.NewWriter()
+			w.WriteUint16(3)
+			// 伙伴1: lvl 118 DEPLOY
+			w.WriteInt32(884675)
+			w.WriteUint16(337)
+			w.WriteUint16(118)
+			w.WriteUint8(protocol.TowerRoomRoleStatusDeploy)
+			// 伙伴2: lvl 142 REPLACE
+			w.WriteInt32(884210)
+			w.WriteUint16(77)
+			w.WriteUint16(142)
+			w.WriteUint8(protocol.TowerRoomRoleStatusReplace)
+			// 伙伴3: lvl 142 DEPLOY (同级优先 DEPLOY)
+			w.WriteInt32(884192)
+			w.WriteUint16(157)
+			w.WriteUint16(142)
+			w.WriteUint8(protocol.TowerRoomRoleStatusDeploy)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDTowerRoomChooseRole:
+			if len(pkt.Payload) >= 4 {
+				chosenID.Store(int32(binary.BigEndian.Uint32(pkt.Payload[0:4])))
+			}
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomEnterTower:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomStartChallenge:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			// 首层战败: winner=-1, nextFloor=1
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomBattleReport, buildMockTowerWarResult(-1, 1)))
+		case protocol.ActionIDTowerRoomEnterNextFloor:
+			nextFloorCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomQuitTeam:
+			quitCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomClose:
+			closeCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
 		}
 	})
 	defer sess.Close()
@@ -138,57 +286,155 @@ func TestTowerRoomRoutine_NotOpenCooldown(t *testing.T) {
 	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
-		t.Fatalf("未开放应返回冷却错误, got %v", err)
+		t.Fatalf("首层战败应返回 CooldownError, got %v", err)
 	}
-	if unsealCalls.Load() != 0 {
-		t.Fatalf("未开放时不应解除封印, unseal=%d", unsealCalls.Load())
+	if d := time.Until(cd.Until); d < towerRoomPowerCooldown-time.Minute || d > towerRoomPowerCooldown+time.Minute {
+		t.Fatalf("cooldown = %v, want ~%v", d, towerRoomPowerCooldown)
+	}
+	if chosenID.Load() != 884192 {
+		t.Fatalf("chosen helper = %d, want 884192 (最高等级且 DEPLOY)", chosenID.Load())
+	}
+	if nextFloorCalls.Load() != 0 {
+		t.Fatalf("首层战败后不应调用 enter_next_floor, got %d", nextFloorCalls.Load())
+	}
+	if quitCalls.Load() != 1 || closeCalls.Load() != 1 {
+		t.Fatalf("quit=%d close=%d, want 1/1", quitCalls.Load(), closeCalls.Load())
 	}
 }
 
-// 非开放日（周三）应直接进入冷却，不发送任何 341 请求。
-func TestTowerRoomRoutine_ClosedWeekdaySkips(t *testing.T) {
-	oldNow := towerRoomNow
-	towerRoomNow = func() time.Time { return time.Date(2026, 11, 11, 20, 0, 0, 0, time.Local) }
-	t.Cleanup(func() { towerRoomNow = oldNow })
+// 残留卡房场景：首次 create_team 返回 5 (FAILED) -> 主动 quit_team 恢复 -> 重试 create_team 成功。
+func TestTowerRoomRoutine_StuckRoomRecovery(t *testing.T) {
+	shortenTowerRoomGaps(t)
 
-	var calls atomic.Int32
+	var createCalls, quitCalls atomic.Int32
+	const roomID int32 = 8051
+
 	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
-		calls.Add(1)
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
+		case protocol.ActionIDTowerRoomOpen:
+			if createCalls.Load() >= 2 {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 1000, 10, 10)))
+			} else {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 0, 0, 0)))
+			}
+		case protocol.ActionIDTowerRoomCreate:
+			if createCalls.Add(1) == 1 {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomResultFailed, 0, 0, 0, 0}))
+			} else {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerCreate(4, roomID, 0x0326)))
+			}
+		case protocol.ActionIDTowerRoomEnterTower:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomStartChallenge:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDTowerRoomBattleReport, buildMockTowerWarResult(roomID, 0)))
+		case protocol.ActionIDTowerRoomQuitTeam:
+			quitCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomClose:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		}
+	})
+	defer sess.Close()
+
+	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("err = %v, want ErrAttemptsExhausted", err)
+	}
+	if createCalls.Load() != 2 || quitCalls.Load() != 2 {
+		t.Fatalf("create=%d quit=%d, want 2/2 (卡房恢复+结束退队)", createCalls.Load(), quitCalls.Load())
+	}
+}
+
+// 进入塔内失败时应主动 leave_team 并停止挑战。
+func TestTowerRoomRoutine_EnterTowerFailureLeavesTeam(t *testing.T) {
+	shortenTowerRoomGaps(t)
+
+	var leaveCalls, challengeCalls, closeCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagOpen}))
+		case protocol.ActionIDTowerRoomOpen:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerPanel(4, 0, 0, 0)))
+		case protocol.ActionIDTowerRoomCreate:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, buildMockTowerCreate(4, 2001, 0x0326)))
+		case protocol.ActionIDTowerRoomEnterTower:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomResultFailed}))
+		case protocol.ActionIDTowerRoomLeave:
+			leaveCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		case protocol.ActionIDTowerRoomStartChallenge:
+			challengeCalls.Add(1)
+		case protocol.ActionIDTowerRoomClose:
+			closeCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{4}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if challengeCalls.Load() != 0 || leaveCalls.Load() != 1 || closeCalls.Load() != 1 {
+		t.Fatalf("challenge=%d leave=%d close=%d, want 0/1/1",
+			challengeCalls.Load(), leaveCalls.Load(), closeCalls.Load())
+	}
+}
+
+// 341/0 返回 CLOSE(3) 时应按开放时段冷却至次日 14:00，不发面板与创建请求。
+func TestTowerRoomRoutine_OpenFlagCloseCooldown(t *testing.T) {
+	shortenTowerRoomGaps(t)
+	towerRoomNow = func() time.Time { return time.Date(2026, 12, 14, 20, 0, 0, 0, time.Local) } // 周一 20:00
+
+	var openCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDTowerRoomOpenFlag:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.TowerRoomFlagClose}))
+		case protocol.ActionIDTowerRoomOpen:
+			openCalls.Add(1)
+		}
 	})
 	defer sess.Close()
 
 	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
-		t.Fatalf("非开放日应返回冷却错误, got %v", err)
+		t.Fatalf("期望 CooldownError, got %v", err)
 	}
-	if calls.Load() != 0 {
-		t.Fatalf("非开放日不应发送请求, calls=%d", calls.Load())
+	if d := time.Until(cd.Until); d < 17*time.Hour+59*time.Minute || d > 18*time.Hour+time.Minute {
+		t.Fatalf("cooldown = %v, want ~18h (次日 14:00)", d)
+	}
+	if openCalls.Load() != 0 {
+		t.Fatalf("未开放时不应发 open_panel, openCalls=%d", openCalls.Load())
 	}
 }
 
-// TestTowerRoom_OpenWindow 验证开放时段：周二/四/六 14:00–23:59。
-func TestTowerRoom_OpenWindow(t *testing.T) {
-	satBefore := time.Date(2026, 11, 14, 13, 59, 0, 0, time.Local)
-	satOpen := time.Date(2026, 11, 14, 14, 0, 0, 0, time.Local)
-	satLate := time.Date(2026, 11, 14, 23, 59, 0, 0, time.Local)
-	fri := time.Date(2026, 11, 13, 15, 0, 0, 0, time.Local)
+// 14:00 前不发任何协议包，直接冷却至当日 14:00。
+func TestTowerRoomRoutine_BeforeOpenHourCooldown(t *testing.T) {
+	shortenTowerRoomGaps(t)
+	towerRoomNow = func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.Local) }
 
-	if towerRoomOpenNow(satBefore) {
-		t.Fatal("周六 13:59 不应视为开放")
-	}
-	if !towerRoomOpenNow(satOpen) || !towerRoomOpenNow(satLate) {
-		t.Fatal("周六 14:00 与 23:59 应视为开放")
-	}
-	if towerRoomOpenNow(fri) {
-		t.Fatal("周五不应视为开放")
-	}
+	var anyCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID>>16 == uint32(protocol.ModuleTowerRoom) {
+			anyCalls.Add(1)
+		}
+	})
+	defer sess.Close()
 
-	if d := towerRoomNextOpenDelay(satBefore); d < 59*time.Second || d > 61*time.Second {
-		t.Fatalf("周六 13:59 距离开放应约 1 分钟（60s）, got %v", d)
+	err := NewTowerRoomRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("期望 CooldownError, got %v", err)
 	}
-	want := time.Date(2026, 11, 14, 14, 0, 0, 0, time.Local).Sub(fri)
-	if d := towerRoomNextOpenDelay(fri); d != want {
-		t.Fatalf("周五 15:00 应等待到周六 14:00, got %v want %v", d, want)
+	if d := time.Until(cd.Until); d < 3*time.Hour+59*time.Minute || d > 4*time.Hour+time.Minute {
+		t.Fatalf("cooldown = %v, want ~4h", d)
+	}
+	if anyCalls.Load() != 0 {
+		t.Fatalf("14:00 前不应发送 341 请求, got %d", anyCalls.Load())
 	}
 }

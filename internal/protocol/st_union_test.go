@@ -169,3 +169,26 @@ func TestParseStUnionTreeStatus(t *testing.T) {
 		t.Fatal("空载荷应报错")
 	}
 }
+
+func TestStUnionGodInfo_CountHelpers(t *testing.T) {
+	pkt := BuildStUnionGodInfoResultPacket(7, 102850, 0, 1, nil)
+	info, err := ParseStUnionGodInfo(pkt.Payload)
+	if err != nil {
+		t.Fatalf("ParseStUnionGodInfo error: %v", err)
+	}
+	if info.GodLevel() != 7 || info.IncenseCount() != 0 || info.TotalCount() != 1 || !info.HasCountInfo() || info.RemainingCount() != 1 {
+		t.Fatalf("info = %+v, unexpected counts", info)
+	}
+
+	donePkt := BuildStUnionGodInfoResultPacket(7, 102860, 1, 1, nil)
+	doneInfo, err := ParseStUnionGodInfo(donePkt.Payload)
+	if err != nil || !doneInfo.HasCountInfo() || doneInfo.RemainingCount() != 0 {
+		t.Fatalf("doneInfo = (%+v, %v), want RemainingCount=0", doneInfo, err)
+	}
+
+	// 短失败回包 (1B) 不应报长度错误
+	failRes, err := ParseStUnionIncenseResult([]byte{StUnionIncenseTodayLimit})
+	if err != nil || failRes.Result != StUnionIncenseTodayLimit {
+		t.Fatalf("short failure = (%+v, %v), want TODAY_LIMIT(22)", failRes, err)
+	}
+}

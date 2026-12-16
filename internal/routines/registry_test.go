@@ -155,6 +155,8 @@ func TestSubdomains_Instances(t *testing.T) {
 		{pvp.NewCaravanHijackRoutine(), "caravan_hijack"},
 		{dungeon.NewQiMenRoutine(), "qimen_dunjia"},
 		{dungeon.NewDemonTowerRoutine(), "demon_tower"},
+		{dungeon.NewEraDemonTowerRoutine(), "era_demon_tower"},
+		{dungeon.NewFuShiPveRoutine(), "fushi_pve"},
 		{dungeon.NewBeelzebubTrialsRoutine(dungeon.DefaultBeelzebubTrialsConfig()), "beelzebub_trials"},
 		{dungeon.NewTrainingRoomRoutine(dungeon.DefaultTrainingRoomConfig()), "training_room"},
 		{minigame.NewEraTravelRoutine(), "era_travel"},

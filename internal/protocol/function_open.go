@@ -111,6 +111,14 @@ const (
 	FunctionIDDevilExpedition int32 = 201
 	// FunctionIDMemoryZone 回忆之境功能编号 (FunctionTypeData: MemoryZone)
 	FunctionIDMemoryZone int32 = 216
+	// FunctionIDServerTower 全网伏魔塔功能编号 (FunctionTypeData: ServerTower)
+	FunctionIDServerTower int32 = 181
+	// FunctionIDPartnerSoul 伙伴附灵功能编号 (FunctionTypeData: PartnerSoul)
+	FunctionIDPartnerSoul int32 = 175
+	// FunctionIDFuShiPve 符灵秘境功能编号 (FunctionTypeData: FuShiPve，门控 Module 324)
+	FunctionIDFuShiPve int32 = 176
+	// FunctionIDChildren 孩子系统功能编号 (FunctionTypeData: Children，门控 Module 312/343)
+	FunctionIDChildren int32 = 172
 )
 
 // BuildCheckFunctionOpenPacket 构造功能开放状态查询封包。

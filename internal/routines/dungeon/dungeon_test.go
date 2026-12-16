@@ -81,6 +81,7 @@ var dungeonAutomationFunctionIDs = []int32{
 	protocol.FunctionIDStTrials, protocol.FunctionIDStPracticeRoom,
 	protocol.FunctionIDTravelEvent, protocol.FunctionIDRollCake,
 	protocol.FunctionIDFindImmortal, protocol.FunctionIDFishing,
+	protocol.FunctionIDFuShiPve,
 }
 
 func startMockDungeonServer(srvConn net.Conn, handler func(pkt *protocol.Packet) bool) {

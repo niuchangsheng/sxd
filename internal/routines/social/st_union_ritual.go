@@ -207,11 +207,13 @@ func trimServerSuffix(name string) string {
 	return name[:i]
 }
 
-// logStUnionGodPanel 解析并打印 179/10 神像面板，返回「今日是否已上香」。
-// panel 为 nil / 解析失败时第二个返回值 known 为 false，调用方应继续尝试上香。
-func logStUnionGodPanel(scope string, session *client.RoleSession, resp *protocol.Packet) (offered, known bool) {
+// logStUnionGodPanel 解析并打印 179/10 神像面板，返回「今日剩余次数 / 今日是否已上香 / 面板是否可读」。
+//
+// 优先采用服务端权威计数字段 total_count - incense_count (Main.swf::StUnionActivityController.getStUnionGodInfoData)；
+// 仅当 total_count == 0 (兼容旧 mock) 时回退按历史记录匹配本角色名/ID。
+func logStUnionGodPanel(scope string, session *client.RoleSession, resp *protocol.Packet) (remaining int, offered, known bool) {
 	if resp == nil {
-		return false, false
+		return 0, false, false
 	}
 	head := resp.Payload
 	if len(head) > 400 {
@@ -222,9 +224,17 @@ func logStUnionGodPanel(scope string, session *client.RoleSession, resp *protoco
 	info, err := protocol.ParseStUnionGodInfo(resp.Payload)
 	if err != nil {
 		slog.Info("仙盟神像面板解析失败", "scope", scope, "role_id", session.RoleID(), "err", err)
-		return false, false
+		return 0, false, false
 	}
-	offered = info.OfferedToday(session.PlayerID(), stUnionSelfNames(session), time.Now())
+	if info.HasCountInfo() {
+		remaining = info.RemainingCount()
+		offered = remaining <= 0
+	} else {
+		offered = info.OfferedToday(session.PlayerID(), stUnionSelfNames(session), time.Now())
+		if !offered {
+			remaining = 1
+		}
+	}
 	var lastTime int64
 	for _, rec := range info.Records {
 		if rec.Time > lastTime {
@@ -233,9 +243,12 @@ func logStUnionGodPanel(scope string, session *client.RoleSession, resp *protoco
 	}
 	slog.Info("仙盟神像面板记录", "scope", scope, "role_id", session.RoleID(),
 		"player_id", session.PlayerID(),
+		"god_level", info.GodLevel(), "god_exp", info.Exp,
+		"incense_count", info.IncenseCount(), "total_count", info.TotalCount(),
+		"remaining", remaining,
 		"records", len(info.Records), "offered_today", offered,
 		"last_record_at", time.Unix(lastTime, 0).Format(time.DateTime))
-	return offered, true
+	return remaining, offered, true
 }
 
 // tryStUnionIncenseOnSectSession 在仙盟城镇会话上按 179/0 → 179/10 → 179/11
@@ -273,7 +286,7 @@ func tryStUnionIncenseOnSectSession(ctx context.Context, session *client.RoleSes
 	if godResp == nil {
 		return nil, false
 	}
-	if offered, _ := logStUnionGodPanel("sect_town", session, godResp); offered {
+	if _, offered, _ := logStUnionGodPanel("sect_town", session, godResp); offered {
 		return nil, true
 	}
 	return call(protocol.BuildStUnionIncensePacket(stUnionIncenseOfferID),
@@ -351,83 +364,75 @@ func NewStUnionRitualRoutine(cfgs ...StUnionRitualConfig) scheduler.ActivityRout
 				return resp
 			}
 
-			// 1. 仙盟上香（仅铜钱档）。抓包顺序：179/0 许愿树 → 179/10 神像 → 179/11 上香。
-			// 威望功能(145)未开放时直接跳过 179/0、179/10、179/11，继续检查 337 魔神挑战。
-			activityFinished := !powerFameOpen
+			// 1. 仙盟上香（仅白檀香 offer_id=1，10 万铜钱，0 元宝）。
+			// 对齐 Main.swf::StUnionIncenseView：直接走仙界跨服会话 179/10 神像面板 → 179/11 上香；
+			// 注意：179/0 是仙盟许愿树面板，其首字节为树等级 (tree_level)，不可误作活动结束状态。
+			// 威望功能(145)未开放时直接跳过 179/10 与 179/11，继续检查 337 魔神挑战。
 			if !powerFameOpen {
 				slog.Info("威望功能未开放，跳过仙盟神像上香(179/10、179/11)",
 					"role_id", session.RoleID(), "function_id", protocol.FunctionIDPowerFame)
 			} else {
-				// 179/0 首字节是活动状态；HAS_FINISH(6) 时活动已结束，179/10 仍返回
-				// 历史记录，但 179/11 必然被静默丢弃，故直接跳过写请求。
-				treeResp := call(protocol.BuildStUnionTreeInfoPacket(), protocol.ActionIDStUnionTreeInfo)
-				if treeResp != nil {
-					if st, stErr := protocol.ParseStUnionTreeStatus(treeResp.Payload); stErr == nil {
-						if st == protocol.StUnionActivityHasFinish {
-							activityFinished = true
+				const maxIncensePerRun = 3
+				drops := scheduler.SilentDropCountCtx(ctx, session, stUnionIncenseDropKey)
+				for round := 0; round < maxIncensePerRun && ctx.Err() == nil; round++ {
+					remaining, offeredToday, godKnown := logStUnionGodPanel("cross",
+						session, call(protocol.BuildStUnionGodInfoPacket(), protocol.ActionIDStUnionGodInfo))
+					if offeredToday {
+						scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
+						if round == 0 {
+							slog.Info("仙盟神像面板显示今日已上香，跳过 179/11",
+								"role_id", session.RoleID())
+						}
+						break
+					}
+					if coins := session.GetPlayerState().Coins; coins > 0 && coins < protocol.StUnionIncenseCoinCost {
+						slog.Info("铜钱不足，跳过仙盟白檀香上香", "role_id", session.RoleID(),
+							"coins", coins, "need", protocol.StUnionIncenseCoinCost)
+						break
+					}
+					if !godKnown && round == 0 {
+						slog.Info("仙盟神像面板不可用，仍尝试上香", "role_id", session.RoleID())
+					}
+					variant := "cross"
+					incenseResp := call(protocol.BuildStUnionIncensePacket(stUnionIncenseOfferID),
+						protocol.ActionIDStUnionGodIncense)
+					if incenseResp == nil && round == 0 && drops < maxStUnionIncenseSectTownTries {
+						slog.Info("仙盟上香在跨服会话无回包，改在仙盟城镇会话重试",
+							"role_id", session.RoleID(), "consecutive", drops)
+						variant = "sect_town"
+						var sectOffered bool
+						incenseResp, sectOffered = tryStUnionIncenseOnSectSession(ctx, session, callTimeout)
+						if sectOffered {
 							scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
-							slog.Info("仙盟上香活动已结束，跳过 179/10/179/11",
-								"role_id", session.RoleID(), "status", st)
+							break
 						}
 					}
-				}
-			}
-			offeredToday, godKnown := false, false
-			if !activityFinished {
-				offeredToday, godKnown = logStUnionGodPanel("cross",
-					session, call(protocol.BuildStUnionGodInfoPacket(), protocol.ActionIDStUnionGodInfo))
-			}
-			var incenseResp *protocol.Packet
-			variant := "cross"
-			drops := scheduler.SilentDropCountCtx(ctx, session, stUnionIncenseDropKey)
-			if activityFinished {
-				// 活动已结束：不发送任何上香写请求（计数在下方统一跳过）。
-			} else if offeredToday {
-				// 179/10 已证明今日上香成功（记录是服务端权威状态），
-				// 再发 179/11 只会被静默丢弃，直接跳过并清零丢包计数。
-				scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
-				slog.Info("仙盟神像面板显示今日已上香，跳过 179/11",
-					"role_id", session.RoleID())
-			} else {
-				if !godKnown {
-					slog.Info("仙盟神像面板不可用，仍尝试上香", "role_id", session.RoleID())
-				}
-				incenseResp = call(protocol.BuildStUnionIncensePacket(stUnionIncenseOfferID),
-					protocol.ActionIDStUnionGodIncense)
-				if incenseResp == nil && drops < maxStUnionIncenseSectTownTries {
-					slog.Info("仙盟上香在跨服会话无回包，改在仙盟城镇会话重试",
-						"role_id", session.RoleID(), "consecutive", drops)
-					variant = "sect_town"
-					var sectOffered bool
-					incenseResp, sectOffered = tryStUnionIncenseOnSectSession(ctx, session, callTimeout)
-					if sectOffered {
-						offeredToday = true
-						incenseResp = nil
+					if incenseResp == nil {
+						n := scheduler.NoteSilentDropCtx(ctx, session, stUnionIncenseDropKey)
+						if n == 1 || n%24 == 0 {
+							slog.Warn("仙盟上香无回包，继续尝试魔神挑战", "role_id", session.RoleID(),
+								"consecutive", n, "last_variant", variant)
+						}
+						break
 					}
-				}
-			}
-			if activityFinished {
-				// 活动已结束：不发送写请求，也不计入静默丢包。
-			} else if offeredToday && incenseResp == nil {
-				// 今日已完成，无需计数；继续魔神挑战。
-			} else if incenseResp == nil {
-				n := scheduler.NoteSilentDropCtx(ctx, session, stUnionIncenseDropKey)
-				if n == 1 || n%24 == 0 {
-					slog.Warn("仙盟上香无回包，继续尝试魔神挑战", "role_id", session.RoleID(),
-						"consecutive", n, "last_variant", variant)
-				}
-			} else {
-				scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
-				if res, pErr := protocol.ParseStUnionIncenseResult(incenseResp.Payload); pErr != nil {
-					slog.Warn("仙盟上香回包解析失败", "role_id", session.RoleID(),
-						"variant", variant, "err", pErr,
-						"payload_hex", hex.EncodeToString(incenseResp.Payload))
-				} else if res.Result == protocol.StUnionIncenseSuccess {
+					scheduler.ResetSilentDropsCtx(ctx, session, stUnionIncenseDropKey)
+					res, pErr := protocol.ParseStUnionIncenseResult(incenseResp.Payload)
+					if pErr != nil {
+						slog.Warn("仙盟上香回包解析失败", "role_id", session.RoleID(),
+							"variant", variant, "err", pErr,
+							"payload_hex", hex.EncodeToString(incenseResp.Payload))
+						break
+					}
+					if res.Result != protocol.StUnionIncenseSuccess {
+						slog.Info("仙盟上香未成功", "role_id", session.RoleID(), "variant", variant,
+							"result", res.Result, "result_text", protocol.StUnionIncenseResultText(res.Result))
+						break
+					}
 					slog.Info("仙盟上香成功", "role_id", session.RoleID(), "variant", variant,
-						"offer_id", stUnionIncenseOfferID, "a", res.A, "b", res.B, "c", res.C)
-				} else {
-					slog.Info("仙盟上香未成功", "role_id", session.RoleID(), "variant", variant,
-						"result", res.Result, "result_text", protocol.StUnionIncenseResultText(res.Result))
+						"offer_id", stUnionIncenseOfferID, "fame", res.A, "contribute", res.B, "ticket_num", res.C)
+					if remaining <= 1 {
+						break
+					}
 				}
 			}
 

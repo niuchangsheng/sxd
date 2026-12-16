@@ -53,6 +53,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "dragonball_offer", Name: "神龙普通上供", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日普通上供获取活跃度与龙珠经验 (仅消耗铜钱)", DefaultOn: true},
 		{ID: "fate_hunt", Name: "免费猎命与命宫碎片", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费指定猎命师与铜钱兑换命宫碎片 (不消耗元宝)", DefaultOn: true},
 		{ID: "children_daily", Name: "孩子学习与任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "孩子上学与已完成任务奖励领取 (消耗培养金，不消耗元宝)", DefaultOn: false},
+		{ID: "children_practice", Name: "孩子修行炼体", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "本人青年期孩子每日炼体 5 次 (消耗培养金，严禁元宝炼魂)", DefaultOn: true},
 		{ID: "rebirth_land", Name: "轮回净地挂机奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "免费一键领取轮回净地挂机奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "era_rebirth_attr_gift", Name: "修真境界礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "使用修真境界时间道具 (851/4→851/5, 道具不足跳过)", DefaultOn: true},
 		{ID: "xiuzhen_realm_award", Name: "修真境界一键礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "领取修真境界主面板礼包 (552/1→552/5, 已领取等次日重置)", DefaultOn: true},
@@ -82,8 +83,9 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "void_worship", Name: "仙界虚空膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "大神榜每日免费膜拜 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_world_tower", Name: "全网幻魔塔", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "开放时按塔编号免费挑战 (不买次数)", DefaultOn: true},
 		{ID: "devil_expedition", Name: "魔界远征", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "周五至周日单人远征：双生/魔神/隐仙，材料达上限不触发", DefaultOn: true},
-		{ID: "tower_room", Name: "全服伏魔塔房间", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "创建房间→解除封印→进入战斗 (不调用元宝动作)", DefaultOn: true},
+		{ID: "tower_room", Name: "全网伏魔塔", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "查开放状态与面板→自动配助战→逐层挑战(1~10层)→主动退队至每日奖励/宝箱满额 (不调用元宝动作)", DefaultOn: true},
 		{ID: "sa_union_worship", Name: "圣盟膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "圣盟膜拜面板铜钱/免费档 (不使用元宝档)", DefaultOn: true},
+		{ID: "sa_union_tower", Name: "圣盟幻魔塔", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每周免费挑战圣盟幻魔塔普通层/神秘层 10 次 (不买次数、不消耗元宝)", DefaultOn: true},
 		{ID: "wangu_shenxu", Name: "万古神墟膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "膜拜万古神墟大神像 (对膜拜者免费, 不消耗元宝)；被膜拜累计铜钱可领取", DefaultOn: true},
 		{ID: "jieyuan_box", Name: "结缘宝箱开启", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "批量开启结缘宝箱 (除了传说，其他都开)", DefaultOn: true},
 		{ID: "faction_blessing", Name: "帮派祭神", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每日帮派上香祭神，获取祝福、声望与神像灵气", DefaultOn: true},
@@ -100,6 +102,8 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "bag_cleanup", Name: "背包清理（仅装备制作卷）", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "背包空格不足时出售装备制作卷腾格位（不卖其它物品、不耗元宝）", DefaultOn: true},
 		{ID: "six_realms", Name: "六道轮回挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "六道轮回塔爬塔与灵件自动熔炼分解", DefaultOn: true},
 		{ID: "demon_tower", Name: "伏魔锁妖塔挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "锁妖塔日常挑战与怪物试炼通关", DefaultOn: true},
+		{ID: "era_demon_tower", Name: "纪元锁妖塔挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "纪元锁妖塔自动首通爬塔挑战 (只推未通关新层，不买挑战券不耗元宝)", DefaultOn: true},
+		{ID: "fushi_pve", Name: "符灵秘境挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "符灵秘境主线与支线自动逐波通关挑战 (Module 324，零体力零元宝)", DefaultOn: true},
 		{ID: "training_room", Name: "仙界练功房", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "仙界练功房普通/高级场挂机收益维护", DefaultOn: true},
 		{ID: "zodiac_challenge", Name: "生肖挑战与金油", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "十二生肖关卡挑战与金油炼化突破", DefaultOn: true},
 		{ID: "spirit_trial", Name: "精灵试炼扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "精灵副本星级通关挑战与材料扫荡", DefaultOn: true},
@@ -401,6 +405,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewFateHuntRoutine()
 	case "children_daily":
 		return daily.NewChildrenDailyRoutine()
+	case "children_practice":
+		return daily.NewChildrenPracticeRoutine()
 	case "rebirth_land":
 		return daily.NewRebirthLandRoutine()
 	case "era_rebirth_attr_gift":
@@ -449,6 +455,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return social.NewFriendshipRoutine()
 	case "sa_union_worship":
 		return social.NewSaUnionWorshipRoutine()
+	case "sa_union_tower":
+		return social.NewSaUnionTowerRoutine()
 	case "wangu_shenxu":
 		return social.NewWanguShenxuRoutine()
 	case "sa_world_tower":
@@ -489,6 +497,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewSixRealmsRoutine(f.sixRealmsCfg)
 	case "demon_tower":
 		return dungeon.NewDemonTowerRoutine()
+	case "era_demon_tower":
+		return dungeon.NewEraDemonTowerRoutine()
+	case "fushi_pve":
+		return dungeon.NewFuShiPveRoutine()
 	case "training_room":
 		return dungeon.NewTrainingRoomRoutine(f.trainingCfg)
 	case "zodiac_challenge":

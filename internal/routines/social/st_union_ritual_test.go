@@ -332,17 +332,18 @@ func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing
 }
 
 // TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished 验证 179/0 首字节为
-// HAS_FINISH(6) 时活动已结束：不再拉神像面板、不发 179/11、也不打开城镇会话，
-// 但仍继续魔神挑战。
-func TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished(t *testing.T) {
-	var godCalls, incenseCalls, fightCalls atomic.Int32
+// 179/10 面板权威字段 incense_count/total_count：
+// 不再调用 179/0 许愿树（其首字节是树等级而非结束状态）；
+// 当 incense_count >= total_count 时即使历史记录无本角色名也直接跳过 179/11，并继续魔神挑战。
+func TestStUnionRitualRoutine_UsesGodInfoCountNotTreeLevel(t *testing.T) {
+	var treeCalls, godCalls, incenseCalls, fightCalls atomic.Int32
 	sess := newSocialOpenMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
 		case protocol.ActionIDStUnionTreeInfo:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID,
-				[]byte{protocol.StUnionActivityHasFinish, 0, 0, 0}))
+			treeCalls.Add(1)
 		case protocol.ActionIDStUnionGodInfo:
 			godCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildStUnionGodInfoResultPacket(7, 102850, 1, 1, nil))
 		case protocol.ActionIDStUnionGodIncense:
 			incenseCalls.Add(1)
 		case protocol.ActionIDStUnionTaskInfo:
@@ -364,22 +365,26 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenActivityFinished(t *testing.T) {
 	})
 	defer restoreSect()
 	defer sess.Close()
+	scheduler.ResetSilentDrops(sess, stUnionIncenseDropKey)
 
 	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
-	if godCalls.Load() != 0 || incenseCalls.Load() != 0 {
-		t.Fatalf("活动已结束不应请求神像/上香, god=%d incense=%d",
+	if treeCalls.Load() != 0 {
+		t.Fatalf("不应调用 179/0 许愿树接口, got %d", treeCalls.Load())
+	}
+	if godCalls.Load() != 1 || incenseCalls.Load() != 0 {
+		t.Fatalf("incense_count==total_count 时应查神像 1 次且不发上香, god=%d incense=%d",
 			godCalls.Load(), incenseCalls.Load())
 	}
 	if sectOpened.Load() != 0 {
-		t.Fatalf("活动已结束不应打开仙盟城镇会话, calls=%d", sectOpened.Load())
+		t.Fatalf("今日已上香不应打开仙盟城镇会话, calls=%d", sectOpened.Load())
 	}
 	if fightCalls.Load() != 1 {
 		t.Fatalf("跳过上香后仍应继续魔神挑战, fights=%d", fightCalls.Load())
 	}
 	if got := scheduler.SilentDropCount(sess, stUnionIncenseDropKey); got != 0 {
-		t.Fatalf("活动已结束不应计入静默丢包, got %d", got)
+		t.Fatalf("今日已上香不应计入静默丢包, got %d", got)
 	}
 }
 

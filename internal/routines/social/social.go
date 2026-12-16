@@ -86,9 +86,6 @@ func NewGuildActivitiesRoutine() scheduler.ActivityRoutine {
 			} else if mainInfo, pErr := protocol.ParseSectMainInfoResult(mainResp.Payload); pErr != nil {
 				slog.Warn("解析仙盟主页失败", "role_id", session.RoleID(), "err", pErr)
 			} else {
-				if mainInfo.Result == 0 {
-					recordSectAlliance(session.RoleID(), mainInfo.SelfSectID, mainInfo.AllianceID)
-				}
 				slog.Info("仙盟主页",
 					"role_id", session.RoleID(),
 					"result", mainInfo.Result,
