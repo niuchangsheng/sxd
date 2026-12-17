@@ -991,3 +991,195 @@ func TestBeelzebubTrialsExitTeam_FailureResultCode(t *testing.T) {
 		t.Fatal("expected error when exit_team returns non-success result code")
 	}
 }
+
+// TestOrderBeelzebubCandidates_NormalBeforeSecret 验证普通关 (secret=0) 始终排在神秘层 (secret>0) 之前，
+// 避免 100/110/120 级神秘层 (144/145/146) 抢占队首并因 code=6 饿死 130/140 级普通关。
+func TestOrderBeelzebubCandidates_NormalBeforeSecret(t *testing.T) {
+	if !protocol.BeelzebubTrialsBossIsSecret(144) || protocol.BeelzebubTrialsBossIsSecret(1) {
+		t.Skip("beelzebub_boss 字典不可用，跳过排序断言")
+	}
+	got := orderBeelzebubCandidates([]int32{144, 145, 146, 138, 1, 41}, 0)
+	// 普通关: 1 (100级?), 138 (180级); 神秘层: 41 (30级), 144 (100级), 145 (110级), 146 (120级)
+	seenSecret := false
+	for _, c := range got {
+		if c.isSecret {
+			seenSecret = true
+		} else if seenSecret {
+			t.Fatalf("普通关 %d (%s) 不应排在神秘层之后: %+v", c.id, c.name, got)
+		}
+	}
+	// 显式指定 preferBossID 仍优先。
+	pref := orderBeelzebubCandidates([]int32{144, 138, 1}, 144)
+	if len(pref) == 0 || pref[0].id != 144 {
+		t.Fatalf("preferBossID=144 应排首位, got %+v", pref)
+	}
+}
+
+// TestRoleSession_BeelzebubTrialsAutoChallengeAll_SecretInvalidSkippedWithoutStarvingNormal 复刻线上 s1 场景：
+// 144/145/146 神秘层返回 code=6 (INVALID_BEELZEBUB_TRIALS_ID)，但列表后方存在可打普通关；
+// 应先完成普通关，神秘层跳过并记入当日缓存（不触发连续失败熔断），同日第二次执行不再对已缓存神秘层发起建队。
+func TestRoleSession_BeelzebubTrialsAutoChallengeAll_SecretInvalidSkippedWithoutStarvingNormal(t *testing.T) {
+	if !protocol.BeelzebubTrialsBossIsSecret(144) {
+		t.Skip("beelzebub_boss 字典不可用，跳过测试")
+	}
+	roleID := "s1-secret-skip-test"
+	clearBeelzebubSecretInvalidCache(roleID)
+	t.Cleanup(func() { clearBeelzebubSecretInvalidCache(roleID) })
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	var mu sync.Mutex
+	var createdBosses []int32
+	normalDone := false
+
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDBeelzebubTrialsCheckCanChallenge:
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsCheckCanChallenge,
+					[]byte{protocol.BeelzebubTrialsSuccess},
+				))
+			case protocol.ActionIDBeelzebubTrialsGetPlayerTeamInfo:
+				tw := protocol.NewWriter()
+				tw.WriteInt32(0)
+				tw.WriteUint16(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsGetPlayerTeamInfo, tw.Bytes(),
+				))
+			case protocol.ActionIDBeelzebubTrialsOpen:
+				mu.Lock()
+				done := normalDone
+				mu.Unlock()
+				var rows []protocol.BeelzebubBossStatus
+				if done {
+					rows = []protocol.BeelzebubBossStatus{
+						{BossID: 138, Times: 1, TodayChallenged: true},
+						{BossID: 144, Times: 0, TodayChallenged: false},
+					}
+				} else {
+					rows = []protocol.BeelzebubBossStatus{
+						{BossID: 138, Times: 0, TodayChallenged: false},
+						{BossID: 144, Times: 0, TodayChallenged: false},
+					}
+				}
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsOpen, beelzebubOpenPayload(rows),
+				))
+			case protocol.ActionIDBeelzebubTrialsGetCanChallengeList:
+				bw := protocol.NewWriter()
+				bw.WriteUint16(4)
+				for _, id := range []int32{144, 145, 146, 138} {
+					bw.WriteInt32(id)
+				}
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsGetCanChallengeList, bw.Bytes(),
+				))
+			case protocol.ActionIDBeelzebubTrialsCreateTeam:
+				bossID, _ := protocol.NewReader(pkt.Payload).ReadInt32()
+				mu.Lock()
+				createdBosses = append(createdBosses, bossID)
+				mu.Unlock()
+				if bossID == 138 {
+					_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+						protocol.ActionIDBeelzebubTrialsCreateTeam,
+						[]byte{protocol.BeelzebubTrialsSuccess},
+					))
+				} else {
+					_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+						protocol.ActionIDBeelzebubTrialsCreateTeam,
+						[]byte{protocol.BeelzebubTrialsInvalidTrialsID},
+					))
+				}
+			case protocol.ActionIDBeelzebubTrialsGetHelperRoleList:
+				hw := protocol.NewWriter()
+				hw.WriteUint16(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsGetHelperRoleList, hw.Bytes(),
+				))
+			case protocol.ActionIDBeelzebubTrialsFight:
+				mu.Lock()
+				normalDone = true
+				mu.Unlock()
+			case protocol.ActionIDBeelzebubTrialsGetWarResult:
+				ww := protocol.NewWriter()
+				ww.WriteUint8(protocol.BeelzebubTrialsSuccess)
+				ww.WriteInt32(0)
+				ww.WriteInt32(0)
+				ww.WriteUint16(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsGetWarResult, ww.Bytes(),
+				))
+			case protocol.ActionIDBeelzebubTrialsExitTeam:
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsExitTeam,
+					[]byte{protocol.BeelzebubTrialsSuccess},
+				))
+			case protocol.ActionIDBeelzebubTrialsOpenMoral:
+				mw := protocol.NewWriter()
+				mw.WriteInt32(0)
+				mw.WriteInt32(0)
+				mw.WriteInt32(0)
+				mw.WriteUint8(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDBeelzebubTrialsOpenMoral, mw.Bytes(),
+				))
+			}
+		}
+	}()
+
+	s := NewRoleSession(SessionConfig{
+		ServerAddr:    "sandbox",
+		RoleID:        roleID,
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return clientConn, nil },
+		Authenticator: func(s *RoleSession) error { return nil },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.Start(ctx); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer s.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for s.State() != StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// 第 1 轮：普通关 138 必须排在 144/145/146 之前完成，神秘层 144/145/146 遇 code=6 安静跳过不熔断。
+	results, err := s.BeelzebubTrialsAutoChallengeAll(ctx, 0)
+	if err != nil {
+		t.Fatalf("第 1 轮不应报错, got %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("第 1 轮应完成 1 场普通关挑战, got %d", len(results))
+	}
+	mu.Lock()
+	firstRunBosses := append([]int32(nil), createdBosses...)
+	createdBosses = nil
+	mu.Unlock()
+	if len(firstRunBosses) == 0 || firstRunBosses[0] != 138 {
+		t.Fatalf("第 1 轮应优先挑战普通关 138，实际顺序: %v", firstRunBosses)
+	}
+
+	// 第 2 轮（同日，且面板仍有其他未完成普通关/未跳过预检场景下）：已缓存的 144/145/146 不再发起建队。
+	// 让 138 标记已完成以测试队列被缓存清空。
+	results2, err := s.BeelzebubTrialsAutoChallengeAll(ctx, 0)
+	if err != nil {
+		t.Fatalf("第 2 轮不应报错, got %v", err)
+	}
+	if len(results2) != 0 {
+		t.Fatalf("第 2 轮不应产生新战报, got %d", len(results2))
+	}
+	mu.Lock()
+	secondRunBosses := append([]int32(nil), createdBosses...)
+	mu.Unlock()
+	if len(secondRunBosses) != 0 {
+		t.Fatalf("第 2 轮已缓存神秘层不应再建队, got %v", secondRunBosses)
+	}
+}

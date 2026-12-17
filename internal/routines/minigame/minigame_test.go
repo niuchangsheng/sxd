@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -1298,5 +1299,110 @@ func TestImperialExamRoutine_StartSilentDropBacksOff(t *testing.T) {
 	}
 	if got := scheduler.SilentDropCount(sess, "imperial_exam"); got < 1 {
 		t.Fatalf("应记录金榜题名静默丢包，got %d", got)
+	}
+}
+
+// TestFactionLuckyStarRoutine_MidnightRolloverDoesNotTripCircuitBreaker 复刻线上 23:59:57 -> 00:00:00 跨零点场景：
+// 第 1 掷剩余 9，第 2 掷恰逢零点重置后仍返回 9（新一天 10-1），不应误报 WARN 熔断退出，应继续掷完剩余 9 次。
+func TestFactionLuckyStarRoutine_MidnightRolloverDoesNotTripCircuitBreaker(t *testing.T) {
+	var logBuf bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	oldNow := rollCakeNow
+	t.Cleanup(func() { rollCakeNow = oldNow })
+	var clockMu sync.Mutex
+	curTime := time.Date(2026, 12, 16, 23, 59, 57, 0, time.Local)
+	rollCakeNow = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return curTime
+	}
+
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	// 模拟第 1 掷返回 remain=9，随后跨过零点，第 2 掷返回 remain=9，再依次递减到 0（共 11 掷）。
+	remainSeq := []int8{9, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0}
+	var rollCalls atomic.Int32
+
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDFactionRollCakeRemainTimes:
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDFactionRollCakeRemainTimes, []byte{10},
+				))
+			case protocol.ActionIDFactionRollCakeInfo:
+				w := protocol.NewWriter()
+				w.WriteInt32(200)
+				w.WriteInt32(0)
+				w.WriteInt8(10)
+				w.WriteInt32(500)
+				w.WriteUint16(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDFactionRollCakeInfo, w.Bytes(),
+				))
+			case protocol.ActionIDFactionRollCake:
+				idx := int(rollCalls.Add(1)) - 1
+				if idx == 1 {
+					clockMu.Lock()
+					curTime = time.Date(2026, 12, 17, 0, 0, 1, 0, time.Local)
+					clockMu.Unlock()
+				}
+				rem := int8(0)
+				if idx < len(remainSeq) {
+					rem = remainSeq[idx]
+				}
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.RollCakeResultSuccess)
+				w.WriteInt8(2)
+				w.WriteInt32(5)
+				w.WriteInt32(5)
+				w.WriteUint16(6)
+				for i := 0; i < 6; i++ {
+					w.WriteInt8(6)
+				}
+				w.WriteInt8(rem)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(
+					protocol.ActionIDFactionRollCake, w.Bytes(),
+				))
+			}
+		}
+	}()
+
+	session := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role_test_faction_rollcake_midnight",
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return clientConn, nil },
+		Authenticator: func(s *client.RoleSession) error { return nil },
+	})
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer session.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for session.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := NewFactionLuckyStarRoutine().Execute(context.Background(), session, nil); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := rollCalls.Load(); got != int32(len(remainSeq)) {
+		t.Fatalf("跨零点应继续投掷完新一天余量 (预期 %d 次), 实际 %d 次", len(remainSeq), got)
+	}
+	logs := logBuf.String()
+	if strings.Contains(logs, "level=WARN") {
+		t.Fatalf("跨零点正常刷新不应产生 WARN，实际日志:\n%s", logs)
+	}
+	if !strings.Contains(logs, "吉星高照跨零点次数已刷新") {
+		t.Fatalf("应记录跨零点刷新 INFO 日志，实际日志:\n%s", logs)
 	}
 }

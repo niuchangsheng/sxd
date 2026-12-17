@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
@@ -507,4 +511,56 @@ func hexString(b []byte) string {
 		out[i*2+1] = digits[v&0x0f]
 	}
 	return string(out)
+}
+
+func TestMasterPracticeRoutine_FunctionNotOpenSkipsAndCoolsDown(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	t.Cleanup(func() {
+		_ = serverConn.Close()
+		_ = clientConn.Close()
+	})
+
+	var panelCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(serverConn)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket(nil))
+			case protocol.ActionIDMasterPracticePanel:
+				panelCalls.Add(1)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        "role-master-practice-closed",
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return clientConn, nil },
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	awaitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := sess.AwaitActive(awaitCtx); err != nil {
+		t.Fatalf("AwaitActive: %v", err)
+	}
+
+	err := NewMasterPracticeRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("宗师修行(251)未开放应返回 CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 5*time.Hour+59*time.Minute {
+		t.Fatalf("cooldown = %v, want ~6h", d)
+	}
+	if panelCalls.Load() != 0 {
+		t.Fatalf("宗师修行未开放时不应发送 665/1，实际 %d 次", panelCalls.Load())
+	}
 }

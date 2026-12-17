@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/protocol"
@@ -54,9 +55,67 @@ const (
 
 // beelzebubCandidate 魔王试炼可挑战关卡候选。
 type beelzebubCandidate struct {
-	id    int32
-	level int32
-	name  string
+	id       int32
+	level    int32
+	name     string
+	isSecret bool
+}
+
+type beelzebubSecretSkipEntry struct {
+	day     string
+	bossIDs map[int32]bool
+}
+
+var (
+	beelzebubInvalidSecretMu    sync.Mutex
+	beelzebubInvalidSecretCache = make(map[string]*beelzebubSecretSkipEntry)
+	beelzebubNow                = time.Now
+)
+
+func beelzebubDayKey(t time.Time) string {
+	return t.Format("2006-01-02")
+}
+
+func isBeelzebubSecretInvalidToday(roleID string, bossID int32) bool {
+	today := beelzebubDayKey(beelzebubNow())
+	beelzebubInvalidSecretMu.Lock()
+	defer beelzebubInvalidSecretMu.Unlock()
+	ent, ok := beelzebubInvalidSecretCache[roleID]
+	if !ok || ent.day != today {
+		return false
+	}
+	return ent.bossIDs[bossID]
+}
+
+func markBeelzebubSecretInvalidToday(roleID string, bossID int32) {
+	today := beelzebubDayKey(beelzebubNow())
+	beelzebubInvalidSecretMu.Lock()
+	defer beelzebubInvalidSecretMu.Unlock()
+	ent, ok := beelzebubInvalidSecretCache[roleID]
+	if !ok || ent.day != today {
+		ent = &beelzebubSecretSkipEntry{day: today, bossIDs: make(map[int32]bool)}
+		beelzebubInvalidSecretCache[roleID] = ent
+	}
+	ent.bossIDs[bossID] = true
+}
+
+func clearBeelzebubSecretInvalidCache(roleID string) {
+	beelzebubInvalidSecretMu.Lock()
+	defer beelzebubInvalidSecretMu.Unlock()
+	delete(beelzebubInvalidSecretCache, roleID)
+}
+
+func beelzebubFilterInvalidSecrets(roleID string, ids []int32) ([]int32, int) {
+	filtered := make([]int32, 0, len(ids))
+	skipped := 0
+	for _, id := range ids {
+		if protocol.BeelzebubTrialsBossIsSecret(id) && isBeelzebubSecretInvalidToday(roleID, id) {
+			skipped++
+			continue
+		}
+		filtered = append(filtered, id)
+	}
+	return filtered, skipped
 }
 
 // beelzebubMaxChallenges 单次运行的挑战次数安全上限，防止服务端列表异常导致死循环。
@@ -144,6 +203,16 @@ func (s *RoleSession) BeelzebubTrialsAutoChallengeAll(ctx context.Context, prefe
 		}
 		queue = filtered
 	}
+	if filtered, secretSkipped := beelzebubFilterInvalidSecrets(s.RoleID(), queue); secretSkipped > 0 {
+		slog.Info("魔王试炼跳过当日已确认未解锁的神秘层关卡",
+			"role_id", s.RoleID(), "skipped_secrets", secretSkipped, "remain_candidates", len(filtered))
+		queue = filtered
+	}
+	if len(queue) == 0 {
+		slog.Info("魔王试炼当前无剩余可挑战关卡，跳过本轮挑战", "role_id", s.RoleID())
+		s.claimBeelzebubMoralAward(ctx)
+		return nil, nil
+	}
 	seen := make(map[int32]bool, len(queue))
 	results := make([]*protocol.BeelzebubTrialsWarResult, 0, len(queue))
 	slog.Info("魔王试炼开始逐关挑战", "role_id", s.RoleID(), "total", len(queue))
@@ -188,6 +257,7 @@ func (s *RoleSession) BeelzebubTrialsAutoChallengeAll(ctx context.Context, prefe
 			if panelUsable && len(panelStatus) > 0 {
 				fresh = beelzebubFilterAvailableBosses(fresh, panelStatus)
 			}
+			fresh, _ = beelzebubFilterInvalidSecrets(s.RoleID(), fresh)
 			added, newIDs := mergeBeelzebubCandidates(&queue, seen, fresh)
 			if added == 0 {
 				break
@@ -239,6 +309,10 @@ func (s *RoleSession) BeelzebubTrialsAutoChallengeAll(ctx context.Context, prefe
 		} else if warRes != nil {
 			silentDrops = 0
 			consecutiveFailures = 0
+			if !cand.isSecret {
+				// 普通关通关可能解锁新的神秘层，清理当日神秘层不可挑战缓存以便复查。
+				clearBeelzebubSecretInvalidCache(s.RoleID())
+			}
 			results = append(results, warRes)
 		} else {
 			// 关卡未产生战报但也没有错误：视为服务端判定已完成/不可挑战，
@@ -252,6 +326,7 @@ func (s *RoleSession) BeelzebubTrialsAutoChallengeAll(ctx context.Context, prefe
 			if panelUsable && len(panelStatus) > 0 {
 				fresh = beelzebubFilterAvailableBosses(fresh, panelStatus)
 			}
+			fresh, _ = beelzebubFilterInvalidSecrets(s.RoleID(), fresh)
 			if added, newIDs := mergeBeelzebubCandidates(&queue, seen, fresh); added > 0 {
 				slog.Info("魔王试炼检测到新解锁关卡",
 					"role_id", s.RoleID(), "count", added, "boss_ids", newIDs, "discovered", len(queue))
@@ -357,6 +432,15 @@ func (s *RoleSession) beelzebubChallengeOne(ctx context.Context, cand beelzebubC
 				"role_id", s.RoleID(), "boss_id", cand.id, "boss_name", cand.name, "code", cRes)
 			return nil, nil
 		}
+		if cRes == protocol.BeelzebubTrialsInvalidTrialsID && cand.isSecret {
+			// 神秘层 (secret>0) 在服务端常出现在 canList 中但建队返回 code=6 (试炼ID无效)，
+			// 属于单关暂未解锁，记录当日缓存并按正常跳过处理，避免刷 WARN 或饿死普通关。
+			markBeelzebubSecretInvalidToday(s.RoleID(), cand.id)
+			slog.Info("魔王试炼神秘层关卡暂不可挑战，当日跳过",
+				"role_id", s.RoleID(), "boss_id", cand.id, "boss_name", cand.name,
+				"level", cand.level, "code", cRes)
+			return nil, nil
+		}
 		if cRes != protocol.BeelzebubTrialsSuccess {
 			return nil, fmt.Errorf("创建试炼队伍被服务端拒绝 (code=%d)", cRes)
 		}
@@ -423,18 +507,23 @@ func (s *RoleSession) beelzebubChallengeOne(ctx context.Context, cand beelzebubC
 	return warRes, nil
 }
 
-// orderBeelzebubCandidates 按等级从低到高排序候选关卡；显式指定 preferBossID 时优先尝试。
+// orderBeelzebubCandidates 普通关卡 (secret=0) 优先于神秘层 (secret>0)，同类别按等级从低到高排序；
+// 显式指定 preferBossID 时优先尝试。避免低等级神秘层排在高等级普通关之前被 code=6 熔断饿死普通关。
 func orderBeelzebubCandidates(canList []int32, preferBossID int32) []beelzebubCandidate {
 	candidates := make([]beelzebubCandidate, 0, len(canList))
 	for _, bid := range canList {
 		candidates = append(candidates, beelzebubCandidate{
-			id:    bid,
-			level: protocol.BeelzebubTrialsBossLevel(bid),
-			name:  protocol.BeelzebubTrialsBossDisplayName(bid),
+			id:       bid,
+			level:    protocol.BeelzebubTrialsBossLevel(bid),
+			name:     protocol.BeelzebubTrialsBossDisplayName(bid),
+			isSecret: protocol.BeelzebubTrialsBossIsSecret(bid),
 		})
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].isSecret != candidates[j].isSecret {
+			return !candidates[i].isSecret
+		}
 		if candidates[i].level != candidates[j].level {
 			return candidates[i].level < candidates[j].level
 		}

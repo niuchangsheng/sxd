@@ -35,6 +35,14 @@ type LuckyStarConfig struct {
 	MaxRerollsPerRoll int
 }
 
+// rollCakeNow 返回当前时间，供跨零点单测注入。
+var rollCakeNow = time.Now
+
+func rollCakeDateKey(t time.Time) int {
+	y, m, d := t.Date()
+	return y*10000 + int(m)*100 + d
+}
+
 // DefaultLuckyStarConfig 返回个人吉星高照默认策略：只使用免费改运次数，不消耗元宝。
 func DefaultLuckyStarConfig() LuckyStarConfig {
 	return LuckyStarConfig{MaxRerollsPerRoll: defaultRollCakeMaxRerollsPerRoll}
@@ -192,7 +200,10 @@ func NewLuckyStarRoutine(cfgs ...LuckyStarConfig) scheduler.ActivityRoutine {
 
 			// 3. 循环投掷、改运并领奖，直至次数用尽 (仅使用免费改运次数)。
 			rolls := 0
-			for remain > 0 && rolls < maxRollCakeRollsPerRun {
+			maxRolls := maxRollCakeRollsPerRun
+			lastRollDate := rollCakeDateKey(rollCakeNow())
+			rolledOverDay := false
+			for remain > 0 && rolls < maxRolls {
 				if err := ctx.Err(); err != nil {
 					slog.Info("吉星高照投掷已取消，提前退出", "role_id", session.RoleID(), "err", err)
 					return nil
@@ -318,14 +329,29 @@ func NewLuckyStarRoutine(cfgs ...LuckyStarConfig) scheduler.ActivityRoutine {
 					"free_reroll_times", freeRerolls,
 				)
 
-				// 熔断保护：服务端未扣减次数时立即退出，避免重复消耗。
+				curDate := rollCakeDateKey(rollCakeNow())
+				crossedDay := curDate != lastRollDate
+				lastRollDate = curDate
+
+				// 熔断保护：服务端未扣减次数时立即退出，避免重复消耗；
+				// 若恰逢跨零点重置，允许单次按新一日余量继续投掷而不误报 WARN。
 				if countUpdated && remain >= beforeRemain {
-					slog.Warn("吉星高照投掷次数未扣减，熔断退出",
-						"role_id", session.RoleID(),
-						"before_times", beforeRemain,
-						"after_times", remain,
-					)
-					break
+					if crossedDay && !rolledOverDay {
+						rolledOverDay = true
+						maxRolls += maxRollCakeRollsPerRun
+						slog.Info("吉星高照跨零点次数已刷新，继续按新余量投掷",
+							"role_id", session.RoleID(),
+							"before_times", beforeRemain,
+							"after_times", remain,
+						)
+					} else {
+						slog.Warn("吉星高照投掷次数未扣减，熔断退出",
+							"role_id", session.RoleID(),
+							"before_times", beforeRemain,
+							"after_times", remain,
+						)
+						break
+					}
 				}
 
 				if remain > 0 && jitter != nil {

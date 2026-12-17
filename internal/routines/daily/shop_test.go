@@ -1,10 +1,13 @@
 package daily
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -565,5 +568,87 @@ func TestShopRoutine_CoinOnlyRequiresBothListAndCoin(t *testing.T) {
 	}
 	if len(buys) != len(want) || buys[0] != want[0] || buys[1] != want[1] {
 		t.Fatalf("coin_only + 统一清单交集应仅按库存买 VIP2/VIP5 黄玉牌(29/37)×100, 实际: %+v", buys)
+	}
+}
+
+// TestShopRoutine_MultiSlotIngotDuplicateLogsInfoNotWarn 验证同道具存在非元宝槽与元宝槽时
+// （同页签如 2471 高级灵石 index=11/12，或跨页签如 1740 境界点 index=46/26），
+// 跳过元宝副本槽仅记录 INFO 而非 WARN；仅当配置道具全部槽位均需元宝时才打 WARN。
+func TestShopRoutine_MultiSlotIngotDuplicateLogsInfoNotWarn(t *testing.T) {
+	var logBuf bytes.Buffer
+	oldLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(oldLogger) })
+
+	var mu sync.Mutex
+	var buys []shopBuyCall
+
+	sess := newDaoyuanShopMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDDaoyuanShopList:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDDaoyuanShopList,
+				buildNormalShopListPayload(
+					protocol.DaoyuanShopItem{Index: 11, RemainCount: 5, Discount: 100},  // 2471 高级灵石 (道源)
+					protocol.DaoyuanShopItem{Index: 12, RemainCount: 10, Discount: 100}, // 2471 高级灵石 (元宝副本)
+					protocol.DaoyuanShopItem{Index: 46, RemainCount: 10, Discount: 100}, // 1740 境界点 (普通店元宝)
+					protocol.DaoyuanShopItem{Index: 22, RemainCount: 5, Discount: 100},  // 5398 仅元宝道具 (无非元宝槽)
+				),
+			))
+		case protocol.ActionIDDaoyuanVipShopList:
+			switch pkt.Payload[0] {
+			case protocol.DaoyuanVipShopTabTwo:
+				_ = protocol.WritePacket(conn, protocol.NewPacket(
+					protocol.ActionIDDaoyuanVipShopList,
+					buildVipShopListPayload(
+						protocol.DaoyuanShopItem{Index: 26, ItemID: 1740, RemainCount: 3, Discount: 100}, // 1740 境界点 (VIP2 道源)
+					),
+				))
+			default:
+				_ = protocol.WritePacket(conn, protocol.NewPacket(
+					protocol.ActionIDDaoyuanVipShopList,
+					buildVipShopListPayload(),
+				))
+			}
+		case protocol.ActionIDDaoyuanShopBuy:
+			mu.Lock()
+			buys = append(buys, parseBuyCall(pkt.Payload))
+			mu.Unlock()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(
+				protocol.ActionIDDaoyuanShopBuy,
+				[]byte{protocol.DaoyuanShopResultSuccess, 0, 0},
+			))
+		}
+	})
+	defer sess.Close()
+
+	_ = NewShopRoutine(ShopConfig{
+		Items:    []int32{2471, 1740, 5398},
+		DictRepo: openDaoyuanShopTestDict(t),
+	}).Execute(context.Background(), sess, nil)
+
+	mu.Lock()
+	bought := append([]shopBuyCall(nil), buys...)
+	mu.Unlock()
+	if len(bought) != 2 || bought[0] != (shopBuyCall{index: 11, count: 5}) || bought[1] != (shopBuyCall{index: 26, count: 3}) {
+		t.Fatalf("应仅购入非元宝槽 11 与 26，实际: %+v", bought)
+	}
+
+	logs := logBuf.String()
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "item_id=2471") && strings.Contains(line, "level=WARN") {
+			t.Fatalf("2471 存在道源槽，跳过元宝副本槽不应打 WARN: %s", line)
+		}
+		if strings.Contains(line, "item_id=1740") && strings.Contains(line, "level=WARN") {
+			t.Fatalf("1740 在 VIP2 存在道源槽，跳过普通店元宝槽不应打 WARN: %s", line)
+		}
+	}
+	if !strings.Contains(logs, "道缘商店同道具存在元宝副本槽位") {
+		t.Fatalf("应输出 INFO 级副本槽跳过日志，实际:\n%s", logs)
+	}
+	if meta, err := openDaoyuanShopTestDict(t).GetDaoyuanShopItem(22); err == nil && meta != nil && meta.IngotPrice > 0 {
+		if !strings.Contains(logs, "level=WARN") || !strings.Contains(logs, "item_id=5398") {
+			t.Fatalf("纯元宝配置项 5398 应记录 WARN，实际:\n%s", logs)
+		}
 	}
 }

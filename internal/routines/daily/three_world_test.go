@@ -148,3 +148,28 @@ func TestThreeWorldRoutine_PracticeFailedNoStart(t *testing.T) {
 		t.Fatalf("面板失败时不应开始修炼, start calls = %d", startCalls.Load())
 	}
 }
+
+func TestThreeWorldRoutine_FunctionNotOpenSkipsAndCoolsDown(t *testing.T) {
+	var statusCalls, practiceCalls atomic.Int32
+	sess := newDailyMockSessionWithFunctions(t, nil, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDThreeWorldStatus:
+			statusCalls.Add(1)
+		case protocol.ActionIDHumanWorldPractice:
+			practiceCalls.Add(1)
+		}
+	})
+	defer sess.Close()
+
+	err := NewThreeWorldRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("三界功能(219)未开放应返回 CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 5*time.Hour+59*time.Minute {
+		t.Fatalf("cooldown = %v, want ~6h", d)
+	}
+	if statusCalls.Load() != 0 || practiceCalls.Load() != 0 {
+		t.Fatalf("功能未开放时不应发送 529/531，status=%d practice=%d", statusCalls.Load(), practiceCalls.Load())
+	}
+}

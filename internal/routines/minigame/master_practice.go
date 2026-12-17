@@ -83,6 +83,20 @@ func NewMasterPracticeRoutine(cfgs ...MasterPracticeConfig) scheduler.ActivityRo
 			}
 			slog.Info("正在执行益智任务: 宗师修行试炼与境界突破", "role_id", session.RoleID())
 
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDMasterPractice)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("宗师修行功能开放状态查询失败，跳过本轮", "role_id", session.RoleID(), "err", fErr)
+				return nil
+			}
+			if !open {
+				slog.Info("宗师修行功能未开放，6 小时后再检查",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDMasterPractice)
+				return scheduler.NewCooldown(6*time.Hour, "宗师修行功能未开放")
+			}
+
 			caller := kit.NewCaller(ctx, session, 8*time.Second)
 			call := func(pkt *protocol.Packet, act uint32) (*protocol.Packet, error) {
 				return caller.Call(pkt, act)

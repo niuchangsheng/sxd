@@ -49,6 +49,19 @@ func NewThreeWorldRoutine() scheduler.ActivityRoutine {
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
 			}
+			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDThreeWorld)
+			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
+				slog.Info("三界修炼功能开放状态查询失败，跳过本轮", "role_id", session.RoleID(), "err", fErr)
+				return nil
+			}
+			if !open {
+				slog.Info("三界修炼功能未开放，6 小时后再检查",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDThreeWorld)
+				return scheduler.NewCooldown(6*time.Hour, "三界修炼功能未开放")
+			}
 			caller := kit.NewCaller(ctx, session, callTimeout)
 			call := func(pkt *protocol.Packet, act uint32) *protocol.Packet {
 				resp, err := caller.Call(pkt, act)

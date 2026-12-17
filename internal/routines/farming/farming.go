@@ -164,6 +164,13 @@ func NewRuneRefineRoutine() scheduler.ActivityRoutine {
 					"role_id", session.RoleID(), "function_id", protocol.FunctionIDAgate)
 				return nil
 			}
+			ps := session.GetPlayerState()
+			vipKnown := session.PlayerStateSynced() || ps.Level > 0 || ps.VIP > 0
+			if vipKnown && ps.VIP == 0 {
+				slog.Info("批量神符接口需 VIP 解锁，当前角色 VIP=0 跳过 16/3 查询",
+					"role_id", session.RoleID(), "vip", ps.VIP)
+				return scheduler.NewCooldown(6*time.Hour, "批量神符 VIP 等级不足")
+			}
 			cCtx, cCancel := context.WithTimeout(ctx, callTimeout)
 			resp, err := session.Call(cCtx, protocol.BuildRuneBatchListPacket(), protocol.ActionIDRuneBatchList)
 			cCancel()

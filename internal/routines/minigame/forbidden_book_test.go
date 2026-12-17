@@ -28,6 +28,7 @@ var minigameAutomationFunctionIDs = []int32{
 	protocol.FunctionIDFindImmortal, protocol.FunctionIDFishing,
 	protocol.FunctionIDAwakeForbiddenBook, protocol.FunctionIDGetPeach,
 	protocol.FunctionIDPetAnimal,
+	protocol.FunctionIDMasterPractice,
 }
 
 func newMinigameMockSession(t *testing.T, handler func(net.Conn, *protocol.Packet)) *client.RoleSession {

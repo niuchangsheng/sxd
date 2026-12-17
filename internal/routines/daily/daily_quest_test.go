@@ -28,6 +28,7 @@ var dailyAutomationFunctionIDs = []int32{
 	protocol.FunctionIDFiveBlessings, protocol.FunctionIDLunHuiJingDi,
 	protocol.FunctionIDFindImmortal, protocol.FunctionIDFishing,
 	protocol.FunctionIDChildren,
+	protocol.FunctionIDThreeWorld,
 }
 
 func newDailyMockSession(t *testing.T, handler func(net.Conn, *protocol.Packet)) *client.RoleSession {

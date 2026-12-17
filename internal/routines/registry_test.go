@@ -75,6 +75,7 @@ func TestRoutines_DefaultOnPolicy(t *testing.T) {
 	expectedOff := map[string]bool{
 		"children_daily": true,
 		"era_travel":     true,
+		"rune_refine":    true,
 	}
 
 	defs := routines.GetAllDefinitions()

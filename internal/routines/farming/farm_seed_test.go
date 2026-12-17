@@ -712,3 +712,57 @@ func TestRuneRefineRoutine_BlockedByRoleIDPersistsAndReturnsCooldown(t *testing.
 		t.Fatalf("同 roleID 冷却期内不应再发 16/3, got %d", batchCalls.Load())
 	}
 }
+
+func TestRuneRefineRoutine_SkipsWhenVIPZero(t *testing.T) {
+	roleID := "rune-refine-vip0-test"
+	runeRefineBlocked.Delete(roleID)
+	defer runeRefineBlocked.Delete(roleID)
+
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+
+	var batchCalls atomic.Int32
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{protocol.FunctionIDAgate}))
+			case protocol.ActionIDRuneBatchList:
+				batchCalls.Add(1)
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:        roleID,
+		ServerAddr:    "mock-pipe",
+		Dialer:        func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	awaitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := sess.AwaitActive(awaitCtx); err != nil {
+		t.Fatalf("AwaitActive: %v", err)
+	}
+	sess.UpdatePlayerState(func(st *client.PlayerState) {
+		st.Level = 144
+		st.VIP = 0
+	})
+
+	err := NewRuneRefineRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("VIP=0 应返回 CooldownError, got %v", err)
+	}
+	if batchCalls.Load() != 0 {
+		t.Fatalf("VIP=0 时不应发送 16/3，实际发送 %d 次", batchCalls.Load())
+	}
+}

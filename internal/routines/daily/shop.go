@@ -114,6 +114,14 @@ func cooldownUntilDailyReset(reason string) error {
 	return scheduler.NewCooldown(d, reason)
 }
 
+type daoyuanShopSkippedIngot struct {
+	shop       string
+	index      int8
+	itemID     int32
+	name       string
+	ingotPrice int32
+}
+
 type daoyuanShopRunState struct {
 	totalBought      int
 	anyTabResponded  bool
@@ -121,6 +129,41 @@ type daoyuanShopRunState struct {
 	minFailedDaoYuan int32
 	deniedMinVIP     int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
 	ingotAbort       bool
+	hasNonIngot      map[int32]bool
+	skippedIngot     []daoyuanShopSkippedIngot
+}
+
+func (st *daoyuanShopRunState) markNonIngot(itemID int32) {
+	if st.hasNonIngot == nil {
+		st.hasNonIngot = make(map[int32]bool)
+	}
+	st.hasNonIngot[itemID] = true
+}
+
+func (st *daoyuanShopRunState) recordSkippedIngot(shop string, index int8, itemID int32, name string, ingotPrice int32) {
+	st.skippedIngot = append(st.skippedIngot, daoyuanShopSkippedIngot{
+		shop:       shop,
+		index:      index,
+		itemID:     itemID,
+		name:       name,
+		ingotPrice: ingotPrice,
+	})
+}
+
+func (st *daoyuanShopRunState) flushSkippedIngotLogs(roleID string) {
+	for _, sk := range st.skippedIngot {
+		if st.hasNonIngot[sk.itemID] {
+			slog.Info("道缘商店同道具存在元宝副本槽位，遵守元宝红线跳过",
+				"role_id", roleID, "shop", sk.shop,
+				"index", sk.index, "item_id", sk.itemID,
+				"name", sk.name, "ingot_price", sk.ingotPrice)
+		} else {
+			slog.Warn("道缘商店商品需要消耗元宝，违反元宝红线跳过",
+				"role_id", roleID, "shop", sk.shop,
+				"index", sk.index, "item_id", sk.itemID,
+				"name", sk.name, "ingot_price", sk.ingotPrice)
+		}
+	}
 }
 
 func (st *daoyuanShopRunState) denyVIP(vip int) {
@@ -353,12 +396,10 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							continue
 						}
 						if meta.IngotPrice > 0 {
-							slog.Warn("道缘商店商品需要消耗元宝，违反元宝红线跳过",
-								"role_id", s.RoleID(), "shop", spec.name,
-								"index", it.Index, "item_id", it.ItemID,
-								"name", meta.Name, "ingot_price", meta.IngotPrice)
+							st.recordSkippedIngot(spec.name, it.Index, it.ItemID, meta.Name, meta.IngotPrice)
 							continue
 						}
+						st.markNonIngot(it.ItemID)
 						if meta.DaoYuanPrice <= 0 && meta.CoinPrice <= 0 {
 							slog.Warn("道缘商店商品静态定价异常，跳过",
 								"role_id", s.RoleID(), "shop", spec.name,
@@ -419,6 +460,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						return st.totalBought, err
 					}
 				}
+				st.flushSkippedIngotLogs(s.RoleID())
 				if !st.anyTabResponded {
 					return st.totalBought, errDaoyuanShopNoResponse
 				}

@@ -72,7 +72,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "spirit_pool", Name: "异兽与淬炼池", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "异兽自动喂养与灵宝淬炼池提炼", DefaultOn: true},
 		{ID: "refine_pot", Name: "灵霄宝殿炼宝炉", Domain: "farming", Schedule: scheduler.ScheduleCron, Description: "按材料数量 >=500 选择最大数量炼制 (不消耗元宝)", DefaultOn: true},
 		{ID: "gourd_realm", Name: "壶中界炼丹合成", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "壶中界灵气转化、丹药炼制与材料融合", DefaultOn: true},
-		{ID: "rune_refine", Name: "符文炼化八卦炉", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "符文自动淬炼与八卦炉灵气提纯", DefaultOn: true},
+		{ID: "rune_refine", Name: "符文炼化八卦炉", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "招财神符批量查询（Mod 16 属元宝换铜钱，零元宝红线下暂不执行，默认关闭）", DefaultOn: false},
 
 		// 3. Social 领域 (5)
 		{ID: "guild_activities", Name: "仙盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙盟铜钱捐献、神兽召唤喂养与魔神挑战", DefaultOn: true},

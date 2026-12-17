@@ -723,6 +723,7 @@ func TestRuneRefineRoutine_Execute(t *testing.T) {
 	}
 	defer session.Close()
 	time.Sleep(100 * time.Millisecond)
+	session.UpdatePlayerState(func(st *client.PlayerState) { st.VIP = 6 })
 	if err := farming.NewRuneRefineRoutine().Execute(context.Background(), session, nil); err != nil {
 		t.Fatalf("符文检测任务执行失败: %v", err)
 	}

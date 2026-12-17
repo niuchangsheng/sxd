@@ -105,7 +105,7 @@ scheduler:
     spirit_pool: true             # 异兽喂养与淬炼池提炼
     refine_pot: true              # 灵霄宝殿炼宝炉 (材料>=500, 不消耗元宝)
     gourd_realm: true             # 壶中界灵气转化/炼丹/融合
-    rune_refine: true             # 符文淬炼与八卦炉提纯
+    rune_refine: false            # 招财神符批量查询（Mod 16 属元宝换铜钱，零元宝红线下默认关闭）
 
     # 【社交 social】仙盟、圣盟、住宅、好友、帮派
     guild_activities: true        # 仙盟捐献/神兽/魔神

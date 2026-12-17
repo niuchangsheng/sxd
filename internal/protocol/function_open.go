@@ -119,6 +119,10 @@ const (
 	FunctionIDFuShiPve int32 = 176
 	// FunctionIDChildren 孩子系统功能编号 (FunctionTypeData: Children，门控 Module 312/343)
 	FunctionIDChildren int32 = 172
+	// FunctionIDThreeWorld 三界功能编号 (FunctionTypeData: ThreeWorld，门控 Module 529/531 三界/人界修炼)
+	FunctionIDThreeWorld int32 = 219
+	// FunctionIDMasterPractice 宗师修行功能编号 (FunctionTypeData: MasterPractice，门控 Module 665 宗师修行)
+	FunctionIDMasterPractice int32 = 251
 )
 
 // BuildCheckFunctionOpenPacket 构造功能开放状态查询封包。

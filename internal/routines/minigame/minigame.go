@@ -120,7 +120,10 @@ func NewFactionLuckyStarRoutine() scheduler.ActivityRoutine {
 
 			// 3. 循环投掷直至次数用尽 (Mod 10, Act 46)
 			rolls := 0
-			for remain > 0 && rolls < maxLuckyStarRolls {
+			maxRolls := maxLuckyStarRolls
+			lastRollDate := rollCakeDateKey(rollCakeNow())
+			rolledOverDay := false
+			for remain > 0 && rolls < maxRolls {
 				if err := ctx.Err(); err != nil {
 					slog.Info("吉星高照投掷已取消，提前退出", "role_id", session.RoleID(), "err", err)
 					return nil
@@ -164,15 +167,30 @@ func NewFactionLuckyStarRoutine() scheduler.ActivityRoutine {
 					"remain_times", res.RemainTimes,
 				)
 
-				// 熔断保护: 服务端未扣减次数时立即退出，避免死循环。
+				curDate := rollCakeDateKey(rollCakeNow())
+				crossedDay := curDate != lastRollDate
+				lastRollDate = curDate
+
+				// 熔断保护: 服务端未扣减次数时立即退出，避免死循环；
+				// 若恰逢跨零点重置，允许单次按新一日余量继续投掷而不误报 WARN。
 				if res.RemainTimes >= remain {
-					slog.Warn("吉星高照投掷次数未扣减，熔断退出",
-						"role_id", session.RoleID(),
-						"before_times", remain,
-						"after_times", res.RemainTimes,
-					)
-					remain = 0
-					break
+					if crossedDay && !rolledOverDay {
+						rolledOverDay = true
+						maxRolls += maxLuckyStarRolls
+						slog.Info("吉星高照跨零点次数已刷新，继续按新余量投掷",
+							"role_id", session.RoleID(),
+							"before_times", remain,
+							"after_times", res.RemainTimes,
+						)
+					} else {
+						slog.Warn("吉星高照投掷次数未扣减，熔断退出",
+							"role_id", session.RoleID(),
+							"before_times", remain,
+							"after_times", res.RemainTimes,
+						)
+						remain = 0
+						break
+					}
 				}
 				remain = res.RemainTimes
 				prevAct = protocol.ActionIDFactionRollCake

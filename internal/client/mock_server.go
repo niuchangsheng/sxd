@@ -392,6 +392,8 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 				protocol.FunctionIDMiracleFighters,
 				protocol.FunctionIDRepressDemonTower,
 				protocol.FunctionIDShanhaiWorld,
+				protocol.FunctionIDThreeWorld,
+				protocol.FunctionIDMasterPractice,
 				protocol.FunctionIDEudemons,
 				protocol.FunctionIDDestinySword,
 				protocol.FunctionIDFateHunt,

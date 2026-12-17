@@ -271,3 +271,92 @@ func TestEraDemonTowerRoutine_FailureCodes(t *testing.T) {
 		})
 	}
 }
+
+// 实机复刻 (s0-niuchangsheng): 本阶已通关当日开放的 5 层 (21..25) 且 next_layer_left_time > 0，
+// 挑战未解锁第 26 层返回 FAILED(1) 时应按解锁倒计时精准冷却，且只发起 1 次尝试不重复重试。
+func TestEraDemonTowerRoutine_FailedResultWithUnlockCountdownWaitsForUnlock(t *testing.T) {
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var mu sync.Mutex
+	attempts := 0
+
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDEraDemonTowerBaseInfo:
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{1}))
+			return true
+		case protocol.ActionIDEraDemonTowerPanel:
+			layers := [][2]int32{{21, 2}, {22, 2}, {23, 2}, {24, 2}, {25, 3}}
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, buildEraDemonTowerPanel(2, 5, 3600, 60, layers)))
+			return true
+		case protocol.ActionIDEraDemonTowerChallenge:
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, buildEraChallengeResp(protocol.EraDemonTowerResultFailed, 0)))
+			return true
+		}
+		return false
+	})
+
+	err := dungeon.NewEraDemonTowerRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("未解锁层返回 FAILED(1) 且有倒计时时应返回 CooldownError, got %v", err)
+	}
+	if d := time.Until(cd.Until); d < 59*time.Minute || d > 62*time.Minute {
+		t.Fatalf("cooldown = %v, want ~1h0m15s", d)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 1 {
+		t.Fatalf("未解锁层只应尝试 1 次即按倒计时冷却, got %d", attempts)
+	}
+}
+
+// 无解锁倒计时且挑战返回 FAILED(1) 时，经 886/6 探测确认目标层无效应直接熔断至次日。
+func TestEraDemonTowerRoutine_FailedResultWithMonsterProbeLayerErrorExhausts(t *testing.T) {
+	sess, srvConn := createTestSession(t, 100)
+	defer sess.Close()
+	defer srvConn.Close()
+
+	var mu sync.Mutex
+	attempts := 0
+	probes := 0
+
+	startMockDungeonServer(srvConn, func(pkt *protocol.Packet) bool {
+		switch pkt.ActionID {
+		case protocol.ActionIDEraDemonTowerBaseInfo:
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{1}))
+			return true
+		case protocol.ActionIDEraDemonTowerPanel:
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, buildEraDemonTowerPanel(2, 20, 0, 60, [][2]int32{{40, 2}})))
+			return true
+		case protocol.ActionIDEraDemonTowerChallenge:
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, buildEraChallengeResp(protocol.EraDemonTowerResultFailed, 0)))
+			return true
+		case protocol.ActionIDEraDemonTowerMonsterTeam:
+			mu.Lock()
+			probes++
+			mu.Unlock()
+			_ = protocol.WritePacket(srvConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.EraDemonTowerResultLayerError, 0, 0, 0, 0}))
+			return true
+		}
+		return false
+	})
+
+	err := dungeon.NewEraDemonTowerRoutine().Execute(context.Background(), sess, nil)
+	if !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+		t.Fatalf("886/6 确认顶层无效时应返回 ErrAttemptsExhausted, got %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 1 || probes != 1 {
+		t.Fatalf("expected attempts=1 probes=1, got attempts=%d probes=%d", attempts, probes)
+	}
+}

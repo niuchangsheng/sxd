@@ -216,6 +216,11 @@ func NewEraDemonTowerRoutine() scheduler.ActivityRoutine {
 						_ = jitter.Wait(ctx)
 					}
 				case protocol.EraDemonTowerResultFailed:
+					// 实机确认 (s0-niuchangsheng): 当日开放层打满后挑战未解锁新层时，
+					// 服务端返回 FAILED(1) 而非 LAYER_ERROR(5)；真实战败返回 SUCCESS(0)+战报。
+					if eraDemonTowerIsLayerLocked(ctx, caller, panel, target) {
+						return eraDemonTowerCeilingResult(session, panel, target, challenged)
+					}
 					cont, lErr := handleLoss("结果码失败")
 					if !cont {
 						return lErr
@@ -340,4 +345,34 @@ func eraDemonTowerCeilingResult(session *client.RoleSession, panel *protocol.Era
 		"now_step", panel.NowStep, "finish_layer", panel.NowFinishLayer,
 		"total_round", panel.NowTotalRound, "rank", panel.Rank, "challenged", challenged)
 	return scheduler.ErrAttemptsExhausted
+}
+
+// eraDemonTowerIsLayerLocked 在 886/1 返回 FAILED(1) 时判定目标层是否尚未解锁或已达顶层。
+//
+//  1. 面板存在 NextLayerLeftTime > 0 时直接按新层未解锁处理（等待倒计时归零后复查）；
+//  2. 否则用只读 886/6 get_monster_team_info(target) 探测，返回 LAYER_ERROR/FAILED 亦视为顶层/未开放。
+func eraDemonTowerIsLayerLocked(
+	ctx context.Context,
+	caller *kit.Caller,
+	panel *protocol.EraDemonTowerPanel,
+	target int32,
+) bool {
+	if panel != nil && panel.NextLayerLeftTime > 0 {
+		return true
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+	resp, err := caller.Call(
+		protocol.BuildEraDemonTowerMonsterTeamPacket(target),
+		protocol.ActionIDEraDemonTowerMonsterTeam,
+	)
+	if err != nil || resp == nil {
+		return false
+	}
+	res, _, pErr := protocol.ParseEraDemonTowerMonsterTeamResult(resp.Payload)
+	if pErr != nil {
+		return false
+	}
+	return res == protocol.EraDemonTowerResultLayerError || res == protocol.EraDemonTowerResultFailed
 }
