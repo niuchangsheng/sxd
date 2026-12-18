@@ -160,6 +160,7 @@ func NewMasterPracticeRoutine(cfgs ...MasterPracticeConfig) scheduler.ActivityRo
 
 			totalChallenged := int32(0)
 			switchedAny := false
+			anyFailed := false
 			// 面板 today_challenge_times 实测不随挑战变化，不能作为门禁；
 			// 以服务端 NO_CHALLENGE_TIMES 为准，本地仅保留宽松上限防死循环。
 			maxTotalChallenges := cfg.MaxChallengesPerDay * 4
@@ -286,10 +287,11 @@ func NewMasterPracticeRoutine(cfgs ...MasterPracticeConfig) scheduler.ActivityRo
 					return chErr
 				}
 				if failed {
-					slog.Warn("宗师修行当前职业重试耗尽仍挑战失败，准备切换职业",
+					anyFailed = true
+					slog.Info("宗师修行当前职业挑战战败，准备切换职业或冷却",
 						"role_id", session.RoleID(), "job_id", requestedJob, "challenged", challenged)
 					if !cfg.SwitchJobOnFailure {
-						return nil
+						return scheduler.NewCooldown(6*time.Hour, "宗师修行当前星级战力不足")
 					}
 					// 刷新面板，下一候选职业据此更新剩余次数与今日进度。
 					if fresh := masterPracticeFetchPanel(call); fresh != nil {
@@ -316,6 +318,11 @@ func NewMasterPracticeRoutine(cfgs ...MasterPracticeConfig) scheduler.ActivityRo
 					"role_id", session.RoleID(), "job_id", requestedJob)
 			}
 
+			if anyFailed {
+				slog.Info("宗师修行存在战败星级且无更多可挑战方向，6 小时后再试",
+					"role_id", session.RoleID(), "order", order, "total_challenged", totalChallenged)
+				return scheduler.NewCooldown(6*time.Hour, "宗师修行当前星级战力不足")
+			}
 			if totalChallenged == 0 && !switchedAny {
 				slog.Info("宗师修行本轮没有可执行方向",
 					"role_id", session.RoleID(), "order", order,
@@ -448,6 +455,7 @@ func masterPracticeChallengeJob(
 	if maxRetries < 0 {
 		maxRetries = 0
 	}
+	currentTotalStars := job.TotalStars
 
 	for star := int32(1); star <= 3; star++ {
 		if challengedToday[star] {
@@ -480,8 +488,41 @@ func masterPracticeChallengeJob(
 			switch outcome {
 			case masterPracticeChallengeContinue:
 				if code == protocol.MasterPracticeResultSuccess {
-					consumed++
-					slog.Info("宗师修行挑战成功", "role_id", roleID, "job_id", job.JobID, "star", star)
+					// 0x02990005 战败时首字节同样返回 SUCCESS(0)（胜负在战报体内），
+					// 且战败不消耗次数、不写入 TodayChallenge。刷新面板核验星级是否真正推进，
+					// 防止把战败误判为成功导致全天死磕同一星级。
+					battleWon := true
+					if refreshed := masterPracticeFetchPanel(call); refreshed != nil {
+						if freshJob, ok := masterPracticeJobByID(refreshed, job.JobID); ok {
+							if masterPracticeHasStar(freshJob.TodayChallenge, star) || freshJob.TotalStars > currentTotalStars {
+								currentTotalStars = freshJob.TotalStars
+							} else {
+								battleWon = false
+								if retries < maxRetries {
+									retries++
+									slog.Info("宗师修行战败（面板星级未推进），重试同星级",
+										"role_id", roleID, "job_id", job.JobID, "star", star,
+										"retry", retries, "max_retries", maxRetries,
+										"today_challenge", freshJob.TodayChallenge, "total_stars", freshJob.TotalStars)
+									select {
+									case <-ctx.Done():
+										return consumed, false, false, nil
+									case <-time.After(masterPracticeRetryDelay):
+									}
+									continue
+								}
+								slog.Info("宗师修行战败（面板星级未推进），停止当前职业",
+									"role_id", roleID, "job_id", job.JobID, "star", star,
+									"retries", retries, "max_retries", maxRetries,
+									"today_challenge", freshJob.TodayChallenge, "total_stars", freshJob.TotalStars)
+								return consumed, false, true, nil
+							}
+						}
+					}
+					if battleWon {
+						consumed++
+						slog.Info("宗师修行挑战成功", "role_id", roleID, "job_id", job.JobID, "star", star)
+					}
 				} else {
 					// 今日已挑战过该星级，不再重复消耗全局次数。
 					slog.Info("宗师修行该星级今日已挑战", "role_id", roleID, "job_id", job.JobID, "star", star)
@@ -703,6 +744,16 @@ func masterPracticeProtagonistJob(deploy *protocol.MasterPracticeDeployInfo, rep
 // masterPracticeJobFull 判断方向累计星数是否已达上限。
 func masterPracticeJobFull(job protocol.MasterPracticeJobInfo, maxStars int32) bool {
 	return maxStars > 0 && job.TotalStars >= maxStars
+}
+
+// masterPracticeHasStar 判断指定星级是否已出现在今日已挑战列表中。
+func masterPracticeHasStar(stars []int32, target int32) bool {
+	for _, s := range stars {
+		if s == target {
+			return true
+		}
+	}
+	return false
 }
 
 // masterPracticeJobDoneToday 判断方向今日 1~3 星是否均已挑战。

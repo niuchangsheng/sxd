@@ -524,3 +524,67 @@ func TestMemoryZoneRoutine_ReconnectsAfterBackPanelDrop(t *testing.T) {
 		t.Fatalf("重建后应回溯一次, got %d", backtracks.Load())
 	}
 }
+
+// TestMemoryZoneRoutine_BacktrackTimeoutNeverAutoRetries 验证 526/4 回溯请求超时时
+// 绝不自动重发：该接口首免次费 (20 元宝)，超时重发会导致第二次回溯扣元宝。
+func TestMemoryZoneRoutine_BacktrackTimeoutNeverAutoRetries(t *testing.T) {
+	mainPayload := encodeMemoryZoneMainPanel(protocol.MemoryZoneResultSuccess, []protocol.MemoryZoneCategory{
+		{Type: 3, HaveNum: 1, MaxNum: 3, GetAward: 0},
+	}, 0)
+	backPayload := encodeMemoryZoneBackPanel(protocol.MemoryZoneResultSuccess, []protocol.MemoryZonePartner{
+		{RoleID: 487, HaveScrap: 25, NeedScrap: 500},
+	}, 0, 1, 0, 0)
+
+	var backtrackCalls atomic.Int32
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(c2, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDMemoryZone,
+				}))
+			case protocol.ActionIDMemoryZoneMainPanel:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, mainPayload))
+			case protocol.ActionIDMemoryZoneBackPanel:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, backPayload))
+			case protocol.ActionIDMemoryZoneBacktrack:
+				backtrackCalls.Add(1)
+				// 模拟零点高峰响应延迟超时：不回包。
+			}
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID:     "role-mz-no-retry",
+		RoleName:   "回忆之境防重发",
+		ServerAddr: "mock-pipe",
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c1, nil
+		},
+		Authenticator: func(*client.RoleSession) error { return nil },
+	})
+	if err := sess.Start(context.Background()); err != nil {
+		t.Fatalf("start session: %v", err)
+	}
+	t.Cleanup(sess.Close)
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	ctx := kit.WithTimeoutOverride(context.Background(), 80*time.Millisecond)
+	err := NewMemoryZoneRoutine().Execute(ctx, sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("回溯超时应返回 CooldownError, got %v", err)
+	}
+	if got := backtrackCalls.Load(); got != 1 {
+		t.Fatalf("526/4 超时严禁自动重发（首免次费 20 元宝），实际发送 %d 次", got)
+	}
+}

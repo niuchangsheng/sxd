@@ -233,7 +233,10 @@ func NewMemoryZoneRoutine() scheduler.ActivityRoutine {
 				if jitter != nil {
 					_ = jitter.Wait(ctx)
 				}
-				btResp, err := caller.CallResync(
+				// 严禁对 526/4 使用 CallResync 自动重发：该接口首免次费 (20 元宝)，
+				// 2026-12-15 零点高峰期首包已落库但本地 8s 超时，自动重发触发了第二次回溯扣 20 元宝。
+				// 超时后直接冷却，下一轮重新查询面板确认 HasFreeBacktrack() 再决定是否回溯。
+				btResp, err := caller.Call(
 					protocol.BuildMemoryZoneBacktrackPacket(target.RoleID),
 					protocol.ActionIDMemoryZoneBacktrack,
 				)

@@ -130,16 +130,18 @@ func TestFarmSeedBuyBackoffPerRole(t *testing.T) {
 	}
 }
 
-// TestTryLegacyCoinTreePlanting 验证摇钱树次数 >0 时会完成伙伴资格检查并播种。
-//
-// 实机受免费次数 (count=0, 回包 12) 限制无法立即观察到成功；本测用 mock
-// 固定 count=1，验证 13/8 PASS(21) 后 13/5 返回 8(SUCCESS) 的完整链路。
-func TestTryLegacyCoinTreePlanting(t *testing.T) {
+// TestHerbGardenRoutine_NeverFallsBackToLegacyPlantHerbs 验证当新药园所有种子均需元宝计价
+// 且存在空闲土地时，绝不回退发送旧版 13/5 (plant_herbs) 或 13/12，严守 0 元宝红线。
+func TestHerbGardenRoutine_NeverFallsBackToLegacyPlantHerbs(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	t.Cleanup(func() {
 		_ = serverConn.Close()
 		_ = clientConn.Close()
 	})
+
+	var legacyPlantCalls atomic.Int32
+	var legacyCoinTreeCalls atomic.Int32
+	var buySeedCalls atomic.Int32
 	go func() {
 		for {
 			pkt, err := protocol.ReadPacket(serverConn)
@@ -147,38 +149,46 @@ func TestTryLegacyCoinTreePlanting(t *testing.T) {
 				return
 			}
 			switch pkt.ActionID {
+			case protocol.ActionIDPlayerGetFunctions:
+				_ = protocol.WritePacket(serverConn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+					protocol.FunctionIDFarm,
+					protocol.FunctionIDFarmNew,
+				}))
+			case protocol.ActionIDFarmGetInfo:
+				resp, _ := protocol.BuildFarmGetInfoResultPacket(protocol.FarmGetInfoResult{
+					Fields: []protocol.FarmField{{LandID: 58773, State: 1}},
+				})
+				_ = protocol.WritePacket(serverConn, resp)
+			case protocol.ActionIDFarmGetPlantState:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDFarmGetSeeds:
+				w := protocol.NewWriter()
+				w.WriteUint16(2)
+				// 线格式: SeedID, OwnedCount, RemainTimes, BuyNeedCoin, BuyNeedIngot
+				for _, id := range []int32{176, 169} {
+					w.WriteInt32(id).WriteInt32(0).WriteInt32(3).WriteInt32(0).WriteInt32(100)
+				}
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDFarmBuySeed:
+				buySeedCalls.Add(1)
+				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, []byte{0x08}))
 			case protocol.ActionIDFarmCoinTreeInfo:
+				legacyCoinTreeCalls.Add(1)
 				w := protocol.NewWriter()
-				w.WriteInt32(1) // count
-				w.WriteInt32(0) // remain buy
-				w.WriteInt32(2) // ingot
-				w.WriteInt32(0) // recover cd
+				w.WriteInt32(3).WriteInt32(0).WriteInt32(100).WriteInt32(0)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
-			case protocol.ActionIDFarmRoleList:
-				w := protocol.NewWriter()
-				w.WriteUint16(1)
-				w.WriteInt32(884402)
-				w.WriteString("伙伴")
-				w.WriteString("sign")
-				w.WriteInt32(94)
-				w.WriteInt64(1000)
-				w.WriteInt64(2000)
-				w.WriteInt32(1)
-				w.WriteInt32(2)
-				w.WriteInt32(3)
-				w.WriteUint8(1)
-				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
-			case protocol.ActionIDFarmCheckRoleState:
-				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.FarmCheckRoleStatePass}))
 			case protocol.ActionIDFarmPlantHerbs:
+				legacyPlantCalls.Add(1)
 				_ = protocol.WritePacket(serverConn, protocol.NewPacket(pkt.ActionID, []byte{protocol.FarmPlantSuccess}))
 			}
 		}
 	}()
 
 	sess := client.NewRoleSession(client.SessionConfig{
-		RoleID:     "role-legacy-farm-test",
-		RoleName:   "摇钱树测试",
+		RoleID:     "role-no-legacy-ingot-plant",
+		RoleName:   "药园红线守护",
 		ServerAddr: "mock-pipe",
 		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return clientConn, nil
@@ -193,26 +203,19 @@ func TestTryLegacyCoinTreePlanting(t *testing.T) {
 	for sess.State() != client.StateActive && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Coins = 10_000_000 })
 
-	planted, retryAfter := tryLegacyCoinTreePlanting(context.Background(), sess,
-		[]protocol.FarmField{{LandID: 162236, State: 1}}, time.Second)
-	if planted != 1 {
-		t.Fatalf("planted = %d, want 1", planted)
+	if err := NewHerbGardenRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute: %v", err)
 	}
-	if retryAfter != 0 {
-		t.Fatalf("retryAfter = %v, want 0", retryAfter)
+	if got := buySeedCalls.Load(); got != 0 {
+		t.Fatalf("元宝计价种子不得触发买种 13/23，实际发送 %d 次", got)
 	}
-}
-
-// TestFarmLegacyPlantBackoffPerRole 验证旧版播种退避按角色隔离。
-func TestFarmLegacyPlantBackoffPerRole(t *testing.T) {
-	until := time.Now().Add(time.Hour).Unix()
-	blockFarmLegacyPlant("role-legacy-s1", until)
-	if got := farmLegacyPlantBlockedUntil("role-legacy-s1"); got != until {
-		t.Fatalf("s1 backoff = %d, want %d", got, until)
+	if got := legacyCoinTreeCalls.Load(); got != 0 {
+		t.Fatalf("不得回退查询旧版摇钱树 13/12，实际发送 %d 次", got)
 	}
-	if got := farmLegacyPlantBlockedUntil("role-legacy-s0"); got != 0 {
-		t.Fatalf("s0 backoff = %d, want 0", got)
+	if got := legacyPlantCalls.Load(); got != 0 {
+		t.Fatalf("严禁发送旧版摇钱树播种 13/5（每次扣 100 元宝），实际发送 %d 次", got)
 	}
 }
 

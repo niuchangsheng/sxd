@@ -564,3 +564,107 @@ func TestMasterPracticeRoutine_FunctionNotOpenSkipsAndCoolsDown(t *testing.T) {
 		t.Fatalf("宗师修行未开放时不应发送 665/1，实际 %d 次", panelCalls.Load())
 	}
 }
+
+// TestMasterPracticeChallengeJob_SuccessWithoutPanelProgressTreatedAsDefeat 验证
+// 0x02990005 首字节返回 SUCCESS(0) 但刷新面板后星级未写入 TodayChallenge 时判定为战败。
+func TestMasterPracticeChallengeJob_SuccessWithoutPanelProgressTreatedAsDefeat(t *testing.T) {
+	job := protocol.MasterPracticeJobInfo{
+		JobID:          6,
+		TotalStars:     17,
+		TodayChallenge: []int32{1, 2},
+	}
+	challengeCalls := 0
+	panelCalls := 0
+	call := func(pkt *protocol.Packet, act uint32) (*protocol.Packet, error) {
+		switch act {
+		case protocol.ActionIDMasterPracticeChallenge:
+			challengeCalls++
+			return protocol.BuildMasterPracticeActionCodePacket(act, protocol.MasterPracticeResultSuccess), nil
+		case protocol.ActionIDMasterPracticePanel:
+			panelCalls++
+			return protocol.BuildMasterPracticePanelResultPacket(protocol.MasterPracticePanel{
+				Result:              protocol.MasterPracticeResultSuccess,
+				TodayChallengeTimes: 2,
+				Jobs:                []protocol.MasterPracticeJobInfo{job},
+			}), nil
+		default:
+			return nil, fmt.Errorf("unexpected action 0x%08X", act)
+		}
+	}
+
+	consumed, full, failed, err := masterPracticeChallengeJob(
+		context.Background(), job, 3, 0, "s0-tongchen", call)
+	if err != nil || full {
+		t.Fatalf("unexpected err/full: consumed=%d full=%v err=%v", consumed, full, err)
+	}
+	if !failed {
+		t.Fatal("面板星级未推进时应判定为战败 (failed=true)")
+	}
+	if consumed != 0 || challengeCalls != 1 || panelCalls != 1 {
+		t.Fatalf("战败不应计为成功消耗, consumed=%d challengeCalls=%d panelCalls=%d", consumed, challengeCalls, panelCalls)
+	}
+}
+
+// TestMasterPracticeRoutine_DefeatWithNoFallbackJobCoolsDown6h 验证唯一职业某星级战败后
+// 返回 6 小时冷却，不再每 2 小时反复误报挑战成功并空转。
+func TestMasterPracticeRoutine_DefeatWithNoFallbackJobCoolsDown6h(t *testing.T) {
+	repo := masterPracticeTestRepo(t)
+	job := protocol.MasterPracticeJobInfo{
+		JobID:          15,
+		TotalStars:     17,
+		TodayChallenge: []int32{1, 2},
+	}
+	var challengeCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket([]int32{
+				protocol.FunctionIDMasterPractice,
+			}))
+		case protocol.ActionIDMasterPracticePanel:
+			_ = protocol.WritePacket(conn, protocol.BuildMasterPracticePanelResultPacket(protocol.MasterPracticePanel{
+				Result:              protocol.MasterPracticeResultSuccess,
+				TodayChallengeTimes: 2,
+				Jobs:                []protocol.MasterPracticeJobInfo{job},
+			}))
+		case protocol.ActionIDLibraryArtifactStuntInfo:
+			w := protocol.NewWriter()
+			w.WriteUint16(1)
+			w.WriteInt32(15)
+			w.WriteInt32(101)
+			w.WriteInt32(101)
+			w.WriteUint8(1)
+			w.WriteUint8(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDMasterPracticeDeployInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildMasterPracticeDeployInfoResultPacket(protocol.MasterPracticeDeployInfo{
+				Result:      protocol.MasterPracticeResultSuccess,
+				DeployLevel: 1,
+				Roles: []protocol.MasterPracticeDeployRole{
+					{PlayerRoleID: 227943, IsMainRole: 1, RoleID: 511, RoleName: "飞羽男天师", RoleLevel: 300, IsDeploy: 1},
+				},
+				Grids: []protocol.MasterPracticeDeployGrid{
+					{GridTypeID: 1, PlayerRoleID: 227943},
+				},
+			}))
+		case protocol.ActionIDMasterPracticeChallenge:
+			challengeCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildMasterPracticeActionCodePacket(pkt.ActionID, protocol.MasterPracticeResultSuccess))
+		}
+	})
+	defer sess.Close()
+
+	cfg := DefaultMasterPracticeConfig()
+	cfg.DictRepo = repo
+	err := NewMasterPracticeRoutine(cfg).Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("无备选职业且当前星级战败时应返回 6h CooldownError, got %v", err)
+	}
+	if rem := time.Until(cd.Until); rem < 5*time.Hour+55*time.Minute || rem > 6*time.Hour+5*time.Second {
+		t.Fatalf("cooldown remaining = %v, want ~6h", rem)
+	}
+	if got := challengeCalls.Load(); got != 1 {
+		t.Fatalf("应仅挑战 star=3 一次后立即进入冷却，实际发送 %d 次", got)
+	}
+}

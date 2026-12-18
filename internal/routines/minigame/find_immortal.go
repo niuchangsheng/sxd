@@ -573,11 +573,18 @@ func NewAskFairyRoutine() scheduler.ActivityRoutine {
 				return nil
 			case protocol.AskFairyResultPackFull, protocol.AskFairyResultLinkFatePackFull:
 				return scheduler.ErrBagFull
+			case protocol.AskFairyResultFailed:
+				// 线上部分账号在面板显示 0/1 次时持续返回 FAILED(3)（官方客户端同样是空请求），
+				// 属服务端资格/状态限制；降级为 INFO 并冷却 6 小时，避免每 2 小时持续刷 WARN。
+				slog.Info("问灵暂不满足服务端条件，6 小时后再试",
+					"role_id", session.RoleID(),
+					"result", result,
+					"cur_level", info.CurLevel,
+					"random_awards", len(info.RandomAwards),
+				)
+				return scheduler.NewCooldown(6*time.Hour, "问灵服务端暂不可用")
 			default:
-				// 线上该账号持续返回 FAILED(3)（面板显示今日问灵 0/1 次、
-				// 官方客户端同样是空请求），判定为服务端资格限制：2 小时后再试，
-				// 避免每轮批次都重复请求并刷 WARN。
-				slog.Warn("问灵失败", "role_id", session.RoleID(), "result", result)
+				slog.Warn("问灵返回未预期结果码", "role_id", session.RoleID(), "result", result)
 				return scheduler.NewCooldown(2*time.Hour, "问灵失败")
 			}
 

@@ -344,12 +344,10 @@ func runAltarDraws(
 		slog.Info("轮回净地渡业台抽取请求", "role_id", session.RoleID(), "draws", draws,
 			"prev_act", fmt.Sprintf("0x%08X", session.LastActionID()),
 			"payload", fmt.Sprintf("% X", drawPkt.Payload))
-		// 抽取请求对 PrevAct 链敏感；首次无回包时按「最后收到的包」重同步重试一次。
-		// 852/16 被静默丢弃会污染整个会话的 Mod 4 上下文（2026-11-15 实测：
-		// 登录钩子抽取超时后，任务推图的 enter_town/get_sections 连续丢包）。
+		// 严禁对非幂等抽取写操作使用 CallWithPrevActResync 自动重发，
+		// 避免首包已落库但本地超时时二次触发消耗资源或元宝；超时后直接冷却等待下次巡检。
 		dCtx, dCancel := context.WithTimeout(ctx, 8*time.Second)
-		resp, rErr := session.CallWithPrevActResync(dCtx, 8*time.Second, drawPkt,
-			protocol.ActionIDEraRebirthLandDraw)
+		resp, rErr := session.Call(dCtx, drawPkt, protocol.ActionIDEraRebirthLandDraw)
 		dCancel()
 		if rErr != nil {
 			slog.Info("轮回净地渡业台抽取无回包", "role_id", session.RoleID(), "err", rErr)
