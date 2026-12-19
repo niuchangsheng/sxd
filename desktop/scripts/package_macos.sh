@@ -42,11 +42,7 @@ SRC_PNG="${DESKTOP_DIR}/assets/appicon.png"
 for sz in 16 32 128 256 512; do
   sips -z "${sz}" "${sz}" "${SRC_PNG}" --out "${ICONSET_DIR}/icon_${sz}x${sz}.png" >/dev/null
   dbl=$((sz * 2))
-  if [[ "${dbl}" -le 512 ]]; then
-    sips -z "${dbl}" "${dbl}" "${SRC_PNG}" --out "${ICONSET_DIR}/icon_${sz}x${sz}@2x.png" >/dev/null
-  else
-    cp "${SRC_PNG}" "${ICONSET_DIR}/icon_${sz}x${sz}@2x.png"
-  fi
+  sips -z "${dbl}" "${dbl}" "${SRC_PNG}" --out "${ICONSET_DIR}/icon_${sz}x${sz}@2x.png" >/dev/null
 done
 iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 rm -rf "${ICONSET_DIR}"
