@@ -148,6 +148,9 @@ type SessionConfig struct {
 	Authenticator AuthenticatorFunc
 	// RefreshCredentials 凭据自愈刷新回调：在网络闪断或会话重连前自动换取最新一次性 Hash 凭据
 	RefreshCredentials func(ctx context.Context, cfg *SessionConfig) error
+	// OnIngotChange 服务端推送元宝余额变化时触发的审计回调（0 元宝红线实时监控）。
+	// 在释放内部状态锁后同步调用，回调必须非阻塞。
+	OnIngotChange func(roleID string, before, after int64)
 }
 
 // RoleSession 代表与游戏服务器建立的长连接角色会话。
@@ -1295,6 +1298,42 @@ func (s *RoleSession) ReconnectNow() {
 	}
 	slog.Info("主动断开连接以重建服务端会话上下文", "role_id", s.cfg.RoleID)
 	s.intentionalReconnects.Add(1)
+}
+
+// NotifyNetworkChanged 通知底层网络环境发生切换（如 Android Wi-Fi/5G 切换或 macOS 休眠唤醒）。
+// 当会话处于活跃态且连接已存活超过 5 秒时，主动触发优雅重连，避免半开 TCP 僵死。
+func (s *RoleSession) NotifyNetworkChanged() {
+	if s == nil || s.State() != StateActive {
+		return
+	}
+	if since := s.ConnectionSince(); !since.IsZero() && time.Since(since) < 5*time.Second {
+		return
+	}
+	slog.Info("收到网络环境变化通知，触发主动重连以刷新会话", "role_id", s.RoleID())
+	s.ReconnectNow()
+}
+
+// ForceCredentialRefresh 绕过冷却窗口立即执行一次动态凭据刷新（用于外部热更新心动 Cookie）。
+// 调用成功后会重置换票退避计数；由调用方决定随后执行 Start 或 ReconnectNow。
+func (s *RoleSession) ForceCredentialRefresh(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.cfgMu.RLock()
+	hasRefresher := s.cfg.RefreshCredentials != nil
+	s.cfgMu.RUnlock()
+	if !hasRefresher {
+		return nil
+	}
+	if err := s.credRefreshCallMu.Lock(ctx); err != nil {
+		return err
+	}
+	err := s.runRefreshCredentials(ctx)
+	if err == nil {
+		s.markCredentialRefreshed()
+	}
+	s.credRefreshCallMu.Unlock()
+	return err
 }
 
 func (s *RoleSession) runLoop() {

@@ -4,7 +4,10 @@
 
 server:
   port: 8080
-  host: "127.0.0.1"
+  host: "127.0.0.1"             # 远程遥控（如 Tailscale IP）时必须同步配置 api_token（Fail-Closed）
+  node_name: ""                 # 可选节点可读名称（缺省自动取配置文件名）
+  api_token: ""                 # 控制面 Bearer Token（也可通过环境变量 SXD_API_TOKEN 注入）
+  # allowed_origins: []         # 可选 CORS 白名单（留空默认允许桌面/移动端跨端控制面）
 
 # 本地文件日志配置 (按大小与时间双维度自动轮转，每次启动也会归档一次旧日志)
 log:

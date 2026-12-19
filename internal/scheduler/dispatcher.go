@@ -120,3 +120,11 @@ func (d *Dispatcher) TriggerBatch(schedType ScheduleType) int {
 	return total
 }
 
+// TriggerRoutine 立即手动触发指定角色的单个任务，成功唤醒返回 true。
+func (d *Dispatcher) TriggerRoutine(roleID, name string) bool {
+	sched := d.GetRole(roleID)
+	if sched == nil {
+		return false
+	}
+	return sched.TriggerRoutine(name)
+}

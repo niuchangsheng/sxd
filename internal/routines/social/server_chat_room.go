@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"sxd-pie-ng/internal/client"
+	"sxd-pie-ng/internal/paths"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/scheduler"
 )
@@ -41,7 +42,17 @@ func DefaultServerChatRoomConfig() ServerChatRoomConfig {
 }
 
 // serverChatRoomStatePath 每日发送记账文件；测试可通过变量替换为临时路径。
-var serverChatRoomStatePath = filepath.Join("data", "runtime", "server_chat_room_state.json")
+var (
+	defaultServerChatRoomStatePath = filepath.Join("data", "runtime", "server_chat_room_state.json")
+	serverChatRoomStatePath        = defaultServerChatRoomStatePath
+)
+
+func resolveServerChatRoomStatePath() string {
+	if serverChatRoomStatePath == defaultServerChatRoomStatePath {
+		return paths.RuntimeFile("server_chat_room_state.json")
+	}
+	return serverChatRoomStatePath
+}
 
 var serverChatRoomStateMu sync.Mutex
 
@@ -52,7 +63,7 @@ type serverChatRoomState struct {
 
 func loadServerChatRoomState() serverChatRoomState {
 	state := serverChatRoomState{LastSentDate: make(map[string]string)}
-	data, err := os.ReadFile(serverChatRoomStatePath)
+	data, err := os.ReadFile(resolveServerChatRoomStatePath())
 	if err != nil {
 		return state
 	}
@@ -82,11 +93,12 @@ func markServerChatRoomSent(roleID string) {
 		slog.Warn("全网聊天室发送记账序列化失败", "role_id", roleID, "err", err)
 		return
 	}
-	if dir := filepath.Dir(serverChatRoomStatePath); dir != "" {
+	statePath := resolveServerChatRoomStatePath()
+	if dir := filepath.Dir(statePath); dir != "" {
 		_ = os.MkdirAll(dir, 0o755)
 	}
-	if err := os.WriteFile(serverChatRoomStatePath, data, 0o644); err != nil {
-		slog.Warn("全网聊天室发送记账写入失败", "role_id", roleID, "err", err)
+	if err := os.WriteFile(statePath, data, 0o644); err != nil {
+		slog.Warn("全网聊天室发送记账写入失败", "role_id", roleID, "path", statePath, "err", err)
 	}
 }
 

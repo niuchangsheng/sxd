@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite"
+
+	"sxd-pie-ng/internal/paths"
 )
 
 var (
@@ -51,6 +54,11 @@ type Repository interface {
 	GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error)
 	SearchItems(keyword string) ([]*Item, error)
 	Close() error
+}
+
+// DaoyuanShopLister 提供道缘/VIP 商店全量商品列表查询能力，供控制面 UI 搜索与可视化配置使用。
+type DaoyuanShopLister interface {
+	ListDaoyuanShopItems() ([]*DaoyuanShopItem, error)
 }
 
 // WishpoolAward 表示天帝宝库/许愿池大奖条目元数据 (来源 TreasureHouseTypeData.objHouseAward)。
@@ -125,6 +133,7 @@ func ResolveDatabasePath(customPath string) (string, error) {
 	}
 
 	candidates := []string{
+		paths.DataFile("gamedata.db"),
 		filepath.Join("data", "gamedata.db"),
 		filepath.Join("..", "data", "gamedata.db"),
 		filepath.Join("..", "..", "data", "gamedata.db"),
@@ -147,8 +156,8 @@ func NewRepository(dbPath string) (Repository, error) {
 		return nil, err
 	}
 
-	// 1. 构建只读挂载连接串
-	dsn := fmt.Sprintf("file:%s?mode=ro&cache=shared", filepath.ToSlash(actualPath))
+	// 1. 构建只读不可变挂载连接串（免 WAL/SHM 锁文件，适配 Android/只读沙箱目录）
+	dsn := fmt.Sprintf("file:%s?mode=ro&immutable=1&cache=shared", filepath.ToSlash(actualPath))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("dictionary: 打开 SQLite 失败: %w", err)
@@ -893,4 +902,24 @@ func (r *sqliteRepository) GetDaoyuanShopItem(id int32) (*DaoyuanShopItem, error
 	}
 	cp := *it
 	return &cp, nil
+}
+
+// ListDaoyuanShopItems 返回道缘/VIP 商店全部商品条目副本（按表主键 id 升序）。
+func (r *sqliteRepository) ListDaoyuanShopItems() ([]*DaoyuanShopItem, error) {
+	_, err := r.GetDaoyuanShopItem(-1)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+
+	r.cacheMu.RLock()
+	cached := r.daoyuanShopCache
+	r.cacheMu.RUnlock()
+
+	out := make([]*DaoyuanShopItem, 0, len(cached))
+	for _, it := range cached {
+		cp := *it
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }

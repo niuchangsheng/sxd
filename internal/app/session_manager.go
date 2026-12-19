@@ -1,0 +1,162 @@
+package app
+
+import (
+	"fmt"
+	"sync"
+	"time"
+
+	"sxd-pie-ng/internal/client"
+	"sxd-pie-ng/internal/web"
+)
+
+type managedSession struct {
+	sess      *client.RoleSession
+	info      web.RoleInfo
+	autoLogin bool
+}
+
+// SessionManager 统一管理所有角色会话的运行时观测、重连与网络切换通知。
+// 实现 web.RoleProvider 与 web.RoleController 接口。
+type SessionManager struct {
+	mu      sync.RWMutex
+	entries []*managedSession
+	byID    map[string]*managedSession
+}
+
+// NewSessionManager 创建角色会话管理器。
+func NewSessionManager() *SessionManager {
+	return &SessionManager{
+		byID: make(map[string]*managedSession),
+	}
+}
+
+// Add 注册角色会话及其基础展示信息。
+func (m *SessionManager) Add(sess *client.RoleSession, info web.RoleInfo, autoLogin bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ent := &managedSession{
+		sess:      sess,
+		info:      info,
+		autoLogin: autoLogin,
+	}
+	m.entries = append(m.entries, ent)
+	m.byID[info.RoleID] = ent
+}
+
+// CloseAll 关闭所有已纳管的角色会话。
+func (m *SessionManager) CloseAll() {
+	m.mu.RLock()
+	sessions := make([]*client.RoleSession, 0, len(m.entries))
+	for _, ent := range m.entries {
+		if ent.sess != nil {
+			sessions = append(sessions, ent.sess)
+		}
+	}
+	m.mu.RUnlock()
+	for _, sess := range sessions {
+		sess.Close()
+	}
+}
+
+// ListRoles 返回包含实时连接健康度、例程健康度与角色核心资产快照的完整列表。
+func (m *SessionManager) ListRoles() []web.RoleInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	res := make([]web.RoleInfo, len(m.entries))
+	for i, ent := range m.entries {
+		r := ent.info
+		if ent.sess != nil {
+			r.State = ent.sess.State().String()
+			metrics := ent.sess.Metrics()
+			r.Health = &web.ConnectionHealth{
+				ConnGeneration:        metrics.ConnGeneration,
+				ConnAgeSec:            metrics.ConnAgeSec,
+				LastRxAgeSec:          metrics.LastRxAgeSec,
+				PassiveDisconnects:    metrics.PassiveDisconnects,
+				IntentionalReconnects: metrics.IntentionalReconnects,
+				HandshakeFailures:     metrics.HandshakeFailures,
+				StaleProbeTriggers:    metrics.StaleProbeTriggers,
+				CrossSessionActive:    metrics.CrossSessionActive,
+				PlayerStateSynced:     metrics.PlayerStateSynced,
+				ContextSwitches:       metrics.ContextSwitches,
+				ControlPlaneCalls:     metrics.ControlPlaneCalls,
+				QuarantinedRoutines:   metrics.QuarantinedRoutines,
+				LastDisconnectReason:  metrics.LastDisconnectReason,
+			}
+
+			ps := ent.sess.GetPlayerState()
+			if metrics.PlayerStateSynced || ps.Level > 0 || ps.VIP > 0 || ps.Coins > 0 || ps.Ingots > 0 || ps.Stamina > 0 {
+				r.Assets = &web.RoleAssets{
+					Level:         ps.Level,
+					VIP:           ps.VIP,
+					Coins:         ps.Coins,
+					Ingots:        ps.Ingots,
+					Stamina:       ps.Stamina,
+					MaxStamina:    ps.MaxStamina,
+					Experience:    ps.Experience,
+					MaxExperience: ps.MaxExperience,
+					TownID:        ps.TownID,
+				}
+			}
+
+			for _, rh := range ent.sess.RoutineHealth() {
+				item := web.RoutineHealth{
+					RoutineID:        rh.RoutineID,
+					SilentDrops:      rh.SilentDrops,
+					ContextResets:    rh.ContextResets,
+					ControlCalls:     rh.ControlCalls,
+					QuarantineReason: rh.QuarantineReason,
+				}
+				if !rh.LastSilentDrop.IsZero() {
+					item.LastSilentDrop = rh.LastSilentDrop.Format(time.RFC3339)
+				}
+				if !rh.QuarantinedUntil.IsZero() {
+					item.QuarantinedUntil = rh.QuarantinedUntil.Format(time.RFC3339)
+				}
+				r.RoutineHealth = append(r.RoutineHealth, item)
+			}
+		}
+		res[i] = r
+	}
+	return res
+}
+
+// ReconnectRole 主动触发指定角色会话重连。
+func (m *SessionManager) ReconnectRole(roleID string) error {
+	m.mu.RLock()
+	ent, ok := m.byID[roleID]
+	m.mu.RUnlock()
+	if !ok || ent == nil || ent.sess == nil {
+		return fmt.Errorf("未知角色 %q", roleID)
+	}
+	ent.sess.ReconnectNow()
+	return nil
+}
+
+// NotifyNetworkChanged 向所有活跃角色会话广播底层网络切换事件。
+func (m *SessionManager) NotifyNetworkChanged() {
+	m.mu.RLock()
+	sessions := make([]*client.RoleSession, 0, len(m.entries))
+	for _, ent := range m.entries {
+		if ent.sess != nil {
+			sessions = append(sessions, ent.sess)
+		}
+	}
+	m.mu.RUnlock()
+	for _, sess := range sessions {
+		sess.NotifyNetworkChanged()
+	}
+}
+
+func (m *SessionManager) accountSessionsSnapshot(accountIndex int) []*managedSession {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []*managedSession
+	for _, ent := range m.entries {
+		if ent.info.AccountIndex == accountIndex {
+			out = append(out, ent)
+		}
+	}
+	return out
+}

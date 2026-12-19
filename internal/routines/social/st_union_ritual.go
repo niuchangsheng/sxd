@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"sxd-pie-ng/internal/client"
+	"sxd-pie-ng/internal/paths"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
@@ -42,7 +43,17 @@ var stUnionNoFactionLoadOnce sync.Once
 const stUnionNoFactionCache = 12 * time.Hour
 
 // stUnionNoFactionFilePath 负缓存持久化路径（空字符串禁用，单测使用）。
-var stUnionNoFactionFilePath = "data/runtime/st_union_no_faction.json"
+var (
+	defaultStUnionNoFactionFilePath = "data/runtime/st_union_no_faction.json"
+	stUnionNoFactionFilePath        = defaultStUnionNoFactionFilePath
+)
+
+func resolveStUnionNoFactionFilePath() string {
+	if stUnionNoFactionFilePath == defaultStUnionNoFactionFilePath {
+		return paths.RuntimeFile("st_union_no_faction.json")
+	}
+	return stUnionNoFactionFilePath
+}
 
 func stUnionNoFactionRoleKey(session *client.RoleSession) string {
 	return session.RoleID()
@@ -53,7 +64,7 @@ func loadStUnionNoFaction() {
 	if stUnionNoFactionFilePath == "" {
 		return
 	}
-	b, err := os.ReadFile(stUnionNoFactionFilePath)
+	b, err := os.ReadFile(resolveStUnionNoFactionFilePath())
 	if err != nil {
 		return
 	}
@@ -88,8 +99,9 @@ func saveStUnionNoFaction() {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(stUnionNoFactionFilePath), 0o755)
-	_ = os.WriteFile(stUnionNoFactionFilePath, b, 0o644)
+	noFactionPath := resolveStUnionNoFactionFilePath()
+	_ = os.MkdirAll(filepath.Dir(noFactionPath), 0o755)
+	_ = os.WriteFile(noFactionPath, b, 0o644)
 }
 
 // stUnionNoFactionRecheckAt 返回该角色「服务端已明确答复未加入仙盟」的缓存到期时间。
@@ -134,7 +146,17 @@ var stUnionTicketBuyDisabled atomic.Bool
 // stUnionTicketStatePath 记录「买了挑战券仍然提示次数已用完」的日期，
 // 跨进程持久化（与 server_chat_room_state.json 同样的做法），避免每次
 // 重启后又白买一张券。
-const stUnionTicketStatePath = "data/runtime/st_union_ticket_state.json"
+var (
+	defaultStUnionTicketStatePath = "data/runtime/st_union_ticket_state.json"
+	stUnionTicketStatePath        = defaultStUnionTicketStatePath
+)
+
+func resolveStUnionTicketStatePath() string {
+	if stUnionTicketStatePath == defaultStUnionTicketStatePath {
+		return paths.RuntimeFile("st_union_ticket_state.json")
+	}
+	return stUnionTicketStatePath
+}
 
 // stUnionTicketIneffectiveDay 内存缓存，文件不可用时的兜底。
 var stUnionTicketIneffectiveDay atomic.Value // string
@@ -143,7 +165,7 @@ func stUnionTicketIneffective(today string) bool {
 	if v, _ := stUnionTicketIneffectiveDay.Load().(string); v == today {
 		return true
 	}
-	b, err := os.ReadFile(stUnionTicketStatePath)
+	b, err := os.ReadFile(resolveStUnionTicketStatePath())
 	if err != nil {
 		return false
 	}
@@ -158,10 +180,11 @@ func stUnionTicketIneffective(today string) bool {
 
 func markStUnionTicketIneffective(today string) {
 	stUnionTicketIneffectiveDay.Store(today)
-	_ = os.MkdirAll(filepath.Dir(stUnionTicketStatePath), 0o755)
+	ticketPath := resolveStUnionTicketStatePath()
+	_ = os.MkdirAll(filepath.Dir(ticketPath), 0o755)
 	b, _ := json.Marshal(map[string]string{"ineffective_date": today})
-	if err := os.WriteFile(stUnionTicketStatePath, b, 0o644); err != nil {
-		slog.Info("写入仙盟挑战券状态失败", "path", stUnionTicketStatePath, "err", err)
+	if err := os.WriteFile(ticketPath, b, 0o644); err != nil {
+		slog.Info("写入仙盟挑战券状态失败", "path", ticketPath, "err", err)
 	}
 }
 

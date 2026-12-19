@@ -1,12 +1,11 @@
-// Package main 验证按角色隔离的玩法开关管理器。
-//
-// @author Ateng
-// @since 2026-11-06
-package main
+package app
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
+	"sxd-pie-ng/internal/config"
 	"sxd-pie-ng/internal/routines"
 	"sxd-pie-ng/internal/scheduler"
 	"sxd-pie-ng/internal/web"
@@ -27,11 +26,10 @@ func TestRoutineManager_PerRoleToggleIsolation(t *testing.T) {
 	factory.RegisterAll(s0, enabled0)
 	factory.RegisterAll(s1, enabled1)
 
-	rm := newRoutineManager(map[string]bool{"treasure_house": true})
-	rm.registerRole("s0-遁一", "s0", s0, enabled0, factory)
-	rm.registerRole("s1-小号", "s1", s1, enabled1, factory)
+	rm := NewRoutineManager(map[string]bool{"treasure_house": true})
+	rm.RegisterRole("s0-遁一", "s0", s0, enabled0, factory)
+	rm.RegisterRole("s1-小号", "s1", s1, enabled1, factory)
 
-	// 聚合视图：任一角色启用即视为运行中，并给出每角色明细。
 	agg := findRoutine(t, rm.ListRoutines(""), "treasure_house")
 	if !agg.Enabled {
 		t.Error("expected aggregate treasure_house enabled because s0 has it on")
@@ -40,7 +38,6 @@ func TestRoutineManager_PerRoleToggleIsolation(t *testing.T) {
 		t.Fatalf("expected 2 role details, got %d", len(agg.Roles))
 	}
 
-	// 仅切换 s1，s0 不受影响。
 	if err := rm.ToggleRoutine("s1-小号", "treasure_house", true); err != nil {
 		t.Fatalf("toggle s1 failed: %v", err)
 	}
@@ -51,7 +48,6 @@ func TestRoutineManager_PerRoleToggleIsolation(t *testing.T) {
 		}
 	}
 
-	// 全局开关同步所有角色。
 	if err := rm.ToggleRoutine("", "arena", true); err != nil {
 		t.Fatalf("global toggle failed: %v", err)
 	}
@@ -66,8 +62,8 @@ func TestRoutineManager_PerRoleToggleIsolation(t *testing.T) {
 func TestRoutineManager_RoleQueryAndUnknownRole(t *testing.T) {
 	factory := routines.NewRegistryFactory(nil, nil)
 	s0 := newTestRoleScheduler(t, "s0-遁一")
-	rm := newRoutineManager(nil)
-	rm.registerRole("s0-遁一", "s0", s0, map[string]bool{"herb_garden": true}, factory)
+	rm := NewRoutineManager(nil)
+	rm.RegisterRole("s0-遁一", "s0", s0, map[string]bool{"herb_garden": true}, factory)
 
 	list := rm.ListRoutines("s0-遁一")
 	herb := findRoutine(t, list, "herb_garden")
@@ -91,8 +87,8 @@ func TestRoutineManager_EnableRegistersRoutineAtRuntime(t *testing.T) {
 	enabled := map[string]bool{"herb_garden": true, "arena": false}
 	factory.RegisterAll(sched, enabled)
 
-	rm := newRoutineManager(enabled)
-	rm.registerRole("s0-遁一", "s0", sched, enabled, factory)
+	rm := NewRoutineManager(enabled)
+	rm.RegisterRole("s0-遁一", "s0", sched, enabled, factory)
 
 	if _, _, _, found := sched.GetRoutineState("arena"); found {
 		t.Fatal("arena should not be registered while disabled at startup")
@@ -105,13 +101,69 @@ func TestRoutineManager_EnableRegistersRoutineAtRuntime(t *testing.T) {
 	}
 }
 
+func TestRoutineManager_TriggerAndPersist(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "test.yaml")
+	yamlContent := `
+server:
+  host: "127.0.0.1"
+  port: 8080
+accounts:
+  - platform: "xindong"
+    username: "u1"
+    roles:
+      - server_id: "s0"
+        role_name: "大号"
+scheduler:
+  routines:
+    herb_garden: true
+    arena: false
+`
+	if err := os.WriteFile(cfgPath, []byte(yamlContent), 0o600); err != nil {
+		t.Fatalf("write yaml: %v", err)
+	}
+
+	factory := routines.NewRegistryFactory(nil, nil)
+	sched := newTestRoleScheduler(t, "s0-大号")
+	enabled := map[string]bool{"herb_garden": true, "arena": false}
+	factory.RegisterAll(sched, enabled)
+
+	rm := NewRoutineManager(enabled)
+	rm.SetConfigPath(cfgPath)
+	rm.RegisterRole("s0-大号", "s0", sched, enabled, factory)
+
+	// 启用玩法触发成功
+	if err := rm.TriggerRoutine("s0-大号", "herb_garden"); err != nil {
+		t.Fatalf("TriggerRoutine(herb_garden) failed: %v", err)
+	}
+	// 未启用玩法触发返回明确错误
+	if err := rm.TriggerRoutine("s0-大号", "arena"); err == nil {
+		t.Fatal("expected error triggering disabled routine arena")
+	}
+
+	// 持久化开启 arena 写入 server_overrides.s0.routines.arena
+	if err := rm.ToggleRoutineWithPersist("s0-大号", "arena", true, true); err != nil {
+		t.Fatalf("ToggleRoutineWithPersist failed: %v", err)
+	}
+	reloaded, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("reload config failed: %v", err)
+	}
+	eff, err := reloaded.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatalf("EffectiveScheduler failed: %v", err)
+	}
+	if !eff.Routines["arena"] {
+		t.Fatalf("expected persisted s0 arena=true, got false")
+	}
+}
+
 func TestRoutineManager_ApplyPresetPerRole(t *testing.T) {
 	factory := routines.NewRegistryFactory(nil, nil)
 	s0 := newTestRoleScheduler(t, "s0-遁一")
 	s1 := newTestRoleScheduler(t, "s1-小号")
-	rm := newRoutineManager(nil)
-	rm.registerRole("s0-遁一", "s0", s0, map[string]bool{"arena": false}, factory)
-	rm.registerRole("s1-小号", "s1", s1, map[string]bool{"arena": false}, factory)
+	rm := NewRoutineManager(nil)
+	rm.RegisterRole("s0-遁一", "s0", s0, map[string]bool{"arena": false}, factory)
+	rm.RegisterRole("s1-小号", "s1", s1, map[string]bool{"arena": false}, factory)
 
 	if err := rm.ApplyPreset("s0-遁一", "all"); err != nil {
 		t.Fatalf("apply preset s0 failed: %v", err)

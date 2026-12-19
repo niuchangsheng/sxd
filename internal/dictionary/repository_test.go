@@ -283,3 +283,28 @@ func TestRepository_Queries(t *testing.T) {
 		}
 	})
 }
+
+func TestListDaoyuanShopItems(t *testing.T) {
+	repo, err := dictionary.NewRepository("")
+	if err != nil {
+		t.Fatalf("NewRepository: %v", err)
+	}
+	defer repo.Close()
+
+	lister, ok := repo.(dictionary.DaoyuanShopLister)
+	if !ok {
+		t.Fatal("sqliteRepository should implement DaoyuanShopLister")
+	}
+	items, err := lister.ListDaoyuanShopItems()
+	if err != nil {
+		t.Fatalf("ListDaoyuanShopItems: %v", err)
+	}
+	if len(items) == 0 {
+		t.Fatal("expected non-empty daoyuanshop items")
+	}
+	for i := 1; i < len(items); i++ {
+		if items[i].ID <= items[i-1].ID {
+			t.Fatalf("items not strictly sorted by ID at %d: %d <= %d", i, items[i].ID, items[i-1].ID)
+		}
+	}
+}

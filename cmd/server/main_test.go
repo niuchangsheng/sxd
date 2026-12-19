@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"sxd-pie-ng/internal/app"
 	"sxd-pie-ng/internal/web"
 )
 
@@ -34,7 +35,6 @@ func TestRun_InvalidConfig(t *testing.T) {
 }
 
 func TestRun_FullBootstrapAndGracefulShutdown(t *testing.T) {
-	// 获取一个动态分配的空闲端口，避免与常驻服务端口冲突
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen free port failed: %v", err)
@@ -69,13 +69,12 @@ scheduler:
     max_seconds: 0.2
 `, freePort, logDir)
 	tmpConfig := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(tmpConfig, []byte(testYaml), 0644); err != nil {
+	if err := os.WriteFile(tmpConfig, []byte(testYaml), 0o644); err != nil {
 		t.Fatalf("write tmpConfig failed: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 
-	// 100ms 后触发优雅停机
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		cancel()
@@ -100,12 +99,9 @@ func TestMultiHandler_DebugFilter(t *testing.T) {
 	stdoutHandler := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})
 	logBuf := web.NewLogBuffer(10)
 
-	multiH := &multiHandler{
-		handlers: []slog.Handler{stdoutHandler, logBuf},
-	}
+	multiH := app.NewMultiHandler(stdoutHandler, logBuf)
 	logger := slog.New(multiH)
 
-	// 发送一条 Debug 日志，验证屏幕和 LogBuffer 均被过滤拦截
 	logger.Debug("这条debug日志屏幕不应显示", "test_key", "debug_val")
 
 	if buf.Len() > 0 {
@@ -115,7 +111,6 @@ func TestMultiHandler_DebugFilter(t *testing.T) {
 		t.Fatalf("期望LogBuffer中无Debug日志，实际条数: %d", len(logBuf.GetLogs()))
 	}
 
-	// 发送一条 Info 业务日志，验证正常输出
 	logger.Info("这条info业务日志应该正常显示", "role_id", "test-role")
 	if !strings.Contains(buf.String(), "这条info业务日志应该正常显示") {
 		t.Fatalf("期望屏幕包含 Info 日志，实际输出: %s", buf.String())

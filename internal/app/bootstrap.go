@@ -1,10 +1,4 @@
-// Package main 提供神仙道助手服务端主入口与运行时生命周期管理。
-//
-// 本文件负责把区服生效的调度配置装配为独立的玩法注册工厂与开关矩阵。
-//
-// @author Ateng
-// @since 2026-11-06
-package main
+package app
 
 import (
 	"strings"
@@ -20,9 +14,9 @@ import (
 	"sxd-pie-ng/internal/routines/social"
 )
 
-// buildRoutineEnabledMap 将预设与显式开关合并为玩法启用矩阵。
+// BuildRoutineEnabledMap 将预设与显式开关合并为玩法启用矩阵。
 // dungeon 与 dungeon_sweep 互为兼容别名。
-func buildRoutineEnabledMap(sc config.SchedulerConfig) map[string]bool {
+func BuildRoutineEnabledMap(sc config.SchedulerConfig) map[string]bool {
 	enabled := make(map[string]bool)
 	if strings.EqualFold(sc.Preset, "all") {
 		for _, d := range routines.GetAllDefinitions() {
@@ -45,10 +39,10 @@ func buildRoutineEnabledMap(sc config.SchedulerConfig) map[string]bool {
 	return enabled
 }
 
-// applyCanaryPolicy 把灰度玩法限制在 role.canary=true 的角色上。
+// ApplyCanaryPolicy 把灰度玩法限制在 role.canary=true 的角色上。
 // 非灰度角色即使全局开启，也会强制关闭 canary_routines 中列出的玩法，
 // 避免新实现首次上线影响存量业务。canary_routines 为空时不做限制。
-func applyCanaryPolicy(enabled map[string]bool, canaryRoutines []string, roleCanary bool) {
+func ApplyCanaryPolicy(enabled map[string]bool, canaryRoutines []string, roleCanary bool) {
 	if roleCanary || len(canaryRoutines) == 0 {
 		return
 	}
@@ -61,9 +55,9 @@ func applyCanaryPolicy(enabled map[string]bool, canaryRoutines []string, roleCan
 	}
 }
 
-// newRegistryFactory 根据区服生效配置构建独立玩法工厂。
+// NewRegistryFactory 根据区服生效配置构建独立玩法工厂。
 // 同一区服的多个角色可以共享同一个工厂 (工厂在装配完成后只读)。
-func newRegistryFactory(
+func NewRegistryFactory(
 	sc config.SchedulerConfig,
 	qaEngine qa.Engine,
 	dictRepo dictionary.Repository,
@@ -135,6 +129,7 @@ func newRegistryFactory(
 		fwCfg.SellLowPillScrolls = *sc.FactionWheel.SellLowPillScrolls
 	}
 	factory.SetFactionLuckyWheelConfig(fwCfg)
+
 	// 3.2 全网聊天室每日表情发言配置 (默认 1 号表情包第 16 个表情)
 	crCfg := social.DefaultServerChatRoomConfig()
 	if sc.ServerChatRoom.EipNum != "" {
@@ -253,7 +248,6 @@ func newRegistryFactory(
 	if sc.Pilgrimage.MaxProbeTargets > 0 {
 		pCfg.MaxProbeTargets = sc.Pilgrimage.MaxProbeTargets
 	}
-	// 未配置 force_saint_area 时保持 SaintAreaAuto (按圣域功能开放自动判定)。
 	if sc.Pilgrimage.ForceSaintArea != nil {
 		if *sc.Pilgrimage.ForceSaintArea {
 			pCfg.SaintAreaFallback = farming.SaintAreaForceOnly
@@ -283,8 +277,8 @@ func newRegistryFactory(
 	return factory
 }
 
-// resolveServerAddr 解析区服网关地址；sandbox/空值走已知静态映射。
-func resolveServerAddr(role config.RoleConfig) string {
+// ResolveServerAddr 解析区服网关地址；sandbox/空值走已知静态映射。
+func ResolveServerAddr(role config.RoleConfig) string {
 	serverAddr := role.ServerAddr
 	if serverAddr != "" && serverAddr != "sandbox" {
 		return serverAddr

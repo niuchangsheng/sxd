@@ -1,7 +1,3 @@
-// Package web 提供基于 Go 内嵌文件系统（go:embed）的 Web 控制台服务，支持本地配置与实时日志监视。
-//
-// @author Ateng
-// @since 2026-10-08
 package web
 
 import (
@@ -14,6 +10,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -49,20 +47,41 @@ type RoutineHealth struct {
 	QuarantineReason string `json:"quarantine_reason,omitempty"`
 }
 
-// RoleInfo 角色状态展示结构体
-type RoleInfo struct {
-	RoleID   string            `json:"role_id"`
-	RoleName string            `json:"role_name"`
-	ServerID string            `json:"server_id"`
-	State    string            `json:"state"`
-	Health   *ConnectionHealth `json:"health,omitempty"`
-	// RoutineHealth 按例程的静默丢包/上下文重建/隔离状态；空切片省略。
-	RoutineHealth []RoutineHealth `json:"routine_health,omitempty"`
+// RoleAssets 角色核心实时资产快照（供多节点聚合仪表盘展示）。
+type RoleAssets struct {
+	Level           int   `json:"level"`
+	VIP             int   `json:"vip"`
+	Coins           int64 `json:"coins"`
+	Ingots          int64 `json:"ingots"`
+	Stamina         int   `json:"stamina"`
+	MaxStamina      int   `json:"max_stamina"`
+	Experience      int64 `json:"experience"`
+	MaxExperience   int64 `json:"max_experience"`
+	TownID          int   `json:"town_id"`
+	IngotDeltaToday int64 `json:"ingot_delta_today"`
 }
 
-// RoleProvider 角色信息提供器接口
+// RoleInfo 角色状态展示结构体。
+type RoleInfo struct {
+	RoleID        string            `json:"role_id"`
+	RoleName      string            `json:"role_name"`
+	ServerID      string            `json:"server_id"`
+	Platform      string            `json:"platform,omitempty"`
+	AccountIndex  int               `json:"account_index"`
+	State         string            `json:"state"`
+	Assets        *RoleAssets       `json:"assets,omitempty"`
+	Health        *ConnectionHealth `json:"health,omitempty"`
+	RoutineHealth []RoutineHealth   `json:"routine_health,omitempty"`
+}
+
+// RoleProvider 角色信息提供器接口。
 type RoleProvider interface {
 	ListRoles() []RoleInfo
+}
+
+// RoleController 角色控制接口（主动重连等写操作）。
+type RoleController interface {
+	ReconnectRole(roleID string) error
 }
 
 // RoleRoutineStatus 单个角色下某个玩法的运行状态 (多区服控制台展示用)。
@@ -74,46 +93,114 @@ type RoleRoutineStatus struct {
 	CoolingUntil string `json:"cooling_until,omitempty"`
 }
 
-// RoutineStatus 玩法运行与配置状态
+// RoutineStatus 玩法运行与配置状态。
 type RoutineStatus struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Domain       string `json:"domain"`
-	Schedule     string `json:"schedule"`
-	Description  string `json:"description"`
-	Enabled      bool   `json:"enabled"`
-	State        string `json:"state"` // "Active", "Cooling", "Disabled"
-	CoolingUntil string `json:"cooling_until,omitempty"`
-	// Roles 按角色拆分的明细；仅聚合查询 (role_id 为空) 时返回。
-	Roles []RoleRoutineStatus `json:"roles,omitempty"`
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Domain       string              `json:"domain"`
+	Schedule     string              `json:"schedule"`
+	Description  string              `json:"description"`
+	Enabled      bool                `json:"enabled"`
+	State        string              `json:"state"` // "Active", "Cooling", "Disabled"
+	CoolingUntil string              `json:"cooling_until,omitempty"`
+	Roles        []RoleRoutineStatus `json:"roles,omitempty"`
 }
 
 // RoutineProvider 玩法管理器接口。
-//
-// roleID 为空表示对所有角色生效 (全局开关)；指定 roleID 时只影响该角色，
-// 用于多区服/多角色场景下互不干扰的独立开关。
 type RoutineProvider interface {
 	ListRoutines(roleID string) []RoutineStatus
 	ToggleRoutine(roleID, id string, enabled bool) error
 	ApplyPreset(roleID, preset string) error
 }
 
-// Server Web 控制台与管理 API 服务
+// RoutineTrigger 手动单次触发玩法与持久化开关的可选扩展接口。
+type RoutineTrigger interface {
+	TriggerRoutine(roleID, id string) error
+}
+
+// RoutinePersister 可选的玩法开关持久化接口。
+type RoutinePersister interface {
+	ToggleRoutineWithPersist(roleID, id string, enabled, persist bool) error
+}
+
+// ShopItemInfo 供 UI 商店选择器展示的道缘/VIP 商店商品元数据。
+type ShopItemInfo struct {
+	ID           int32  `json:"id"`
+	ItemID       int32  `json:"item_id"`
+	Name         string `json:"name"`
+	Sign         string `json:"sign,omitempty"`
+	Tab          string `json:"tab"`
+	NeedVIP      int32  `json:"need_vip"`
+	ItemCount    int32  `json:"item_count"`
+	ItemNum      int32  `json:"item_num"`
+	IsMaxLimit   bool   `json:"is_max_limit"`
+	CoinPrice    int32  `json:"coin_price"`
+	DaoYuanPrice int32  `json:"daoyuan_price"`
+	IngotPrice   int32  `json:"ingot_price"`
+	IngotOnly    bool   `json:"ingot_only"`
+	Currency     string `json:"currency"` // "coin" / "daoyuan" / "ingot" / "free"
+}
+
+// ShopCatalogProvider 商店目录查询接口。
+type ShopCatalogProvider interface {
+	SearchShopItems(query string) ([]ShopItemInfo, error)
+}
+
+// SanitizedAccount 脱敏后的账号视图（永不暴露明文密码与完整 Cookie）。
+type SanitizedAccount struct {
+	Index      int      `json:"index"`
+	Platform   string   `json:"platform"`
+	Username   string   `json:"username"`
+	HasCookie  bool     `json:"has_cookie"`
+	CookieHint string   `json:"cookie_hint,omitempty"`
+	Roles      []string `json:"roles"`
+}
+
+// SanitizedConfig 脱敏后的节点配置快照。
+type SanitizedConfig struct {
+	ConfigPath string             `json:"config_path,omitempty"`
+	NodeName   string             `json:"node_name"`
+	Host       string             `json:"host"`
+	Port       int                `json:"port"`
+	Accounts   []SanitizedAccount `json:"accounts"`
+	RawYAML    string             `json:"raw_yaml,omitempty"`
+}
+
+// ConfigController 控制面配置管理与心动 Cookie 热更新接口。
+type ConfigController interface {
+	GetSanitizedConfig() (*SanitizedConfig, error)
+	ValidateRawYAML(raw string) error
+	SaveRawYAML(raw string) error
+	UpdateAccountCookie(accountIndex int, cookie string) error
+}
+
+// Server Web 控制台与 /api/v1 控制面服务。
 type Server struct {
-	host            string
-	port            int
-	roleProvider    RoleProvider
-	routineProvider RoutineProvider
-	logBuffer       *LogBuffer
-	version         string
+	host           string
+	port           int
+	nodeName       string
+	apiToken       string
+	allowedOrigins []string
+	startedAt      time.Time
+	version        string
+
+	roleProvider     RoleProvider
+	roleController   RoleController
+	routineProvider  RoutineProvider
+	routineTrigger   RoutineTrigger
+	shopCatalog      ShopCatalogProvider
+	configController ConfigController
+	logBuffer        *LogBuffer
+	eventBroker      *EventBroker
+	ingotAudit       *IngotAuditLog
 
 	server   *http.Server
 	listener net.Listener
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	addr     string
 }
 
-// NewServer 创建新的 Web 控制台服务实例。
+// NewServer 创建新的 Web 控制台与控制面服务实例。
 func NewServer(
 	host string,
 	port int,
@@ -125,26 +212,74 @@ func NewServer(
 		host = "127.0.0.1"
 	}
 	if logBuffer == nil {
-		logBuffer = NewLogBuffer(200)
+		logBuffer = NewLogBuffer(500)
 	}
 	if version == "" {
 		version = "dev"
 	}
 
+	broker := NewEventBroker()
+	audit := NewIngotAuditLog(500, broker)
+	logBuffer.SetOnAppend(func(entry LogEntry) {
+		broker.Publish("log", entry.RoleID, entry)
+	})
+
 	return &Server{
 		host:         host,
 		port:         port,
+		nodeName:     "sxd-node",
+		startedAt:    time.Now(),
 		roleProvider: roleProvider,
 		logBuffer:    logBuffer,
+		eventBroker:  broker,
+		ingotAudit:   audit,
 		version:      version,
 	}
 }
 
 // Addr 返回服务器绑定的实际网络监听地址。
 func (s *Server) Addr() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.addr
+}
+
+// EventBroker 返回当前服务绑定的实时事件总线。
+func (s *Server) EventBroker() *EventBroker {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.eventBroker
+}
+
+// IngotAudit 返回当前服务绑定的元宝红线审计记录器。
+func (s *Server) IngotAudit() *IngotAuditLog {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ingotAudit
+}
+
+// SetNodeName 设置节点展示名称。
+func (s *Server) SetNodeName(name string) {
+	if strings.TrimSpace(name) == "" {
+		return
+	}
+	s.mu.Lock()
+	s.nodeName = strings.TrimSpace(name)
+	s.mu.Unlock()
+}
+
+// SetAPIToken 设置控制面鉴权令牌。
+func (s *Server) SetAPIToken(token string) {
+	s.mu.Lock()
+	s.apiToken = strings.TrimSpace(token)
+	s.mu.Unlock()
+}
+
+// SetAllowedOrigins 设置 CORS 允许来源列表。
+func (s *Server) SetAllowedOrigins(origins []string) {
+	s.mu.Lock()
+	s.allowedOrigins = append([]string(nil), origins...)
+	s.mu.Unlock()
 }
 
 // SetRoutineProvider 动态注入玩法管理器。
@@ -154,8 +289,40 @@ func (s *Server) SetRoutineProvider(p RoutineProvider) {
 	s.routineProvider = p
 }
 
-// Start 启动 Web 控制台 HTTP 监听。
+// SetRoleController 动态注入角色控制器（重连等）。
+func (s *Server) SetRoleController(c RoleController) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roleController = c
+}
+
+// SetRoutineTrigger 动态注入单玩法手动触发器。
+func (s *Server) SetRoutineTrigger(t RoutineTrigger) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.routineTrigger = t
+}
+
+// SetShopCatalog 动态注入商店商品字典提供器。
+func (s *Server) SetShopCatalog(p ShopCatalogProvider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shopCatalog = p
+}
+
+// SetConfigController 动态注入配置与心动 Cookie 控制器。
+func (s *Server) SetConfigController(c ConfigController) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.configController = c
+}
+
+// Start 启动 Web 控制台与 /api/v1 控制面 HTTP 监听。
 func (s *Server) Start(ctx context.Context) error {
+	if err := s.validateBindSecurity(); err != nil {
+		return err
+	}
+
 	mux := http.NewServeMux()
 
 	// 1. 挂载静态前端资源
@@ -165,11 +332,28 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 	mux.Handle("/", http.FileServer(http.FS(subFS)))
 
-	// 2. 挂载 REST API
+	// 2. 兼容保留旧版 /api/* 路由
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/roles", s.handleRoles)
 	mux.HandleFunc("/api/logs", s.handleLogs)
 	mux.HandleFunc("/api/routines", s.handleRoutines)
+
+	// 3. 挂载新版 /api/v1/* 控制面路由
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
+	mux.HandleFunc("GET /api/v1/roles", s.handleRoles)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/reconnect", s.handleRoleReconnect)
+	mux.HandleFunc("GET /api/v1/routines", s.handleRoutines)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/toggle", s.handleRoutineToggleV1)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/trigger", s.handleRoutineTriggerV1)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/preset", s.handleRoutinePresetV1)
+	mux.HandleFunc("GET /api/v1/dict/shop-items", s.handleShopItems)
+	mux.HandleFunc("GET /api/v1/config", s.handleConfigGet)
+	mux.HandleFunc("PUT /api/v1/config", s.handleConfigPut)
+	mux.HandleFunc("POST /api/v1/config/validate", s.handleConfigValidate)
+	mux.HandleFunc("POST /api/v1/accounts/{index}/cookie", s.handleAccountCookie)
+	mux.HandleFunc("GET /api/v1/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/v1/audit/ingots", s.handleIngotAudit)
 
 	listenAddr := fmt.Sprintf("%s:%d", s.host, s.port)
 	ln, err := net.Listen("tcp", listenAddr)
@@ -181,13 +365,19 @@ func (s *Server) Start(ctx context.Context) error {
 	s.listener = ln
 	s.addr = ln.Addr().String()
 	s.server = &http.Server{
-		Handler:      mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		Handler:      s.withMiddleware(mux),
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 15 * time.Second,
 	}
+	authEnabled := s.apiToken != ""
+	nodeName := s.nodeName
 	s.mu.Unlock()
 
-	slog.Info("Web 控制台已启动", "url", fmt.Sprintf("http://%s", s.addr))
+	slog.Info("Web 控制台与控制面 API 已启动",
+		"url", fmt.Sprintf("http://%s", s.addr),
+		"node_name", nodeName,
+		"auth_required", authEnabled,
+	)
 
 	go func() {
 		if err := s.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -211,38 +401,194 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{
-		"status":  "ok",
-		"version": s.version,
-		"time":    time.Now().Format(time.RFC3339),
+	s.mu.RLock()
+	nodeName := s.nodeName
+	authReq := s.apiToken != ""
+	rp := s.roleProvider
+	audit := s.ingotAudit
+	started := s.startedAt
+	version := s.version
+	s.mu.RUnlock()
+
+	total, online := 0, 0
+	if rp != nil {
+		roles := rp.ListRoles()
+		total = len(roles)
+		for _, role := range roles {
+			if strings.EqualFold(role.State, "Active") {
+				online++
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+
+	alerts := 0
+	if audit != nil {
+		alerts = audit.AlertCount()
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":            "ok",
+		"version":           version,
+		"node_name":         nodeName,
+		"started_at":        started.Format(time.RFC3339),
+		"uptime_sec":        int64(time.Since(started).Seconds()),
+		"time":              time.Now().Format(time.RFC3339),
+		"roles_total":       total,
+		"roles_online":      online,
+		"ingot_alert_count": alerts,
+		"auth_required":     authReq,
+	})
 }
 
 func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rp := s.roleProvider
+	audit := s.ingotAudit
+	s.mu.RUnlock()
+
 	var roles []RoleInfo
-	if s.roleProvider != nil {
-		roles = s.roleProvider.ListRoles()
+	if rp != nil {
+		roles = rp.ListRoles()
 	}
 	if roles == nil {
 		roles = []RoleInfo{}
 	}
+	if audit != nil {
+		for i := range roles {
+			if roles[i].Assets != nil {
+				roles[i].Assets.IngotDeltaToday = audit.TodayDelta(roles[i].RoleID)
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, roles)
 }
 
+func (s *Server) handleRoleReconnect(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	s.mu.RLock()
+	rc := s.roleController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role controller unavailable"})
+		return
+	}
+	if err := rc.ReconnectRole(roleID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("role_reconnect", roleID, map[string]string{"role_id": roleID})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role_id": roleID})
+}
+
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
-	logs := s.logBuffer.GetLogs()
-	writeJSON(w, http.StatusOK, logs)
+	q := r.URL.Query()
+	roleID := q.Get("role")
+	level := q.Get("level")
+	search := q.Get("q")
+	limit := 0
+	if rawLim := q.Get("limit"); rawLim != "" {
+		if n, err := strconv.Atoi(rawLim); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if roleID == "" && level == "" && search == "" && limit == 0 {
+		writeJSON(w, http.StatusOK, s.logBuffer.GetLogs())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.logBuffer.QueryLogs(roleID, level, search, limit))
+}
+
+func (s *Server) handleIngotAudit(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	audit := s.ingotAudit
+	s.mu.RUnlock()
+
+	if audit == nil {
+		writeJSON(w, http.StatusOK, IngotAuditSummary{
+			TodayDate:  time.Now().Format("2006-01-02"),
+			TodayDelta: map[string]int64{},
+			Records:    []IngotRecord{},
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, audit.Summary())
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+
+	// 长连接 SSE 必须清除单次写超时，防止 http.Server.WriteTimeout 在 15 秒后断开流。
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	s.mu.RLock()
+	broker := s.eventBroker
+	nodeName := s.nodeName
+	version := s.version
+	s.mu.RUnlock()
+
+	ch, unsub := broker.Subscribe(128)
+	defer unsub()
+
+	hello, _ := json.Marshal(Event{
+		Type: "hello",
+		Time: time.Now().Format(time.RFC3339),
+		Data: map[string]string{"node_name": nodeName, "version": version},
+	})
+	_, _ = fmt.Fprintf(w, "event: hello\ndata: %s\n\n", hello)
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(25 * time.Second)
+	defer heartbeat.Stop()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-heartbeat.C:
+			_, _ = fmt.Fprint(w, ": keepalive\n\n")
+			flusher.Flush()
+		case ev, open := <-ch:
+			if !open {
+				return
+			}
+			payload, err := json.Marshal(ev)
+			if err != nil {
+				continue
+			}
+			_, _ = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.ID, ev.Type, payload)
+			flusher.Flush()
+		}
+	}
 }
 
 func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
-	if s.routineProvider == nil {
+	s.mu.RLock()
+	rp := s.routineProvider
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rp == nil {
 		writeJSON(w, http.StatusOK, []RoutineStatus{})
 		return
 	}
 
 	if r.Method == http.MethodGet {
-		routines := s.routineProvider.ListRoutines(r.URL.Query().Get("role_id"))
+		routines := rp.ListRoutines(r.URL.Query().Get("role_id"))
 		if routines == nil {
 			routines = []RoutineStatus{}
 		}
@@ -263,22 +609,244 @@ func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if req.Preset != "" {
-			if err := s.routineProvider.ApplyPreset(req.RoleID, req.Preset); err != nil {
+			if err := rp.ApplyPreset(req.RoleID, req.Preset); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
 		} else if req.ID != "" && req.Enabled != nil {
-			if err := s.routineProvider.ToggleRoutine(req.RoleID, req.ID, *req.Enabled); err != nil {
+			if err := rp.ToggleRoutine(req.RoleID, req.ID, *req.Enabled); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}
 		}
 
+		if broker != nil {
+			broker.Publish("routine_update", req.RoleID, req)
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
 
 	w.WriteHeader(http.StatusMethodNotAllowed)
+}
+
+func (s *Server) handleRoutineToggleV1(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	if roleID == "_all" {
+		roleID = ""
+	}
+	id := r.PathValue("id")
+
+	var req struct {
+		Enabled *bool `json:"enabled"`
+		Persist bool  `json:"persist"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Enabled == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload: enabled bool required"})
+		return
+	}
+
+	s.mu.RLock()
+	rp := s.routineProvider
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rp == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "routine provider unavailable"})
+		return
+	}
+
+	var err error
+	if persister, ok := rp.(RoutinePersister); ok && req.Persist {
+		err = persister.ToggleRoutineWithPersist(roleID, id, *req.Enabled, true)
+	} else {
+		err = rp.ToggleRoutine(roleID, id, *req.Enabled)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("routine_update", roleID, map[string]any{
+			"role_id": roleID, "id": id, "enabled": *req.Enabled, "persist": req.Persist,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleRoutineTriggerV1(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	id := r.PathValue("id")
+
+	s.mu.RLock()
+	rt := s.routineTrigger
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rt == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "routine trigger unavailable"})
+		return
+	}
+	if err := rt.TriggerRoutine(roleID, id); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("routine_triggered", roleID, map[string]string{"role_id": roleID, "id": id})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role_id": roleID, "id": id})
+}
+
+func (s *Server) handleRoutinePresetV1(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	if roleID == "_all" {
+		roleID = ""
+	}
+	var req struct {
+		Preset string `json:"preset"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Preset) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "preset is required"})
+		return
+	}
+
+	s.mu.RLock()
+	rp := s.routineProvider
+	broker := s.eventBroker
+	s.mu.RUnlock()
+	if rp == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "routine provider unavailable"})
+		return
+	}
+	if err := rp.ApplyPreset(roleID, req.Preset); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("routine_update", roleID, map[string]string{"role_id": roleID, "preset": req.Preset})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleShopItems(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	sc := s.shopCatalog
+	s.mu.RUnlock()
+
+	if sc == nil {
+		writeJSON(w, http.StatusOK, []ShopItemInfo{})
+		return
+	}
+	items, err := sc.SearchShopItems(r.URL.Query().Get("q"))
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if items == nil {
+		items = []ShopItemInfo{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	cc := s.configController
+	s.mu.RUnlock()
+
+	if cc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "config controller unavailable"})
+		return
+	}
+	cfg, err := cc.GetSanitizedConfig()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleConfigValidate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		YAML string `json:"yaml"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+
+	s.mu.RLock()
+	cc := s.configController
+	s.mu.RUnlock()
+	if cc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "config controller unavailable"})
+		return
+	}
+	if err := cc.ValidateRawYAML(req.YAML); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"valid": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"valid": true})
+}
+
+func (s *Server) handleConfigPut(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		YAML string `json:"yaml"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.YAML) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "yaml content is required"})
+		return
+	}
+
+	s.mu.RLock()
+	cc := s.configController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+	if cc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "config controller unavailable"})
+		return
+	}
+	if err := cc.SaveRawYAML(req.YAML); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("config_saved", "", map[string]string{"status": "saved"})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleAccountCookie(w http.ResponseWriter, r *http.Request) {
+	idxStr := r.PathValue("index")
+	idx, err := strconv.Atoi(idxStr)
+	if err != nil || idx < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account index"})
+		return
+	}
+
+	var req struct {
+		Cookie string `json:"cookie"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Cookie) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cookie is required"})
+		return
+	}
+
+	s.mu.RLock()
+	cc := s.configController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+	if cc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "config controller unavailable"})
+		return
+	}
+	if err := cc.UpdateAccountCookie(idx, strings.TrimSpace(req.Cookie)); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("cookie_updated", "", map[string]int{"account_index": idx})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_index": idx})
 }
 
 func writeJSON(w http.ResponseWriter, code int, data any) {

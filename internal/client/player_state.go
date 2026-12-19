@@ -209,18 +209,28 @@ func (s *RoleSession) UpdatePlayerState(fn func(*PlayerState)) {
 // [Uint8 属性ID][Int32 数值] 重复布局完全不同。旧实现按 5 字节步长解析会把
 // 条数头当成属性 ID, 将 0x03190000 之类的错位值写入等级/体力, 造成状态污染,
 // 因此这里统一走 protocol.ParsePlayerUpdateData 并逐字段做合法性校验。
+type ingotDeltaNotice struct {
+	before int64
+	after  int64
+}
+
 func (s *RoleSession) applyPlayerUpdateData(payload []byte) {
 	updates, modern := protocol.ParsePlayerUpdateData(payload)
 	if len(updates) == 0 {
 		return
 	}
 
-	s.playerMu.Lock()
-	defer s.playerMu.Unlock()
+	var ingotNotices []ingotDeltaNotice
+	synced := s.playerStateSynced.Load()
 
+	s.playerMu.Lock()
 	for _, u := range updates {
 		if !modern {
+			beforeIngot := s.playerState.Ingots
 			s.applyLegacyPlayerProp(u)
+			if synced && s.playerState.Ingots != beforeIngot {
+				ingotNotices = append(ingotNotices, ingotDeltaNotice{before: beforeIngot, after: s.playerState.Ingots})
+			}
 			continue
 		}
 		switch u.Prop {
@@ -231,12 +241,16 @@ func (s *RoleSession) applyPlayerUpdateData(payload []byte) {
 		case protocol.PlayerPropIngot2026:
 			if u.Value >= 0 && u.Value <= 1_000_000_000_000 {
 				if s.playerState.Ingots != u.Value {
+					beforeIngot := s.playerState.Ingots
 					slog.Info("元宝余额变更",
 						"role_id", s.cfg.RoleID,
-						"before", s.playerState.Ingots,
+						"before", beforeIngot,
 						"after", u.Value,
-						"delta", u.Value-s.playerState.Ingots,
+						"delta", u.Value-beforeIngot,
 					)
+					if synced {
+						ingotNotices = append(ingotNotices, ingotDeltaNotice{before: beforeIngot, after: u.Value})
+					}
 				}
 				s.playerState.Ingots = u.Value
 			}
@@ -286,6 +300,19 @@ func (s *RoleSession) applyPlayerUpdateData(payload []byte) {
 		case protocol.PlayerPropIsGetOnlineGift:
 			if u.Value >= -1 && u.Value <= 1 {
 				s.playerState.IsGetOnlineGift = int(u.Value)
+			}
+		}
+	}
+	s.playerMu.Unlock()
+
+	if len(ingotNotices) > 0 {
+		s.cfgMu.RLock()
+		cb := s.cfg.OnIngotChange
+		roleID := s.cfg.RoleID
+		s.cfgMu.RUnlock()
+		if cb != nil {
+			for _, n := range ingotNotices {
+				cb(roleID, n.before, n.after)
 			}
 		}
 	}

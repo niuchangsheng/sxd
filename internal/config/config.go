@@ -7,8 +7,8 @@ package config
 import (
 	"fmt"
 	"os"
-	"strings"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -71,10 +71,17 @@ func DefaultLogConfig() LogConfig {
 	}
 }
 
-// ServerConfig Web 控制台服务配置
+// ServerConfig Web 控制台与控制面 API 服务配置
 type ServerConfig struct {
 	Host string `yaml:"host"`
 	Port int    `yaml:"port"`
+	// NodeName 节点可读名称（供多节点聚合控制台展示，缺省自动从配置文件名/主机名推导）
+	NodeName string `yaml:"node_name,omitempty"`
+	// APIToken 远程控制面 Bearer 鉴权令牌（也可通过环境变量 SXD_API_TOKEN 注入）。
+	// 当 Host 非回环地址时必须设置，否则服务端 Fail-Closed 拒绝启动。
+	APIToken string `yaml:"api_token,omitempty"`
+	// AllowedOrigins 可选 CORS 允许来源列表；为空时允许本机与常见跨端 WebView 来源。
+	AllowedOrigins []string `yaml:"allowed_origins,omitempty"`
 }
 
 // AccountConfig 平台通行证账号配置
@@ -106,14 +113,14 @@ type RoleConfig struct {
 
 // SchedulerConfig 任务调度器与防封配置
 type SchedulerConfig struct {
-	Jitter    JitterConfig    `yaml:"jitter"`
-	Preset    string          `yaml:"preset"`
+	Jitter JitterConfig `yaml:"jitter"`
+	Preset string       `yaml:"preset"`
 	// CurrencyMode 货币消耗策略 (全局或 server_overrides 按区服覆盖，永不消耗元宝):
 	//   - "coin_and_daoyuan" (默认): 允许消耗铜钱与道源/道缘
 	//   - "coin_only": 仅允许免费操作与铜钱消耗，禁止所有消耗道源/道缘的玩法行为
-	CurrencyMode string `yaml:"currency_mode"`
-	CronTimes []string        `yaml:"cron_times"`
-	Routines  map[string]bool `yaml:"routines"`
+	CurrencyMode string          `yaml:"currency_mode"`
+	CronTimes    []string        `yaml:"cron_times"`
+	Routines     map[string]bool `yaml:"routines"`
 	// CanaryRoutines 灰度玩法清单：仅 role.canary=true 的角色会运行这些玩法。
 	// 用于新功能首次上线时把爆炸半径限制在灰度角色内。
 	CanaryRoutines []string      `yaml:"canary_routines"`
@@ -123,25 +130,25 @@ type SchedulerConfig struct {
 	// 未列出的字段继承全局配置。
 	ServerOverrides map[string]*ServerOverrideConfig `yaml:"server_overrides"`
 
-	Dungeon           DungeonConfig           `yaml:"dungeon"`
-	SixRealms         SixRealmsConfig         `yaml:"six_realms"`
-	Pilgrimage        PilgrimageConfig        `yaml:"pilgrimage"`
-	SpiritPool        SpiritPoolConfig        `yaml:"spirit_pool"`
-	BeelzebubTrials   BeelzebubTrialsConfig   `yaml:"beelzebub_trials"`
-	TrainingRoom      TrainingRoomConfig      `yaml:"training_room"`
-	JieYuanBox        JieYuanBoxConfig        `yaml:"jieyuan_box"`
-	FactionBlessing   FactionBlessingConfig   `yaml:"faction_blessing"`
-	FactionWheel      FactionWheelConfig      `yaml:"faction_lucky_wheel"`
-	ServerChatRoom    ServerChatRoomConfig    `yaml:"server_chat_room"`
-	TreasureHouse     TreasureHouseConfig     `yaml:"treasure_house"`
-	LuckyStar         LuckyStarConfig         `yaml:"lucky_star"`
+	Dungeon              DungeonConfig               `yaml:"dungeon"`
+	SixRealms            SixRealmsConfig             `yaml:"six_realms"`
+	Pilgrimage           PilgrimageConfig            `yaml:"pilgrimage"`
+	SpiritPool           SpiritPoolConfig            `yaml:"spirit_pool"`
+	BeelzebubTrials      BeelzebubTrialsConfig       `yaml:"beelzebub_trials"`
+	TrainingRoom         TrainingRoomConfig          `yaml:"training_room"`
+	JieYuanBox           JieYuanBoxConfig            `yaml:"jieyuan_box"`
+	FactionBlessing      FactionBlessingConfig       `yaml:"faction_blessing"`
+	FactionWheel         FactionWheelConfig          `yaml:"faction_lucky_wheel"`
+	ServerChatRoom       ServerChatRoomConfig        `yaml:"server_chat_room"`
+	TreasureHouse        TreasureHouseConfig         `yaml:"treasure_house"`
+	LuckyStar            LuckyStarConfig             `yaml:"lucky_star"`
 	OnlineGift           OnlineGiftConfig            `yaml:"online_gift"`
 	Shop                 ShopConfig                  `yaml:"shop"`
 	LegacyDaoyuanShop    *ShopConfig                 `yaml:"daoyuan_shop,omitempty"`
 	LegacyDaoyuanVipShop *LegacyDaoyuanVipShopConfig `yaml:"daoyuan_vip_shop,omitempty"`
 	MasterPractice       MasterPracticeConfig        `yaml:"master_practice"`
-	PhantomGemLottery PhantomGemLotteryConfig `yaml:"phantom_gem_lottery"`
-	Expert            map[string]interface{}  `yaml:"expert"`
+	PhantomGemLottery    PhantomGemLotteryConfig     `yaml:"phantom_gem_lottery"`
+	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
 // PhantomGemLotteryConfig 山海幻兽·多宝山普通寻宝配置 (Mod 694)。
@@ -496,7 +503,11 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: failed to read file: %w", err)
 	}
+	return LoadBytes(data)
+}
 
+// LoadBytes 从原始 YAML 字节流解析并校验完整配置（支持环境变量展开与默认值填充）。
+func LoadBytes(data []byte) (*Config, error) {
 	expanded := expandEnv(string(data))
 
 	// 预先填充日志默认值，使配置文件中缺省字段保持默认、显式零值仍可生效。
@@ -523,6 +534,11 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Server.Port <= 0 {
 		cfg.Server.Port = 8080
+	}
+	if cfg.Server.APIToken == "" {
+		if envTok := strings.TrimSpace(os.Getenv("SXD_API_TOKEN")); envTok != "" {
+			cfg.Server.APIToken = envTok
+		}
 	}
 
 	applySchedulerDefaults(&cfg.Scheduler)

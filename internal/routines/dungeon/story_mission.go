@@ -20,6 +20,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
+	"sxd-pie-ng/internal/paths"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/routines/kit"
 	"sxd-pie-ng/internal/scheduler"
@@ -59,7 +60,17 @@ var storyMissionGuard = &storyMissionBreaker{
 // storyMissionHoldFile 持久化关卡暂停窗口，使 6 小时冷却跨进程重启仍生效，
 // 避免每次部署后对 666/688/695 这类回退编队关卡重复踢线重登。
 // 空字符串禁用持久化（单测使用）。
-var storyMissionHoldFile = filepath.Join("data", "story_mission_holds.json")
+var (
+	defaultStoryMissionHoldFile = filepath.Join("data", "story_mission_holds.json")
+	storyMissionHoldFile        = defaultStoryMissionHoldFile
+)
+
+func resolveStoryMissionHoldFile() string {
+	if storyMissionHoldFile == defaultStoryMissionHoldFile {
+		return paths.DataFile("story_mission_holds.json")
+	}
+	return storyMissionHoldFile
+}
 
 var storyMissionHoldLoadOnce sync.Once
 
@@ -78,7 +89,7 @@ func (b *storyMissionBreaker) loadHoldsLocked() {
 	if holdsPersistenceDisabled() {
 		return
 	}
-	data, err := os.ReadFile(storyMissionHoldFile)
+	data, err := os.ReadFile(resolveStoryMissionHoldFile())
 	if err != nil {
 		return
 	}
@@ -110,9 +121,10 @@ func (b *storyMissionBreaker) saveHoldsLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(storyMissionHoldFile), 0o755)
-	if err := os.WriteFile(storyMissionHoldFile, data, 0o644); err != nil {
-		slog.Debug("保存剧情暂停窗口失败", "err", err)
+	holdPath := resolveStoryMissionHoldFile()
+	_ = os.MkdirAll(filepath.Dir(holdPath), 0o755)
+	if err := os.WriteFile(holdPath, data, 0o644); err != nil {
+		slog.Debug("保存剧情暂停窗口失败", "path", holdPath, "err", err)
 	}
 }
 

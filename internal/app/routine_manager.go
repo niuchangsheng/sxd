@@ -1,22 +1,16 @@
-// Package main 提供神仙道助手服务端主入口与运行时生命周期管理。
-//
-// 本文件实现多角色/多区服隔离的玩法开关管理器。
-//
-// @author Ateng
-// @since 2026-11-06
-package main
+package app
 
 import (
 	"fmt"
 	"sync"
 	"time"
 
+	"sxd-pie-ng/internal/config"
 	"sxd-pie-ng/internal/routines"
 	"sxd-pie-ng/internal/scheduler"
 	"sxd-pie-ng/internal/web"
 )
 
-// roleRoutineState 单个角色的玩法开关与调度器状态。
 type roleRoutineState struct {
 	roleID   string
 	serverID string
@@ -25,19 +19,19 @@ type roleRoutineState struct {
 	factory  *routines.RegistryFactory
 }
 
-// routineManager 管理按角色隔离的玩法开关。
-//
-// 全局开关 (roleID 为空) 会同步到所有角色；指定 roleID 时只修改该角色，
-// 避免 s0/s1 或同区服多角色的开关互相影响。
-type routineManager struct {
-	mu    sync.RWMutex
-	base  map[string]bool
-	roles map[string]*roleRoutineState
-	order []string
+// RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
+// 实现 web.RoutineProvider、web.RoutineTrigger、web.RoutinePersister 接口。
+type RoutineManager struct {
+	mu         sync.RWMutex
+	base       map[string]bool
+	roles      map[string]*roleRoutineState
+	order      []string
+	configPath string
 }
 
-func newRoutineManager(base map[string]bool) *routineManager {
-	rm := &routineManager{
+// NewRoutineManager 创建玩法开关管理器。
+func NewRoutineManager(base map[string]bool) *RoutineManager {
+	rm := &RoutineManager{
 		base:  make(map[string]bool, len(base)),
 		roles: make(map[string]*roleRoutineState),
 	}
@@ -47,8 +41,15 @@ func newRoutineManager(base map[string]bool) *routineManager {
 	return rm
 }
 
-// registerRole 登记一个已装配调度器的角色及其生效开关。
-func (rm *routineManager) registerRole(
+// SetConfigPath 绑定可选配置文件路径，用于 persist=true 时将开关写回 YAML。
+func (rm *RoutineManager) SetConfigPath(path string) {
+	rm.mu.Lock()
+	rm.configPath = path
+	rm.mu.Unlock()
+}
+
+// RegisterRole 登记一个已装配调度器的角色及其生效开关。
+func (rm *RoutineManager) RegisterRole(
 	roleID, serverID string,
 	sched *scheduler.RoleScheduler,
 	enabled map[string]bool,
@@ -75,7 +76,7 @@ func (rm *routineManager) registerRole(
 }
 
 // ListRoutines 返回玩法状态。roleID 为空时返回聚合视图，并在 Roles 中给出各角色明细。
-func (rm *routineManager) ListRoutines(roleID string) []web.RoutineStatus {
+func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 	rm.mu.RLock()
 	defer rm.mu.RUnlock()
 
@@ -133,7 +134,6 @@ func (rm *routineManager) ListRoutines(roleID string) []web.RoutineStatus {
 		}
 
 		if len(rm.order) == 0 {
-			// 尚未装配任何角色时回退到全局默认开关。
 			if v, ok := rm.base[d.ID]; ok {
 				enabledAny = v
 			} else {
@@ -160,7 +160,7 @@ func (rm *routineManager) ListRoutines(roleID string) []web.RoutineStatus {
 }
 
 // ToggleRoutine 切换玩法开关。roleID 为空时对所有角色生效。
-func (rm *routineManager) ToggleRoutine(roleID, id string, enabled bool) error {
+func (rm *RoutineManager) ToggleRoutine(roleID, id string, enabled bool) error {
 	if id == "" {
 		return fmt.Errorf("routine id 不能为空")
 	}
@@ -184,8 +184,74 @@ func (rm *routineManager) ToggleRoutine(roleID, id string, enabled bool) error {
 	return nil
 }
 
+// ToggleRoutineWithPersist 切换玩法开关，并在 persist=true 且已配置 configPath 时原子落盘至 YAML。
+func (rm *RoutineManager) ToggleRoutineWithPersist(roleID, id string, enabled, persist bool) error {
+	if err := rm.ToggleRoutine(roleID, id, enabled); err != nil {
+		return err
+	}
+	if !persist {
+		return nil
+	}
+	rm.mu.RLock()
+	cfgPath := rm.configPath
+	var serverID string
+	if roleID != "" {
+		if st, ok := rm.roles[roleID]; ok {
+			serverID = st.serverID
+		}
+	}
+	rm.mu.RUnlock()
+
+	if cfgPath == "" {
+		return fmt.Errorf("当前节点运行于纯内存配置模式，无法持久化写入配置文件")
+	}
+	return config.UpdateRoutineToggleInFile(cfgPath, serverID, id, enabled)
+}
+
+// TriggerRoutine 手动立即触发指定角色上的单个玩法（清除冷却并入队执行）。
+func (rm *RoutineManager) TriggerRoutine(roleID, id string) error {
+	if roleID == "" {
+		return fmt.Errorf("role_id 不能为空")
+	}
+	if id == "" {
+		return fmt.Errorf("routine id 不能为空")
+	}
+
+	rm.mu.Lock()
+	st, ok := rm.roles[roleID]
+	if !ok {
+		rm.mu.Unlock()
+		return fmt.Errorf("未知角色 %q", roleID)
+	}
+	sched := st.sched
+	enabled := st.enabled[id]
+	if sched == nil {
+		rm.mu.Unlock()
+		return fmt.Errorf("角色 %q 调度器未就绪", roleID)
+	}
+	if _, _, _, found := sched.GetRoutineState(id); !found && enabled && st.factory != nil {
+		if rt := st.factory.CreateRoutine(id); rt != nil {
+			if err := sched.Register(rt); err == nil {
+				_ = sched.SetRoutineEnabled(id, true)
+			}
+		}
+	}
+	rm.mu.Unlock()
+
+	if sched.TriggerRoutine(id) {
+		return nil
+	}
+	if _, _, _, found := sched.GetRoutineState(id); !found {
+		return fmt.Errorf("玩法 %q 当前未注册或未启用，请先开启开关后再触发", id)
+	}
+	if !enabled {
+		return fmt.Errorf("玩法 %q 当前处于禁用状态，请先开启开关后再触发", id)
+	}
+	return fmt.Errorf("触发玩法 %q 失败", id)
+}
+
 // ApplyPreset 应用预设。roleID 为空时对所有角色生效。
-func (rm *routineManager) ApplyPreset(roleID, preset string) error {
+func (rm *RoutineManager) ApplyPreset(roleID, preset string) error {
 	defs := routines.GetAllDefinitions()
 
 	valueFor := func(d routines.RoutineDefinition) (bool, error) {
@@ -232,9 +298,7 @@ func (rm *routineManager) ApplyPreset(roleID, preset string) error {
 	return nil
 }
 
-// applyToggleLocked 在持有 rm.mu 的前提下同步单个角色的开关。
-// 若玩法在启动时未注册 (默认关闭)，首次开启时补注册，保证控制台开关真实生效。
-func (rm *routineManager) applyToggleLocked(st *roleRoutineState, id string, enabled bool) {
+func (rm *RoutineManager) applyToggleLocked(st *roleRoutineState, id string, enabled bool) {
 	st.enabled[id] = enabled
 	if st.sched == nil {
 		return

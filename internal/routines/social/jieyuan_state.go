@@ -12,13 +12,24 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sxd-pie-ng/internal/paths"
 )
 
 const (
-	jieyuanSkipStatePath = "data/runtime/jieyuan_skip_state.json"
+	defaultJieyuanSkipStatePath = "data/runtime/jieyuan_skip_state.json"
 	// jieyuanSkipTTL 单个箱型标记的有效期。
 	jieyuanSkipTTL = 6 * time.Hour
 )
+
+var jieyuanSkipStatePath = defaultJieyuanSkipStatePath
+
+func resolveJieyuanSkipStatePath() string {
+	if jieyuanSkipStatePath == defaultJieyuanSkipStatePath {
+		return paths.RuntimeFile("jieyuan_skip_state.json")
+	}
+	return jieyuanSkipStatePath
+}
 
 var jieyuanSkipMu sync.Mutex
 
@@ -29,7 +40,7 @@ type jieyuanSkipState struct {
 
 func loadJieyuanSkipLocked() jieyuanSkipState {
 	st := jieyuanSkipState{}
-	b, err := os.ReadFile(jieyuanSkipStatePath)
+	b, err := os.ReadFile(resolveJieyuanSkipStatePath())
 	if err != nil {
 		return st
 	}
@@ -89,7 +100,8 @@ func markJiYuanBoxSkipped(roleID string, itemID int32) {
 		}
 	}
 	st.ExpireAt[jieyuanSkipKey(roleID, itemID)] = now.Add(jieyuanSkipTTL).Unix()
-	_ = os.MkdirAll(filepath.Dir(jieyuanSkipStatePath), 0o755)
+	p := resolveJieyuanSkipStatePath()
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
 	b, _ := json.Marshal(st)
-	_ = os.WriteFile(jieyuanSkipStatePath, b, 0o644)
+	_ = os.WriteFile(p, b, 0o644)
 }

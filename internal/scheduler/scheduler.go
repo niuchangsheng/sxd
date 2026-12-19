@@ -543,6 +543,30 @@ func (s *RoleScheduler) TriggerBatch(schedType ScheduleType) int {
 	return count
 }
 
+// TriggerRoutine 立即手动触发指定名称的任务（解除当前冷却与等待窗口并唤醒调度循环）。
+// 若任务未注册返回 false。
+func (s *RoleScheduler) TriggerRoutine(name string) bool {
+	s.itemsMu.Lock()
+	now := time.Now()
+	triggered := false
+	for _, it := range s.items {
+		if it.routine.Name() != name {
+			continue
+		}
+		it.holdUntil = time.Time{}
+		it.coolingUntil = time.Time{}
+		it.nextRun = now
+		triggered = true
+		break
+	}
+	s.itemsMu.Unlock()
+
+	if triggered {
+		s.notifyWake()
+	}
+	return triggered
+}
+
 // GetRoutineState 查询指定任务的执行状态与冷却情况。
 func (s *RoleScheduler) GetRoutineState(name string) (lastRun time.Time, nextRun time.Time, coolingUntil time.Time, found bool) {
 	s.itemsMu.RLock()

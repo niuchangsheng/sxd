@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
+
+	"sxd-pie-ng/internal/paths"
 )
 
 // Engine 定义智能题库问答引擎契约。
@@ -76,6 +78,7 @@ func ResolveDataDir(customDir string) (string, error) {
 	}
 
 	candidates := []string{
+		paths.Global().DataDir,
 		"data",
 		filepath.Join("..", "data"),
 		filepath.Join("..", "..", "data"),
