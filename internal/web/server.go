@@ -163,10 +163,11 @@ type ShopCatalogProvider interface {
 
 // SanitizedAccount 脱敏后的账号视图（永不暴露明文密码与完整 Cookie）。
 type SanitizedAccount struct {
-	Index      int      `json:"index"`
-	Platform   string   `json:"platform"`
-	Username   string   `json:"username"`
-	HasCookie  bool     `json:"has_cookie"`
+	Index       int      `json:"index"`
+	Platform    string   `json:"platform"`
+	LoginMethod string   `json:"login_method"` // "password" | "qq" | "cookie"
+	Username    string   `json:"username"`
+	HasCookie   bool     `json:"has_cookie"`
 	CookieHint string   `json:"cookie_hint,omitempty"`
 	Roles      []string `json:"roles"`
 }
@@ -196,9 +197,30 @@ type XindongCaptchaChallenge struct {
 }
 
 // XindongLoginController 心动通行证原生纯 Go 交互登录接口（拉取官方验证码 + 提交换取 Cookie 并热更新）。
+// XindongQQQRChallenge 心动 QQ 互联扫码挑战。
+type XindongQQQRChallenge struct {
+	SessionID      string `json:"session_id"`
+	QRImageDataURL string `json:"qr_image_data_url"`
+	ExpiresInSec   int    `json:"expires_in_sec"`
+}
+
+// XindongQQQRPollResponse 心动 QQ 互联扫码状态轮询结果。
+type XindongQQQRPollResponse struct {
+	Status       string `json:"status"` // waiting | scanned | success | expired | rejected
+	Message      string `json:"message"`
+	QQNickname   string `json:"qq_nickname,omitempty"`
+	AccountIndex int    `json:"account_index"`
+}
+
 type XindongLoginController interface {
 	StartXindongCaptcha(ctx context.Context) (*XindongCaptchaChallenge, error)
 	CompleteXindongLogin(ctx context.Context, accountIndex int, sessionID, username, password, captcha string) error
+}
+
+// XindongQQLoginController 心动 QQ 互联扫码登录控制器接口（可选扩展接口）。
+type XindongQQLoginController interface {
+	StartXindongQQQR(ctx context.Context) (*XindongQQQRChallenge, error)
+	PollXindongQQQR(ctx context.Context, accountIndex int, sessionID string) (*XindongQQQRPollResponse, error)
 }
 
 // Server Web 控制台与 /api/v1 控制面服务。
@@ -394,6 +416,8 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/v1/accounts/{index}/cookie", s.handleAccountCookie)
 	mux.HandleFunc("POST /api/v1/auth/xindong/captcha", s.handleXindongCaptcha)
 	mux.HandleFunc("POST /api/v1/auth/xindong/login", s.handleXindongLogin)
+	mux.HandleFunc("POST /api/v1/auth/xindong/qq/start", s.handleXindongQQStart)
+	mux.HandleFunc("POST /api/v1/auth/xindong/qq/poll", s.handleXindongQQPoll)
 	mux.HandleFunc("GET /api/v1/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/v1/audit/ingots", s.handleIngotAudit)
 
@@ -935,6 +959,52 @@ func (s *Server) handleXindongLogin(w http.ResponseWriter, r *http.Request) {
 		broker.Publish("cookie_updated", "", map[string]int{"account_index": req.AccountIndex})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_index": req.AccountIndex})
+}
+
+func (s *Server) handleXindongQQStart(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	xl := s.xindongLogin
+	s.mu.RUnlock()
+	qql, ok := xl.(XindongQQLoginController)
+	if !ok || qql == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "xindong qq login controller unavailable"})
+		return
+	}
+	ch, err := qql.StartXindongQQQR(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, ch)
+}
+
+func (s *Server) handleXindongQQPoll(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountIndex int    `json:"account_index"`
+		SessionID    string `json:"session_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+	s.mu.RLock()
+	xl := s.xindongLogin
+	broker := s.eventBroker
+	s.mu.RUnlock()
+	qql, ok := xl.(XindongQQLoginController)
+	if !ok || qql == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "xindong qq login controller unavailable"})
+		return
+	}
+	res, err := qql.PollXindongQQQR(r.Context(), req.AccountIndex, req.SessionID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if res != nil && res.Status == "success" && broker != nil {
+		broker.Publish("cookie_updated", "", map[string]int{"account_index": req.AccountIndex})
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func writeJSON(w http.ResponseWriter, code int, data any) {

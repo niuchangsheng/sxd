@@ -11,6 +11,8 @@ import type {
   ServerEvent,
   ShopItemInfo,
   XindongCaptchaChallenge,
+  XindongQQQRChallenge,
+  XindongQQQRPollResponse,
 } from '@/types/api'
 
 export class ApiError extends Error {
@@ -246,6 +248,28 @@ export class NodeApiClient {
       method: 'POST',
       body: JSON.stringify(payload),
     }, 20000)
+  }
+
+  startXindongQQQR(): Promise<XindongQQQRChallenge> {
+    return this.request<XindongQQQRChallenge>(
+      '/api/v1/auth/xindong/qq/start',
+      { method: 'POST' },
+      15000,
+    )
+  }
+
+  pollXindongQQQR(payload: {
+    account_index: number
+    session_id: string
+  }): Promise<XindongQQQRPollResponse> {
+    return this.request<XindongQQQRPollResponse>(
+      '/api/v1/auth/xindong/qq/poll',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      15000,
+    )
   }
 
   getLogs(params: {

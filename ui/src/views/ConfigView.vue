@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { formatNumber, formatPlatform } from '@/lib/format'
+import { formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
 import {
   applyShopConfigToYaml,
   extractShopConfigFromYaml,
@@ -9,7 +9,7 @@ import {
 } from '@/lib/shopYaml'
 import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
-import type { SanitizedConfig, ShopItemInfo } from '@/types/api'
+import type { RoleInfo, SanitizedAccount, SanitizedConfig, ShopItemInfo } from '@/types/api'
 
 type SubTab = 'accounts' | 'shop' | 'yaml'
 
@@ -21,10 +21,11 @@ const yamlError = ref('')
 const validating = ref(false)
 const savingYaml = ref(false)
 
-// 账号 Cookie 更新抽屉 + 纯 Go 心动官方验证码登录
+// 账号 Cookie 更新抽屉 + 纯 Go 心动官方验证码登录 + QQ 互联扫码登录
 const editingAccountIndex = ref<number | null>(null)
 const cookieInput = ref('')
 const pushingCookie = ref(false)
+
 const xdLoginIndex = ref<number | null>(null)
 const xdSessionId = ref('')
 const xdCaptchaImg = ref('')
@@ -34,6 +35,17 @@ const xdUsername = ref('')
 const xdPassword = ref('')
 const xdCaptchaCode = ref('')
 const xdError = ref('')
+
+// QQ 快捷登录（QQ 互联 OAuth 2.0 官方扫码）
+const qqLoginIndex = ref<number | null>(null)
+const qqSessionId = ref('')
+const qqQrImg = ref('')
+const qqLoadingQr = ref(false)
+const qqStatus = ref<'idle' | 'waiting' | 'scanned' | 'success' | 'expired' | 'rejected' | 'error'>('idle')
+const qqStatusMsg = ref('')
+const qqNickname = ref('')
+let qqPollTimer: number | null = null
+let qqPollingInFlight = false
 
 // 商店配置器状态
 const shopItems = ref<ShopItemInfo[]>([])
@@ -94,6 +106,8 @@ async function loadShopCatalog() {
 
 watch(activeNodeId, () => {
   editingAccountIndex.value = null
+  xdLoginIndex.value = null
+  closeQQLoginPanel()
   cookieInput.value = ''
   void loadConfig()
   void loadShopCatalog()
@@ -103,6 +117,73 @@ onMounted(() => {
   void loadConfig()
   void loadShopCatalog()
 })
+
+onBeforeUnmount(() => {
+  stopQQPolling()
+})
+
+function resolveLoginMethod(acc: SanitizedAccount): 'qq' | 'password' | 'cookie' {
+  const m = (acc.login_method || '').toLowerCase()
+  if (m === 'qq' || m === 'qq_oauth' || m === 'qq_quick') return 'qq'
+  if (m === 'password') return 'password'
+  if (m === 'cookie') return 'cookie'
+  const plat = (acc.platform || '').toLowerCase()
+  if (plat !== 'xindong' && plat !== 'xd') return 'cookie'
+  if (/^\d{5,12}$/.test((acc.username || '').trim())) return 'qq'
+  return 'password'
+}
+
+function isXindongAccount(acc: SanitizedAccount): boolean {
+  const p = (acc.platform || '').toLowerCase()
+  return p === 'xindong' || p === 'xd'
+}
+
+function rolesForAccount(acc: SanitizedAccount): RoleInfo[] {
+  return activeNode.value.roles.filter((r) => r.account_index === acc.index)
+}
+
+interface ParsedCookiePreview {
+  hasA1: boolean
+  hasA2: boolean
+  normalized: string
+  extraCount: number
+}
+
+function parseXindongCookieInput(raw: string): ParsedCookiePreview {
+  const cleaned = raw.trim().replace(/^cookie\s*:\s*/i, '')
+  if (!cleaned) {
+    return { hasA1: false, hasA2: false, normalized: '', extraCount: 0 }
+  }
+  const map = new Map<string, string>()
+  for (const part of cleaned.split(/[;\r\n]+/)) {
+    const seg = part.trim()
+    if (!seg) continue
+    const eq = seg.indexOf('=')
+    if (eq <= 0) continue
+    const k = seg.slice(0, eq).trim()
+    const v = seg.slice(eq + 1).trim()
+    if (k && v) map.set(k, v)
+  }
+  const a1 = map.get('A1') || ''
+  const a2 = map.get('A2') || ''
+  if (a1 && a2) {
+    const extraCount = Math.max(0, map.size - 2)
+    return {
+      hasA1: true,
+      hasA2: true,
+      normalized: `A1=${a1}; A2=${a2}`,
+      extraCount,
+    }
+  }
+  return {
+    hasA1: Boolean(a1),
+    hasA2: Boolean(a2),
+    normalized: cleaned,
+    extraCount: 0,
+  }
+}
+
+const cookiePreview = computed(() => parseXindongCookieInput(cookieInput.value))
 
 const filteredShopItems = computed(() => {
   const kw = shopQuery.value.trim().toLowerCase()
@@ -170,12 +251,116 @@ async function handleSaveShopToYaml() {
   }
 }
 
+function stopQQPolling() {
+  if (qqPollTimer !== null) {
+    window.clearInterval(qqPollTimer)
+    qqPollTimer = null
+  }
+  qqPollingInFlight = false
+}
+
+function closeQQLoginPanel() {
+  stopQQPolling()
+  qqLoginIndex.value = null
+  qqSessionId.value = ''
+  qqQrImg.value = ''
+  qqStatus.value = 'idle'
+  qqStatusMsg.value = ''
+  qqNickname.value = ''
+}
+
+async function openQQLoginPanel(accountIndex: number) {
+  if (qqLoginIndex.value === accountIndex) {
+    closeQQLoginPanel()
+    return
+  }
+  editingAccountIndex.value = null
+  xdLoginIndex.value = null
+  qqLoginIndex.value = accountIndex
+  await refreshQQQr(accountIndex)
+}
+
+async function refreshQQQr(accountIndex: number) {
+  stopQQPolling()
+  qqLoadingQr.value = true
+  qqStatus.value = 'idle'
+  qqStatusMsg.value = '正在拉取 QQ 互联官方二维码...'
+  qqQrImg.value = ''
+  qqSessionId.value = ''
+  qqNickname.value = ''
+
+  try {
+    const ch = await getClientForNode(activeNodeId.value).startXindongQQQR()
+    if (qqLoginIndex.value !== accountIndex) return
+    qqSessionId.value = ch.session_id
+    qqQrImg.value = ch.qr_image_data_url
+    qqStatus.value = 'waiting'
+    qqStatusMsg.value = '请打开手机 QQ 扫描左侧二维码'
+
+    const targetNodeId = activeNodeId.value
+    qqPollTimer = window.setInterval(() => {
+      void pollQQQrOnce(targetNodeId, accountIndex)
+    }, 2000)
+  } catch (err) {
+    qqStatus.value = 'error'
+    qqStatusMsg.value = err instanceof Error ? err.message : '拉取 QQ 二维码失败'
+  } finally {
+    qqLoadingQr.value = false
+  }
+}
+
+async function pollQQQrOnce(nodeId: string, accountIndex: number) {
+  if (qqPollingInFlight || !qqSessionId.value || qqLoginIndex.value !== accountIndex || nodeId !== activeNodeId.value) {
+    return
+  }
+  qqPollingInFlight = true
+  try {
+    const res = await getClientForNode(nodeId).pollXindongQQQR({
+      account_index: accountIndex,
+      session_id: qqSessionId.value,
+    })
+    if (qqLoginIndex.value !== accountIndex) return
+    qqStatusMsg.value = res.message || ''
+    if (res.qq_nickname) {
+      qqNickname.value = res.qq_nickname
+    }
+    if (res.status === 'waiting') {
+      qqStatus.value = 'waiting'
+    } else if (res.status === 'scanned') {
+      qqStatus.value = 'scanned'
+    } else if (res.status === 'success') {
+      qqStatus.value = 'success'
+      stopQQPolling()
+      pushToast(
+        `账号 #${accountIndex} QQ 快捷登录成功${res.qq_nickname ? ` (${res.qq_nickname})` : ''}，Cookie 已落盘并热重连`,
+        'ok',
+        6000,
+      )
+      void loadConfig()
+      window.setTimeout(() => void refreshNode(nodeId), 1500)
+    } else if (res.status === 'expired') {
+      qqStatus.value = 'expired'
+      stopQQPolling()
+    } else if (res.status === 'rejected') {
+      qqStatus.value = 'rejected'
+      stopQQPolling()
+    }
+  } catch (err) {
+    qqStatus.value = 'error'
+    qqStatusMsg.value = err instanceof Error ? err.message : 'QQ 授权换取 Cookie 失败'
+    stopQQPolling()
+  } finally {
+    qqPollingInFlight = false
+  }
+}
+
 async function openXindongLoginPanel(accountIndex: number, presetUsername: string) {
   if (xdLoginIndex.value === accountIndex) {
     xdLoginIndex.value = null
     return
   }
   editingAccountIndex.value = null
+  closeQQLoginPanel()
   xdLoginIndex.value = accountIndex
   xdUsername.value = presetUsername || ''
   xdPassword.value = ''
@@ -229,15 +414,19 @@ async function handleSubmitXindongLogin(accountIndex: number) {
 }
 
 async function handlePushCookie(accountIndex: number) {
-  const cleaned = cookieInput.value.trim()
-  if (!cleaned) {
-    pushToast('请先粘贴心动会话 Cookie（例如 A1=...; A2=...）', 'warn')
+  const preview = parseXindongCookieInput(cookieInput.value)
+  const payload = preview.normalized.trim()
+  if (!payload) {
+    pushToast('请先粘贴包含 A1、A2 的心动会话 Cookie', 'warn')
     return
   }
   pushingCookie.value = true
   try {
-    await getClientForNode(activeNodeId.value).updateAccountCookie(accountIndex, cleaned)
-    pushToast(`账号 #${accountIndex} Cookie 已写入并触发热换票重连`, 'ok')
+    await getClientForNode(activeNodeId.value).updateAccountCookie(accountIndex, payload)
+    pushToast(
+      `账号 #${accountIndex} Cookie 已${preview.extraCount > 0 ? '自动精简提取 A1/A2 并' : ''}写入，正在触发热重连`,
+      'ok',
+    )
     cookieInput.value = ''
     editingAccountIndex.value = null
     void loadConfig()
@@ -298,7 +487,7 @@ function handleExportYaml() {
       <div class="inline-flex p-1 rounded-lg border" style="background: var(--bg-subtle); border-color: var(--border)">
         <button
           v-for="tab in [
-            { id: 'accounts', label: '账号与心动 Cookie' },
+            { id: 'accounts', label: '账号与登录 Cookie' },
             { id: 'shop', label: '商店可视化配置' },
             { id: 'yaml', label: '专家 YAML' },
           ]"
@@ -327,16 +516,16 @@ function handleExportYaml() {
       </div>
     </div>
 
-    <!-- 1. 账号与心动 Cookie 热更新 -->
+    <!-- 1. 账号与登录 Cookie 热更新（按登录方式区分 QQ 快捷登录 / 心动账密登录） -->
     <section v-if="subTab === 'accounts'" class="flex flex-col gap-3">
       <div class="surface-panel p-4 flex flex-col gap-3">
         <div class="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
-              通行证与心动 Cookie 热更新
+              账号认证与会话 Cookie 热更新
             </h2>
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-              所有明文密码与 Cookie 均在服务端脱敏，更新后无需重启进程，自动作废旧票并重建该账号下全部区服连接。
+              自动区分 <strong>QQ 快捷登录（QQ 互联扫码）</strong> 与 <strong>心动账号密码（官方图形验证码）</strong>；所有密钥在服务端脱敏，更新后无需重启进程，自动作废旧票并重建该账号下全部角色连接。
             </p>
           </div>
         </div>
@@ -352,17 +541,35 @@ function handleExportYaml() {
             class="p-3.5 rounded-lg border flex flex-col gap-3"
             style="background: var(--bg-elevated); border-color: var(--border)"
           >
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <div class="min-w-0">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border" style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)">
                     #{{ acc.index }}
                   </span>
                   <span class="font-semibold text-[14px]" style="color: var(--text-primary)">
-                    {{ acc.username || '未命名账号' }}
+                    {{ resolveLoginMethod(acc) === 'qq' && acc.username ? `QQ ${acc.username}` : acc.username || '未命名账号' }}
                   </span>
-                  <span class="text-[11px] px-2 py-0.5 rounded" style="background: var(--accent-soft); color: var(--accent)">
-                    {{ formatPlatform(acc.platform) }}
+                  <span
+                    v-if="resolveLoginMethod(acc) === 'qq'"
+                    class="text-[11px] font-medium px-2 py-0.5 rounded border"
+                    style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+                  >
+                    QQ 快捷登录 · 心动互联
+                  </span>
+                  <span
+                    v-else-if="resolveLoginMethod(acc) === 'password'"
+                    class="text-[11px] font-medium px-2 py-0.5 rounded border"
+                    style="background: var(--bg-subtle); border-color: var(--border-strong); color: var(--text-secondary)"
+                  >
+                    {{ formatPlatform(acc.platform) }} · 账密登录
+                  </span>
+                  <span
+                    v-else
+                    class="text-[11px] px-2 py-0.5 rounded"
+                    style="background: var(--bg-subtle); color: var(--text-secondary)"
+                  >
+                    {{ formatPlatform(acc.platform) }} · 手工 Cookie
                   </span>
                   <span
                     class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
@@ -376,42 +583,244 @@ function handleExportYaml() {
                   </span>
                 </div>
 
-                <div class="mt-1.5 flex flex-wrap gap-1.5">
-                  <span
-                    v-for="r in acc.roles"
-                    :key="r"
-                    class="font-mono-num text-[11px] px-2 py-0.5 rounded border"
-                    style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
-                  >
-                    {{ r }}
-                  </span>
+                <!-- 该账号绑定的实时角色状态 -->
+                <div class="mt-2 flex flex-wrap gap-1.5">
+                  <template v-if="rolesForAccount(acc).length > 0">
+                    <span
+                      v-for="r in rolesForAccount(acc)"
+                      :key="r.role_id"
+                      class="inline-flex items-center gap-1.5 text-[11.5px] px-2 py-0.5 rounded border"
+                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
+                    >
+                      <span
+                        class="w-1.5 h-1.5 rounded-full shrink-0"
+                        :style="{
+                          background:
+                            formatRoleState(r.state).tone === 'ok'
+                              ? 'var(--ok)'
+                              : formatRoleState(r.state).tone === 'warn'
+                                ? 'var(--warn)'
+                                : 'var(--danger)',
+                        }"
+                      />
+                      <span class="font-medium">{{ r.character_name || r.role_name }}</span>
+                      <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ r.server_id }}</span>
+                      <span class="text-[10.5px]" style="color: var(--text-muted)">{{ formatRoleState(r.state).label }}</span>
+                    </span>
+                  </template>
+                  <template v-else>
+                    <span
+                      v-for="r in acc.roles"
+                      :key="r"
+                      class="font-mono-num text-[11px] px-2 py-0.5 rounded border"
+                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+                    >
+                      {{ r }}
+                    </span>
+                  </template>
                 </div>
+
+                <p
+                  v-if="resolveLoginMethod(acc) === 'qq'"
+                  class="mt-2 text-[11.5px]"
+                  style="color: var(--text-muted)"
+                >
+                  QQ 快捷登录号通过 QQ 互联 OAuth 换取心动 <span class="font-mono-num">A1/A2</span> 会话，不支持心动账密接口；Cookie 过期时可直接用手机 QQ 扫码一键续期。
+                </p>
               </div>
 
+              <!-- 针对登录方式的操作按钮组 -->
               <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  v-if="acc.platform.toLowerCase() === 'xindong' || acc.platform.toLowerCase() === 'xd'"
-                  type="button"
-                  class="btn-primary !min-h-[34px]"
-                  @click="openXindongLoginPanel(acc.index, acc.username)"
-                >
-                  <Icon name="key" :size="14" />
-                  <span>{{ xdLoginIndex === acc.index ? '收起登录' : '心动验证码登录' }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn-secondary !min-h-[34px]"
-                  @click="
-                    xdLoginIndex = null;
-                    editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index
-                  "
-                >
-                  <span>{{ editingAccountIndex === acc.index ? '收起' : '手工粘贴 Cookie' }}</span>
-                </button>
+                <!-- QQ 快捷登录号：主操作 = QQ 扫码登录 -->
+                <template v-if="resolveLoginMethod(acc) === 'qq'">
+                  <button
+                    type="button"
+                    class="btn-primary !min-h-[34px]"
+                    @click="void openQQLoginPanel(acc.index)"
+                  >
+                    <Icon name="qrcode" :size="14" />
+                    <span>{{ qqLoginIndex === acc.index ? '收起 QQ 扫码' : 'QQ 扫码登录' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-secondary !min-h-[34px]"
+                    @click="
+                      closeQQLoginPanel();
+                      xdLoginIndex = null;
+                      editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index
+                    "
+                  >
+                    <span>{{ editingAccountIndex === acc.index ? '收起' : '粘贴 Cookie' }}</span>
+                  </button>
+                </template>
+
+                <!-- 心动账密登录号：主操作 = 心动验证码登录，附带 QQ 扫码与手工粘贴 -->
+                <template v-else-if="isXindongAccount(acc)">
+                  <button
+                    type="button"
+                    class="btn-primary !min-h-[34px]"
+                    @click="void openXindongLoginPanel(acc.index, acc.username)"
+                  >
+                    <Icon name="key" :size="14" />
+                    <span>{{ xdLoginIndex === acc.index ? '收起登录' : '心动验证码登录' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-secondary !min-h-[34px]"
+                    @click="void openQQLoginPanel(acc.index)"
+                  >
+                    <Icon name="qrcode" :size="14" />
+                    <span>{{ qqLoginIndex === acc.index ? '收起扫码' : 'QQ 扫码' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-secondary !min-h-[34px]"
+                    @click="
+                      closeQQLoginPanel();
+                      xdLoginIndex = null;
+                      editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index
+                    "
+                  >
+                    <span>{{ editingAccountIndex === acc.index ? '收起' : '粘贴 Cookie' }}</span>
+                  </button>
+                </template>
+
+                <!-- 其他平台：仅手工粘贴 Cookie -->
+                <template v-else>
+                  <button
+                    type="button"
+                    class="btn-primary !min-h-[34px]"
+                    @click="editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index"
+                  >
+                    <span>{{ editingAccountIndex === acc.index ? '收起' : '更新 Cookie' }}</span>
+                  </button>
+                </template>
               </div>
             </div>
 
-            <!-- 纯 Go 心动官方验证码登录面板（零 Python 依赖，Web / 桌面 / 移动端通用） -->
+            <!-- QQ 快捷登录（QQ 互联官方扫码面板，独立隔离 CookieJar，不污染浏览器 Cookie） -->
+            <div
+              v-if="qqLoginIndex === acc.index"
+              class="pt-3.5 border-t flex flex-col sm:flex-row items-center sm:items-start gap-4"
+              style="border-color: var(--border)"
+            >
+              <div class="flex flex-col items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  class="w-[164px] h-[164px] rounded-xl border bg-white p-2.5 flex items-center justify-center relative overflow-hidden cursor-pointer"
+                  style="border-color: var(--border-strong)"
+                  title="点击刷新 QQ 二维码"
+                  @click="void refreshQQQr(acc.index)"
+                >
+                  <img
+                    v-if="qqQrImg && !qqLoadingQr"
+                    :src="qqQrImg"
+                    alt="QQ 互联官方登录二维码"
+                    class="w-full h-full object-contain"
+                    style="image-rendering: pixelated"
+                  />
+                  <span v-else class="text-[12px] text-neutral-500">
+                    {{ qqLoadingQr ? '生成二维码中...' : '点击获取二维码' }}
+                  </span>
+
+                  <!-- 过期/取消/成功遮罩 -->
+                  <div
+                    v-if="qqStatus === 'expired' || qqStatus === 'rejected' || qqStatus === 'success'"
+                    class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center px-2"
+                    style="background: rgba(15, 23, 42, 0.78); color: #fff"
+                  >
+                    <Icon :name="qqStatus === 'success' ? 'check' : 'refresh'" :size="20" />
+                    <span class="text-[12px] font-medium">
+                      {{
+                        qqStatus === 'success'
+                          ? '登录成功'
+                          : qqStatus === 'expired'
+                            ? '已过期，点此刷新'
+                            : '已取消，点此重试'
+                      }}
+                    </span>
+                  </div>
+                </button>
+                <span class="text-[11px]" style="color: var(--text-muted)">点击二维码可随时刷新</span>
+              </div>
+
+              <div class="flex-1 min-w-0 flex flex-col gap-2.5 w-full">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[13.5px] font-semibold" style="color: var(--text-primary)">
+                    手机 QQ 扫码快捷登录心动
+                  </span>
+                  <span
+                    class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                    :style="
+                      qqStatus === 'success'
+                        ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                        : qqStatus === 'scanned'
+                          ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                          : qqStatus === 'error' || qqStatus === 'expired' || qqStatus === 'rejected'
+                            ? { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+                            : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                    "
+                  >
+                    {{
+                      qqStatus === 'waiting'
+                        ? '等待扫码'
+                        : qqStatus === 'scanned'
+                          ? '已扫码 · 请在手机确认'
+                          : qqStatus === 'success'
+                            ? `已授权${qqNickname ? ` (${qqNickname})` : ''}`
+                            : qqStatus === 'expired'
+                              ? '二维码已过期'
+                              : qqStatus === 'rejected'
+                                ? '已取消授权'
+                                : qqStatus === 'error'
+                                  ? '拉取/授权失败'
+                                  : '初始化中'
+                    }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="qqStatusMsg"
+                  class="px-3 py-2 rounded-lg border text-[12px]"
+                  :style="
+                    qqStatus === 'error'
+                      ? { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+                      : qqStatus === 'success'
+                        ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                        : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                  "
+                >
+                  {{ qqStatusMsg }}
+                </div>
+
+                <ol class="text-[12px] space-y-1 list-decimal list-inside" style="color: var(--text-secondary)">
+                  <li>打开手机 QQ 右上角「扫一扫」，扫描左侧官方 QQ 互联二维码；</li>
+                  <li>在手机端确认授权登录 <span class="font-mono-num">www.xd.com</span>（心动网络）；</li>
+                  <li>服务端在独立隔离会话中自动提取 <span class="font-mono-num">A1/A2</span> Cookie 落盘并热重连，<strong>不污染你手机/电脑的浏览器 Cookie</strong>。</li>
+                </ol>
+
+                <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    class="btn-secondary !min-h-[32px] !text-[12px]"
+                    :disabled="qqLoadingQr"
+                    @click="void refreshQQQr(acc.index)"
+                  >
+                    <Icon name="refresh" :size="13" :class="{ 'animate-spin': qqLoadingQr }" />
+                    <span>刷新二维码</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-ghost !min-h-[32px] !text-[12px]"
+                    @click="closeQQLoginPanel()"
+                  >
+                    关闭
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 纯 Go 心动官方验证码登录面板（仅账密登录号） -->
             <form
               v-if="xdLoginIndex === acc.index"
               class="pt-3 border-t flex flex-col gap-3"
@@ -467,21 +876,58 @@ function handleExportYaml() {
               </div>
             </form>
 
-            <!-- 展开的 Cookie 粘贴推送表单 -->
+            <!-- 展开的智能 Cookie 粘贴与 A1/A2 自动提取表单 -->
             <div
               v-if="editingAccountIndex === acc.index"
               class="pt-3 border-t flex flex-col gap-2.5"
               style="border-color: var(--border)"
             >
-              <label class="text-[12px] font-medium" style="color: var(--text-secondary)">
-                粘贴来自心动官网（<span class="font-mono-num">www.xd.com</span>）的最新 Cookie 字符串：
+              <div
+                v-if="resolveLoginMethod(acc) === 'qq'"
+                class="p-2.5 rounded-lg border text-[12px] flex flex-wrap items-center justify-between gap-2"
+                style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+              >
+                <span>
+                  QQ 快捷登录备选提取：在无痕窗口完成官方 QQ 登录 → 按 F12 在 Network 任意 <span class="font-mono-num">xd.com</span> 请求头复制整行 <span class="font-mono-num">Cookie</span> 粘贴到下方（自动精简提取 <span class="font-mono-num">A1/A2</span>）。
+                </span>
+                <a
+                  href="https://www.xd.com/oauth/qq_login"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn-secondary !min-h-[30px] !text-[11.5px] shrink-0 no-underline"
+                >
+                  打开心动 QQ 登录页
+                </a>
+              </div>
+              <label v-else class="text-[12px] font-medium" style="color: var(--text-secondary)">
+                粘贴来自心动官网（<span class="font-mono-num">www.xd.com</span>）的最新 Cookie（支持直接粘贴整段请求头，自动提取 <span class="font-mono-num">A1/A2</span>）：
               </label>
+
               <textarea
                 v-model="cookieInput"
                 rows="3"
                 class="field-input font-mono-num !py-2"
-                placeholder="A1=...; A2=..."
+                placeholder="直接粘贴 A1=...; A2=... 或 F12 复制的整行 Cookie:"
               />
+
+              <!-- 实时 A1 / A2 解析状态反馈 -->
+              <div v-if="cookieInput.trim()" class="flex flex-wrap items-center gap-2 text-[11.5px]">
+                <span
+                  class="px-2 py-0.5 rounded-full border font-medium"
+                  :style="
+                    cookiePreview.hasA1 && cookiePreview.hasA2
+                      ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                      : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                  "
+                >
+                  {{
+                    cookiePreview.hasA1 && cookiePreview.hasA2
+                      ? `已精准提取 A1 + A2${cookiePreview.extraCount > 0 ? `（已自动过滤 ${cookiePreview.extraCount} 项无关字段）` : ''}`
+                      : `检测不完整：${cookiePreview.hasA1 ? 'A1 正常' : '缺少 A1'} · ${cookiePreview.hasA2 ? 'A2 正常' : '缺少 A2'}`
+                  }}
+                </span>
+              </div>
+
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-[11px]" style="color: var(--text-muted)">
                   提交后立即落盘（权限 0600），并向该账号下的全部角色下发换票重连。

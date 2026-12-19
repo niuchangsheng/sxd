@@ -86,11 +86,14 @@ type ServerConfig struct {
 
 // AccountConfig 平台通行证账号配置
 type AccountConfig struct {
-	Platform string       `yaml:"platform"`
-	Username string       `yaml:"username"`
-	Password string       `yaml:"password"`
-	Cookie   string       `yaml:"cookie,omitempty"`
-	Roles    []RoleConfig `yaml:"roles"`
+	Platform string `yaml:"platform"`
+	// LoginMethod 指定该账号在平台侧的登录方式（可选："password" | "qq" | "cookie"）。
+	// 留空时由控制台按平台与账号特征自动推断（如纯数字 QQ 号在心动平台按 "qq" 快捷登录展示）。
+	LoginMethod string       `yaml:"login_method,omitempty"`
+	Username    string       `yaml:"username"`
+	Password    string       `yaml:"password"`
+	Cookie      string       `yaml:"cookie,omitempty"`
+	Roles       []RoleConfig `yaml:"roles"`
 }
 
 // RoleConfig 单个游戏角色配置

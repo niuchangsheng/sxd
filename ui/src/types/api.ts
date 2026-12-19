@@ -112,6 +112,7 @@ export interface ShopItemInfo {
 export interface SanitizedAccount {
   index: number
   platform: string
+  login_method?: 'password' | 'qq' | 'cookie' | string
   username: string
   has_cookie: boolean
   cookie_hint?: string
@@ -186,6 +187,19 @@ export type NavTab = 'dashboard' | 'routines' | 'config' | 'logs' | 'settings'
 export interface XindongCaptchaChallenge {
   session_id: string
   image_data_url: string
+}
+
+export interface XindongQQQRChallenge {
+  session_id: string
+  qr_image_data_url: string
+  expires_in_sec: number
+}
+
+export interface XindongQQQRPollResponse {
+  status: 'waiting' | 'scanned' | 'success' | 'expired' | 'rejected' | string
+  message: string
+  qq_nickname?: string
+  account_index: number
 }
 
 export interface LocalEngineStatus {

@@ -26,6 +26,7 @@ export type IconName =
   | 'zap'
   | 'package'
   | 'gift'
+  | 'qrcode'
 
 withDefaults(
   defineProps<{
@@ -181,6 +182,15 @@ withDefaults(
       <line x1="12" y1="22" x2="12" y2="7" />
       <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
       <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+    </template>
+    <template v-else-if="name === 'qrcode'">
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <rect x="14" y="14" width="3" height="3" />
+      <path d="M17 17h4v4h-4" />
+      <path d="M21 14v1" />
+      <path d="M14 21h1" />
     </template>
   </svg>
 </template>

@@ -40,6 +40,7 @@ type ConfigController struct {
 	xdAuth      *platform.XindongAuthenticator
 	sessions    *SessionManager
 	xdLoginMgr  *platform.XindongLoginManager
+	qqLoginMgr  *platform.XindongQQLoginManager
 
 	runCtx context.Context
 	bgWg   *sync.WaitGroup
@@ -62,6 +63,7 @@ func NewConfigController(
 		xdAuth:      xdAuth,
 		sessions:    sessions,
 		xdLoginMgr:  platform.NewXindongLoginManager(),
+		qqLoginMgr:  platform.NewXindongQQLoginManager(),
 	}
 }
 
@@ -107,12 +109,13 @@ func (c *ConfigController) GetSanitizedConfig() (*web.SanitizedConfig, error) {
 			hint = fmt.Sprintf("已配置 (%d 字节)", len(trimmedCookie))
 		}
 		accounts = append(accounts, web.SanitizedAccount{
-			Index:      i,
-			Platform:   acc.Platform,
-			Username:   acc.Username,
-			HasCookie:  trimmedCookie != "",
-			CookieHint: hint,
-			Roles:      roleIDs,
+			Index:       i,
+			Platform:    acc.Platform,
+			LoginMethod: inferAccountLoginMethod(acc, nodeName, cfgPath),
+			Username:    acc.Username,
+			HasCookie:   trimmedCookie != "",
+			CookieHint:  hint,
+			Roles:       roleIDs,
 		})
 	}
 	host := cfg.Server.Host
@@ -484,4 +487,77 @@ func (c *ConfigController) CompleteXindongLogin(ctx context.Context, accountInde
 		return err
 	}
 	return c.UpdateAccountCookie(accountIndex, cookie)
+}
+
+// StartXindongQQQR 发起一次心动 QQ 互联扫码会话。
+func (c *ConfigController) StartXindongQQQR(ctx context.Context) (*web.XindongQQQRChallenge, error) {
+	ch, err := c.qqLoginMgr.StartQR(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &web.XindongQQQRChallenge{
+		SessionID:      ch.SessionID,
+		QRImageDataURL: ch.QRImageDataURL,
+		ExpiresInSec:   ch.ExpiresInSec,
+	}, nil
+}
+
+// PollXindongQQQR 轮询心动 QQ 互联扫码结果；授权成功后自动写入 Cookie 并触发热重连。
+func (c *ConfigController) PollXindongQQQR(ctx context.Context, accountIndex int, sessionID string) (*web.XindongQQQRPollResponse, error) {
+	res, err := c.qqLoginMgr.PollQR(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if res.Status == "authorized" {
+		if err := c.UpdateAccountCookie(accountIndex, res.Cookie); err != nil {
+			return nil, fmt.Errorf("QQ 授权成功但更新配置失败: %w", err)
+		}
+		return &web.XindongQQQRPollResponse{
+			Status:       "success",
+			Message:      "QQ 快捷登录成功，A1/A2 Cookie 已落盘并触发热重连",
+			QQNickname:   res.QQNickname,
+			AccountIndex: accountIndex,
+		}, nil
+	}
+	return &web.XindongQQQRPollResponse{
+		Status:       res.Status,
+		Message:      res.Message,
+		QQNickname:   res.QQNickname,
+		AccountIndex: accountIndex,
+	}, nil
+}
+
+func inferAccountLoginMethod(acc config.AccountConfig, nodeName, cfgPath string) string {
+	switch strings.ToLower(strings.TrimSpace(acc.LoginMethod)) {
+	case "qq", "qq_oauth", "qq_quick":
+		return "qq"
+	case "password", "pwd", "xindong":
+		return "password"
+	case "cookie", "manual":
+		return "cookie"
+	}
+	if !IsXindongPlatform(acc.Platform) {
+		return "cookie"
+	}
+	u := strings.TrimSpace(acc.Username)
+	if isLikelyQQNumber(u) {
+		return "qq"
+	}
+	lowerHint := strings.ToLower(nodeName + " " + cfgPath)
+	if strings.Contains(lowerHint, "qq") && strings.TrimSpace(acc.Password) == "" {
+		return "qq"
+	}
+	return "password"
+}
+
+func isLikelyQQNumber(s string) bool {
+	if len(s) < 5 || len(s) > 12 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
