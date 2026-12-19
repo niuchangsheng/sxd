@@ -1,0 +1,174 @@
+export interface HealthResponse {
+  status: string
+  version: string
+  node_name: string
+  started_at: string
+  uptime_sec: number
+  time: string
+  roles_total: number
+  roles_online: number
+  ingot_alert_count: number
+  auth_required: boolean
+}
+
+export interface RoleAssets {
+  level: number
+  vip: number
+  coins: number
+  ingots: number
+  stamina: number
+  max_stamina: number
+  experience: number
+  max_experience: number
+  town_id: number
+  ingot_delta_today: number
+}
+
+export interface ConnectionHealth {
+  conn_generation: number
+  conn_age_sec: number
+  last_rx_age_sec: number
+  passive_disconnects: number
+  intentional_reconnects: number
+  handshake_failures: number
+  stale_probe_triggers: number
+  cross_session_active: boolean
+  player_state_synced: boolean
+  context_switches: number
+  control_plane_calls: number
+  quarantined_routines: number
+  last_disconnect_reason?: string
+}
+
+export interface RoutineHealth {
+  routine_id: string
+  silent_drops: number
+  context_resets: number
+  control_calls: number
+  last_silent_drop?: string
+  quarantined_until?: string
+  quarantine_reason?: string
+}
+
+export interface RoleInfo {
+  role_id: string
+  role_name: string
+  server_id: string
+  platform?: string
+  account_index: number
+  state: string
+  assets?: RoleAssets
+  health?: ConnectionHealth
+  routine_health?: RoutineHealth[]
+}
+
+export interface RoleRoutineStatus {
+  role_id: string
+  server_id: string
+  enabled: boolean
+  state: 'Active' | 'Cooling' | 'Disabled' | string
+  cooling_until?: string
+}
+
+export interface RoutineStatus {
+  id: string
+  name: string
+  domain: string
+  schedule: string
+  description: string
+  enabled: boolean
+  state: 'Active' | 'Cooling' | 'Disabled' | string
+  cooling_until?: string
+  roles?: RoleRoutineStatus[]
+}
+
+export interface ShopItemInfo {
+  id: number
+  item_id: number
+  name: string
+  sign?: string
+  tab: string
+  need_vip: number
+  item_count: number
+  item_num: number
+  is_max_limit: boolean
+  coin_price: number
+  daoyuan_price: number
+  ingot_price: number
+  ingot_only: boolean
+  currency: 'coin' | 'daoyuan' | 'ingot' | 'free' | string
+}
+
+export interface SanitizedAccount {
+  index: number
+  platform: string
+  username: string
+  has_cookie: boolean
+  cookie_hint?: string
+  roles: string[]
+}
+
+export interface SanitizedConfig {
+  config_path?: string
+  node_name: string
+  host: string
+  port: number
+  accounts: SanitizedAccount[]
+  raw_yaml?: string
+}
+
+export interface LogEntry {
+  time: string
+  timestamp?: string
+  level: string
+  role_id?: string
+  message: string
+  attrs?: Record<string, string>
+}
+
+export interface IngotRecord {
+  time: string
+  role_id: string
+  before: number
+  after: number
+  delta: number
+  alert: boolean
+}
+
+export interface IngotAuditSummary {
+  alert_count: number
+  today_date: string
+  today_delta: Record<string, number>
+  records: IngotRecord[]
+}
+
+export interface ServerEvent<T = unknown> {
+  id: number
+  type: string
+  time: string
+  role_id?: string
+  data?: T
+}
+
+export interface NodeProfile {
+  id: string
+  label: string
+  /** 空字符串代表当前页面同源节点 */
+  baseUrl: string
+  token: string
+  builtin?: boolean
+}
+
+export interface NodeRuntimeState {
+  profile: NodeProfile
+  status: 'unknown' | 'online' | 'unauthorized' | 'offline'
+  latencyMs: number | null
+  lastError: string
+  lastSyncAt: number | null
+  sseConnected: boolean
+  health: HealthResponse | null
+  roles: RoleInfo[]
+  ingotAudit: IngotAuditSummary | null
+}
+
+export type NavTab = 'dashboard' | 'routines' | 'config' | 'logs' | 'settings'

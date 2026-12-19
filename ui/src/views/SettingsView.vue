@@ -1,0 +1,311 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import Icon from '@/components/Icon.vue'
+import { NodeApiClient } from '@/lib/api'
+import {
+  activeNodeId,
+  addOrUpdateNode,
+  orderedNodes,
+  prefs,
+  refreshNode,
+  removeNode,
+  savePrefs,
+  selectActiveNode,
+} from '@/stores/nodes'
+import { themePref, type ThemePreference } from '@/stores/theme'
+import { pushToast } from '@/stores/toast'
+
+const editingId = ref<string | null>(null)
+const form = reactive({
+  label: '',
+  baseUrl: '',
+  token: '',
+})
+const testing = ref(false)
+const testResult = ref<{ ok: boolean; text: string } | null>(null)
+
+const hasNativeXindongLogin = computed(() => Boolean(window.sxdBridge?.openXindongLogin))
+
+const containerRuntime = computed(() => {
+  const plat = window.sxdBridge?.platform
+  if (plat === 'macos') return 'macOS 桌面端 (Wails)'
+  if (plat === 'windows') return 'Windows 桌面端 (Wails)'
+  if (plat === 'android') return 'Android 客户端 (ForegroundService + WebView)'
+  return 'Web 浏览器控制台'
+})
+
+function startAdd() {
+  editingId.value = null
+  form.label = ''
+  form.baseUrl = ''
+  form.token = ''
+  testResult.value = null
+}
+
+function startEdit(nodeId: string) {
+  const target = orderedNodes.value.find((n) => n.profile.id === nodeId)
+  if (!target) return
+  editingId.value = nodeId
+  form.label = target.profile.label
+  form.baseUrl = target.profile.baseUrl
+  form.token = target.profile.token
+  testResult.value = null
+}
+
+async function handleTestConnection() {
+  testing.value = true
+  testResult.value = null
+  try {
+    const client = new NodeApiClient({ baseUrl: form.baseUrl, token: form.token })
+    const { data, latencyMs } = await client.getHealth()
+    testResult.value = {
+      ok: true,
+      text: `连通成功 (${latencyMs}ms) · 节点 ${data.node_name} · ${data.roles_online}/${data.roles_total} 角色在线`,
+    }
+  } catch (err) {
+    testResult.value = {
+      ok: false,
+      text: err instanceof Error ? err.message : '连接失败',
+    }
+  } finally {
+    testing.value = false
+  }
+}
+
+function handleSaveNode() {
+  const id = addOrUpdateNode({
+    id: editingId.value || undefined,
+    label: form.label,
+    baseUrl: form.baseUrl,
+    token: form.token,
+  })
+  pushToast(editingId.value ? '节点配置已更新' : '已添加远程节点', 'ok')
+  startAdd()
+  void refreshNode(id)
+}
+
+function handleDeleteNode(id: string, label: string) {
+  removeNode(id)
+  pushToast(`已移除节点「${label}」`, 'info')
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-5">
+    <!-- 多节点管理（远程为主 / 本机为辅） -->
+    <section class="surface-panel p-4 flex flex-col gap-4">
+      <div>
+        <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
+          多节点连接管理（远程 dev / NAS + 本机引擎）
+        </h2>
+        <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
+          支持同屏聚合管理多个 <span class="font-mono-num">sxd-pie-ng</span> 实例（如 Tailscale 内网的
+          <span class="font-mono-num">http://100.x.y.z:8080</span> 与 <span class="font-mono-num">:8081</span>）。节点地址与 Token 仅保存在本机浏览器/App 存储中。
+        </p>
+      </div>
+
+      <!-- 已有节点列表 -->
+      <div class="flex flex-col gap-2">
+        <div
+          v-for="node in orderedNodes"
+          :key="node.profile.id"
+          class="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-3"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span
+                class="w-2 h-2 rounded-full shrink-0"
+                :style="{
+                  background:
+                    node.status === 'online'
+                      ? 'var(--ok)'
+                      : node.status === 'unauthorized'
+                        ? 'var(--warn)'
+                        : 'var(--danger)',
+                }"
+              />
+              <span class="font-semibold text-[13px]" style="color: var(--text-primary)">
+                {{ node.health?.node_name || node.profile.label }}
+              </span>
+              <span v-if="node.profile.builtin" class="text-[11px] px-1.5 py-0.5 rounded" style="background: var(--bg-subtle); color: var(--text-secondary)">
+                内置同源
+              </span>
+              <span v-if="node.profile.token" class="text-[11px] px-1.5 py-0.5 rounded" style="background: var(--ok-soft); color: var(--ok)">
+                已配 Token
+              </span>
+            </div>
+            <div class="mt-1 font-mono-num text-[12px] break-all" style="color: var(--text-muted)">
+              {{ node.profile.baseUrl || '当前页面同源 (/api/v1)' }}
+              <span v-if="node.lastError" class="ml-2" style="color: var(--warn)">· {{ node.lastError }}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              v-if="node.profile.id !== activeNodeId"
+              type="button"
+              class="btn-secondary !min-h-[32px] !text-[12px]"
+              @click="selectActiveNode(node.profile.id)"
+            >
+              设为当前
+            </button>
+            <button
+              type="button"
+              class="btn-secondary !min-h-[32px] !text-[12px]"
+              @click="startEdit(node.profile.id)"
+            >
+              编辑
+            </button>
+            <button
+              v-if="!node.profile.builtin"
+              type="button"
+              class="btn-ghost !min-h-[32px] !px-2"
+              style="color: var(--danger)"
+              title="移除节点"
+              @click="handleDeleteNode(node.profile.id, node.profile.label)"
+            >
+              <Icon name="trash" :size="14" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 新增/编辑表单 -->
+      <div class="p-3.5 rounded-lg border flex flex-col gap-3" style="background: var(--bg-surface); border-color: var(--border-strong)">
+        <div class="flex items-center justify-between">
+          <h3 class="text-[13px] font-semibold" style="color: var(--text-primary)">
+            {{ editingId ? '编辑节点' : '添加远程节点' }}
+          </h3>
+          <button v-if="editingId" type="button" class="btn-ghost !text-[12px]" @click="startAdd">
+            取消编辑
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div>
+            <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">节点备注名</label>
+            <input v-model="form.label" type="text" class="field-input" placeholder="如 dev-niuchangsheng" />
+          </div>
+          <div>
+            <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">节点地址（内置同源可留空）</label>
+            <input
+              v-model="form.baseUrl"
+              type="url"
+              class="field-input font-mono-num"
+              placeholder="http://100.x.y.z:8080"
+              :disabled="Boolean(editingId && orderedNodes.find((n) => n.profile.id === editingId)?.profile.builtin)"
+            />
+          </div>
+          <div>
+            <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">Bearer API Token</label>
+            <input
+              v-model="form.token"
+              type="password"
+              autocomplete="off"
+              class="field-input font-mono-num"
+              placeholder="对应 server.api_token"
+            />
+          </div>
+        </div>
+
+        <div
+          v-if="testResult"
+          class="px-3 py-2 rounded-lg border text-[12px]"
+          :style="
+            testResult.ok
+              ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+              : { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+          "
+        >
+          {{ testResult.text }}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" class="btn-secondary" :disabled="testing" @click="handleTestConnection">
+            <Icon name="wifi" :size="14" />
+            <span>{{ testing ? '测试中...' : '测试连通性' }}</span>
+          </button>
+          <button type="button" class="btn-primary" @click="handleSaveNode">
+            <Icon :name="editingId ? 'check' : 'plus'" :size="14" />
+            <span>{{ editingId ? '保存修改' : '添加节点' }}</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 界面与同步偏好 -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="surface-panel p-4 flex flex-col gap-3.5">
+        <h2 class="text-[14px] font-semibold" style="color: var(--text-primary)">界面与实时流设置</h2>
+
+        <div class="flex flex-col gap-1.5">
+          <span class="text-[12px]" style="color: var(--text-secondary)">主题外观</span>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="t in [
+                { id: 'light', label: '浅色 · 宣纸' },
+                { id: 'dark', label: '深色 · 松烟' },
+                { id: 'system', label: '跟随系统' },
+              ]"
+              :key="t.id"
+              type="button"
+              class="min-h-[34px] px-3 rounded-lg border text-[12px] font-medium cursor-pointer"
+              :style="
+                themePref === t.id
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
+              "
+              @click="themePref = t.id as ThemePreference"
+            >
+              {{ t.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-3 pt-2 border-t" style="border-color: var(--border)">
+          <div>
+            <div class="text-[13px] font-medium" style="color: var(--text-primary)">SSE 实时事件流</div>
+            <div class="text-[12px]" style="color: var(--text-muted)">实时推送日志流与 0 元宝红线即时告警</div>
+          </div>
+          <input v-model="prefs.sseEnabled" type="checkbox" class="w-4 h-4 accent-[var(--accent)]" @change="savePrefs()" />
+        </div>
+
+        <div class="flex items-center justify-between gap-3 pt-2 border-t" style="border-color: var(--border)">
+          <div>
+            <div class="text-[13px] font-medium" style="color: var(--text-primary)">多节点轮询周期</div>
+            <div class="text-[12px]" style="color: var(--text-muted)">同步角色资产与健康度指标的时间间隔</div>
+          </div>
+          <select v-model.number="prefs.pollIntervalSec" class="field-input !w-28" @change="savePrefs()">
+            <option :value="5">5 秒</option>
+            <option :value="10">10 秒</option>
+            <option :value="15">15 秒</option>
+            <option :value="30">30 秒</option>
+            <option :value="60">60 秒</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 运行容器与安全边界信息 -->
+      <div class="surface-panel p-4 flex flex-col gap-3">
+        <h2 class="text-[14px] font-semibold" style="color: var(--text-primary)">运行环境与安全边界</h2>
+        <dl class="grid grid-cols-[110px_1fr] gap-y-2 text-[12px]">
+          <dt style="color: var(--text-muted)">当前容器</dt>
+          <dd class="font-medium" style="color: var(--text-primary)">{{ containerRuntime }}</dd>
+          <dt style="color: var(--text-muted)">心动登录桥接</dt>
+          <dd style="color: var(--text-secondary)">
+            {{ hasNativeXindongLogin ? '原生 WebView 已就绪' : '浏览器模式（支持手工粘贴热更新）' }}
+          </dd>
+          <dt style="color: var(--text-muted)">远控安全建议</dt>
+          <dd style="color: var(--text-secondary)">
+            推荐通过 Tailscale 内网绑定 + 必填 <span class="font-mono-num">server.api_token</span> 访问远程节点，避免公网裸露端口。
+          </dd>
+          <dt style="color: var(--text-muted)">0 元宝红线</dt>
+          <dd style="color: var(--ok)">
+            引擎层与商店配置器双重拦截，任何负变动立即触发红线审计告警。
+          </dd>
+        </dl>
+      </div>
+    </section>
+  </div>
+</template>

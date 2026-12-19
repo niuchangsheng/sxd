@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import Icon from '@/components/Icon.vue'
+import {
+  formatCoins,
+  formatDelta,
+  formatDuration,
+  formatNumber,
+  formatPlatform,
+  formatRoleState,
+} from '@/lib/format'
+import type { AggregatedRole } from '@/stores/nodes'
+
+const props = defineProps<{
+  role: AggregatedRole
+  showNodeTag: boolean
+  reconnecting?: boolean
+}>()
+
+const emit = defineEmits<{
+  reconnect: [nodeId: string, roleId: string]
+  openRoutines: [nodeId: string, roleId: string]
+  openLogs: [nodeId: string, roleId: string]
+}>()
+
+const showHealthDetail = ref(false)
+
+const stateMeta = computed(() => formatRoleState(props.role.state))
+const staminaPct = computed(() => {
+  const a = props.role.assets
+  if (!a || !a.max_stamina || a.max_stamina <= 0) return 0
+  return Math.min(100, Math.round((a.stamina / a.max_stamina) * 100))
+})
+
+const abnormalRoutines = computed(() =>
+  (props.role.routine_health || []).filter(
+    (r) => r.silent_drops > 0 || Boolean(r.quarantined_until),
+  ),
+)
+
+const ingotDeltaTone = computed(() => {
+  const delta = props.role.assets?.ingot_delta_today ?? 0
+  if (delta < 0) return 'danger'
+  if (delta > 0) return 'ok'
+  return 'muted'
+})
+</script>
+
+<template>
+  <article class="surface-panel p-4 flex flex-col gap-3.5 min-w-0">
+    <!-- 顶部身份栏 -->
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-[16px] font-semibold tracking-tight truncate" style="color: var(--text-primary)">
+            {{ role.role_name }}
+          </h3>
+          <span
+            class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
+            style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+          >
+            {{ role.server_id }}
+          </span>
+          <span
+            v-if="role.assets?.level"
+            class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
+            style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+          >
+            Lv.{{ role.assets.level }}
+          </span>
+          <span
+            v-if="role.assets && role.assets.vip > 0"
+            class="font-mono-num text-[11px] font-medium px-1.5 py-0.5 rounded border"
+            style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
+          >
+            VIP{{ role.assets.vip }}
+          </span>
+        </div>
+
+        <div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]" style="color: var(--text-muted)">
+          <span class="font-mono-num truncate">{{ role.role_id }}</span>
+          <span>{{ formatPlatform(role.platform) }}</span>
+          <span v-if="showNodeTag" class="px-1.5 py-0.5 rounded text-[11px]" style="background: var(--accent-soft); color: var(--accent)">
+            {{ role.nodeLabel }}
+          </span>
+        </div>
+      </div>
+
+      <!-- 状态标签 + 重连 -->
+      <div class="flex items-center gap-2 shrink-0">
+        <span
+          class="inline-flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-full border"
+          :style="
+            stateMeta.tone === 'ok'
+              ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+              : stateMeta.tone === 'warn'
+                ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                : stateMeta.tone === 'danger'
+                  ? { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+                  : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+          "
+        >
+          <Icon
+            :name="stateMeta.tone === 'ok' ? 'check' : stateMeta.tone === 'danger' ? 'x' : 'wifi'"
+            :size="12"
+          />
+          {{ stateMeta.label }}
+        </span>
+
+        <button
+          type="button"
+          class="btn-secondary !min-h-[32px] !px-2.5 !text-[12px]"
+          :disabled="reconnecting"
+          title="主动重建该角色网关连接"
+          @click="emit('reconnect', role.nodeId, role.role_id)"
+        >
+          <Icon name="refresh" :size="13" :class="{ 'animate-spin': reconnecting }" />
+          <span>重连</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 核心资产网格 -->
+    <div
+      v-if="role.assets"
+      class="grid grid-cols-3 gap-2.5 p-3 rounded-lg border"
+      style="background: var(--bg-elevated); border-color: var(--border)"
+    >
+      <div class="min-w-0">
+        <div class="text-[11px]" style="color: var(--text-muted)">元宝（0 消耗红线）</div>
+        <div class="mt-0.5 flex flex-wrap items-baseline gap-1.5">
+          <span class="font-mono-num text-[17px] font-semibold" style="color: var(--text-primary)">
+            {{ formatNumber(role.assets.ingots) }}
+          </span>
+          <span
+            class="font-mono-num text-[11px] font-medium px-1.5 py-0.5 rounded"
+            :style="
+              ingotDeltaTone === 'danger'
+                ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+                : ingotDeltaTone === 'ok'
+                  ? { background: 'var(--ok-soft)', color: 'var(--ok)' }
+                  : { background: 'var(--bg-subtle)', color: 'var(--text-muted)' }
+            "
+          >
+            今日 {{ formatDelta(role.assets.ingot_delta_today) }}
+          </span>
+        </div>
+      </div>
+
+      <div class="min-w-0">
+        <div class="text-[11px]" style="color: var(--text-muted)">铜钱</div>
+        <div
+          class="mt-0.5 font-mono-num text-[17px] font-semibold truncate"
+          style="color: var(--text-primary)"
+          :title="formatNumber(role.assets.coins)"
+        >
+          {{ formatCoins(role.assets.coins) }}
+        </div>
+      </div>
+
+      <div class="min-w-0">
+        <div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted)">
+          <span>体力</span>
+          <span class="font-mono-num">{{ role.assets.stamina }}/{{ role.assets.max_stamina || 200 }}</span>
+        </div>
+        <div class="mt-2 h-2 rounded-full overflow-hidden" style="background: var(--bg-subtle)">
+          <div
+            class="h-full rounded-full transition-all duration-200"
+            :style="{ width: `${staminaPct}%`, background: 'var(--accent)' }"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-else
+      class="px-3 py-2.5 rounded-lg border text-[12px]"
+      style="background: var(--bg-elevated); border-color: var(--border); color: var(--text-muted)"
+    >
+      尚未同步角色实时资产（角色处于未登录或等待握手状态）
+    </div>
+
+    <!-- 连接遥测与快捷跳转 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t" style="border-color: var(--border)">
+      <div v-if="role.health" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] font-mono-num" style="color: var(--text-secondary)">
+        <span>连接 #{{ role.health.conn_generation }}</span>
+        <span v-if="role.health.conn_age_sec > 0">存活 {{ formatDuration(role.health.conn_age_sec) }}</span>
+        <span v-if="role.health.last_rx_age_sec >= 0">收包 {{ formatDuration(role.health.last_rx_age_sec) }}前</span>
+        <span v-if="role.health.passive_disconnects > 0" style="color: var(--warn)">
+          被动断线 {{ role.health.passive_disconnects }}
+        </span>
+        <span
+          v-if="role.health.quarantined_routines > 0"
+          class="font-medium"
+          style="color: var(--danger)"
+        >
+          隔离例程 {{ role.health.quarantined_routines }}
+        </span>
+      </div>
+      <div v-else class="text-[12px]" style="color: var(--text-muted)">暂无连接指标</div>
+
+      <div class="flex items-center gap-1">
+        <button
+          v-if="abnormalRoutines.length > 0 || role.health?.last_disconnect_reason"
+          type="button"
+          class="btn-ghost !text-[12px]"
+          @click="showHealthDetail = !showHealthDetail"
+        >
+          <span>诊断</span>
+          <Icon name="chevron-down" :size="13" :class="{ 'rotate-180': showHealthDetail }" class="transition-transform" />
+        </button>
+        <button
+          type="button"
+          class="btn-ghost !text-[12px]"
+          @click="emit('openRoutines', role.nodeId, role.role_id)"
+        >
+          玩法
+        </button>
+        <button
+          type="button"
+          class="btn-ghost !text-[12px]"
+          @click="emit('openLogs', role.nodeId, role.role_id)"
+        >
+          日志
+        </button>
+      </div>
+    </div>
+
+    <!-- 可展开诊断详情 -->
+    <div
+      v-if="showHealthDetail"
+      class="p-2.5 rounded-lg border text-[12px] flex flex-col gap-1.5"
+      style="background: var(--bg-subtle); border-color: var(--border)"
+    >
+      <div v-if="role.health?.last_disconnect_reason" style="color: var(--text-secondary)">
+        最近断线原因：<span class="font-mono-num">{{ role.health.last_disconnect_reason }}</span>
+      </div>
+      <div
+        v-for="item in abnormalRoutines"
+        :key="item.routine_id"
+        class="flex flex-wrap items-center justify-between gap-2 font-mono-num"
+      >
+        <span style="color: var(--text-primary)">{{ item.routine_id }}</span>
+        <span style="color: var(--warn)">静默丢包 {{ item.silent_drops }} · 上下文重置 {{ item.context_resets }}</span>
+        <span v-if="item.quarantined_until" style="color: var(--danger)">
+          隔离至 {{ item.quarantined_until }} {{ item.quarantine_reason ? `(${item.quarantine_reason})` : '' }}
+        </span>
+      </div>
+    </div>
+  </article>
+</template>

@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed static/*
+//go:embed static
 var staticFS embed.FS
 
 // ConnectionHealth 角色连接的运行时健康度观测指标。

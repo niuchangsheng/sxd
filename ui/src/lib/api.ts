@@ -1,0 +1,242 @@
+import type {
+  HealthResponse,
+  IngotAuditSummary,
+  LogEntry,
+  NodeProfile,
+  RoleInfo,
+  RoutineStatus,
+  SanitizedConfig,
+  ServerEvent,
+  ShopItemInfo,
+} from '@/types/api'
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  return trimmed.replace(/\/+$/, '')
+}
+
+export function buildNodeUrl(baseUrl: string, path: string): string {
+  const base = normalizeBaseUrl(baseUrl)
+  if (!base) {
+    return path.startsWith('/') ? path : `/${path}`
+  }
+  return `${base}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+export class NodeApiClient {
+  private readonly baseUrl: string
+  private readonly token: string
+
+  constructor(node: Pick<NodeProfile, 'baseUrl' | 'token'>) {
+    this.baseUrl = normalizeBaseUrl(node.baseUrl)
+    this.token = node.token.trim()
+  }
+
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    timeoutMs = 10000,
+  ): Promise<T> {
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    const headers = new Headers(init.headers)
+    if (this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`)
+    }
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+
+    try {
+      const resp = await fetch(buildNodeUrl(this.baseUrl, path), {
+        ...init,
+        headers,
+        signal: controller.signal,
+      })
+      const text = await resp.text()
+      let data: unknown = null
+      if (text) {
+        try {
+          data = JSON.parse(text)
+        } catch {
+          data = text
+        }
+      }
+      if (!resp.ok) {
+        const msg =
+          typeof data === 'object' && data !== null && 'error' in data
+            ? String((data as { error: unknown }).error)
+            : `HTTP ${resp.status}`
+        throw new ApiError(resp.status, msg)
+      }
+      return data as T
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new ApiError(0, '请求超时，请检查节点网络连通性')
+      }
+      throw new ApiError(0, err instanceof Error ? err.message : '网络连接失败')
+    } finally {
+      window.clearTimeout(timer)
+    }
+  }
+
+  async getHealth(): Promise<{ data: HealthResponse; latencyMs: number }> {
+    const t0 = performance.now()
+    const data = await this.request<HealthResponse>('/api/v1/health', {}, 6000)
+    return { data, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }
+  }
+
+  getRoles(): Promise<RoleInfo[]> {
+    return this.request<RoleInfo[]>('/api/v1/roles')
+  }
+
+  reconnectRole(roleID: string): Promise<{ status: string; role_id: string }> {
+    return this.request(`/api/v1/roles/${encodeURIComponent(roleID)}/reconnect`, {
+      method: 'POST',
+    })
+  }
+
+  getRoutines(roleID = ''): Promise<RoutineStatus[]> {
+    const qs = roleID ? `?role_id=${encodeURIComponent(roleID)}` : ''
+    return this.request<RoutineStatus[]>(`/api/v1/routines${qs}`)
+  }
+
+  toggleRoutine(
+    roleID: string,
+    routineID: string,
+    enabled: boolean,
+    persist: boolean,
+  ): Promise<{ status: string }> {
+    const target = roleID ? encodeURIComponent(roleID) : '_all'
+    return this.request(
+      `/api/v1/roles/${target}/routines/${encodeURIComponent(routineID)}/toggle`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ enabled, persist }),
+      },
+    )
+  }
+
+  triggerRoutine(roleID: string, routineID: string): Promise<{ status: string }> {
+    return this.request(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/routines/${encodeURIComponent(routineID)}/trigger`,
+      {
+        method: 'POST',
+      },
+    )
+  }
+
+  applyPreset(
+    roleID: string,
+    preset: 'recommended' | 'all' | 'none',
+  ): Promise<{ status: string }> {
+    const target = roleID ? encodeURIComponent(roleID) : '_all'
+    return this.request(`/api/v1/roles/${target}/routines/preset`, {
+      method: 'POST',
+      body: JSON.stringify({ preset }),
+    })
+  }
+
+  searchShopItems(query = ''): Promise<ShopItemInfo[]> {
+    const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''
+    return this.request<ShopItemInfo[]>(`/api/v1/dict/shop-items${qs}`)
+  }
+
+  getConfig(): Promise<SanitizedConfig> {
+    return this.request<SanitizedConfig>('/api/v1/config')
+  }
+
+  validateConfig(yamlText: string): Promise<{ valid: boolean; error?: string }> {
+    return this.request('/api/v1/config/validate', {
+      method: 'POST',
+      body: JSON.stringify({ yaml: yamlText }),
+    })
+  }
+
+  saveConfig(yamlText: string): Promise<{ status: string }> {
+    return this.request('/api/v1/config', {
+      method: 'PUT',
+      body: JSON.stringify({ yaml: yamlText }),
+    })
+  }
+
+  updateAccountCookie(
+    accountIndex: number,
+    cookie: string,
+  ): Promise<{ status: string; account_index: number }> {
+    return this.request(`/api/v1/accounts/${accountIndex}/cookie`, {
+      method: 'POST',
+      body: JSON.stringify({ cookie }),
+    })
+  }
+
+  getLogs(params: {
+    role?: string
+    level?: string
+    q?: string
+    limit?: number
+  }): Promise<LogEntry[]> {
+    const sp = new URLSearchParams()
+    if (params.role) sp.set('role', params.role)
+    if (params.level) sp.set('level', params.level)
+    if (params.q) sp.set('q', params.q)
+    if (params.limit) sp.set('limit', String(params.limit))
+    const qs = sp.toString() ? `?${sp.toString()}` : ''
+    return this.request<LogEntry[]>(`/api/v1/logs${qs}`)
+  }
+
+  getIngotAudit(): Promise<IngotAuditSummary> {
+    return this.request<IngotAuditSummary>('/api/v1/audit/ingots')
+  }
+
+  openEventStream(handlers: {
+    onOpen?: () => void
+    onError?: () => void
+    onEvent: (ev: ServerEvent) => void
+  }): () => void {
+    const qs = this.token ? `?token=${encodeURIComponent(this.token)}` : ''
+    const url = buildNodeUrl(this.baseUrl, `/api/v1/events${qs}`)
+    const es = new EventSource(url)
+
+    es.onopen = () => handlers.onOpen?.()
+    es.onerror = () => handlers.onError?.()
+
+    const types = [
+      'hello',
+      'log',
+      'ingot_change',
+      'ingot_alert',
+      'routine_update',
+      'routine_triggered',
+      'role_reconnect',
+      'config_saved',
+      'cookie_updated',
+    ]
+
+    for (const evType of types) {
+      es.addEventListener(evType, (raw) => {
+        const msgEvent = raw as MessageEvent<string>
+        try {
+          const parsed = JSON.parse(msgEvent.data) as ServerEvent
+          handlers.onEvent(parsed)
+        } catch {
+          // ignore malformed frames
+        }
+      })
+    }
+
+    return () => {
+      es.close()
+    }
+  }
+}
