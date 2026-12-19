@@ -21,11 +21,19 @@ const yamlError = ref('')
 const validating = ref(false)
 const savingYaml = ref(false)
 
-// 账号 Cookie 更新抽屉
+// 账号 Cookie 更新抽屉 + 纯 Go 心动官方验证码登录
 const editingAccountIndex = ref<number | null>(null)
 const cookieInput = ref('')
 const pushingCookie = ref(false)
-const hasNativeXindongBridge = computed(() => Boolean(window.sxdBridge?.openXindongLogin))
+const xdLoginIndex = ref<number | null>(null)
+const xdSessionId = ref('')
+const xdCaptchaImg = ref('')
+const xdLoadingCaptcha = ref(false)
+const xdSubmitting = ref(false)
+const xdUsername = ref('')
+const xdPassword = ref('')
+const xdCaptchaCode = ref('')
+const xdError = ref('')
 
 // 商店配置器状态
 const shopItems = ref<ShopItemInfo[]>([])
@@ -162,21 +170,61 @@ async function handleSaveShopToYaml() {
   }
 }
 
-async function handleNativeXindongLogin(accountIndex: number) {
-  const bridge = window.sxdBridge
-  if (!bridge?.openXindongLogin) {
-    editingAccountIndex.value = accountIndex
+async function openXindongLoginPanel(accountIndex: number, presetUsername: string) {
+  if (xdLoginIndex.value === accountIndex) {
+    xdLoginIndex.value = null
     return
   }
+  editingAccountIndex.value = null
+  xdLoginIndex.value = accountIndex
+  xdUsername.value = presetUsername || ''
+  xdPassword.value = ''
+  xdCaptchaCode.value = ''
+  xdError.value = ''
+  await refreshXindongCaptcha()
+}
+
+async function refreshXindongCaptcha() {
+  xdLoadingCaptcha.value = true
+  xdError.value = ''
   try {
-    const cookie = await bridge.openXindongLogin(activeNode.value.profile.baseUrl, accountIndex)
-    if (typeof cookie === 'string' && cookie.trim()) {
-      cookieInput.value = cookie.trim()
-      editingAccountIndex.value = accountIndex
-      await handlePushCookie(accountIndex)
-    }
+    const ch = await getClientForNode(activeNodeId.value).startXindongCaptcha()
+    xdSessionId.value = ch.session_id
+    xdCaptchaImg.value = ch.image_data_url
+    xdCaptchaCode.value = ''
   } catch (err) {
-    pushToast(err instanceof Error ? err.message : '内置心动登录未完成', 'warn')
+    xdError.value = err instanceof Error ? err.message : '获取心动验证码失败'
+  } finally {
+    xdLoadingCaptcha.value = false
+  }
+}
+
+async function handleSubmitXindongLogin(accountIndex: number) {
+  if (!xdUsername.value.trim() || !xdPassword.value || !xdCaptchaCode.value.trim()) {
+    xdError.value = '请完整填写账号、密码与图形验证码'
+    return
+  }
+  xdSubmitting.value = true
+  xdError.value = ''
+  try {
+    await getClientForNode(activeNodeId.value).completeXindongLogin({
+      account_index: accountIndex,
+      session_id: xdSessionId.value,
+      username: xdUsername.value.trim(),
+      password: xdPassword.value,
+      captcha: xdCaptchaCode.value.trim(),
+    })
+    pushToast(`账号 #${accountIndex} 心动登录成功，Cookie 已落盘并触发热重连`, 'ok')
+    xdPassword.value = ''
+    xdCaptchaCode.value = ''
+    xdLoginIndex.value = null
+    void loadConfig()
+    window.setTimeout(() => void refreshNode(activeNodeId.value), 1500)
+  } catch (err) {
+    xdError.value = err instanceof Error ? err.message : '心动登录失败'
+    await refreshXindongCaptcha()
+  } finally {
+    xdSubmitting.value = false
   }
 }
 
@@ -342,24 +390,82 @@ function handleExportYaml() {
 
               <div class="flex flex-wrap items-center gap-2 shrink-0">
                 <button
-                  v-if="hasNativeXindongBridge"
+                  v-if="acc.platform.toLowerCase() === 'xindong' || acc.platform.toLowerCase() === 'xd'"
                   type="button"
                   class="btn-primary !min-h-[34px]"
-                  @click="handleNativeXindongLogin(acc.index)"
+                  @click="openXindongLoginPanel(acc.index, acc.username)"
                 >
                   <Icon name="key" :size="14" />
-                  <span>心动网页登录</span>
+                  <span>{{ xdLoginIndex === acc.index ? '收起登录' : '心动验证码登录' }}</span>
                 </button>
                 <button
                   type="button"
-                  :class="hasNativeXindongBridge ? 'btn-secondary !min-h-[34px]' : 'btn-primary !min-h-[34px]'"
-                  @click="editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index"
+                  class="btn-secondary !min-h-[34px]"
+                  @click="
+                    xdLoginIndex = null;
+                    editingAccountIndex = editingAccountIndex === acc.index ? null : acc.index
+                  "
                 >
-                  <Icon name="key" :size="14" />
-                  <span>{{ editingAccountIndex === acc.index ? '收起' : '热更新 Cookie' }}</span>
+                  <span>{{ editingAccountIndex === acc.index ? '收起' : '手工粘贴 Cookie' }}</span>
                 </button>
               </div>
             </div>
+
+            <!-- 纯 Go 心动官方验证码登录面板（零 Python 依赖，Web / 桌面 / 移动端通用） -->
+            <form
+              v-if="xdLoginIndex === acc.index"
+              class="pt-3 border-t flex flex-col gap-3"
+              style="border-color: var(--border)"
+              @submit.prevent="handleSubmitXindongLogin(acc.index)"
+            >
+              <div class="text-[12px]" style="color: var(--text-secondary)">
+                由节点直连 <span class="font-mono-num">www.xd.com</span> 拉取官方图形验证码，登录后自动提取 <span class="font-mono-num">A1/A2</span> Cookie 并热重连所有区服（无需 Python）。
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">心动账号</label>
+                  <input v-model="xdUsername" type="text" class="field-input" autocomplete="username" placeholder="用户名 / 邮箱 / 手机" />
+                </div>
+                <div>
+                  <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">登录密码</label>
+                  <input v-model="xdPassword" type="password" class="field-input" autocomplete="current-password" placeholder="输入密码（仅用于本次换取 Cookie）" />
+                </div>
+                <div>
+                  <label class="block text-[12px] mb-1" style="color: var(--text-secondary)">图形验证码（点击图片刷新）</label>
+                  <div class="flex items-center gap-2">
+                    <input v-model="xdCaptchaCode" type="text" maxlength="6" class="field-input font-mono-num" autocomplete="off" placeholder="4 位字符" />
+                    <button
+                      type="button"
+                      class="h-[38px] min-w-[96px] rounded-lg border overflow-hidden flex items-center justify-center bg-white shrink-0 cursor-pointer"
+                      style="border-color: var(--border-strong)"
+                      title="点击刷新验证码"
+                      @click="refreshXindongCaptcha"
+                    >
+                      <img v-if="xdCaptchaImg && !xdLoadingCaptcha" :src="xdCaptchaImg" alt="心动图形验证码" class="h-full w-auto object-contain" />
+                      <span v-else class="text-[11px] text-neutral-500 px-2">{{ xdLoadingCaptcha ? '加载中' : '刷新' }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                v-if="xdError"
+                class="px-3 py-2 rounded-lg border text-[12px]"
+                style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)"
+              >
+                {{ xdError }}
+              </div>
+
+              <div class="flex items-center justify-end gap-2">
+                <button type="button" class="btn-secondary !min-h-[34px]" @click="xdLoginIndex = null">
+                  取消
+                </button>
+                <button type="submit" class="btn-primary !min-h-[34px]" :disabled="xdSubmitting || xdLoadingCaptcha">
+                  <Icon name="zap" :size="14" />
+                  <span>{{ xdSubmitting ? '登录换票中...' : '登录并热同步 Cookie' }}</span>
+                </button>
+              </div>
+            </form>
 
             <!-- 展开的 Cookie 粘贴推送表单 -->
             <div

@@ -19,6 +19,11 @@ import (
 //go:embed static
 var staticFS embed.FS
 
+// StaticFS 返回去除了 static/ 前缀的嵌入式前端 SPA 静态文件系统，供 Web 控制台与桌面端壳层共享。
+func StaticFS() (fs.FS, error) {
+	return fs.Sub(staticFS, "static")
+}
+
 // ConnectionHealth 角色连接的运行时健康度观测指标。
 type ConnectionHealth struct {
 	ConnGeneration        uint64 `json:"conn_generation"`
@@ -174,6 +179,18 @@ type ConfigController interface {
 	UpdateAccountCookie(accountIndex int, cookie string) error
 }
 
+// XindongCaptchaChallenge 心动图形验证码挑战数据。
+type XindongCaptchaChallenge struct {
+	SessionID    string `json:"session_id"`
+	ImageDataURL string `json:"image_data_url"`
+}
+
+// XindongLoginController 心动通行证原生纯 Go 交互登录接口（拉取官方验证码 + 提交换取 Cookie 并热更新）。
+type XindongLoginController interface {
+	StartXindongCaptcha(ctx context.Context) (*XindongCaptchaChallenge, error)
+	CompleteXindongLogin(ctx context.Context, accountIndex int, sessionID, username, password, captcha string) error
+}
+
 // Server Web 控制台与 /api/v1 控制面服务。
 type Server struct {
 	host           string
@@ -190,6 +207,7 @@ type Server struct {
 	routineTrigger   RoutineTrigger
 	shopCatalog      ShopCatalogProvider
 	configController ConfigController
+	xindongLogin     XindongLoginController
 	logBuffer        *LogBuffer
 	eventBroker      *EventBroker
 	ingotAudit       *IngotAuditLog
@@ -317,6 +335,13 @@ func (s *Server) SetConfigController(c ConfigController) {
 	s.configController = c
 }
 
+// SetXindongLoginController 动态注入心动原生交互式登录控制器。
+func (s *Server) SetXindongLoginController(c XindongLoginController) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.xindongLogin = c
+}
+
 // Start 启动 Web 控制台与 /api/v1 控制面 HTTP 监听。
 func (s *Server) Start(ctx context.Context) error {
 	if err := s.validateBindSecurity(); err != nil {
@@ -352,6 +377,8 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("PUT /api/v1/config", s.handleConfigPut)
 	mux.HandleFunc("POST /api/v1/config/validate", s.handleConfigValidate)
 	mux.HandleFunc("POST /api/v1/accounts/{index}/cookie", s.handleAccountCookie)
+	mux.HandleFunc("POST /api/v1/auth/xindong/captcha", s.handleXindongCaptcha)
+	mux.HandleFunc("POST /api/v1/auth/xindong/login", s.handleXindongLogin)
 	mux.HandleFunc("GET /api/v1/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/v1/audit/ingots", s.handleIngotAudit)
 
@@ -847,6 +874,52 @@ func (s *Server) handleAccountCookie(w http.ResponseWriter, r *http.Request) {
 		broker.Publish("cookie_updated", "", map[string]int{"account_index": idx})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_index": idx})
+}
+
+func (s *Server) handleXindongCaptcha(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	xl := s.xindongLogin
+	s.mu.RUnlock()
+	if xl == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "xindong login controller unavailable"})
+		return
+	}
+	ch, err := xl.StartXindongCaptcha(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, ch)
+}
+
+func (s *Server) handleXindongLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountIndex int    `json:"account_index"`
+		SessionID    string `json:"session_id"`
+		Username     string `json:"username"`
+		Password     string `json:"password"`
+		Captcha      string `json:"captcha"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+	s.mu.RLock()
+	xl := s.xindongLogin
+	broker := s.eventBroker
+	s.mu.RUnlock()
+	if xl == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "xindong login controller unavailable"})
+		return
+	}
+	if err := xl.CompleteXindongLogin(r.Context(), req.AccountIndex, req.SessionID, req.Username, req.Password, req.Captcha); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("cookie_updated", "", map[string]int{"account_index": req.AccountIndex})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "account_index": req.AccountIndex})
 }
 
 func writeJSON(w http.ResponseWriter, code int, data any) {

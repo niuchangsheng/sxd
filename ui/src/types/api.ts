@@ -172,3 +172,27 @@ export interface NodeRuntimeState {
 }
 
 export type NavTab = 'dashboard' | 'routines' | 'config' | 'logs' | 'settings'
+
+export interface XindongCaptchaChallenge {
+  session_id: string
+  image_data_url: string
+}
+
+export interface LocalEngineStatus {
+  running: boolean
+  addr?: string
+  base_url?: string
+  token?: string
+  last_error?: string
+}
+
+export interface DesktopInfo {
+  platform: 'macos' | 'windows' | 'linux' | string
+  version: string
+  portable: boolean
+  data_dir: string
+  config_path: string
+  autostart_supported: boolean
+  autostart_enabled: boolean
+  local_engine: LocalEngineStatus
+}

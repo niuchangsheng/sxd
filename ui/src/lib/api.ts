@@ -8,6 +8,7 @@ import type {
   SanitizedConfig,
   ServerEvent,
   ShopItemInfo,
+  XindongCaptchaChallenge,
 } from '@/types/api'
 
 export class ApiError extends Error {
@@ -178,6 +179,25 @@ export class NodeApiClient {
       method: 'POST',
       body: JSON.stringify({ cookie }),
     })
+  }
+
+  startXindongCaptcha(): Promise<XindongCaptchaChallenge> {
+    return this.request<XindongCaptchaChallenge>('/api/v1/auth/xindong/captcha', {
+      method: 'POST',
+    }, 15000)
+  }
+
+  completeXindongLogin(payload: {
+    account_index: number
+    session_id: string
+    username: string
+    password: string
+    captcha: string
+  }): Promise<{ status: string; account_index: number }> {
+    return this.request('/api/v1/auth/xindong/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, 20000)
   }
 
   getLogs(params: {

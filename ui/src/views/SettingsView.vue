@@ -12,6 +12,14 @@ import {
   savePrefs,
   selectActiveNode,
 } from '@/stores/nodes'
+import {
+  desktopBusy,
+  desktopInfo,
+  openDesktopDataDir,
+  setDesktopAutostart,
+  startDesktopLocalEngine,
+  stopDesktopLocalEngine,
+} from '@/stores/desktop'
 import { themePref, type ThemePreference } from '@/stores/theme'
 import { pushToast } from '@/stores/toast'
 
@@ -24,12 +32,15 @@ const form = reactive({
 const testing = ref(false)
 const testResult = ref<{ ok: boolean; text: string } | null>(null)
 
-const hasNativeXindongLogin = computed(() => Boolean(window.sxdBridge?.openXindongLogin))
-
 const containerRuntime = computed(() => {
+  if (desktopInfo.value) {
+    const p = desktopInfo.value.platform
+    const mode = desktopInfo.value.portable ? ' · 便携模式' : ''
+    if (p === 'macos') return `macOS 桌面端 (Wails v3${mode})`
+    if (p === 'windows') return `Windows 桌面端 (Wails v3${mode})`
+    return `桌面端 (Wails v3${mode})`
+  }
   const plat = window.sxdBridge?.platform
-  if (plat === 'macos') return 'macOS 桌面端 (Wails)'
-  if (plat === 'windows') return 'Windows 桌面端 (Wails)'
   if (plat === 'android') return 'Android 客户端 (ForegroundService + WebView)'
   return 'Web 浏览器控制台'
 })
@@ -92,6 +103,89 @@ function handleDeleteNode(id: string, label: string) {
 
 <template>
   <div class="flex flex-col gap-5">
+    <!-- 桌面端专属：本机辅助挂机引擎与系统托盘/开机自启（仅在 macOS / Windows 桌面端显示） -->
+    <section v-if="desktopInfo" class="surface-panel p-4 flex flex-col gap-3.5">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
+              桌面端本机辅助引擎（按需启停）
+            </h2>
+            <span
+              class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+              :style="
+                desktopInfo.local_engine.running
+                  ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                  : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+            >
+              {{ desktopInfo.local_engine.running ? `运行中 · ${desktopInfo.local_engine.addr}` : '未启动（默认远程遥控模式）' }}
+            </span>
+            <span
+              v-if="desktopInfo.portable"
+              class="text-[11px] px-2 py-0.5 rounded border"
+              style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+            >
+              便携模式 (portable.flag)
+            </span>
+          </div>
+          <p class="mt-1 text-[12px]" style="color: var(--text-secondary)">
+            以远程遥控 <span class="font-mono-num">dev</span> / NAS 为主；需要临时在本机挂机时可一键拉起本机引擎（仅监听随机回环端口并自动注入一次性 32 字节令牌）。关闭主窗口将最小化至系统托盘继续保活。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button type="button" class="btn-secondary !min-h-[34px]" @click="void openDesktopDataDir()">
+            打开本地目录
+          </button>
+          <button
+            v-if="!desktopInfo.local_engine.running"
+            type="button"
+            class="btn-primary !min-h-[34px]"
+            :disabled="desktopBusy"
+            @click="void startDesktopLocalEngine()"
+          >
+            <Icon name="play" :size="13" />
+            <span>{{ desktopBusy ? '启动中...' : '启动本机引擎' }}</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn-secondary !min-h-[34px]"
+            style="border-color: var(--danger-border); color: var(--danger)"
+            :disabled="desktopBusy"
+            @click="void stopDesktopLocalEngine()"
+          >
+            <Icon name="pause" :size="13" />
+            <span>{{ desktopBusy ? '停止中...' : '停止本机引擎' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t text-[12px]" style="border-color: var(--border)">
+        <div class="flex flex-col gap-1 min-w-0">
+          <span style="color: var(--text-muted)">本机配置文件路径</span>
+          <span class="font-mono-num break-all" style="color: var(--text-secondary)">{{ desktopInfo.config_path }}</span>
+        </div>
+
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <div class="text-[13px] font-medium" style="color: var(--text-primary)">系统登录时自动启动</div>
+            <div class="text-[12px]" style="color: var(--text-muted)">
+              {{ desktopInfo.autostart_supported ? '写入系统启动项（macOS SMAppService / Windows Run）' : '当前运行方式不支持自动注册启动项' }}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            class="w-4 h-4 accent-[var(--accent)]"
+            :checked="desktopInfo.autostart_enabled"
+            :disabled="!desktopInfo.autostart_supported || desktopBusy"
+            @change="void setDesktopAutostart(($event.target as HTMLInputElement).checked)"
+          />
+        </div>
+      </div>
+    </section>
+
     <!-- 多节点管理（远程为主 / 本机为辅） -->
     <section class="surface-panel p-4 flex flex-col gap-4">
       <div>
@@ -294,7 +388,7 @@ function handleDeleteNode(id: string, label: string) {
           <dd class="font-medium" style="color: var(--text-primary)">{{ containerRuntime }}</dd>
           <dt style="color: var(--text-muted)">心动登录桥接</dt>
           <dd style="color: var(--text-secondary)">
-            {{ hasNativeXindongLogin ? '原生 WebView 已就绪' : '浏览器模式（支持手工粘贴热更新）' }}
+            纯 Go 内置心动官方验证码登录（免 Python，全平台通用）
           </dd>
           <dt style="color: var(--text-muted)">远控安全建议</dt>
           <dd style="color: var(--text-secondary)">

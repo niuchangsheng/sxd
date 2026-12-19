@@ -1,0 +1,180 @@
+name: Desktop Build (macOS & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "自定义构建版本号（默认取短 Commit Hash）"
+        required: false
+        default: ""
+  push:
+    branches: [main, feat/cross-platform-ui]
+    tags: ["v*"]
+    paths:
+      - "ui/**"
+      - "desktop/**"
+      - "pkg/**"
+      - "internal/**"
+      - ".github/workflows/desktop-build.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ui:
+    name: 构建统一响应式前端 SPA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+
+      - name: 类型检查与构建 SPA
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: ui/dist/
+          retention-days: 7
+
+  test-core:
+    name: 校验核心引擎与桌面宿主测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 核心与控制面 -race 回归测试
+        run: |
+          go vet ./...
+          go test -race -count=1 ./internal/paths/... ./internal/assets/... ./internal/dictionary/... ./internal/platform/... ./internal/web/... ./internal/app/... ./pkg/... ./cmd/server/...
+
+      - name: 桌面宿主模块 -race 回归测试
+        working-directory: desktop
+        run: go test -race -count=1 ./host/...
+
+  build-macos:
+    name: 打包 macOS (.dmg · arm64)
+    needs: [build-ui]
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: desktop/go.sum
+
+      - name: 清空旧静态产物目录
+        shell: bash
+        run: rm -rf internal/web/static/*
+
+      - name: 注入最新前端构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: internal/web/static
+
+      - name: 构建并打包 macOS DMG
+        env:
+          ARCH: arm64
+        run: |
+          VER="${{ inputs.version }}"
+          if [[ -z "${VER}" ]]; then
+            if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+              VER="${GITHUB_REF_NAME#v}"
+            else
+              VER="0.1.0-${GITHUB_SHA::7}"
+            fi
+          fi
+          VERSION="${VER}" bash desktop/scripts/package_macos.sh
+
+      - name: 上传 macOS DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: sxd-helper-macos-arm64
+          path: desktop/build/bin/sxd-helper-macos-arm64.dmg
+          retention-days: 30
+
+  build-windows:
+    name: 打包 Windows (.exe + 便携包 · amd64)
+    needs: [build-ui]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: desktop/go.sum
+
+      - name: 清空旧静态产物目录
+        shell: bash
+        run: rm -rf internal/web/static/*
+
+      - name: 注入最新前端构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: internal/web/static
+
+      - name: 嵌入 Windows 图标与 DPI 清单资源
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          go install github.com/tc-hib/go-winres@latest
+          go-winres make --in build/windows/winres.json --arch amd64
+
+      - name: 编译 Windows GUI 可执行文件并打便携包
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $ver = "${{ inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($ver)) {
+            if ("$env:GITHUB_REF" -like "refs/tags/*") {
+              $ver = "$env:GITHUB_REF_NAME".TrimStart("v")
+            } else {
+              $ver = "0.1.0-" + "$env:GITHUB_SHA".Substring(0, 7)
+            }
+          }
+          New-Item -ItemType Directory -Force -Path build/bin/portable | Out-Null
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+          $env:GOARCH = "amd64"
+          go build -tags production -ldflags "-s -w -H=windowsgui -X main.Version=$ver" -o build/bin/sxd-helper-windows-amd64.exe .
+          Copy-Item build/bin/sxd-helper-windows-amd64.exe build/bin/portable/sxd-helper.exe
+          New-Item -ItemType File -Force -Path build/bin/portable/portable.flag | Out-Null
+          Set-Content -Encoding UTF8 -Path build/bin/portable/README-portable.txt -Value @(
+            "神仙道助手 (sxd-pie-ng) Windows 便携版",
+            "1. 双击 sxd-helper.exe 直接启动，可在「节点与设置」中接入远程 dev / NAS 或按需启停本机引擎。",
+            "2. 同级存在 portable.flag 时，配置与日志全部保存在 portable_data/ 目录；删除 portable.flag 则改用 %APPDATA%\sxd-helper\。"
+          )
+          Compress-Archive -Path build/bin/portable/* -DestinationPath build/bin/sxd-helper-windows-amd64-portable.zip -Force
+
+      - name: 上传 Windows 安装产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: sxd-helper-windows-amd64
+          path: |
+            desktop/build/bin/sxd-helper-windows-amd64.exe
+            desktop/build/bin/sxd-helper-windows-amd64-portable.zip
+          retention-days: 30

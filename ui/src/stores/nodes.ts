@@ -1,8 +1,10 @@
 import { computed, reactive, ref } from 'vue'
 import { ApiError, NodeApiClient, normalizeBaseUrl } from '@/lib/api'
 import { pushToast } from '@/stores/toast'
+import { bindDesktopNodeHooks, initDesktopHost } from '@/stores/desktop'
 import type {
   IngotRecord,
+  LocalEngineStatus,
   LogEntry,
   NodeProfile,
   NodeRuntimeState,
@@ -13,6 +15,7 @@ import type {
 const NODES_STORAGE_KEY = 'sxd.nodes.v1'
 const ACTIVE_NODE_KEY = 'sxd.active_node.v1'
 const PREFS_STORAGE_KEY = 'sxd.prefs.v1'
+const DESKTOP_LOCAL_NODE_ID = 'desktop-local-engine'
 
 export interface ConsolePrefs {
   sseEnabled: boolean
@@ -98,8 +101,51 @@ export function savePrefs() {
 function persistProfiles() {
   const list = nodeOrder.value
     .map((id) => nodeStates[id]?.profile)
-    .filter((p): p is NodeProfile => Boolean(p))
+    .filter((p): p is NodeProfile => Boolean(p) && p.id !== DESKTOP_LOCAL_NODE_ID)
   localStorage.setItem(NODES_STORAGE_KEY, JSON.stringify(list))
+}
+
+function handleDesktopDetected() {
+  // 桌面壳模式下，同源 URL 托管的是桌面宿主而非挂机节点，移除无意义的 current-origin 占位项
+  if (nodeStates['current-origin']) {
+    delete nodeStates['current-origin']
+    nodeOrder.value = nodeOrder.value.filter((id) => id !== 'current-origin')
+    if (activeNodeId.value === 'current-origin') {
+      activeNodeId.value = nodeOrder.value[0] || ''
+    }
+  }
+}
+
+function syncDesktopLocalEngineNode(st: LocalEngineStatus) {
+  if (st.running && st.base_url) {
+    const profile: NodeProfile = {
+      id: DESKTOP_LOCAL_NODE_ID,
+      label: '本机引擎',
+      baseUrl: normalizeBaseUrl(st.base_url),
+      token: st.token || '',
+      builtin: true,
+    }
+    if (nodeStates[DESKTOP_LOCAL_NODE_ID]) {
+      nodeStates[DESKTOP_LOCAL_NODE_ID].profile = profile
+    } else {
+      nodeStates[DESKTOP_LOCAL_NODE_ID] = createRuntime(profile)
+      nodeOrder.value.push(DESKTOP_LOCAL_NODE_ID)
+    }
+    if (!activeNodeId.value || !nodeStates[activeNodeId.value]) {
+      selectActiveNode(DESKTOP_LOCAL_NODE_ID)
+    } else {
+      void refreshNode(DESKTOP_LOCAL_NODE_ID)
+    }
+  } else if (nodeStates[DESKTOP_LOCAL_NODE_ID]) {
+    delete nodeStates[DESKTOP_LOCAL_NODE_ID]
+    nodeOrder.value = nodeOrder.value.filter((id) => id !== DESKTOP_LOCAL_NODE_ID)
+    if (activeNodeId.value === DESKTOP_LOCAL_NODE_ID) {
+      activeNodeId.value = nodeOrder.value[0] || ''
+      if (activeNodeId.value) {
+        selectActiveNode(activeNodeId.value)
+      }
+    }
+  }
 }
 
 export const orderedNodes = computed<NodeRuntimeState[]>(() =>
@@ -198,9 +244,15 @@ export function initNodeStore() {
   if (!nodeStates[activeNodeId.value] && nodeOrder.value.length > 0) {
     activeNodeId.value = nodeOrder.value[0]
   }
-  void refreshAllNodes()
+  bindDesktopNodeHooks({
+    onDetected: handleDesktopDetected,
+    onLocalEngineSync: syncDesktopLocalEngineNode,
+  })
+  void initDesktopHost().then(() => {
+    void refreshAllNodes()
+    connectActiveNodeSse()
+  })
   restartPolling()
-  connectActiveNodeSse()
 }
 
 export function selectActiveNode(nodeId: string) {

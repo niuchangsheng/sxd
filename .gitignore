@@ -113,3 +113,7 @@ test/probes/.env.local
 .claude/
 
 configs/qq.yaml
+
+# Desktop 构建临时产物
+desktop/build/bin/
+desktop/*.syso

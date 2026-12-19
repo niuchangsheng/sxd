@@ -19,16 +19,19 @@ func UserAppPaths(appName, baseDir string) (Paths, error) {
 
 // Options 配置嵌入式核心引擎启动参数。
 type Options struct {
-	ConfigPath    string
-	Config        *config.Config
-	Paths         Paths
-	ExtractAssets bool
-	Version       string
-	Debug         bool
-	SetupSlog     bool
-	EnableFileLog *bool
-	LogBufferSize int
-	ListenPort    *int
+	ConfigPath       string
+	Config           *config.Config
+	Paths            Paths
+	ExtractAssets    bool
+	Version          string
+	Debug            bool
+	SetupSlog        bool
+	EnableFileLog    *bool
+	LogBufferSize    int
+	ListenPort       *int
+	HostOverride     string
+	APITokenOverride string
+	NodeNameOverride string
 }
 
 // Engine 可嵌入的神仙道助手核心引擎实例。
@@ -40,16 +43,19 @@ type Engine struct {
 func New(opts Options) *Engine {
 	return &Engine{
 		inner: app.NewEngine(app.Options{
-			ConfigPath:    opts.ConfigPath,
-			Config:        opts.Config,
-			Paths:         opts.Paths,
-			ExtractAssets: opts.ExtractAssets,
-			Version:       opts.Version,
-			Debug:         opts.Debug,
-			SetupSlog:     opts.SetupSlog,
-			EnableFileLog: opts.EnableFileLog,
-			LogBufferSize: opts.LogBufferSize,
-			ListenPort:    opts.ListenPort,
+			ConfigPath:       opts.ConfigPath,
+			Config:           opts.Config,
+			Paths:            opts.Paths,
+			ExtractAssets:    opts.ExtractAssets,
+			Version:          opts.Version,
+			Debug:            opts.Debug,
+			SetupSlog:        opts.SetupSlog,
+			EnableFileLog:    opts.EnableFileLog,
+			LogBufferSize:    opts.LogBufferSize,
+			ListenPort:       opts.ListenPort,
+			HostOverride:     opts.HostOverride,
+			APITokenOverride: opts.APITokenOverride,
+			NodeNameOverride: opts.NodeNameOverride,
 		}),
 	}
 }

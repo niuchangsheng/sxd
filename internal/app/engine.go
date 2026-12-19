@@ -44,6 +44,12 @@ type Options struct {
 	LogBufferSize int
 	// ListenPort 可选监听端口覆盖（例如设为 0 让 OS 分配空闲回环端口，适合桌面/移动端嵌入式模式）
 	ListenPort *int
+	// HostOverride 可选监听地址覆盖（例如嵌入式模式强制 "127.0.0.1"）
+	HostOverride string
+	// APITokenOverride 可选一次性 Bearer Token 覆盖（不写回配置文件）
+	APITokenOverride string
+	// NodeNameOverride 可选节点名称覆盖
+	NodeNameOverride string
 }
 
 // Engine 封装神仙道助手完整运行时（配置、字典、题库、会话舰队、调度器与 /api/v1 控制面）。
@@ -143,10 +149,17 @@ func (e *Engine) Start(parentCtx context.Context) error {
 
 	// 尽早校验非回环地址 Fail-Closed 安全策略，避免无令牌时白费平台换票请求
 	bindHost := cfg.Server.Host
+	if strings.TrimSpace(e.opts.HostOverride) != "" {
+		bindHost = strings.TrimSpace(e.opts.HostOverride)
+	}
 	if bindHost == "" {
 		bindHost = "127.0.0.1"
 	}
-	if !web.IsLoopbackHost(bindHost) && strings.TrimSpace(cfg.Server.APIToken) == "" {
+	apiToken := cfg.Server.APIToken
+	if strings.TrimSpace(e.opts.APITokenOverride) != "" {
+		apiToken = strings.TrimSpace(e.opts.APITokenOverride)
+	}
+	if !web.IsLoopbackHost(bindHost) && strings.TrimSpace(apiToken) == "" {
 		return fmt.Errorf("web: refusing to bind non-loopback host %q without server.api_token (or SXD_API_TOKEN)", bindHost)
 	}
 
@@ -216,6 +229,9 @@ func (e *Engine) Start(parentCtx context.Context) error {
 
 	// 6. 装配核心运行时组件与 /api/v1 控制面
 	nodeName := deriveNodeName(cfg.Server.NodeName, cfgPath)
+	if strings.TrimSpace(e.opts.NodeNameOverride) != "" {
+		nodeName = strings.TrimSpace(e.opts.NodeNameOverride)
+	}
 	sessionMgr := NewSessionManager()
 	dispatcher := scheduler.NewDispatcher()
 
@@ -235,13 +251,14 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	}
 	webServer := web.NewServer(bindHost, listenPort, sessionMgr, logBuf, e.opts.Version)
 	webServer.SetNodeName(nodeName)
-	webServer.SetAPIToken(cfg.Server.APIToken)
+	webServer.SetAPIToken(apiToken)
 	webServer.SetAllowedOrigins(cfg.Server.AllowedOrigins)
 	webServer.SetRoleController(sessionMgr)
 	webServer.SetShopCatalog(NewShopCatalog(dictRepo))
 
 	cfgCtrl := NewConfigController(cfg, cfgPath, nodeName, ticketCache, xdAuth, sessionMgr)
 	webServer.SetConfigController(cfgCtrl)
+	webServer.SetXindongLoginController(cfgCtrl)
 
 	runCtx, runCancel := context.WithCancel(parentCtx)
 	cfgCtrl.BindRuntime(runCtx, &e.bgWg)

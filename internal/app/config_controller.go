@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
@@ -38,6 +39,7 @@ type ConfigController struct {
 	ticketCache *platform.TicketCache
 	xdAuth      *platform.XindongAuthenticator
 	sessions    *SessionManager
+	xdLoginMgr  *platform.XindongLoginManager
 
 	runCtx context.Context
 	bgWg   *sync.WaitGroup
@@ -59,6 +61,7 @@ func NewConfigController(
 		ticketCache: ticketCache,
 		xdAuth:      xdAuth,
 		sessions:    sessions,
+		xdLoginMgr:  platform.NewXindongLoginManager(),
 	}
 }
 
@@ -460,4 +463,25 @@ func encodeYAMLDoc(doc *yaml.Node) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// StartXindongCaptcha 拉取心动官方登录图形验证码，以 Data URL 返回给跨端界面展示。
+func (c *ConfigController) StartXindongCaptcha(ctx context.Context) (*web.XindongCaptchaChallenge, error) {
+	sid, ct, img, err := c.xdLoginMgr.StartCaptcha(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &web.XindongCaptchaChallenge{
+		SessionID:    sid,
+		ImageDataURL: "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(img),
+	}, nil
+}
+
+// CompleteXindongLogin 提交用户输入的账号密码与验证码换取心动 Cookie，并自动热更新至目标账号。
+func (c *ConfigController) CompleteXindongLogin(ctx context.Context, accountIndex int, sessionID, username, password, captcha string) error {
+	cookie, err := c.xdLoginMgr.SubmitLogin(ctx, sessionID, username, password, captcha)
+	if err != nil {
+		return err
+	}
+	return c.UpdateAccountCookie(accountIndex, cookie)
 }
