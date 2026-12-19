@@ -23,6 +23,8 @@ type PlayerState struct {
 	ExtraStamina int   `json:"extra_stamina"`
 	Coins        int64 `json:"coins"`
 	Ingots       int64 `json:"ingots"`
+	Health       int64 `json:"health"`
+	MaxHealth    int64 `json:"max_health"`
 	StateSource  int64 `json:"state_source"`
 	BagCapacity  int   `json:"bag_capacity"`
 	TownID       int   `json:"town_id"`
@@ -266,6 +268,14 @@ func (s *RoleSession) applyPlayerUpdateData(payload []byte) {
 				}
 				s.playerState.Coins = u.Value
 			}
+		case protocol.PlayerPropHealth2026:
+			if u.Value >= 0 {
+				s.playerState.Health = u.Value
+			}
+		case protocol.PlayerPropMaxHealth2026:
+			if u.Value >= 0 {
+				s.playerState.MaxHealth = u.Value
+			}
 		case protocol.PlayerPropPower2026:
 			if u.Value >= 0 && u.Value <= 1_000_000 {
 				s.playerState.Stamina = int(u.Value)
@@ -337,6 +347,18 @@ func (s *RoleSession) applyLegacyPlayerProp(u protocol.PlayerPropUpdate) {
 		if u.Value >= 0 {
 			s.playerState.Ingots = u.Value
 		}
+	case protocol.PlayerPropHealth:
+		if u.Value >= 0 {
+			s.playerState.Health = u.Value
+		}
+	case protocol.PlayerPropMaxHealth:
+		if u.Value >= 0 {
+			s.playerState.MaxHealth = u.Value
+		}
+	case protocol.PlayerPropExtraPower:
+		if u.Value >= 0 && u.Value <= 1_000_000 {
+			s.playerState.ExtraStamina = int(u.Value)
+		}
 	case protocol.PlayerPropLevel:
 		if u.Value >= 1 && u.Value <= 999 {
 			s.playerState.Level = int(u.Value)
@@ -381,8 +403,20 @@ func (s *RoleSession) FetchLatestPlayerInfo(ctx context.Context) (*protocol.Play
 	}
 
 	s.UpdatePlayerState(func(ps *PlayerState) {
+		if infoRes.RoleName != "" {
+			ps.OriginNickName = infoRes.RoleName
+		}
+		if ps.PlayerID == 0 && infoRes.RoleID > 0 {
+			ps.PlayerID = int32(infoRes.RoleID)
+		}
 		if infoRes.Level > 0 {
 			ps.Level = int(infoRes.Level)
+		}
+		if infoRes.Health > 0 {
+			ps.Health = infoRes.Health
+		}
+		if infoRes.MaxHealth > 0 {
+			ps.MaxHealth = infoRes.MaxHealth
 		}
 		if infoRes.HasCoins {
 			ps.Coins = infoRes.Coins

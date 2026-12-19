@@ -12,15 +12,24 @@ export interface HealthResponse {
 }
 
 export interface RoleAssets {
+  player_id?: number
   level: number
   vip: number
   coins: number
   ingots: number
+  health?: number
+  max_health?: number
   stamina: number
   max_stamina: number
+  extra_stamina?: number
   experience: number
   max_experience: number
+  bag_capacity?: number
   town_id: number
+  town_map_id?: number
+  town_name?: string
+  state_source?: number
+  is_practicing?: boolean
   ingot_delta_today: number
 }
 
@@ -53,6 +62,7 @@ export interface RoutineHealth {
 export interface RoleInfo {
   role_id: string
   role_name: string
+  character_name?: string
   server_id: string
   platform?: string
   account_index: number
@@ -206,4 +216,45 @@ export interface AndroidInfo {
   ignoring_battery_optimizations: boolean
   notification_permission_granted: boolean
   local_engine: LocalEngineStatus
+}
+
+export interface BagItemInfo {
+  player_item_id: number
+  item_id: number
+  grid_id: number
+  quantity: number
+  item_type: number
+  name: string
+  type_id: number
+  quality: number
+  require_level: number
+  price: number
+  ingot: number
+  description?: string
+  category: 'gift' | 'equipment' | 'scroll' | 'consumable' | 'material' | 'other' | string
+  is_gift_pack: boolean
+  sellable: boolean
+}
+
+export interface RoleBagSnapshot {
+  role_id: string
+  character_name?: string
+  pack_capacity: number
+  pack_used: number
+  pack_free: number
+  pack_items: BagItemInfo[]
+  warehouse_capacity: number
+  warehouse_items: BagItemInfo[]
+  synced_at: string
+}
+
+export interface BagActionResult {
+  ok: boolean
+  action: 'use_gift' | 'sell' | string
+  grid_id: number
+  item_id: number
+  item_name: string
+  result_code: number
+  message: string
+  bag?: RoleBagSnapshot
 }

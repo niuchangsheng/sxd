@@ -465,7 +465,9 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
     ev.type === 'ingot_change' ||
     ev.type === 'role_reconnect' ||
     ev.type === 'cookie_updated' ||
-    ev.type === 'routine_update'
+    ev.type === 'routine_update' ||
+    ev.type === 'bag_updated' ||
+    ev.type === 'role_refreshed'
   ) {
     void refreshNode(nodeId)
   }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sxd-pie-ng/internal/client"
+	"sxd-pie-ng/internal/dictionary"
 	"sxd-pie-ng/internal/web"
 )
 
@@ -19,8 +20,9 @@ type managedSession struct {
 // 实现 web.RoleProvider 与 web.RoleController 接口。
 type SessionManager struct {
 	mu      sync.RWMutex
-	entries []*managedSession
-	byID    map[string]*managedSession
+	entries  []*managedSession
+	byID     map[string]*managedSession
+	dictRepo dictionary.Repository
 }
 
 // NewSessionManager 创建角色会话管理器。
@@ -41,6 +43,24 @@ func (m *SessionManager) Add(sess *client.RoleSession, info web.RoleInfo, autoLo
 	}
 	m.entries = append(m.entries, ent)
 	m.byID[info.RoleID] = ent
+}
+
+// SetDictionary 注入只读游戏字典仓储（用于城镇名等元数据解析）。
+func (m *SessionManager) SetDictionary(repo dictionary.Repository) {
+	m.mu.Lock()
+	m.dictRepo = repo
+	m.mu.Unlock()
+}
+
+// GetSession 返回指定角色 ID 对应的活跃会话句柄。
+func (m *SessionManager) GetSession(roleID string) (*client.RoleSession, bool) {
+	m.mu.RLock()
+	ent, ok := m.byID[roleID]
+	m.mu.RUnlock()
+	if !ok || ent == nil || ent.sess == nil {
+		return nil, false
+	}
+	return ent.sess, true
 }
 
 // CloseAll 关闭所有已纳管的角色会话。
@@ -86,17 +106,38 @@ func (m *SessionManager) ListRoles() []web.RoleInfo {
 			}
 
 			ps := ent.sess.GetPlayerState()
+			if ps.OriginNickName != "" {
+				r.CharacterName = ps.OriginNickName
+			}
 			if metrics.PlayerStateSynced || ps.Level > 0 || ps.VIP > 0 || ps.Coins > 0 || ps.Ingots > 0 || ps.Stamina > 0 {
+				townName := ""
+				if ml, ok := m.dictRepo.(dictionary.MapNameLookup); ok && ml != nil {
+					if ps.TownMapID > 0 {
+						townName = ml.GetMapName(ps.TownMapID)
+					}
+					if townName == "" && ps.TownID > 0 {
+						townName = ml.GetMapName(ps.TownID)
+					}
+				}
 				r.Assets = &web.RoleAssets{
+					PlayerID:      ps.PlayerID,
 					Level:         ps.Level,
 					VIP:           ps.VIP,
 					Coins:         ps.Coins,
 					Ingots:        ps.Ingots,
+					Health:        ps.Health,
+					MaxHealth:     ps.MaxHealth,
 					Stamina:       ps.Stamina,
 					MaxStamina:    ps.MaxStamina,
+					ExtraStamina:  ps.ExtraStamina,
 					Experience:    ps.Experience,
 					MaxExperience: ps.MaxExperience,
+					BagCapacity:   ps.BagCapacity,
 					TownID:        ps.TownID,
+					TownMapID:     ps.TownMapID,
+					TownName:      townName,
+					StateSource:   ps.StateSource,
+					IsPracticing:  ps.IsPracticing,
 				}
 			}
 

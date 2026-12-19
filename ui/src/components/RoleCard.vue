@@ -19,11 +19,33 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   reconnect: [nodeId: string, roleId: string]
+  openBag: [nodeId: string, roleId: string]
   openRoutines: [nodeId: string, roleId: string]
   openLogs: [nodeId: string, roleId: string]
 }>()
 
 const showHealthDetail = ref(false)
+
+const displayName = computed(() => props.role.character_name || props.role.role_name)
+
+const expText = computed(() => {
+  const a = props.role.assets
+  if (!a) return '—'
+  if (a.max_experience <= 0) {
+    return a.level >= 200 ? '已满级' : formatCoins(a.experience)
+  }
+  const pct = Math.min(100, Math.round((a.experience / a.max_experience) * 100))
+  return `${pct}%`
+})
+
+const townText = computed(() => {
+  const a = props.role.assets
+  if (!a) return '—'
+  if (a.town_name) return a.town_name
+  if (a.town_map_id) return `#${a.town_map_id}`
+  if (a.town_id) return `#${a.town_id}`
+  return '—'
+})
 
 const stateMeta = computed(() => formatRoleState(props.role.state))
 const staminaPct = computed(() => {
@@ -53,7 +75,7 @@ const ingotDeltaTone = computed(() => {
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-[16px] font-semibold tracking-tight truncate" style="color: var(--text-primary)">
-            {{ role.role_name }}
+            {{ displayName }}
           </h3>
           <span
             class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
@@ -79,6 +101,7 @@ const ingotDeltaTone = computed(() => {
 
         <div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12px]" style="color: var(--text-muted)">
           <span class="font-mono-num truncate">{{ role.role_id }}</span>
+          <span v-if="role.assets?.player_id" class="font-mono-num">UID {{ role.assets.player_id }}</span>
           <span>{{ formatPlatform(role.platform) }}</span>
           <span v-if="showNodeTag" class="px-1.5 py-0.5 rounded text-[11px]" style="background: var(--accent-soft); color: var(--accent)">
             {{ role.nodeLabel }}
@@ -161,13 +184,47 @@ const ingotDeltaTone = computed(() => {
       <div class="min-w-0">
         <div class="flex items-center justify-between text-[11px]" style="color: var(--text-muted)">
           <span>体力</span>
-          <span class="font-mono-num">{{ role.assets.stamina }}/{{ role.assets.max_stamina || 200 }}</span>
+          <span class="font-mono-num">
+            {{ role.assets.stamina }}/{{ role.assets.max_stamina || 300 }}
+            <span v-if="role.assets.extra_stamina" style="color: var(--accent)">+{{ role.assets.extra_stamina }}</span>
+          </span>
         </div>
         <div class="mt-2 h-2 rounded-full overflow-hidden" style="background: var(--bg-subtle)">
           <div
             class="h-full rounded-full transition-all duration-200"
             :style="{ width: `${staminaPct}%`, background: 'var(--accent)' }"
           />
+        </div>
+      </div>
+
+      <!-- 角色扩展属性条 -->
+      <div
+        class="col-span-3 pt-2.5 mt-0.5 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]"
+        style="border-color: var(--border)"
+      >
+        <div class="min-w-0">
+          <span style="color: var(--text-muted)">生命</span>
+          <div class="font-mono-num font-medium truncate" style="color: var(--text-primary)">
+            {{ role.assets.max_health ? `${formatCoins(role.assets.health || 0)}/${formatCoins(role.assets.max_health)}` : '—' }}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <span style="color: var(--text-muted)">经验</span>
+          <div class="font-mono-num font-medium truncate" style="color: var(--text-primary)">
+            {{ expText }}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <span style="color: var(--text-muted)">所在城镇</span>
+          <div class="font-medium truncate" style="color: var(--text-primary)">
+            {{ townText }}
+          </div>
+        </div>
+        <div class="min-w-0">
+          <span style="color: var(--text-muted)">背包空位</span>
+          <div class="font-mono-num font-medium truncate" style="color: var(--text-primary)">
+            {{ role.assets.bag_capacity ? `${role.assets.bag_capacity} 格` : '点击查看' }}
+          </div>
         </div>
       </div>
     </div>
@@ -200,6 +257,15 @@ const ingotDeltaTone = computed(() => {
       <div v-else class="text-[12px]" style="color: var(--text-muted)">暂无连接指标</div>
 
       <div class="flex items-center gap-1">
+        <button
+          type="button"
+          class="btn-secondary !min-h-[30px] !px-2.5 !text-[12px]"
+          title="查看角色属性与背包（双击打开礼包、售卖道具）"
+          @click="emit('openBag', role.nodeId, role.role_id)"
+        >
+          <Icon name="package" :size="13" />
+          <span>背包</span>
+        </button>
         <button
           v-if="abnormalRoutines.length > 0 || role.health?.last_disconnect_reason"
           type="button"

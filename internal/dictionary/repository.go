@@ -923,3 +923,24 @@ func (r *sqliteRepository) ListDaoyuanShopItems() ([]*DaoyuanShopItem, error) {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
+
+// MapNameLookup 可选接口，用于从 Mapkey 表解析城镇/地图中文名称。
+type MapNameLookup interface {
+	GetMapName(mapID int) string
+}
+
+// GetMapName 按 mapid 查询城镇或地图中文名，未命中时返回空字符串。
+func (r *sqliteRepository) GetMapName(mapID int) string {
+	if mapID <= 0 {
+		return ""
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	var name sql.NullString
+	err := r.db.QueryRow(`SELECT mapname FROM Mapkey WHERE mapid = ? LIMIT 1`, mapID).Scan(&name)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(name.String)
+}

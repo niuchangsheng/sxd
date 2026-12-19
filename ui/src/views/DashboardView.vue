@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
+import RoleBagDrawer from '@/components/RoleBagDrawer.vue'
 import RoleCard from '@/components/RoleCard.vue'
 import { formatDelta, formatDuration, formatNumber } from '@/lib/format'
 import {
@@ -24,6 +25,20 @@ const emit = defineEmits<{
 const scope = ref<'all' | string>('all')
 const showAuditRecords = ref(false)
 const reconnectingMap = reactive<Record<string, boolean>>({})
+const bagDrawerTarget = ref<{ nodeId: string; roleId: string } | null>(null)
+
+const bagDrawerRole = computed(() => {
+  if (!bagDrawerTarget.value) return null
+  return (
+    aggregatedRoles.value.find(
+      (r) => r.nodeId === bagDrawerTarget.value?.nodeId && r.role_id === bagDrawerTarget.value?.roleId,
+    ) || null
+  )
+})
+
+function openBagDrawer(nodeId: string, roleId: string) {
+  bagDrawerTarget.value = { nodeId, roleId }
+}
 
 const visibleRoles = computed(() => {
   if (scope.value === 'all') return aggregatedRoles.value
@@ -298,6 +313,7 @@ function handleSelectNodeCard(nodeId: string) {
           :show-node-tag="orderedNodes.length > 1"
           :reconnecting="Boolean(reconnectingMap[`${role.nodeId}:${role.role_id}`])"
           @reconnect="handleReconnect"
+          @open-bag="openBagDrawer"
           @open-routines="(nid, rid) => emit('navigate', 'routines', { nodeId: nid, roleId: rid })"
           @open-logs="(nid, rid) => emit('navigate', 'logs', { nodeId: nid, roleId: rid })"
         />
@@ -317,5 +333,8 @@ function handleSelectNodeCard(nodeId: string) {
         </button>
       </div>
     </section>
+
+    <!-- 角色属性与可交互背包抽屉（双击开礼包 / 二次确认售卖） -->
+    <RoleBagDrawer :role="bagDrawerRole" @close="bagDrawerTarget = null" />
   </div>
 </template>

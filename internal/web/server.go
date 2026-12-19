@@ -54,22 +54,32 @@ type RoutineHealth struct {
 
 // RoleAssets 角色核心实时资产快照（供多节点聚合仪表盘展示）。
 type RoleAssets struct {
-	Level           int   `json:"level"`
-	VIP             int   `json:"vip"`
-	Coins           int64 `json:"coins"`
-	Ingots          int64 `json:"ingots"`
-	Stamina         int   `json:"stamina"`
-	MaxStamina      int   `json:"max_stamina"`
-	Experience      int64 `json:"experience"`
-	MaxExperience   int64 `json:"max_experience"`
-	TownID          int   `json:"town_id"`
-	IngotDeltaToday int64 `json:"ingot_delta_today"`
+	PlayerID        int32  `json:"player_id,omitempty"`
+	Level           int    `json:"level"`
+	VIP             int    `json:"vip"`
+	Coins           int64  `json:"coins"`
+	Ingots          int64  `json:"ingots"`
+	Health          int64  `json:"health,omitempty"`
+	MaxHealth       int64  `json:"max_health,omitempty"`
+	Stamina         int    `json:"stamina"`
+	MaxStamina      int    `json:"max_stamina"`
+	ExtraStamina    int    `json:"extra_stamina,omitempty"`
+	Experience      int64  `json:"experience"`
+	MaxExperience   int64  `json:"max_experience"`
+	BagCapacity     int    `json:"bag_capacity,omitempty"`
+	TownID          int    `json:"town_id"`
+	TownMapID       int    `json:"town_map_id,omitempty"`
+	TownName        string `json:"town_name,omitempty"`
+	StateSource     int64  `json:"state_source,omitempty"`
+	IsPracticing    bool   `json:"is_practicing,omitempty"`
+	IngotDeltaToday int64  `json:"ingot_delta_today"`
 }
 
 // RoleInfo 角色状态展示结构体。
 type RoleInfo struct {
 	RoleID        string            `json:"role_id"`
 	RoleName      string            `json:"role_name"`
+	CharacterName string            `json:"character_name,omitempty"`
 	ServerID      string            `json:"server_id"`
 	Platform      string            `json:"platform,omitempty"`
 	AccountIndex  int               `json:"account_index"`
@@ -208,6 +218,7 @@ type Server struct {
 	shopCatalog      ShopCatalogProvider
 	configController ConfigController
 	xindongLogin     XindongLoginController
+	bagController    BagController
 	logBuffer        *LogBuffer
 	eventBroker      *EventBroker
 	ingotAudit       *IngotAuditLog
@@ -368,6 +379,10 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	mux.HandleFunc("GET /api/v1/roles", s.handleRoles)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/reconnect", s.handleRoleReconnect)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/refresh", s.handleRoleRefresh)
+	mux.HandleFunc("GET /api/v1/roles/{roleID}/bag", s.handleRoleBagGet)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/use", s.handleRoleBagUse)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/sell", s.handleRoleBagSell)
 	mux.HandleFunc("GET /api/v1/routines", s.handleRoutines)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/toggle", s.handleRoutineToggleV1)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/trigger", s.handleRoutineTriggerV1)

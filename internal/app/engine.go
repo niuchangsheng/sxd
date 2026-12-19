@@ -253,7 +253,9 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	webServer.SetNodeName(nodeName)
 	webServer.SetAPIToken(apiToken)
 	webServer.SetAllowedOrigins(cfg.Server.AllowedOrigins)
+	sessionMgr.SetDictionary(dictRepo)
 	webServer.SetRoleController(sessionMgr)
+	webServer.SetBagController(NewBagController(sessionMgr, dictRepo))
 	webServer.SetShopCatalog(NewShopCatalog(dictRepo))
 
 	cfgCtrl := NewConfigController(cfg, cfgPath, nodeName, ticketCache, xdAuth, sessionMgr)

@@ -1,8 +1,10 @@
 import type {
+  BagActionResult,
   HealthResponse,
   IngotAuditSummary,
   LogEntry,
   NodeProfile,
+  RoleBagSnapshot,
   RoleInfo,
   RoutineStatus,
   SanitizedConfig,
@@ -13,9 +15,11 @@ import type {
 
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly payload?: unknown
+  constructor(status: number, message: string, payload?: unknown) {
     super(message)
     this.status = status
+    this.payload = payload
   }
 }
 
@@ -77,7 +81,7 @@ export class NodeApiClient {
           typeof data === 'object' && data !== null && 'error' in data
             ? String((data as { error: unknown }).error)
             : `HTTP ${resp.status}`
-        throw new ApiError(resp.status, msg)
+        throw new ApiError(resp.status, msg, data)
       }
       return data as T
     } catch (err) {
@@ -105,6 +109,50 @@ export class NodeApiClient {
     return this.request(`/api/v1/roles/${encodeURIComponent(roleID)}/reconnect`, {
       method: 'POST',
     })
+  }
+
+  refreshRoleAttributes(roleID: string): Promise<{ status: string; role_id: string }> {
+    return this.request(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/refresh`,
+      { method: 'POST' },
+      12000,
+    )
+  }
+
+  getRoleBag(roleID: string): Promise<RoleBagSnapshot> {
+    return this.request<RoleBagSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/bag`,
+      {},
+      12000,
+    )
+  }
+
+  useRoleGiftItem(
+    roleID: string,
+    payload: { grid_id: number; item_id: number; player_item_id?: number },
+  ): Promise<BagActionResult> {
+    return this.request<BagActionResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/bag/use`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      15000,
+    )
+  }
+
+  sellRoleBagItem(
+    roleID: string,
+    payload: { grid_id: number; item_id: number; player_item_id?: number },
+  ): Promise<BagActionResult> {
+    return this.request<BagActionResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/bag/sell`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      15000,
+    )
   }
 
   getRoutines(roleID = ''): Promise<RoutineStatus[]> {
@@ -241,6 +289,8 @@ export class NodeApiClient {
       'role_reconnect',
       'config_saved',
       'cookie_updated',
+      'bag_updated',
+      'role_refreshed',
     ]
 
     for (const evType of types) {

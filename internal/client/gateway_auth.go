@@ -331,6 +331,12 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 				if infoRes.HasIngots {
 					ps.Ingots = int64(infoRes.Ingots)
 				}
+				if infoRes.Health > 0 {
+					ps.Health = infoRes.Health
+				}
+				if infoRes.MaxHealth > 0 {
+					ps.MaxHealth = infoRes.MaxHealth
+				}
 				if infoRes.HasStamina {
 					ps.Stamina = int(infoRes.Stamina)
 				}

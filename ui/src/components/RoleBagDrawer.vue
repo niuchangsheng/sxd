@@ -1,0 +1,694 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Icon from '@/components/Icon.vue'
+import { ApiError } from '@/lib/api'
+import { formatCoins, formatDelta, formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
+import { getClientForNode, refreshNode, type AggregatedRole } from '@/stores/nodes'
+import { pushToast } from '@/stores/toast'
+import type { BagItemInfo, RoleBagSnapshot } from '@/types/api'
+
+const props = defineProps<{
+  role: AggregatedRole | null
+}>()
+
+const emit = defineEmits<{
+  close: []
+}>()
+
+const loading = ref(false)
+const refreshingAttrs = ref(false)
+const loadError = ref('')
+const bag = ref<RoleBagSnapshot | null>(null)
+const bagTab = ref<'pack' | 'warehouse'>('pack')
+const filterMode = ref<'all' | 'gift' | 'sellable'>('all')
+const searchText = ref('')
+const selectedKey = ref<string | null>(null)
+const busyKey = ref<string | null>(null)
+const confirmSellKey = ref<string | null>(null)
+
+function itemKey(it: BagItemInfo): string {
+  return `${bagTab.value}:${it.grid_id}:${it.player_item_id}:${it.item_id}`
+}
+
+const displayName = computed(() => {
+  if (!props.role) return ''
+  return bag.value?.character_name || props.role.character_name || props.role.role_name
+})
+
+const stateMeta = computed(() => formatRoleState(props.role?.state || ''))
+
+const currentRawItems = computed<BagItemInfo[]>(() => {
+  if (!bag.value) return []
+  return bagTab.value === 'pack' ? bag.value.pack_items || [] : bag.value.warehouse_items || []
+})
+
+const giftCount = computed(() =>
+  (bag.value?.pack_items || []).filter((it) => it.is_gift_pack).length,
+)
+
+const filteredItems = computed<BagItemInfo[]>(() => {
+  const q = searchText.value.trim().toLowerCase()
+  return currentRawItems.value.filter((it) => {
+    if (filterMode.value === 'gift' && !it.is_gift_pack) return false
+    if (filterMode.value === 'sellable' && !it.sellable) return false
+    if (q) {
+      const hitName = it.name.toLowerCase().includes(q)
+      const hitId = String(it.item_id).includes(q)
+      const hitDesc = (it.description || '').toLowerCase().includes(q)
+      if (!hitName && !hitId && !hitDesc) return false
+    }
+    return true
+  })
+})
+
+const selectedItem = computed<BagItemInfo | null>(() => {
+  if (!selectedKey.value) return null
+  return currentRawItems.value.find((it) => itemKey(it) === selectedKey.value) || null
+})
+
+const expDisplay = computed(() => {
+  const a = props.role?.assets
+  if (!a) return '—'
+  if (a.max_experience <= 0) {
+    return a.level >= 200 ? '已满级' : formatNumber(a.experience)
+  }
+  const pct = Math.min(100, Math.round((a.experience / a.max_experience) * 100))
+  return `${formatCoins(a.experience)} / ${formatCoins(a.max_experience)} (${pct}%)`
+})
+
+const townDisplay = computed(() => {
+  const a = props.role?.assets
+  if (!a) return '—'
+  if (a.town_name) return `${a.town_name} (#${a.town_map_id || a.town_id})`
+  if (a.town_map_id) return `地图 #${a.town_map_id}`
+  if (a.town_id) return `城镇 #${a.town_id}`
+  return '—'
+})
+
+function qualityAccent(q: number): { border: string; label: string; color: string } {
+  switch (q) {
+    case 5:
+      return { border: '#D97706', label: '传说', color: '#B45309' }
+    case 4:
+      return { border: '#9333EA', label: '史诗', color: '#7E22CE' }
+    case 3:
+      return { border: '#2563EB', label: '精良', color: '#1D4ED8' }
+    case 2:
+      return { border: '#16A34A', label: '优秀', color: '#15803D' }
+    default:
+      return { border: 'var(--border-strong)', label: '普通', color: 'var(--text-muted)' }
+  }
+}
+
+function categoryLabel(cat: string): string {
+  switch (cat) {
+    case 'gift':
+      return '礼包'
+    case 'equipment':
+      return '装备'
+    case 'scroll':
+      return '制作卷'
+    case 'consumable':
+      return '消耗品'
+    case 'material':
+      return '材料'
+    default:
+      return '道具'
+  }
+}
+
+async function loadBag(alsoRefreshAttrs = false) {
+  if (!props.role) return
+  loading.value = true
+  loadError.value = ''
+  confirmSellKey.value = null
+  const client = getClientForNode(props.role.nodeId)
+  try {
+    if (alsoRefreshAttrs) {
+      refreshingAttrs.value = true
+      try {
+        await client.refreshRoleAttributes(props.role.role_id)
+        await refreshNode(props.role.nodeId)
+      } catch {
+        // 属性刷新失败不阻断背包读取
+      } finally {
+        refreshingAttrs.value = false
+      }
+    }
+    const snap = await client.getRoleBag(props.role.role_id)
+    bag.value = snap
+    if (selectedKey.value && !currentRawItems.value.some((it) => itemKey(it) === selectedKey.value)) {
+      selectedKey.value = null
+    }
+  } catch (err) {
+    loadError.value = err instanceof Error ? err.message : '读取角色背包失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSelect(it: BagItemInfo) {
+  const k = itemKey(it)
+  selectedKey.value = k
+  if (confirmSellKey.value && confirmSellKey.value !== k) {
+    confirmSellKey.value = null
+  }
+}
+
+async function handleDoubleClick(it: BagItemInfo) {
+  handleSelect(it)
+  if (bagTab.value !== 'pack') return
+  if (!it.is_gift_pack) {
+    // 非礼包类暂不触发操作，仅选中查看详情
+    return
+  }
+  await handleUseGift(it)
+}
+
+async function handleUseGift(it: BagItemInfo) {
+  if (!props.role || busyKey.value) return
+  if (!it.is_gift_pack) {
+    pushToast(`「${it.name}」非礼包类道具，暂不支持双击打开`, 'info')
+    return
+  }
+  const key = itemKey(it)
+  busyKey.value = key
+  confirmSellKey.value = null
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    const res = await client.useRoleGiftItem(props.role.role_id, {
+      grid_id: it.grid_id,
+      item_id: it.item_id,
+      player_item_id: it.player_item_id,
+    })
+    if (res.bag) {
+      bag.value = res.bag
+    }
+    pushToast(res.message || (res.ok ? `已打开「${it.name}」` : `打开「${it.name}」失败`), res.ok ? 'ok' : 'danger')
+    void refreshNode(props.role.nodeId)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.payload && typeof err.payload === 'object' && 'bag' in err.payload) {
+      bag.value = (err.payload as { bag: RoleBagSnapshot }).bag
+    }
+    pushToast(err instanceof Error ? err.message : '打开礼包失败', 'danger')
+  } finally {
+    busyKey.value = null
+  }
+}
+
+async function handleSellItem(it: BagItemInfo) {
+  if (!props.role || busyKey.value) return
+  const key = itemKey(it)
+  busyKey.value = key
+  confirmSellKey.value = null
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    const res = await client.sellRoleBagItem(props.role.role_id, {
+      grid_id: it.grid_id,
+      item_id: it.item_id,
+      player_item_id: it.player_item_id,
+    })
+    if (res.bag) {
+      bag.value = res.bag
+    }
+    if (res.ok) {
+      selectedKey.value = null
+    }
+    pushToast(res.message || (res.ok ? `已售出「${it.name}」` : `售卖「${it.name}」失败`), res.ok ? 'ok' : 'danger')
+    void refreshNode(props.role.nodeId)
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.payload && typeof err.payload === 'object' && 'bag' in err.payload) {
+      bag.value = (err.payload as { bag: RoleBagSnapshot }).bag
+    }
+    pushToast(err instanceof Error ? err.message : '售卖道具失败', 'danger')
+  } finally {
+    busyKey.value = null
+  }
+}
+
+function handleKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && props.role) {
+    emit('close')
+  }
+}
+
+watch(
+  () => (props.role ? `${props.role.nodeId}:${props.role.role_id}` : ''),
+  (val) => {
+    bag.value = null
+    loadError.value = ''
+    selectedKey.value = null
+    confirmSellKey.value = null
+    bagTab.value = 'pack'
+    filterMode.value = 'all'
+    searchText.value = ''
+    if (val) {
+      void loadBag(false)
+    }
+  },
+  { immediate: true },
+)
+
+onMounted(() => window.addEventListener('keydown', handleKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
+</script>
+
+<template>
+  <Teleport to="body">
+    <div
+      v-if="role"
+      class="fixed inset-0 z-50 flex justify-end"
+      style="background: rgba(15, 23, 42, 0.48)"
+      @click.self="emit('close')"
+    >
+      <div
+        class="w-full max-w-[820px] h-full flex flex-col border-l shadow-2xl overflow-hidden"
+        style="background: var(--bg-canvas); border-color: var(--border-strong)"
+      >
+        <!-- 顶栏：角色名、身份与操作 -->
+        <header
+          class="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+          style="background: var(--bg-surface); border-color: var(--border)"
+        >
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-[17px] font-semibold tracking-tight truncate" style="color: var(--text-primary)">
+                {{ displayName }}
+              </h2>
+              <span
+                class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
+                style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+              >
+                {{ role.server_id }}
+              </span>
+              <span
+                v-if="role.assets?.level"
+                class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border"
+                style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+              >
+                Lv.{{ role.assets.level }}
+              </span>
+              <span
+                v-if="role.assets && role.assets.vip > 0"
+                class="font-mono-num text-[11px] font-medium px-1.5 py-0.5 rounded border"
+                style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
+              >
+                VIP{{ role.assets.vip }}
+              </span>
+              <span
+                class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                :style="
+                  stateMeta.tone === 'ok'
+                    ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                    : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                "
+              >
+                {{ stateMeta.label }}
+              </span>
+            </div>
+            <div class="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px]" style="color: var(--text-muted)">
+              <span class="font-mono-num">{{ role.role_id }}</span>
+              <span v-if="role.assets?.player_id" class="font-mono-num">UID {{ role.assets.player_id }}</span>
+              <span>{{ formatPlatform(role.platform) }}</span>
+              <span>节点 {{ role.nodeLabel }}</span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              class="btn-secondary !min-h-[34px] !text-[12px]"
+              :disabled="loading || refreshingAttrs"
+              @click="void loadBag(true)"
+            >
+              <Icon name="refresh" :size="13" :class="{ 'animate-spin': loading || refreshingAttrs }" />
+              <span>刷新属性与背包</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ghost !min-h-[34px] !px-2"
+              title="关闭 (Esc)"
+              @click="emit('close')"
+            >
+              <Icon name="x" :size="18" />
+            </button>
+          </div>
+        </header>
+
+        <!-- 主体滚动区域 -->
+        <div class="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-4">
+          <!-- 1. 角色属性面板 -->
+          <section class="surface-panel p-3.5 flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[13px] font-semibold" style="color: var(--text-primary)">角色属性总览</h3>
+              <span v-if="bag?.synced_at" class="font-mono-num text-[11px]" style="color: var(--text-muted)">
+                背包同步 {{ bag.synced_at.replace('T', ' ').slice(11, 19) }}
+              </span>
+            </div>
+
+            <div
+              v-if="role.assets"
+              class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-[12px]"
+            >
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">角色名</div>
+                <div class="mt-0.5 font-semibold truncate" style="color: var(--text-primary)">
+                  {{ displayName }}
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">元宝（0 消耗红线）</div>
+                <div class="mt-0.5 font-mono-num font-semibold flex items-center gap-1.5" style="color: var(--text-primary)">
+                  <span>{{ formatNumber(role.assets.ingots) }}</span>
+                  <span
+                    class="text-[10px] px-1 py-0.2 rounded"
+                    :style="
+                      role.assets.ingot_delta_today < 0
+                        ? { background: 'var(--danger-soft)', color: 'var(--danger)' }
+                        : { background: 'var(--bg-subtle)', color: 'var(--text-muted)' }
+                    "
+                  >
+                    {{ formatDelta(role.assets.ingot_delta_today) }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">铜钱</div>
+                <div
+                  class="mt-0.5 font-mono-num font-semibold truncate"
+                  style="color: var(--text-primary)"
+                  :title="formatNumber(role.assets.coins)"
+                >
+                  {{ formatCoins(role.assets.coins) }}
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">体力（基础 / 额外）</div>
+                <div class="mt-0.5 font-mono-num font-semibold" style="color: var(--text-primary)">
+                  {{ role.assets.stamina }}/{{ role.assets.max_stamina || 300 }}
+                  <span v-if="role.assets.extra_stamina" class="text-[11px] font-normal" style="color: var(--accent)">
+                    +{{ role.assets.extra_stamina }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">生命值</div>
+                <div class="mt-0.5 font-mono-num font-medium truncate" style="color: var(--text-primary)">
+                  {{
+                    role.assets.max_health
+                      ? `${formatCoins(role.assets.health || 0)} / ${formatCoins(role.assets.max_health)}`
+                      : '—'
+                  }}
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">当前经验</div>
+                <div class="mt-0.5 font-mono-num font-medium truncate" style="color: var(--text-primary)" :title="expDisplay">
+                  {{ expDisplay }}
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">所在城镇</div>
+                <div class="mt-0.5 font-medium truncate" style="color: var(--text-primary)">
+                  {{ townDisplay }}
+                </div>
+              </div>
+
+              <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">背包占用</div>
+                <div class="mt-0.5 font-mono-num font-medium" style="color: var(--text-primary)">
+                  {{
+                    bag
+                      ? `${bag.pack_used}/${bag.pack_capacity} (空 ${bag.pack_free})`
+                      : role.assets.bag_capacity
+                        ? `余 ${role.assets.bag_capacity} 格`
+                        : '加载中...'
+                  }}
+                </div>
+              </div>
+            </div>
+            <div v-else class="text-[12px]" style="color: var(--text-muted)">
+              角色尚未同步资产，请等待上线或点击右上角「刷新属性与背包」。
+            </div>
+          </section>
+
+          <!-- 2. 背包物品与交互区 -->
+          <section class="surface-panel p-3.5 flex flex-col gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <div class="inline-flex p-0.5 rounded-lg border" style="background: var(--bg-subtle); border-color: var(--border)">
+                <button
+                  type="button"
+                  class="px-3 py-1.5 rounded-md text-[12px] font-medium cursor-pointer"
+                  :style="
+                    bagTab === 'pack'
+                      ? { background: 'var(--bg-surface)', color: 'var(--text-primary)' }
+                      : { color: 'var(--text-secondary)' }
+                  "
+                  @click="bagTab = 'pack'; selectedKey = null; confirmSellKey = null"
+                >
+                  主背包 ({{ bag ? `${bag.pack_used}/${bag.pack_capacity}` : '…' }})
+                </button>
+                <button
+                  type="button"
+                  class="px-3 py-1.5 rounded-md text-[12px] font-medium cursor-pointer"
+                  :style="
+                    bagTab === 'warehouse'
+                      ? { background: 'var(--bg-surface)', color: 'var(--text-primary)' }
+                      : { color: 'var(--text-secondary)' }
+                  "
+                  @click="bagTab = 'warehouse'; selectedKey = null; confirmSellKey = null"
+                >
+                  随身仓库 ({{ bag ? bag.warehouse_items.length : '…' }})
+                </button>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  v-for="f in [
+                    { id: 'all', label: '全部' },
+                    { id: 'gift', label: `可开礼包 (${giftCount})` },
+                    { id: 'sellable', label: '可售卖' },
+                  ]"
+                  :key="f.id"
+                  type="button"
+                  class="px-2.5 py-1 rounded-md border text-[12px] cursor-pointer"
+                  :style="
+                    filterMode === f.id
+                      ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                      : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                  "
+                  @click="filterMode = f.id as 'all' | 'gift' | 'sellable'"
+                >
+                  {{ f.label }}
+                </button>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="relative flex-1 min-w-[180px]">
+                <Icon
+                  name="search"
+                  :size="14"
+                  class="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style="color: var(--text-muted)"
+                />
+                <input
+                  v-model="searchText"
+                  type="text"
+                  class="field-input !pl-8 !min-h-[34px] !text-[12px]"
+                  placeholder="搜索物品名称 / 道具 ID / 描述..."
+                />
+              </div>
+              <span class="text-[11px]" style="color: var(--text-muted)">
+                双击「礼包」直接打开 · 单击查看详情或售卖
+              </span>
+            </div>
+
+            <!-- 错误提示 -->
+            <div
+              v-if="loadError"
+              class="p-3 rounded-lg border text-[12px] flex items-center justify-between gap-2"
+              style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)"
+            >
+              <span>{{ loadError }}</span>
+              <button type="button" class="btn-secondary !min-h-[30px] !text-[11px]" @click="void loadBag(false)">
+                重试
+              </button>
+            </div>
+
+            <!-- 加载态 -->
+            <div
+              v-else-if="loading && !bag"
+              class="py-10 text-center text-[13px]"
+              style="color: var(--text-muted)"
+            >
+              正在向游戏网关拉取实时背包数据...
+            </div>
+
+            <!-- 物品网格 -->
+            <div
+              v-else-if="filteredItems.length > 0"
+              class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2"
+            >
+              <button
+                v-for="item in filteredItems"
+                :key="itemKey(item)"
+                type="button"
+                class="text-left p-2.5 rounded-lg border transition-all cursor-pointer flex flex-col justify-between gap-1.5 min-h-[78px] relative overflow-hidden"
+                :style="{
+                  background: selectedKey === itemKey(item) ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                  borderColor: selectedKey === itemKey(item) ? 'var(--accent)' : 'var(--border)',
+                  borderLeftWidth: '3px',
+                  borderLeftColor: qualityAccent(item.quality).border,
+                  opacity: busyKey === itemKey(item) ? 0.6 : 1,
+                }"
+                :title="item.is_gift_pack && bagTab === 'pack' ? `${item.name}（双击直接打开礼包）` : item.name"
+                @click="handleSelect(item)"
+                @dblclick.prevent="void handleDoubleClick(item)"
+              >
+                <div class="flex items-start justify-between gap-1.5">
+                  <span
+                    class="text-[12.5px] font-medium leading-snug line-clamp-2"
+                    style="color: var(--text-primary)"
+                  >
+                    {{ item.name }}
+                  </span>
+                  <span
+                    class="font-mono-num text-[11px] font-semibold px-1.5 py-0.2 rounded shrink-0"
+                    style="background: var(--bg-subtle); color: var(--text-primary)"
+                  >
+                    ×{{ item.quantity }}
+                  </span>
+                </div>
+
+                <div class="flex items-center justify-between gap-1 text-[10.5px]">
+                  <span class="font-mono-num" style="color: var(--text-muted)">
+                    #{{ item.grid_id }}
+                  </span>
+                  <div class="flex items-center gap-1">
+                    <span
+                      v-if="item.is_gift_pack"
+                      class="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded font-medium"
+                      style="background: var(--ok-soft); color: var(--ok)"
+                    >
+                      <Icon name="gift" :size="10" />
+                      <span>礼包</span>
+                    </span>
+                    <span
+                      v-else-if="item.price > 0"
+                      class="font-mono-num"
+                      style="color: var(--text-muted)"
+                    >
+                      {{ formatCoins(item.price) }}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            </div>
+
+            <div
+              v-else
+              class="py-8 text-center text-[12px] rounded-lg border"
+              style="background: var(--bg-elevated); border-color: var(--border); color: var(--text-muted)"
+            >
+              当前筛选条件下没有背包物品。
+            </div>
+          </section>
+        </div>
+
+        <!-- 底部固定：选中物品详情与操作栏（打开礼包 / 二次确认售卖） -->
+        <footer
+          v-if="selectedItem"
+          class="px-5 py-3.5 border-t shrink-0 flex flex-col gap-2.5"
+          style="background: var(--bg-surface); border-color: var(--border-strong)"
+        >
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[14px] font-semibold" style="color: var(--text-primary)">
+                  {{ selectedItem.name }}
+                </span>
+                <span
+                  class="text-[11px] px-1.5 py-0.5 rounded border"
+                  style="background: var(--bg-subtle); border-color: var(--border)"
+                  :style="{ color: qualityAccent(selectedItem.quality).color }"
+                >
+                  {{ qualityAccent(selectedItem.quality).label }} · {{ categoryLabel(selectedItem.category) }}
+                </span>
+                <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">
+                  格位 #{{ selectedItem.grid_id }} · ID {{ selectedItem.item_id }} · 数量 ×{{ selectedItem.quantity }}
+                </span>
+              </div>
+              <p v-if="selectedItem.description" class="mt-1 text-[12px]" style="color: var(--text-secondary)">
+                {{ selectedItem.description }}
+              </p>
+              <div class="mt-1 text-[11.5px] font-mono-num" style="color: var(--text-muted)">
+                <span v-if="selectedItem.price > 0">
+                  售卖单价 {{ formatNumber(selectedItem.price) }} 铜钱 · 整格预计 {{ formatCoins(selectedItem.price * selectedItem.quantity) }} 铜钱
+                </span>
+                <span v-else>字典售卖单价 0 铜钱（可能为不可售/特殊物品）</span>
+                <span v-if="selectedItem.require_level > 0" class="ml-2">· 需求 Lv.{{ selectedItem.require_level }}</span>
+              </div>
+            </div>
+
+            <!-- 操作按钮区（仅主背包可打开礼包/售卖） -->
+            <div v-if="bagTab === 'pack'" class="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                v-if="selectedItem.is_gift_pack"
+                type="button"
+                class="btn-primary !min-h-[34px] !text-[12px]"
+                :disabled="Boolean(busyKey)"
+                @click="void handleUseGift(selectedItem)"
+              >
+                <Icon name="gift" :size="14" />
+                <span>{{ busyKey === itemKey(selectedItem) ? '打开中...' : '打开礼包' }}</span>
+              </button>
+
+              <template v-if="confirmSellKey !== itemKey(selectedItem)">
+                <button
+                  type="button"
+                  class="btn-secondary !min-h-[34px] !text-[12px]"
+                  style="border-color: var(--danger-border); color: var(--danger)"
+                  :disabled="Boolean(busyKey)"
+                  @click="confirmSellKey = itemKey(selectedItem)"
+                >
+                  <Icon name="trash" :size="13" />
+                  <span>售卖此格</span>
+                </button>
+              </template>
+              <template v-else>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    class="min-h-[34px] px-3 rounded-lg text-[12px] font-medium text-white cursor-pointer"
+                    style="background: var(--danger)"
+                    :disabled="Boolean(busyKey)"
+                    @click="void handleSellItem(selectedItem)"
+                  >
+                    {{ busyKey === itemKey(selectedItem) ? '售卖中...' : `确认售卖 ×${selectedItem.quantity}` }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-secondary !min-h-[34px] !text-[12px]"
+                    @click="confirmSellKey = null"
+                  >
+                    取消
+                  </button>
+                </div>
+              </template>
+            </div>
+            <div v-else class="text-[11.5px] shrink-0" style="color: var(--text-muted)">
+              随身仓库仅支持查看
+            </div>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </Teleport>
+</template>
