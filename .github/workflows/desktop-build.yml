@@ -73,7 +73,7 @@ jobs:
   build-macos:
     name: 打包 macOS (.dmg · arm64)
     needs: [build-ui]
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 

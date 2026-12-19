@@ -1,21 +1,25 @@
 # 系统架构与详细设计文档 (Design Document)
 
-> 本文档面向研发与维护人员，描述 `sxd-auto` 完成 Phase 0~4 工程化重构、三层会话韧性架构（[ADR-0016](./adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)）、`0/6` 功能探针前置门控以及 2026 官方静态字典重建后的整体架构、核心状态机、并发模型、协议与调度原语以及扩展规范。
+> 本文档面向研发与维护人员，描述 `sxd-auto` 在三层会话韧性架构（[ADR-0016](./adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)）、`0/6` 功能探针前置门控、2026 官方静态字典重建以及 **跨平台可嵌入引擎与统一 SPA 架构（[ADR-0017](./adr/0017-cross-platform-embedded-engine-and-unified-spa.md)）** 落地后的整体架构、核心状态机、并发模型、多端容器与扩展规范。
 
 ---
 
 ## 1. 系统总体架构
 
-`sxd-auto` 采用**单进程多角色隔离架构**：每个配置的角色在进程内拥有独立的网络长连接会话（`RoleSession`）与独立的事件驱动调度器（`RoleScheduler`），共享只读的官方静态数据字典仓储（`data/gamedata.db`）、问答引擎（`qa.Engine`）与内嵌 Web 管理面（`web.Server`）。
+`sxd-auto` 采用 **「可嵌入核心引擎 + 统一响应式 SPA + 极薄多端原生壳」** 的双层跨平台架构（[ADR-0017](./adr/0017-cross-platform-embedded-engine-and-unified-spa.md)）：
 
-![sxd-auto 系统总体架构图](assets/architecture.svg)
+- **进程内（引擎层）**：延续**单进程多角色隔离架构**——每个配置的角色拥有独立的网络长连接会话（`RoleSession`）与事件驱动调度器（`RoleScheduler`），共享内嵌只读的官方静态数据字典仓储（`data/gamedata.db`）、问答引擎（`qa.Engine`）与 `/api/v1` 控制面（`web.Server`），并经 `pkg/engine` / `pkg/mobile` 向服务端二进制、Wails v3 桌面端与 Android `sxdcore.aar` 提供统一嵌入式入口。
+- **跨端协作拓扑（远程为主、本机为辅）**：推荐在 `dev`/NAS 上按 **「1 账号 = 1 独立 YAML + 1 独立节点端口」** 7×24 运行（如 `:8080` 与 `:8081`），由 Web / macOS / Windows / Android 统一 SPA 经 Tailscale 内网 + Bearer Token 同屏聚合遥控；临时需要时可在桌面端或手机端一键按需启停回环本机引擎（`127.0.0.1:0` + 一次性 32 字节令牌）。
+
+![sxd-auto 跨平台系统总体架构图](assets/architecture.svg)
 
 ### 1.1 核心设计原则
-1. **单角色故障隔离**：每个角色独立持有 `RoleSession`、`RoleScheduler`、`sessionGovernor` 与 `DropTracker`，任一区服断线、超时或静默丢包不会阻塞或污染其他区服。
-2. **零外部运行时依赖**：前端静态资源通过 `go:embed` 编入二进制，SQLite 使用纯 Go 驱动挂载 `data/gamedata.db`，单二进制即可部署。
+1. **单角色故障隔离与单账号节点隔离**：每个角色独立持有 `RoleSession`、`RoleScheduler`、`sessionGovernor` 与 `DropTracker`，任一区服断线、超时或静默丢包不会污染其他区服；多账号生产环境通过独立 YAML + 独立端口实现配置、Cookie、日志与重启半径 100% 物理隔离。
+2. **零外部运行时依赖与沙箱自包含**：前端 SPA（`internal/web/static`）与官方字典（`data/gamedata.db`）均通过 `go:embed` 打入产物，经 `internal/paths.AppPaths` 与 `internal/assets` 按 SHA-256 幂等释放并以纯 Go SQLite 只读不可变模式（`immutable=1`）挂载，兼容 Linux 单二进制、macOS/Windows 应用沙箱与 Android `W^X` 规范。
 3. **协议精确对齐与回包解析铁律（ADR-0015）**：严禁以“未超时”判定业务成功，所有业务请求必须解析结果码并按失败语义驱动熔断/冷却。
-4. **元宝安全红线**：自动化默认只消耗免费次数、铜钱、道缘等常规资源；所有涉及元宝的入口（清冷却、买次数、高级抽奖、元宝培养等）默认禁止调用。
+4. **0 元宝安全红线与审计闭环**：自动化默认仅消耗免费次数、铜钱与道缘；引擎层通过 `IngotAuditLog` 实时审计元宝变动并在负变动时经 SSE 告警；UI 商店配置器基于 `gamedata.db` 强制锁定 `ingot_only` 商品禁止勾选。
 5. **三层会话韧性与功能探针前置（ADR-0016）**：传输层严格对齐官方 `Main.swf` 单调 `tmpBuff` 尾链、官方 `0/22` 心跳与子会话隔离；业务层优先依托 `0/6` 批量功能缓存、本地静态字典与只读状态查询前置判定开放与前置条件，杜绝盲发业务包触发服务端静默丢包（`context deadline exceeded`）。
+6. **根模块 Zero-CGO 与 Fail-Closed 安全边界**：桌面 GUI 依赖完全隔离在独立模块 `desktop/go.mod`；非回环控制面未配置 `server.api_token`（或 `SXD_API_TOKEN`）拒绝启动；心动交互式登录坚持由用户亲自输入官方图形验证码，严禁绕过 CAPTCHA。
 
 ---
 
@@ -121,13 +125,25 @@ stateDiagram-v2
 - [rebuild_dict.py](../scripts/rebuild_dict.py) 内建纯 Python AVM2 DoABC 字节码求值器，可按官方 CDN `cur_ver` 自动下载最新 `Index.swf` / `Main.swf` / `templet.swf` 并**从零构建**全部 35 张官方静态表（当前对齐 `2026112001`，共 20,126 行），同时写入 `_rebuild_meta` 追踪版本。
 - `internal/qa` 启动时预加载 5,719 道题库，服务仙旅奇缘与金榜题名自动答题。
 
+### 2.6 跨平台可嵌入引擎、`/api/v1` 控制面与多端容器 (`pkg/` · `internal/{app,paths,assets,web}` · `ui/` · `desktop/` · `mobile/android/`)
+
+| 层级 / 模块 | 核心职责与关键实现 |
+| :--- | :--- |
+| **可嵌入引擎门面 (`pkg/engine`, `pkg/webui`, `internal/app`)** | `internal/app.Engine` 负责配置装配、多角色舰队（`fleet.go`）、`RoutineManager`、`ConfigController`（YAML 校验/保密钥回写/Cookie 热重连）与 Web 服务生命周期；`pkg/engine` 对外暴露统一嵌入选项（`ListenPort`、`HostOverride`、`APITokenOverride`、`NodeNameOverride`、`ExtractAssets`）及 `NotifyNetworkChanged()` 切网重连入口；`pkg/webui.StaticFS()` 向 Wails 桌面端导出内嵌 SPA。 |
+| **沙箱路径与内嵌资产 (`internal/paths`, `data/embed.go`, `internal/assets`)** | `AppPaths` 统一解析 Linux/macOS/Windows 便携模式与 Android 沙箱目录；`data/gamedata.db` 通过 `go:embed` 内嵌并由 `internal/assets.EnsureExtracted` 按 SHA-256 幂等释放；`internal/dictionary` 以 `file:<path>?mode=ro&immutable=1` 打开 SQLite 并提供 `ListDaoyuanShopItems()` 支撑可视化商店配置器。 |
+| **`/api/v1` 控制面与纯 Go 心动登录 (`internal/web`, `internal/platform/xindong_interactive.go`)** | 提供带 Fail-Closed Bearer 鉴权与 CORS 策略的 `/api/v1/*` REST API（保留 `/api/*` 兼容路由）、SSE 实时事件流（`/api/v1/events`）、`IngotAuditLog` 0 元宝审计（`/api/v1/audit/ingots`）、脱敏 YAML 配置读写与回写密钥还原（`/api/v1/config`）及纯 Go 心动官方图形验证码登录（`/api/v1/auth/xindong/{captcha,login}`，每次会话独占 `http.CookieJar`，成功后落盘并自动热重连）。 |
+| **统一响应式前端 SPA (`ui/` → `internal/web/static/`)** | Vue 3 + TypeScript + Tailwind v4 SPA（浅色宣纸 / 深色松烟双主题），含 5 大视图（总览、玩法控制、配置与商店、实时日志、节点与设置）、多节点聚合 Store（`stores/nodes.ts`）、桌面端宿主桥接（`stores/desktop.ts`）、Android 原生桥接（`stores/android.ts`）以及保注释 YAML AST 商店配置器（`lib/shopYaml.ts`，强制锁定 `ingot_only` 商品）。 |
+| **桌面端容器 (`desktop/` · 独立 `go.mod` · Wails v3)** | 独立模块保持根仓库 Zero-CGO；纯 Go 宿主逻辑抽离于 `desktop/host` 便于无头 CI `-race` 测试；提供系统托盘驻留、隐藏到托盘、单实例互斥、登录自启、便携模式（`portable.flag`）、系统休眠唤醒/网络切换回调以及按需启停本机回环引擎（`/desktop/api/*`）；由 `.github/workflows/desktop-build.yml` 自动打包 macOS `.dmg` 与 Windows `.exe` / 便携 `.zip`。 |
+| **Android 极薄容器 (`pkg/mobile`, `mobile/android/`)** | `pkg/mobile` 暴露严格符合 `gomobile` 约束的扁平 API 并配置 `TMPDIR=cacheDir`；CI 通过 NDK r27 + `CGO_LDFLAGS="-Wl,-z,max-page-size=16384"` 编译 16 KB 页对齐 `sxdcore.aar` 供进程内 JNI 调用（严守 Android 10+ `W^X`）；`MainActivity` 使用 `WebViewAssetLoader`（`http://appassets.androidplatform.net/assets/ui/index.html`）托管 SPA 并注入 `window.sxdAndroid`；`SxdEngineService` 以 `dataSync` 前台服务保活、监听 `ConnectivityManager.NetworkCallback`（4s 防抖）并实现 Android 15 `onTimeout()` 优雅停机；由 `.github/workflows/android-build.yml` 自动出包 `.apk`。 |
+
 ---
 
 ## 3. 工程质量与扩展约定
 
-新增玩法或协议时必须遵守：
+新增玩法、协议或跨端能力时必须遵守：
 1. **协议层**：明确声明 `PrevActMode`（禁止手工写 4B 尾链仍返回 `PrevActNone`），解析器先校验结果码再读业务字段（ADR-0015 / ADR-0016）；
 2. **探针前置与会话安全**：发业务包前优先使用 `IsFunctionOpen` / `CachedFunctionOpen`（`0/6` 缓存）或只读元数据确认开放与前置条件，禁止以业务超时探测未开放功能，禁止入口短窗口主动拆链，禁止吞掉功能探测错误；
-3. **玩法层**：使用 `kit.NewCaller` + `kit.Sleep` + `PhasePriority` + `*Ctx` 丢包接口；战斗/跨场景玩法声明 `scheduler.WithReturnToTown()`；
-4. **测试层**：覆盖成功路径、至少一个失败码路径及超时/未开放冷却路径，通过 `go vet ./...` 与 `go test -race ./...`（含 `TestRoutineContextBudgetMatrix` 严格 `tmpBuff` 矩阵门禁）；
-5. **逆向探针**：统一存放于 `test/probes/`，首行强制声明 `//go:build probe`，禁止硬编码真实凭据（ADR-0013）。
+3. **玩法层**：使用 `kit.NewCaller` + `kit.Sleep` + `PhasePriority` + `*Ctx` 丢包接口；战斗/跨场景玩法声明 `scheduler.WithReturnToTown()`；严守 0 元宝安全红线；
+4. **跨平台边界**：根 `go.mod` 严禁引入 CGO/GUI 依赖；禁止硬编码相对路径（统一走 `AppPaths`）；修改 `ui/` 后必须使用官方源构建并同步 `internal/web/static/`；
+5. **测试层**：覆盖成功路径、至少一个失败码路径及超时/未开放冷却路径，通过 `go vet ./...`、`go test -race -count=1 ./...`（含 `TestRoutineContextBudgetMatrix`、`pkg/mobile`）及 `(cd desktop && go test -race -count=1 ./host/...)`；
+6. **逆向探针**：统一存放于 `test/probes/`，首行强制声明 `//go:build probe`，禁止硬编码真实凭据（ADR-0013）。

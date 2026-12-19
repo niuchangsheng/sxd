@@ -152,7 +152,18 @@ _避免使用_: Random Drop, Server Timeout, Unknown Drop
   - [ADR 0015: 业务回包结果码强制解析与失败语义分流](docs/adr/0015-mandatory-response-result-code-handling.md)
   - [ADR 0016: 三层会话韧性架构、严格 `tmpBuff` 尾链与丢包六态分诊规范](docs/adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)
 
+**Embeddable Engine (可嵌入核心引擎)**:
+通过 `pkg/engine`（面向服务端与桌面端）与 `pkg/mobile`（面向 Android `sxdcore.aar`）向外暴露的纯 Go 运行时封装，统一管理 `AppPaths` 沙箱路径、内嵌资产释放、多角色会话与 `/api/v1` 控制面。
+_避免使用_: Core SDK, Wrapper Daemon
 
+**Multi-Node Console (多节点聚合控制台)**:
+位于 `ui/` 的统一响应式 Vue 3 + TypeScript + Tailwind v4 SPA，通过 `go:embed`、Wails v3 桌面壳与 Android `WebViewAssetLoader` 在四端一致运行，支持同屏遥控多个远程节点（如 `dev:8080` / `:8081`）及按需启停回环本机引擎。
+_避免使用_: Admin Panel, Mobile App Backend
 
+**Ingot Audit Log (元宝红线审计账本)**:
+控制面内建的实时元宝变动审计器（`/api/v1/audit/ingots`），记录各角色元宝前后快照与当日净变动，出现任意负变动时立即经 SSE 推送 `ingot_alert` 告警。
+_避免使用_: Balance History, Billing Log
 
-
+**Xindong Interactive Login (纯 Go 心动官方验证码登录)**:
+位于 `internal/platform/xindong_interactive.go` 的无 Python 认证流程，每次会话使用独立 `http.CookieJar` 拉取心动官方图形验证码供用户亲自输入，成功后自动落盘 `A1/A2` Cookie 并热重连角色。
+_避免使用_: Auto Captcha Solver, Headless Login Script

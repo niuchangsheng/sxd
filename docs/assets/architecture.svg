@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 860" width="1280" height="860" role="img" aria-labelledby="arch-title arch-desc">
-  <title id="arch-title">sxd-auto 系统总体架构图</title>
-  <desc id="arch-desc">sxd-auto 单进程多角色隔离架构：包含启动与控制面、事件驱动调度器、7 大领域 123 个玩法例程、三层韧性网络会话与严格 tmpBuff 尾链、0/6 功能探针门控、二进制协议编解码层，以及共享只读基础设施与 SWF 字典重建管线。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1030" width="1280" height="1030" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">sxd-auto 跨平台系统总体架构图</title>
+  <desc id="arch-desc">sxd-auto 跨平台架构：顶部为统一 Vue 3 SPA 与多端原生壳（Web / macOS · Windows Wails v3 / Android Kotlin + sxdcore.aar），经由 /api/v1 控制面与可嵌入 Go 核心（pkg/engine · pkg/mobile · internal/app）连接单角色隔离运行单元（事件驱动调度器、7 大领域 123 个玩法例程、三层韧性网络会话与严格 tmpBuff 尾链）、二进制协议层以及共享只读基础设施（AppPaths + 内嵌只读 gamedata.db）。</desc>
 
   <defs>
     <style>
@@ -9,15 +9,15 @@
       .title { font-size: 22px; font-weight: 700; fill: #0F172A; }
       .subtitle { font-size: 12.5px; fill: #475569; }
       .layer-title { font-size: 13px; font-weight: 700; letter-spacing: 0.3px; }
-      .card-title { font-size: 13px; font-weight: 700; fill: #0F172A; }
-      .card-sub { font-size: 11px; fill: #475569; }
-      .card-code { font-size: 10.5px; fill: #334155; }
+      .card-title { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .card-sub { font-size: 10.8px; fill: #475569; }
+      .card-code { font-size: 10.3px; fill: #334155; }
       .pill-text { font-size: 11px; font-weight: 600; }
       .domain-title { font-size: 11px; font-weight: 700; fill: #065F46; }
       .domain-sub { font-size: 10px; fill: #047857; }
       .ext-title { font-size: 12.5px; font-weight: 700; fill: #F8FAFC; }
       .ext-sub { font-size: 10.5px; fill: #94A3B8; }
-      .badge-text { font-size: 11px; font-weight: 600; fill: #1E293B; }
+      .badge-text { font-size: 10.8px; font-weight: 600; }
       .flow-label { font-size: 10px; font-weight: 600; fill: #475569; }
     </style>
 
@@ -31,6 +31,9 @@
     <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748B"/>
     </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0F766E"/>
+    </marker>
     <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#4F46E5"/>
     </marker>
@@ -43,127 +46,182 @@
   </defs>
 
   <!-- Canvas Background -->
-  <rect x="0" y="0" width="1280" height="860" rx="16" fill="#F8FAFC"/>
-  <rect x="1" y="1" width="1278" height="858" rx="15" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="0" y="0" width="1280" height="1030" rx="16" fill="#F8FAFC"/>
+  <rect x="1" y="1" width="1278" height="1028" rx="15" fill="none" stroke="#E2E8F0" stroke-width="1.5"/>
 
   <!-- ==================== HEADER ==================== -->
   <g class="font-sans">
-    <rect x="28" y="22" width="6" height="44" rx="3" fill="#4F46E5"/>
-    <text x="44" y="42" class="title">sxd-auto 系统总体架构图</text>
-    <text x="44" y="62" class="subtitle">单进程多角色隔离架构 · 事件驱动调度 · 严格 tmpBuff 尾链 · 0/6 功能探针门控 · 离线 SWF 字典重建</text>
+    <rect x="28" y="20" width="6" height="46" rx="3" fill="#0F766E"/>
+    <text x="44" y="40" class="title">sxd-auto 跨平台系统总体架构图</text>
+    <text x="44" y="61" class="subtitle">可嵌入 Go 核心 · 统一 Vue 3 SPA · Web / macOS · Windows / Android 多端壳 · 远程为主/本机为辅 · 三层会话韧性</text>
 
     <!-- Header Tech Badges -->
-    <g transform="translate(808, 30)">
-      <rect x="0" y="0" width="74" height="26" rx="13" fill="#E0E7FF" stroke="#C7D2FE"/>
-      <text x="37" y="17" text-anchor="middle" class="badge-text" fill="#3730A3">Go 1.26</text>
+    <g transform="translate(718, 22)">
+      <rect x="0" y="0" width="68" height="24" rx="12" fill="#E0E7FF" stroke="#C7D2FE"/>
+      <text x="34" y="16" text-anchor="middle" class="badge-text" fill="#3730A3">Go 1.26</text>
 
-      <rect x="82" y="0" width="86" height="26" rx="13" fill="#DCFCE7" stroke="#BBF7D0"/>
-      <text x="125" y="17" text-anchor="middle" class="badge-text" fill="#166534">Zero CGO</text>
+      <rect x="76" y="0" width="96" height="24" rx="12" fill="#DCFCE7" stroke="#BBF7D0"/>
+      <text x="124" y="16" text-anchor="middle" class="badge-text" fill="#166534">Zero CGO Core</text>
 
-      <rect x="176" y="0" width="112" height="26" rx="13" fill="#FEF3C7" stroke="#FDE68A"/>
-      <text x="232" y="17" text-anchor="middle" class="badge-text" fill="#92400E">123 Routines</text>
+      <rect x="180" y="0" width="132" height="24" rx="12" fill="#CCFBF1" stroke="#99F6E4"/>
+      <text x="246" y="16" text-anchor="middle" class="badge-text" fill="#0F766E">Vue 3 · Wails · APK</text>
 
-      <rect x="296" y="0" width="148" height="26" rx="13" fill="#F1F5F9" stroke="#CBD5E1"/>
-      <text x="370" y="17" text-anchor="middle" class="badge-text" fill="#334155">ADR-0015 / 0016</text>
+      <rect x="320" y="0" width="94" height="24" rx="12" fill="#FEF3C7" stroke="#FDE68A"/>
+      <text x="367" y="16" text-anchor="middle" class="badge-text" fill="#92400E">123 Routines</text>
+
+      <rect x="422" y="0" width="112" height="24" rx="12" fill="#F1F5F9" stroke="#CBD5E1"/>
+      <text x="478" y="16" text-anchor="middle" class="badge-text" fill="#334155">ADR-0015~17</text>
     </g>
   </g>
 
-  <!-- ==================== LAYER 1: CONTROL PLANE ==================== -->
+  <!-- ==================== LAYER 0: CROSS-PLATFORM CLIENTS ==================== -->
   <g class="font-sans">
-    <rect x="28" y="84" width="1224" height="106" rx="12" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.5"/>
-    <text x="44" y="106" class="layer-title" fill="#3730A3">控制面与接入层 (Control Plane · cmd/server &amp; internal/web)</text>
+    <rect x="28" y="82" width="1224" height="122" rx="12" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.5"/>
+    <text x="44" y="103" class="layer-title" fill="#0F766E">跨平台客户端与多节点控制层 (Cross-Platform Clients · ui/ 统一 Vue 3 + TypeScript + Tailwind v4 SPA)</text>
 
-    <!-- Card 1: Bootstrap -->
+    <!-- Client 1: Web -->
     <g filter="url(#shadow-sm)">
-      <rect x="44" y="118" width="272" height="58" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
-      <text x="58" y="138" class="card-title">启动引导 (Bootstrap)</text>
-      <text x="58" y="155" class="card-code font-mono">main.go · bootstrap.go</text>
-      <text x="58" y="169" class="card-sub">配置装配 · 依赖注入 · 优雅停机 (SIGINT)</text>
+      <rect x="44" y="114" width="280" height="76" rx="8" fill="#FFFFFF" stroke="#99F6E4"/>
+      <text x="56" y="133" class="card-title">Web 浏览器控制台</text>
+      <text x="56" y="149" class="card-code font-mono">go:embed internal/web/static</text>
+      <text x="56" y="165" class="card-sub">5 大响应式视图 · 宣纸/松烟双主题</text>
+      <text x="56" y="180" class="card-sub">可视化商店配置器 (锁死 ingot_only)</text>
     </g>
 
-    <!-- Card 2: MultiRoleManager -->
+    <!-- Client 2: Desktop -->
     <g filter="url(#shadow-sm)">
-      <rect x="342" y="118" width="286" height="58" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
-      <text x="356" y="138" class="card-title">多角色舰队管理 (MultiRoleManager)</text>
-      <text x="356" y="155" class="card-code font-mono">fleet.go</text>
-      <text x="356" y="169" class="card-sub">按 server_id 编排独立角色实例与故障隔离</text>
+      <rect x="340" y="114" width="292" height="76" rx="8" fill="#FFFFFF" stroke="#99F6E4"/>
+      <text x="352" y="133" class="card-title">桌面端 (macOS .dmg / Windows .exe)</text>
+      <text x="352" y="149" class="card-code font-mono">desktop/ (Wails v3 独立 go.mod)</text>
+      <text x="352" y="165" class="card-sub">系统托盘 · 登录自启 · portable.flag 便携</text>
+      <text x="352" y="180" class="card-sub">休眠唤醒/切网重连 · 按需本机回环引擎</text>
     </g>
 
-    <!-- Card 3: RoutineManager -->
+    <!-- Client 3: Android -->
     <g filter="url(#shadow-sm)">
-      <rect x="654" y="118" width="272" height="58" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
-      <text x="668" y="138" class="card-title">例程控制面 (RoutineManager)</text>
-      <text x="668" y="155" class="card-code font-mono">routine_manager.go</text>
-      <text x="668" y="169" class="card-sub">任务热开关 · 手动触发 · 运行状态快照</text>
+      <rect x="648" y="114" width="296" height="76" rx="8" fill="#FFFFFF" stroke="#99F6E4"/>
+      <text x="660" y="133" class="card-title">Android 客户端 (arm64-v8a .apk)</text>
+      <text x="660" y="149" class="card-code font-mono">mobile/android/ + sxdcore.aar (16KB)</text>
+      <text x="660" y="165" class="card-sub">WebViewAssetLoader · ForegroundService</text>
+      <text x="660" y="180" class="card-sub">NetworkCallback 切网重连 · 保活自检清单</text>
     </g>
 
-    <!-- Card 4: Web Console -->
+    <!-- Client 4: Multi-Node Topology -->
     <g filter="url(#shadow-sm)">
-      <rect x="952" y="118" width="284" height="58" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
-      <text x="966" y="138" class="card-title">内嵌 Web 控制台 (internal/web)</text>
-      <text x="966" y="155" class="card-code font-mono">go:embed SPA · REST API</text>
-      <text x="966" y="169" class="card-sub">多角色大盘 · 实时日志流 · 远程启停调优</text>
+      <rect x="960" y="114" width="276" height="76" rx="8" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.5"/>
+      <text x="972" y="133" class="card-title">多节点拓扑 (远程为主 · 本机为辅)</text>
+      <text x="972" y="149" class="card-code font-mono">dev:8080 + dev:8081 / 127.0.0.1:0</text>
+      <text x="972" y="165" class="card-sub">1 账号 = 1 YAML + 1 端口 物理隔离</text>
+      <text x="972" y="180" class="card-sub">Tailscale 内网 + Bearer Token 同屏聚合</text>
+    </g>
+  </g>
+
+  <!-- Connector labels between Layer 0 & Layer 1 -->
+  <line x1="184" y1="190" x2="184" y2="232" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrow-teal)"/>
+  <line x1="486" y1="190" x2="486" y2="232" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrow-teal)"/>
+  <line x1="796" y1="190" x2="796" y2="232" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arrow-teal)"/>
+  <line x1="1098" y1="190" x2="1098" y2="232" stroke="#0F766E" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+  <rect x="498" y="207" width="286" height="20" rx="10" fill="#FFFFFF" stroke="#99F6E4"/>
+  <text x="641" y="220" text-anchor="middle" class="flow-label font-mono" fill="#0F766E">HTTP/SSE (/api/v1) · pkg/engine · pkg/mobile</text>
+
+  <!-- ==================== LAYER 1: CONTROL PLANE & EMBEDDABLE CORE ==================== -->
+  <g class="font-sans">
+    <rect x="28" y="234" width="1224" height="114" rx="12" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1.5"/>
+    <text x="44" y="255" class="layer-title" fill="#3730A3">可嵌入核心引擎与控制面 (pkg/{engine,mobile,webui} · cmd/server · internal/app · internal/web)</text>
+
+    <!-- Card 1: Engine Facade -->
+    <g filter="url(#shadow-sm)">
+      <rect x="44" y="266" width="276" height="68" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
+      <text x="56" y="285" class="card-title">可嵌入引擎入口 (pkg/engine)</text>
+      <text x="56" y="301" class="card-code font-mono">cmd/server · pkg/mobile · pkg/webui</text>
+      <text x="56" y="317" class="card-sub">Start/Stop · NotifyNetworkChanged</text>
+      <text x="56" y="330" class="card-sub">AppPaths 沙箱解析 · 优雅停机 (SIGINT)</text>
+    </g>
+
+    <!-- Card 2: Fleet & RoutineManager -->
+    <g filter="url(#shadow-sm)">
+      <rect x="338" y="266" width="280" height="68" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
+      <text x="350" y="285" class="card-title">多角色舰队与例程控制面</text>
+      <text x="350" y="301" class="card-code font-mono">internal/app (fleet · routine_mgr)</text>
+      <text x="350" y="317" class="card-sub">按 server_id 编排独立角色实例与故障隔离</text>
+      <text x="350" y="330" class="card-sub">热开关 · 手动单次触发 · 预设切换</text>
+    </g>
+
+    <!-- Card 3: ConfigController & Pure-Go Xindong Auth -->
+    <g filter="url(#shadow-sm)">
+      <rect x="636" y="266" width="284" height="68" rx="8" fill="#FFFFFF" stroke="#C7D2FE"/>
+      <text x="648" y="285" class="card-title">配置热重载 &amp; 纯 Go 心动登录</text>
+      <text x="648" y="301" class="card-code font-mono">ConfigController · XindongLoginMgr</text>
+      <text x="648" y="317" class="card-sub">脱敏 YAML 读写与保密钥回写 · Cookie 热重连</text>
+      <text x="648" y="330" class="card-sub">独立 CookieJar 官方验证码登录 (免 Python)</text>
+    </g>
+
+    <!-- Card 4: Web /api/v1 & Ingot Audit -->
+    <g filter="url(#shadow-sm)">
+      <rect x="938" y="266" width="298" height="68" rx="8" fill="#FFFFFF" stroke="#A5B4FC" stroke-width="1.5"/>
+      <text x="950" y="285" class="card-title">/api/v1 控制面、SSE 与安全审计</text>
+      <text x="950" y="301" class="card-code font-mono">internal/web (REST + SSE + Auth)</text>
+      <text x="950" y="317" class="card-sub">Fail-Closed Bearer 鉴权 · 商店目录 API</text>
+      <text x="950" y="330" class="card-sub">IngotAuditLog 0 元宝红线实时告警</text>
     </g>
 
     <!-- Horizontal arrows in Control Plane -->
-    <line x1="316" y1="147" x2="340" y2="147" stroke="#4F46E5" stroke-width="1.6" marker-end="url(#arrow-indigo)"/>
-    <line x1="628" y1="147" x2="652" y2="147" stroke="#4F46E5" stroke-width="1.6" marker-end="url(#arrow-indigo)"/>
-    <line x1="952" y1="147" x2="928" y2="147" stroke="#4F46E5" stroke-width="1.6" marker-end="url(#arrow-indigo)"/>
+    <line x1="320" y1="300" x2="336" y2="300" stroke="#4F46E5" stroke-width="1.5" marker-end="url(#arrow-indigo)"/>
+    <line x1="618" y1="300" x2="634" y2="300" stroke="#4F46E5" stroke-width="1.5" marker-end="url(#arrow-indigo)"/>
+    <line x1="938" y1="300" x2="922" y2="300" stroke="#4F46E5" stroke-width="1.5" marker-end="url(#arrow-indigo)"/>
   </g>
 
   <!-- ==================== LAYER 2 (LEFT): PER-ROLE ISOLATED RUNTIME ==================== -->
-  <!-- Stacked ghost cards to indicate multi-role isolation (N instances) -->
-  <rect x="40" y="216" width="844" height="426" rx="14" fill="#E2E8F0" opacity="0.55"/>
-  <rect x="34" y="211" width="844" height="426" rx="14" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <rect x="40" y="384" width="844" height="426" rx="14" fill="#E2E8F0" opacity="0.55"/>
+  <rect x="34" y="379" width="844" height="426" rx="14" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
 
   <g class="font-sans" filter="url(#shadow-md)">
-    <rect x="28" y="206" width="844" height="426" rx="14" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+    <rect x="28" y="374" width="844" height="426" rx="14" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
   </g>
 
   <g class="font-sans">
-    <!-- Container Header -->
-    <text x="44" y="229" class="layer-title" fill="#0F172A">单角色隔离运行单元 (Per-Role Isolated Unit)</text>
-    <rect x="342" y="213" width="204" height="22" rx="11" fill="#F1F5F9" stroke="#CBD5E1"/>
-    <text x="444" y="228" text-anchor="middle" class="pill-text" fill="#334155">每个 server_id 独立实例 × N</text>
+    <text x="44" y="397" class="layer-title" fill="#0F172A">单角色隔离运行单元 (Per-Role Isolated Unit)</text>
+    <rect x="342" y="381" width="204" height="22" rx="11" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="444" y="396" text-anchor="middle" class="pill-text" fill="#334155">每个 server_id 独立实例 × N</text>
 
     <!-- SUB-BAND A: SCHEDULER -->
-    <rect x="44" y="242" width="812" height="106" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.4"/>
-    <text x="58" y="262" class="layer-title" fill="#B45309">事件驱动调度与横切中间件 (internal/scheduler)</text>
+    <rect x="44" y="410" width="812" height="106" rx="10" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.4"/>
+    <text x="58" y="430" class="layer-title" fill="#B45309">事件驱动调度与横切中间件 (internal/scheduler)</text>
 
     <g filter="url(#shadow-sm)">
-      <rect x="58" y="272" width="248" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
-      <text x="70" y="290" class="card-title">RoleScheduler</text>
-      <text x="70" y="306" class="card-code font-mono">Timer + wakeCh · 亲和调度</text>
-      <text x="70" y="322" class="card-sub">8 级语义阶段 (PhaseSystem→Cleanup)</text>
+      <rect x="58" y="440" width="248" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
+      <text x="70" y="458" class="card-title">RoleScheduler</text>
+      <text x="70" y="474" class="card-code font-mono">Timer + wakeCh · 亲和调度</text>
+      <text x="70" y="490" class="card-sub">8 级语义阶段 (PhaseSystem→Cleanup)</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="322" y="272" width="268" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
-      <text x="334" y="290" class="card-title">声明式横切中间件</text>
-      <text x="334" y="306" class="card-code font-mono">WithFunctionID · WithReturnToTown</text>
-      <text x="334" y="322" class="card-sub">0/6 缓存优先门禁 · 战后回城 · 异常分类</text>
+      <rect x="322" y="440" width="268" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
+      <text x="334" y="458" class="card-title">声明式横切中间件</text>
+      <text x="334" y="474" class="card-code font-mono">WithFunctionID · WithReturnToTown</text>
+      <text x="334" y="490" class="card-sub">0/6 缓存优先门禁 · 战后回城 · 异常分类</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="606" y="272" width="236" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
-      <text x="618" y="290" class="card-title">DropTracker (实例隔离)</text>
-      <text x="618" y="306" class="card-code font-mono">WithDropTracker / *Ctx</text>
-      <text x="618" y="322" class="card-sub">静默丢包 3 次 → min(次日00:05, 6h)</text>
+      <rect x="606" y="440" width="236" height="64" rx="8" fill="#FFFFFF" stroke="#FDE68A"/>
+      <text x="618" y="458" class="card-title">DropTracker (实例隔离)</text>
+      <text x="618" y="474" class="card-code font-mono">WithDropTracker / *Ctx</text>
+      <text x="618" y="490" class="card-sub">静默丢包 3 次 → min(次日00:05, 6h)</text>
     </g>
 
     <!-- SUB-BAND B: ROUTINES -->
-    <rect x="44" y="364" width="812" height="122" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
-    <text x="58" y="384" class="layer-title" fill="#065F46">7 大领域玩法层 (internal/routines · 123 个例程 · 按单玩法内聚拆分)</text>
+    <rect x="44" y="532" width="812" height="122" rx="10" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.4"/>
+    <text x="58" y="552" class="layer-title" fill="#065F46">7 大领域玩法层 (internal/routines · 123 个例程 · 严守 0 元宝红线)</text>
 
     <!-- 7 Domain Cards -->
-    <g transform="translate(58, 394)">
+    <g transform="translate(58, 562)">
       <rect x="0" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="53" y="19" text-anchor="middle" class="domain-title font-mono">daily (31)</text>
-      <text x="53" y="34" text-anchor="middle" class="domain-sub">签到/助手/命格</text>
+      <text x="53" y="34" text-anchor="middle" class="domain-sub">签到/商店/飞升</text>
 
       <rect x="113" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="166" y="19" text-anchor="middle" class="domain-title font-mono">dungeon (13)</text>
-      <text x="166" y="34" text-anchor="middle" class="domain-sub">推图/扫荡/六道</text>
+      <text x="166" y="34" text-anchor="middle" class="domain-sub">推图/通天塔/扫荡</text>
 
       <rect x="226" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="279" y="19" text-anchor="middle" class="domain-title font-mono">farming (7)</text>
@@ -171,11 +229,11 @@
 
       <rect x="339" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="392" y="19" text-anchor="middle" class="domain-title font-mono">minigame (36)</text>
-      <text x="392" y="34" text-anchor="middle" class="domain-sub">吉星/答题/宗师</text>
+      <text x="392" y="34" text-anchor="middle" class="domain-sub">宝库/宗师/答题</text>
 
       <rect x="452" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="505" y="19" text-anchor="middle" class="domain-title font-mono">pvp (9)</text>
-      <text x="505" y="34" text-anchor="middle" class="domain-sub">竞技/圣域/界渊</text>
+      <text x="505" y="34" text-anchor="middle" class="domain-sub">竞技/劫镖/天梯</text>
 
       <rect x="565" y="0" width="106" height="44" rx="6" fill="#FFFFFF" stroke="#A7F3D0"/>
       <text x="618" y="19" text-anchor="middle" class="domain-title font-mono">social (26)</text>
@@ -187,168 +245,167 @@
     </g>
 
     <!-- Kit Primitive Bar -->
-    <rect x="58" y="446" width="784" height="30" rx="6" fill="#D1FAE5" stroke="#34D399"/>
-    <text x="70" y="465" class="pill-text" fill="#064E3B">统一原语 kit：</text>
-    <text x="164" y="465" class="card-code font-mono" fill="#065F46">kit.NewCaller (AbortErr/Resync)  ·  0/6 功能探针门控  ·  kit.Sleep  ·  强制结果码校验</text>
+    <rect x="58" y="614" width="784" height="30" rx="6" fill="#D1FAE5" stroke="#34D399"/>
+    <text x="70" y="633" class="pill-text" fill="#064E3B">统一原语 kit：</text>
+    <text x="164" y="633" class="card-code font-mono" fill="#065F46">kit.NewCaller (AbortErr/Resync)  ·  0/6 功能探针门控  ·  kit.Sleep  ·  强制结果码校验 (ADR-0015)</text>
 
     <!-- SUB-BAND C: SESSION LAYER -->
-    <rect x="44" y="502" width="812" height="118" rx="10" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1.4"/>
-    <text x="58" y="522" class="layer-title" fill="#0369A1">网络会话与三层韧性状态机 (internal/client)</text>
+    <rect x="44" y="670" width="812" height="118" rx="10" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1.4"/>
+    <text x="58" y="690" class="layer-title" fill="#0369A1">网络会话与三层韧性状态机 (internal/client · ADR-0016)</text>
 
     <g filter="url(#shadow-sm)">
-      <rect x="58" y="532" width="262" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
-      <text x="70" y="550" class="card-title">主服长连接 (RoleSession)</text>
-      <text x="70" y="566" class="card-code font-mono">session.go · player_functions.go</text>
-      <text x="70" y="581" class="card-sub">0/22 保活 · 响应 0/75 · 90s 半开探针</text>
-      <text x="70" y="596" class="card-sub">0/6 功能缓存 (30m / 升级失效 / 旧值兜底)</text>
+      <rect x="58" y="700" width="262" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
+      <text x="70" y="718" class="card-title">主服长连接 (RoleSession)</text>
+      <text x="70" y="734" class="card-code font-mono">session.go · player_functions.go</text>
+      <text x="70" y="749" class="card-sub">0/22 保活 · 响应 0/75 · 90s 半开探针</text>
+      <text x="70" y="764" class="card-sub">0/6 功能缓存 (30m / 升级失效 / 旧值兜底)</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="334" y="532" width="258" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
-      <text x="346" y="550" class="card-title">严格 tmpBuff 与会话治理</text>
-      <text x="346" y="566" class="card-code font-mono">prevact.go · governor.go</text>
-      <text x="346" y="581" class="card-sub">严格单调 tmpBuff=lastSent (禁回退)</text>
-      <text x="346" y="596" class="card-sub">sessionGovernor 隔离 · contextLedger</text>
+      <rect x="334" y="700" width="258" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
+      <text x="346" y="718" class="card-title">严格 tmpBuff 与会话治理</text>
+      <text x="346" y="734" class="card-code font-mono">prevact.go · governor.go</text>
+      <text x="346" y="749" class="card-sub">严格单调 tmpBuff=lastSent (禁回退)</text>
+      <text x="346" y="764" class="card-sub">sessionGovernor 隔离 · contextLedger</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="606" y="532" width="236" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
-      <text x="618" y="550" class="card-title">子会话工厂与测试替身</text>
-      <text x="618" y="566" class="card-code font-mono">child_session · st/sa/sect/chat</text>
-      <text x="618" y="581" class="card-sub">常驻跨服保活 (25s) · 禁主服心跳</text>
-      <text x="618" y="596" class="card-sub">MockContextBudget 严格尾链门禁</text>
+      <rect x="606" y="700" width="236" height="76" rx="8" fill="#FFFFFF" stroke="#BAE6FD"/>
+      <text x="618" y="718" class="card-title">子会话工厂与测试替身</text>
+      <text x="618" y="734" class="card-code font-mono">child_session · st/sa/sect/chat</text>
+      <text x="618" y="749" class="card-sub">常驻跨服保活 (25s) · 禁主服心跳</text>
+      <text x="618" y="764" class="card-sub">MockContextBudget 严格尾链门禁</text>
     </g>
 
     <!-- Internal Vertical Arrows in Per-Role Unit -->
-    <line x1="450" y1="348" x2="450" y2="362" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
-    <line x1="450" y1="486" x2="450" y2="500" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+    <line x1="450" y1="516" x2="450" y2="530" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
+    <line x1="450" y1="654" x2="450" y2="668" stroke="#64748B" stroke-width="1.8" marker-end="url(#arrow-slate)"/>
   </g>
 
   <!-- ==================== LAYER 2 (RIGHT): SHARED INFRA & OFFLINE PIPELINE ==================== -->
   <g class="font-sans">
     <!-- Shared Infra Container -->
-    <rect x="902" y="206" width="350" height="330" rx="14" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.5"/>
-    <text x="918" y="229" class="layer-title" fill="#5B21B6">共享只读基础设施 (Shared Infrastructure)</text>
+    <rect x="902" y="374" width="350" height="330" rx="14" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.5"/>
+    <text x="918" y="397" class="layer-title" fill="#5B21B6">共享只读基础设施 (Shared Infrastructure)</text>
 
-    <!-- Config & Platform -->
+    <!-- Config, Paths & Platform -->
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="242" width="318" height="62" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
-      <text x="932" y="261" class="card-title">配置与平台鉴权 (config / platform)</text>
-      <text x="932" y="277" class="card-code font-mono">YAML + Env + ServerOverrides</text>
-      <text x="932" y="293" class="card-sub">账号级串行换票 · Cookie 注入 · 多区服覆盖</text>
+      <rect x="918" y="410" width="318" height="62" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
+      <text x="932" y="429" class="card-title">配置、沙箱路径与平台换票</text>
+      <text x="932" y="445" class="card-code font-mono">config · paths (AppPaths) · platform</text>
+      <text x="932" y="461" class="card-sub">YAML + ServerOverrides · 账号级串行换票</text>
     </g>
 
-    <!-- Dictionary Repo -->
+    <!-- Embedded Dictionary Repo -->
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="316" width="318" height="72" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
-      <text x="932" y="335" class="card-title">静态元数据仓储 (internal/dictionary)</text>
-      <text x="932" y="351" class="card-code font-mono">data/gamedata.db (纯 Go SQLite 只读挂载)</text>
-      <text x="932" y="367" class="card-sub">item 10,016 · Missions 2,003 · Quests 1,937</text>
-      <text x="932" y="381" class="card-sub">roletype 939 · functions 300 · wishpool 49</text>
+      <rect x="918" y="484" width="318" height="72" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
+      <text x="932" y="503" class="card-title">内嵌只读静态字典 (embed / dictionary)</text>
+      <text x="932" y="519" class="card-code font-mono">data/gamedata.db (SHA-256 释放 · immutable=1)</text>
+      <text x="932" y="535" class="card-sub">35 张官方静态表 (20,126 行) · 纯 Go SQLite</text>
+      <text x="932" y="549" class="card-sub">支撑推图/宗师/宝库/商店目录可视化配置</text>
     </g>
 
     <!-- QA Engine -->
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="400" width="318" height="58" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
-      <text x="932" y="419" class="card-title">智能题库引擎 (internal/qa)</text>
-      <text x="932" y="435" class="card-code font-mono">5,719 题内存索引</text>
-      <text x="932" y="449" class="card-sub">仙旅奇缘 · 金榜题名自动匹配</text>
+      <rect x="918" y="568" width="318" height="58" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
+      <text x="932" y="587" class="card-title">智能题库引擎 (internal/qa)</text>
+      <text x="932" y="603" class="card-code font-mono">5,719 题三级漏斗内存索引</text>
+      <text x="932" y="617" class="card-sub">仙旅奇缘 · 金榜题名自动匹配</text>
     </g>
 
     <!-- Logger -->
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="470" width="318" height="54" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
-      <text x="932" y="489" class="card-title">可观测日志 (Rotating Logger)</text>
-      <text x="932" y="505" class="card-sub">按角色分文件轮转 · Ring LogBuffer 供给 Web 面板</text>
+      <rect x="918" y="638" width="318" height="54" rx="8" fill="#FFFFFF" stroke="#DDD6FE"/>
+      <text x="932" y="657" class="card-title">轮转日志与内存流 (internal/logging)</text>
+      <text x="932" y="673" class="card-code font-mono">大小/时间双轮转 · RingBuffer · 敏感字段脱敏</text>
     </g>
 
-    <!-- Offline SWF Rebuild Pipeline -->
-    <rect x="902" y="550" width="350" height="202" rx="14" fill="#FDF4FF" stroke="#E879F9" stroke-width="1.5" stroke-dasharray="6 4"/>
-    <text x="918" y="573" class="layer-title" fill="#86198F">离线字典重建管线 (Offline Sync Pipeline)</text>
+    <!-- Offline Pipeline & Probes Container -->
+    <rect x="902" y="718" width="350" height="202" rx="14" fill="#FDF4FF" stroke="#F0ABFC" stroke-width="1.5"/>
+    <text x="918" y="741" class="layer-title" fill="#86198F">离线字典重建、CI 出包与逆向探针</text>
 
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="586" width="318" height="72" rx="8" fill="#FFFFFF" stroke="#F0ABFC"/>
-      <text x="932" y="605" class="card-title">SWF 字节码求值器 (rebuild_dict.py)</text>
-      <text x="932" y="621" class="card-code font-mono">Index.swf · Main.swf · templet.swf</text>
-      <text x="932" y="637" class="card-sub">零依赖纯 Python AVM2 DoABC 反编译提取</text>
-      <text x="932" y="651" class="card-sub">从零生成 35 张官方静态表 + _rebuild_meta 溯源</text>
+      <rect x="918" y="754" width="318" height="68" rx="8" fill="#FFFFFF" stroke="#F5D0FE"/>
+      <text x="932" y="773" class="card-title">SWF 字典重建管线 (scripts/rebuild_dict.py)</text>
+      <text x="932" y="789" class="card-code font-mono">纯 Python AVM2 DoABC 字节码求值器</text>
+      <text x="932" y="805" class="card-sub">拉取最新 SWF → 从零重建 35 张表 (2026112001)</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="918" y="670" width="318" height="68" rx="8" fill="#FFFFFF" stroke="#F0ABFC"/>
-      <text x="932" y="689" class="card-title">逆向探针隔离仓 (test/probes/)</text>
-      <text x="932" y="705" class="card-code font-mono">//go:build probe (ADR-0013)</text>
-      <text x="932" y="721" class="card-sub">290 个脱机协议探针 · 默认构建与单测隔离</text>
+      <rect x="918" y="836" width="318" height="68" rx="8" fill="#FFFFFF" stroke="#F5D0FE"/>
+      <text x="932" y="855" class="card-title">隔离探针 &amp; GitHub Actions 多端流水线</text>
+      <text x="932" y="871" class="card-code font-mono">//go:build probe · desktop-build · android-build</text>
+      <text x="932" y="887" class="card-sub">脱机协议验证 · 云端自动产出 .dmg / .exe / .apk</text>
     </g>
   </g>
 
   <!-- ==================== LAYER 3: PROTOCOL LAYER ==================== -->
   <g class="font-sans">
-    <rect x="28" y="656" width="844" height="96" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.5"/>
-    <text x="44" y="677" class="layer-title" fill="#1E293B">二进制协议编解码层 (internal/protocol)</text>
+    <rect x="28" y="824" width="844" height="96" rx="12" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.5"/>
+    <text x="44" y="845" class="layer-title" fill="#1E293B">二进制协议编解码层 (internal/protocol)</text>
 
     <g filter="url(#shadow-sm)">
-      <rect x="44" y="688" width="268" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-      <text x="56" y="707" class="card-title">Frame Codec + Zlib</text>
-      <text x="56" y="723" class="card-code font-mono">[4B Len][2B Mod][2B Act][Payload]</text>
-      <text x="56" y="736" class="card-sub">0x78 魔数透明流式解压</text>
+      <rect x="44" y="856" width="268" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="56" y="875" class="card-title">Frame Codec + Zlib</text>
+      <text x="56" y="891" class="card-code font-mono">[4B Len][2B Mod][2B Act][Payload]</text>
+      <text x="56" y="904" class="card-sub">0x78 魔数透明流式解压</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="328" y="688" width="260" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-      <text x="340" y="707" class="card-title">PrevActMode 统一契约</text>
-      <text x="340" y="723" class="card-code font-mono">None · AutoBusiness · Explicit</text>
-      <text x="340" y="736" class="card-sub">首包 0B · 后续恒带 4B lastSent (ADR-0016)</text>
+      <rect x="328" y="856" width="260" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="340" y="875" class="card-title">PrevActMode 统一契约</text>
+      <text x="340" y="891" class="card-code font-mono">None · AutoBusiness · Explicit</text>
+      <text x="340" y="904" class="card-sub">首包 0B · 后续恒带 4B lastSent (ADR-0016)</text>
     </g>
 
     <g filter="url(#shadow-sm)">
-      <rect x="604" y="688" width="252" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
-      <text x="616" y="707" class="card-title">模块化封包库</text>
-      <text x="616" y="723" class="card-sub">按游戏模块独立拆分 (无超千行文件)</text>
-      <text x="616" y="736" class="card-sub">严格先验结果码、再读业务载荷</text>
+      <rect x="604" y="856" width="252" height="52" rx="8" fill="#FFFFFF" stroke="#CBD5E1"/>
+      <text x="616" y="875" class="card-title">模块化封包库</text>
+      <text x="616" y="891" class="card-sub">按游戏模块独立拆分 (无超千行文件)</text>
+      <text x="616" y="904" class="card-sub">严格先验结果码、再读业务载荷</text>
     </g>
   </g>
 
   <!-- ==================== LAYER 4: EXTERNAL TARGETS ==================== -->
   <g class="font-sans">
-    <rect x="28" y="778" width="1224" height="60" rx="12" fill="#0F172A"/>
+    <rect x="28" y="946" width="1224" height="60" rx="12" fill="#0F172A"/>
 
-    <rect x="44" y="790" width="396" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
-    <text x="242" y="806" text-anchor="middle" class="ext-title">神仙道游戏主服 (Game Server)</text>
-    <text x="242" y="820" text-anchor="middle" class="ext-sub">TCP 二进制长连接 · 双向异步推送与请求应答</text>
+    <rect x="44" y="958" width="396" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
+    <text x="242" y="974" text-anchor="middle" class="ext-title">神仙道游戏主服 (Game Server)</text>
+    <text x="242" y="988" text-anchor="middle" class="ext-sub">TCP 二进制长连接 · 双向异步推送与请求应答</text>
 
-    <rect x="458" y="790" width="396" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
-    <text x="656" y="806" text-anchor="middle" class="ext-title">跨服 / 圣域 / 仙盟城镇 / 聊天子服</text>
-    <text x="656" y="820" text-anchor="middle" class="ext-sub">常驻 login-only 跨服保活 (8219) + 按需短连接</text>
+    <rect x="458" y="958" width="396" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
+    <text x="656" y="974" text-anchor="middle" class="ext-title">跨服 / 圣域 / 仙盟城镇 / 聊天子服</text>
+    <text x="656" y="988" text-anchor="middle" class="ext-sub">常驻 login-only 跨服保活 (8219) + 按需短连接</text>
 
-    <rect x="872" y="790" width="364" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
-    <text x="1054" y="806" text-anchor="middle" class="ext-title">平台登录网关 &amp; 官方 CDN (uri.xdcdn.net)</text>
-    <text x="1054" y="820" text-anchor="middle" class="ext-sub">HTTPS 换票鉴权 · cur_ver 最新 SWF 资源拉取</text>
+    <rect x="872" y="958" width="364" height="36" rx="8" fill="#1E293B" stroke="#334155"/>
+    <text x="1054" y="974" text-anchor="middle" class="ext-title">心动登录网关 &amp; 官方 CDN (www.xd.com / uri.xdcdn.net)</text>
+    <text x="1054" y="988" text-anchor="middle" class="ext-sub">HTTPS 验证码登录/换票 · cur_ver 最新 SWF 资源拉取</text>
   </g>
 
   <!-- ==================== CONNECTORS ==================== -->
   <!-- Control Plane -> Per-Role Unit -->
-  <line x1="485" y1="176" x2="485" y2="204" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrow-indigo)"/>
-  <line x1="790" y1="176" x2="790" y2="240" stroke="#4F46E5" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-indigo)"/>
+  <line x1="478" y1="334" x2="478" y2="372" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#arrow-indigo)"/>
+  <line x1="778" y1="334" x2="778" y2="408" stroke="#4F46E5" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow-indigo)"/>
 
   <!-- Control Plane -> Shared Infra -->
-  <line x1="1094" y1="176" x2="1094" y2="204" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
+  <line x1="1087" y1="334" x2="1087" y2="372" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arrow-purple)"/>
 
   <!-- Per-Role Unit <-> Shared Infra (Read-only lookup) -->
-  <line x1="872" y1="352" x2="914" y2="352" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-purple)"/>
-  <line x1="872" y1="428" x2="914" y2="428" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-purple)"/>
+  <line x1="872" y1="520" x2="914" y2="520" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-purple)"/>
+  <line x1="872" y1="596" x2="914" y2="596" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-purple)"/>
 
   <!-- Offline Pipeline -> gamedata.db -->
-  <path d="M 1236 622 L 1262 622 L 1262 352 L 1240 352" fill="none" stroke="#C026D3" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-purple)"/>
+  <path d="M 1236 788 L 1262 788 L 1262 520 L 1240 520" fill="none" stroke="#C026D3" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrow-purple)"/>
 
   <!-- Session Layer -> Protocol Layer -->
-  <line x1="200" y1="620" x2="200" y2="654" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
-  <line x1="463" y1="620" x2="463" y2="654" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
+  <line x1="200" y1="788" x2="200" y2="822" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
+  <line x1="463" y1="788" x2="463" y2="822" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
 
   <!-- Protocol Layer <-> External Game Servers -->
-  <line x1="242" y1="752" x2="242" y2="776" stroke="#0284C7" stroke-width="2" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
-  <line x1="656" y1="752" x2="656" y2="776" stroke="#0284C7" stroke-width="2" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
+  <line x1="242" y1="920" x2="242" y2="944" stroke="#0284C7" stroke-width="2" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
+  <line x1="656" y1="920" x2="656" y2="944" stroke="#0284C7" stroke-width="2" marker-end="url(#arrow-sky)" marker-start="url(#arrow-sky)"/>
 
   <!-- Offline Pipeline / Platform <-> External CDN -->
-  <line x1="1077" y1="752" x2="1077" y2="776" stroke="#7C3AED" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-purple)" marker-start="url(#arrow-purple)"/>
+  <line x1="1077" y1="920" x2="1077" y2="944" stroke="#7C3AED" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-purple)" marker-start="url(#arrow-purple)"/>
 </svg>
