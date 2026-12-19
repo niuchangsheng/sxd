@@ -2,6 +2,7 @@ import { computed, reactive, ref } from 'vue'
 import { ApiError, NodeApiClient, normalizeBaseUrl } from '@/lib/api'
 import { pushToast } from '@/stores/toast'
 import { bindDesktopNodeHooks, initDesktopHost } from '@/stores/desktop'
+import { bindAndroidNodeHooks, initAndroidHost } from '@/stores/android'
 import type {
   IngotRecord,
   LocalEngineStatus,
@@ -16,6 +17,11 @@ const NODES_STORAGE_KEY = 'sxd.nodes.v1'
 const ACTIVE_NODE_KEY = 'sxd.active_node.v1'
 const PREFS_STORAGE_KEY = 'sxd.prefs.v1'
 const DESKTOP_LOCAL_NODE_ID = 'desktop-local-engine'
+const ANDROID_LOCAL_NODE_ID = 'android-local-engine'
+
+export function isEphemeralLocalNode(nodeId: string): boolean {
+  return nodeId === DESKTOP_LOCAL_NODE_ID || nodeId === ANDROID_LOCAL_NODE_ID
+}
 
 export interface ConsolePrefs {
   sseEnabled: boolean
@@ -101,12 +107,12 @@ export function savePrefs() {
 function persistProfiles() {
   const list = nodeOrder.value
     .map((id) => nodeStates[id]?.profile)
-    .filter((p): p is NodeProfile => Boolean(p) && p.id !== DESKTOP_LOCAL_NODE_ID)
+    .filter((p): p is NodeProfile => Boolean(p) && !isEphemeralLocalNode(p.id))
   localStorage.setItem(NODES_STORAGE_KEY, JSON.stringify(list))
 }
 
-function handleDesktopDetected() {
-  // 桌面壳模式下，同源 URL 托管的是桌面宿主而非挂机节点，移除无意义的 current-origin 占位项
+function handleEmbeddedHostDetected() {
+  // 桌面端 / Android 客户端模式下，同源 URL 托管的是静态壳而非挂机节点，移除无意义的 current-origin 占位项
   if (nodeStates['current-origin']) {
     delete nodeStates['current-origin']
     nodeOrder.value = nodeOrder.value.filter((id) => id !== 'current-origin')
@@ -116,30 +122,30 @@ function handleDesktopDetected() {
   }
 }
 
-function syncDesktopLocalEngineNode(st: LocalEngineStatus) {
+function syncLocalEngineNode(nodeId: string, label: string, st: LocalEngineStatus) {
   if (st.running && st.base_url) {
     const profile: NodeProfile = {
-      id: DESKTOP_LOCAL_NODE_ID,
-      label: '本机引擎',
+      id: nodeId,
+      label,
       baseUrl: normalizeBaseUrl(st.base_url),
       token: st.token || '',
       builtin: true,
     }
-    if (nodeStates[DESKTOP_LOCAL_NODE_ID]) {
-      nodeStates[DESKTOP_LOCAL_NODE_ID].profile = profile
+    if (nodeStates[nodeId]) {
+      nodeStates[nodeId].profile = profile
     } else {
-      nodeStates[DESKTOP_LOCAL_NODE_ID] = createRuntime(profile)
-      nodeOrder.value.push(DESKTOP_LOCAL_NODE_ID)
+      nodeStates[nodeId] = createRuntime(profile)
+      nodeOrder.value.push(nodeId)
     }
     if (!activeNodeId.value || !nodeStates[activeNodeId.value]) {
-      selectActiveNode(DESKTOP_LOCAL_NODE_ID)
+      selectActiveNode(nodeId)
     } else {
-      void refreshNode(DESKTOP_LOCAL_NODE_ID)
+      void refreshNode(nodeId)
     }
-  } else if (nodeStates[DESKTOP_LOCAL_NODE_ID]) {
-    delete nodeStates[DESKTOP_LOCAL_NODE_ID]
-    nodeOrder.value = nodeOrder.value.filter((id) => id !== DESKTOP_LOCAL_NODE_ID)
-    if (activeNodeId.value === DESKTOP_LOCAL_NODE_ID) {
+  } else if (nodeStates[nodeId]) {
+    delete nodeStates[nodeId]
+    nodeOrder.value = nodeOrder.value.filter((id) => id !== nodeId)
+    if (activeNodeId.value === nodeId) {
       activeNodeId.value = nodeOrder.value[0] || ''
       if (activeNodeId.value) {
         selectActiveNode(activeNodeId.value)
@@ -245,13 +251,24 @@ export function initNodeStore() {
     activeNodeId.value = nodeOrder.value[0]
   }
   bindDesktopNodeHooks({
-    onDetected: handleDesktopDetected,
-    onLocalEngineSync: syncDesktopLocalEngineNode,
+    onDetected: handleEmbeddedHostDetected,
+    onLocalEngineSync: (st) => syncLocalEngineNode(DESKTOP_LOCAL_NODE_ID, '本机引擎', st),
   })
-  void initDesktopHost().then(() => {
+  bindAndroidNodeHooks({
+    onDetected: handleEmbeddedHostDetected,
+    onLocalEngineSync: (st) => syncLocalEngineNode(ANDROID_LOCAL_NODE_ID, '手机本机引擎', st),
+  })
+
+  const isAndroid = initAndroidHost()
+  if (isAndroid) {
     void refreshAllNodes()
     connectActiveNodeSse()
-  })
+  } else {
+    void initDesktopHost().then(() => {
+      void refreshAllNodes()
+      connectActiveNodeSse()
+    })
+  }
   restartPolling()
 }
 

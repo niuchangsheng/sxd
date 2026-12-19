@@ -117,3 +117,10 @@ configs/qq.yaml
 # Desktop 构建临时产物
 desktop/build/bin/
 desktop/*.syso
+
+# Android 构建临时产物
+*.aar
+*.apk
+mobile/android/app/libs/
+mobile/android/app/src/main/assets/ui/
+mobile/android/local.properties

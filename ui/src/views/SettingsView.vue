@@ -5,6 +5,7 @@ import { NodeApiClient } from '@/lib/api'
 import {
   activeNodeId,
   addOrUpdateNode,
+  isEphemeralLocalNode,
   orderedNodes,
   prefs,
   refreshNode,
@@ -20,6 +21,16 @@ import {
   startDesktopLocalEngine,
   stopDesktopLocalEngine,
 } from '@/stores/desktop'
+import {
+  androidBusy,
+  androidInfo,
+  notifyAndroidNetworkChanged,
+  openAndroidAppSettings,
+  requestAndroidBatteryExemption,
+  requestAndroidNotificationPermission,
+  startAndroidLocalEngine,
+  stopAndroidLocalEngine,
+} from '@/stores/android'
 import { themePref, type ThemePreference } from '@/stores/theme'
 import { pushToast } from '@/stores/toast'
 
@@ -33,6 +44,9 @@ const testing = ref(false)
 const testResult = ref<{ ok: boolean; text: string } | null>(null)
 
 const containerRuntime = computed(() => {
+  if (androidInfo.value) {
+    return `Android 客户端 (API ${androidInfo.value.sdk_int} · ForegroundService)`
+  }
   if (desktopInfo.value) {
     const p = desktopInfo.value.platform
     const mode = desktopInfo.value.portable ? ' · 便携模式' : ''
@@ -103,6 +117,177 @@ function handleDeleteNode(id: string, label: string) {
 
 <template>
   <div class="flex flex-col gap-5">
+    <!-- Android 专属：手机本机挂机服务 + 后台保活自检清单（仅在 Android 客户端内显示） -->
+    <section v-if="androidInfo" class="surface-panel p-4 flex flex-col gap-3.5">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
+              Android 本机辅助引擎（按需启停）
+            </h2>
+            <span
+              class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+              :style="
+                androidInfo.local_engine.running
+                  ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                  : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+            >
+              {{
+                androidInfo.local_engine.running
+                  ? `运行中 · ${androidInfo.local_engine.addr || '127.0.0.1'}`
+                  : '未启动（默认远程遥控模式）'
+              }}
+            </span>
+          </div>
+          <p class="mt-1 text-[12px]" style="color: var(--text-secondary)">
+            日常推荐遥控 <span class="font-mono-num">dev</span> / NAS 24 小时节点；临时需要在手机本地挂机时可一键拉起前台保活服务（内置 <span class="font-mono-num">sxdcore.aar</span>，自动监听 Wi-Fi / 5G 切网重连）。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            v-if="androidInfo.local_engine.running"
+            type="button"
+            class="btn-secondary !min-h-[36px]"
+            @click="notifyAndroidNetworkChanged()"
+          >
+            <Icon name="wifi" :size="14" />
+            <span>切网重连</span>
+          </button>
+          <button
+            v-if="!androidInfo.local_engine.running"
+            type="button"
+            class="btn-primary !min-h-[36px]"
+            :disabled="androidBusy"
+            @click="startAndroidLocalEngine()"
+          >
+            <Icon name="play" :size="13" />
+            <span>{{ androidBusy ? '启动中...' : '启动手机本机引擎' }}</span>
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn-secondary !min-h-[36px]"
+            style="border-color: var(--danger-border); color: var(--danger)"
+            :disabled="androidBusy"
+            @click="stopAndroidLocalEngine()"
+          >
+            <Icon name="pause" :size="13" />
+            <span>{{ androidBusy ? '停止中...' : '停止本机引擎' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-if="androidInfo.local_engine.last_error"
+        class="px-3 py-2 rounded-lg border text-[12px]"
+        style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)"
+      >
+        最近一次引擎异常：{{ androidInfo.local_engine.last_error }}
+      </div>
+
+      <!-- 后台保活自检清单 -->
+      <div class="pt-3 border-t flex flex-col gap-2.5" style="border-color: var(--border)">
+        <div class="text-[12px] font-semibold" style="color: var(--text-primary)">
+          后台保活自检清单（仅开启手机本机挂机时需要）
+        </div>
+
+        <div
+          class="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2.5"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span class="text-[13px] font-medium" style="color: var(--text-primary)">常驻前台通知权限</span>
+              <span
+                class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                :style="
+                  androidInfo.notification_permission_granted
+                    ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                    : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                "
+              >
+                {{ androidInfo.notification_permission_granted ? '已授予' : '未授予' }}
+              </span>
+            </div>
+            <div class="mt-0.5 text-[12px]" style="color: var(--text-muted)">
+              Android 13+ 必须授予通知权限，才能展示 ForegroundService 保活状态与「停止本机引擎」快捷按钮。
+            </div>
+          </div>
+          <button
+            v-if="!androidInfo.notification_permission_granted"
+            type="button"
+            class="btn-secondary !min-h-[34px] !text-[12px] shrink-0"
+            @click="requestAndroidNotificationPermission()"
+          >
+            申请权限
+          </button>
+        </div>
+
+        <div
+          class="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2.5"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2">
+              <span class="text-[13px] font-medium" style="color: var(--text-primary)">忽略电池优化白名单</span>
+              <span
+                class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                :style="
+                  androidInfo.ignoring_battery_optimizations
+                    ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                    : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                "
+              >
+                {{ androidInfo.ignoring_battery_optimizations ? '已放行' : '受系统休眠限制' }}
+              </span>
+            </div>
+            <div class="mt-0.5 text-[12px]" style="color: var(--text-muted)">
+              避免息屏进入 Doze 模式后暂停 Go 引擎心跳与 WebSocket / TCP 长连接。
+            </div>
+          </div>
+          <button
+            v-if="!androidInfo.ignoring_battery_optimizations"
+            type="button"
+            class="btn-secondary !min-h-[34px] !text-[12px] shrink-0"
+            @click="requestAndroidBatteryExemption()"
+          >
+            前往放行
+          </button>
+        </div>
+
+        <div
+          class="p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2.5"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <div class="min-w-0 flex-1">
+            <div class="text-[13px] font-medium" style="color: var(--text-primary)">厂商省电策略与自启动</div>
+            <div class="mt-0.5 text-[12px]" style="color: var(--text-muted)">
+              小米 / 华为 / OPPO / vivo 机型建议在「应用详情 → 省电策略」中设为「无限制」并在多任务卡片锁定。
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn-secondary !min-h-[34px] !text-[12px] shrink-0"
+            @click="openAndroidAppSettings()"
+          >
+            打开应用详情
+          </button>
+        </div>
+
+        <div
+          v-if="androidInfo.local_engine.config_path"
+          class="flex flex-col gap-0.5 pt-1 text-[12px] min-w-0"
+        >
+          <span style="color: var(--text-muted)">手机本机配置文件路径（沙箱私有目录）</span>
+          <span class="font-mono-num break-all" style="color: var(--text-secondary)">
+            {{ androidInfo.local_engine.config_path }}
+          </span>
+        </div>
+      </div>
+    </section>
+
     <!-- 桌面端专属：本机辅助挂机引擎与系统托盘/开机自启（仅在 macOS / Windows 桌面端显示） -->
     <section v-if="desktopInfo" class="surface-panel p-4 flex flex-col gap-3.5">
       <div class="flex flex-wrap items-start justify-between gap-3">
@@ -223,7 +408,7 @@ function handleDeleteNode(id: string, label: string) {
                 {{ node.health?.node_name || node.profile.label }}
               </span>
               <span v-if="node.profile.builtin" class="text-[11px] px-1.5 py-0.5 rounded" style="background: var(--bg-subtle); color: var(--text-secondary)">
-                内置同源
+                {{ isEphemeralLocalNode(node.profile.id) ? '本机托管' : '内置同源' }}
               </span>
               <span v-if="node.profile.token" class="text-[11px] px-1.5 py-0.5 rounded" style="background: var(--ok-soft); color: var(--ok)">
                 已配 Token
@@ -245,6 +430,7 @@ function handleDeleteNode(id: string, label: string) {
               设为当前
             </button>
             <button
+              v-if="!isEphemeralLocalNode(node.profile.id)"
               type="button"
               class="btn-secondary !min-h-[32px] !text-[12px]"
               @click="startEdit(node.profile.id)"

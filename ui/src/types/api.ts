@@ -183,6 +183,8 @@ export interface LocalEngineStatus {
   addr?: string
   base_url?: string
   token?: string
+  data_dir?: string
+  config_path?: string
   last_error?: string
 }
 
@@ -194,5 +196,14 @@ export interface DesktopInfo {
   config_path: string
   autostart_supported: boolean
   autostart_enabled: boolean
+  local_engine: LocalEngineStatus
+}
+
+export interface AndroidInfo {
+  platform: 'android'
+  version: string
+  sdk_int: number
+  ignoring_battery_optimizations: boolean
+  notification_permission_granted: boolean
   local_engine: LocalEngineStatus
 }

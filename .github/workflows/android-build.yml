@@ -1,0 +1,143 @@
+name: Android Build (APK · arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "自定义构建版本号（默认取 Tag 或短 Commit Hash）"
+        required: false
+        default: ""
+  push:
+    branches: [main, feat/cross-platform-ui]
+    tags: ["v*"]
+    paths:
+      - "ui/**"
+      - "pkg/**"
+      - "internal/**"
+      - "data/gamedata.db"
+      - "mobile/android/**"
+      - ".github/workflows/android-build.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-ui:
+    name: 构建统一响应式前端 SPA
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: ui/package-lock.json
+
+      - name: 类型检查与构建 SPA
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist-android
+          path: ui/dist/
+          retention-days: 7
+
+  build-android:
+    name: 编译 sxdcore.aar 并打包 Android APK (arm64-v8a)
+    needs: [build-ui]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 初始化 Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: 安装 Android 35 平台与 NDK r27
+        run: |
+          NDK_VER="27.2.12479018"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VER}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VER}" >> "$GITHUB_ENV"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: 初始化 Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: 注入最新前端产物到 Android assets 与内嵌静态目录
+        run: |
+          rm -rf mobile/android/app/src/main/assets/ui internal/web/static/*
+          mkdir -p mobile/android/app/src/main/assets/ui
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ui-dist-android
+          path: mobile/android/app/src/main/assets/ui
+
+      - name: 同步内嵌 Web 静态资源
+        run: cp -r mobile/android/app/src/main/assets/ui/. internal/web/static/
+
+      - name: 运行 pkg/mobile 核心单测
+        run: go test -race -count=1 ./pkg/mobile/...
+
+      - name: 安装 gomobile 并编译 sxdcore.aar (arm64 / 16KB 页对齐)
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          go get golang.org/x/mobile/bind@latest
+          gomobile init
+          mkdir -p mobile/android/app/libs
+          CGO_LDFLAGS="-Wl,-z,max-page-size=16384" \
+            gomobile bind -v \
+            -javapkg=com.niuchangsheng.sxd.core \
+            -target=android/arm64 \
+            -androidapi 26 \
+            -ldflags "-s -w" \
+            -o mobile/android/app/libs/sxdcore.aar \
+            ./pkg/mobile
+          ls -lh mobile/android/app/libs/sxdcore.aar
+
+      - name: 打包 Android Release APK
+        working-directory: mobile/android
+        run: |
+          VER="${{ inputs.version }}"
+          if [[ -z "${VER}" ]]; then
+            if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+              VER="${GITHUB_REF_NAME#v}"
+            else
+              VER="0.1.0-${GITHUB_SHA::7}"
+            fi
+          fi
+          SXD_VERSION="${VER}" SXD_VERSION_CODE="${GITHUB_RUN_NUMBER:-1}" gradle assembleRelease --no-daemon --stacktrace
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/sxd-helper-android-arm64.apk
+          ls -lh dist/sxd-helper-android-arm64.apk
+
+      - name: 上传 Android APK 与 sxdcore.aar 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: sxd-helper-android-arm64
+          path: |
+            mobile/android/dist/sxd-helper-android-arm64.apk
+            mobile/android/app/libs/sxdcore.aar
+          retention-days: 30

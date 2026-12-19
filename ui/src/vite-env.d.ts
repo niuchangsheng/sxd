@@ -2,12 +2,22 @@
 
 declare global {
   interface Window {
-    /** 供 Phase 3 Wails 桌面端与 Phase 4 Android 原生容器注入的原生桥接对象 */
+    /** 供 Phase 3 Wails 桌面端或通用容器预留的桥接对象 */
     sxdBridge?: {
       platform?: 'macos' | 'windows' | 'android'
       openXindongLogin?: (nodeUrl: string, accountIndex: number) => Promise<string | void>
       notifyNetworkChanged?: () => void
       openBatteryOptimizationSettings?: () => void
+    }
+    /** Phase 4 Android 原生 WebView 注入的 @JavascriptInterface 桥接对象 */
+    sxdAndroid?: {
+      getAndroidInfoJson: () => string
+      startLocalEngine: () => void
+      stopLocalEngine: () => void
+      notifyNetworkChanged: () => void
+      requestNotificationPermission: () => void
+      requestBatteryOptimizationExemption: () => void
+      openAppSettings: () => void
     }
   }
 }
