@@ -52,7 +52,7 @@ iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.i
 rm -rf "${ICONSET_DIR}"
 
 echo "==> 写入 Info.plist 并执行本地 Ad-Hoc 签名"
-sed "s/__VERSION__/${VERSION}/g" "${DESKTOP_DIR}/build/darwin/Info.plist" \
+sed "s/__VERSION__/${VERSION}/g" "${DESKTOP_DIR}/packaging/darwin/Info.plist" \
   > "${APP_BUNDLE}/Contents/Info.plist"
 codesign --force --deep --sign - "${APP_BUNDLE}"
 

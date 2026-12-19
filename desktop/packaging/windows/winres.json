@@ -1,0 +1,39 @@
+{
+  "RT_GROUP_ICON": {
+    "APP": {
+      "0000": "../../assets/appicon.ico"
+    }
+  },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": {
+          "name": "com.niuchangsheng.sxd-helper",
+          "version": "1.0.0.0"
+        },
+        "description": "神仙道跨平台助手 (sxd-pie-ng)",
+        "minimum-os": "win10",
+        "execution-level": "as invoker",
+        "dpi-awareness": "per monitor v2",
+        "long-path-aware": true
+      }
+    }
+  },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": {
+          "file_version": "1.0.0.0",
+          "product_version": "1.0.0.0"
+        },
+        "info": {
+          "0409": {
+            "ProductName": "神仙道助手 (sxd-pie-ng)",
+            "FileDescription": "神仙道跨平台自动化多节点控制台",
+            "OriginalFilename": "sxd-helper.exe"
+          }
+        }
+      }
+    }
+  }
+}

@@ -142,7 +142,7 @@ jobs:
         working-directory: desktop
         run: |
           go install github.com/tc-hib/go-winres@latest
-          go-winres make --in build/windows/winres.json --arch amd64
+          go-winres make --in packaging/windows/winres.json --arch amd64
 
       - name: 编译 Windows GUI 可执行文件并打便携包
         shell: pwsh
