@@ -87,7 +87,13 @@ func (s *RoleSession) IsFunctionEnded(ctx context.Context, functionID int32) (bo
 	if err != nil {
 		return false, err
 	}
-	return ended[functionID], nil
+	isEnded := ended[functionID]
+	notifyFunctionProbe(ctx, FunctionProbeEvent{
+		FunctionID: functionID,
+		Kind:       "ended",
+		Value:      isEnded,
+	})
+	return isEnded, nil
 }
 
 // RefreshFunctionEndStatusIfStale 仅在缓存为空/过期（或角色升级）时刷新 127/0。

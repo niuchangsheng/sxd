@@ -99,26 +99,58 @@ type RoleController interface {
 	ReconnectRole(roleID string) error
 }
 
+// RoutineProgressItem 表示单条结构化执行明细（如单个副本扫荡、主线任务节点或商店商品）。
+type RoutineProgressItem struct {
+	Key    string `json:"key,omitempty"`
+	Label  string `json:"label"`
+	Status string `json:"status"` // done | pending | running | skipped | blocked | failed
+	Detail string `json:"detail,omitempty"`
+}
+
+// RoutineProgressInfo 表示玩法实时或最近一次执行进度摘要与明细。
+type RoutineProgressInfo struct {
+	StatusHint string                `json:"status_hint,omitempty"`
+	Summary    string                `json:"summary"`
+	Items      []RoutineProgressItem `json:"items,omitempty"`
+	UpdatedAt  string                `json:"updated_at,omitempty"`
+}
+
 // RoleRoutineStatus 单个角色下某个玩法的运行状态 (多区服控制台展示用)。
 type RoleRoutineStatus struct {
-	RoleID       string `json:"role_id"`
-	ServerID     string `json:"server_id"`
-	Enabled      bool   `json:"enabled"`
-	State        string `json:"state"` // "Active", "Cooling", "Disabled"
-	CoolingUntil string `json:"cooling_until,omitempty"`
+	RoleID         string               `json:"role_id"`
+	ServerID       string               `json:"server_id"`
+	Enabled        bool                 `json:"enabled"`
+	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
+	Status         string               `json:"status"`           // 标准 8 态: running | not_open | ended | completed | waiting_resource | cooling | quarantined | disabled | ready
+	Reason         string               `json:"reason,omitempty"`
+	Running        bool                 `json:"running,omitempty"`
+	LastRunAt      string               `json:"last_run_at,omitempty"`
+	LastDurationMs int64                `json:"last_duration_ms,omitempty"`
+	NextRunAt      string               `json:"next_run_at,omitempty"`
+	CoolingUntil   string               `json:"cooling_until,omitempty"`
+	RunCount       int                  `json:"run_count,omitempty"`
+	Progress       *RoutineProgressInfo `json:"progress,omitempty"`
 }
 
 // RoutineStatus 玩法运行与配置状态。
 type RoutineStatus struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	Domain       string              `json:"domain"`
-	Schedule     string              `json:"schedule"`
-	Description  string              `json:"description"`
-	Enabled      bool                `json:"enabled"`
-	State        string              `json:"state"` // "Active", "Cooling", "Disabled"
-	CoolingUntil string              `json:"cooling_until,omitempty"`
-	Roles        []RoleRoutineStatus `json:"roles,omitempty"`
+	ID             string               `json:"id"`
+	Name           string               `json:"name"`
+	Domain         string               `json:"domain"`
+	Schedule       string               `json:"schedule"`
+	Description    string               `json:"description"`
+	Enabled        bool                 `json:"enabled"`
+	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
+	Status         string               `json:"status"`           // 标准 8 态: running | not_open | ended | completed | waiting_resource | cooling | quarantined | disabled | ready
+	Reason         string               `json:"reason,omitempty"`
+	Running        bool                 `json:"running,omitempty"`
+	LastRunAt      string               `json:"last_run_at,omitempty"`
+	LastDurationMs int64                `json:"last_duration_ms,omitempty"`
+	NextRunAt      string               `json:"next_run_at,omitempty"`
+	CoolingUntil   string               `json:"cooling_until,omitempty"`
+	RunCount       int                  `json:"run_count,omitempty"`
+	Progress       *RoutineProgressInfo `json:"progress,omitempty"`
+	Roles          []RoleRoutineStatus  `json:"roles,omitempty"`
 }
 
 // RoutineProvider 玩法管理器接口。

@@ -7,8 +7,10 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,9 +37,16 @@ type scheduledItem struct {
 	// holdUntil 语义冷却/定点唤醒截止时间（CooldownError、次数耗尽、体力/背包熔断）。
 	// TriggerBatch 定点批量唤醒不得在 holdUntil 之前把任务提前拉起，否则会丢弃
 	// 「冷却结束再唤醒」「活动开启后再唤醒」的语义。
-	holdUntil time.Time
-	runCount  int
-	disabled  bool
+	holdUntil    time.Time
+	runCount     int
+	disabled     bool
+	running      bool
+	startedAt    time.Time
+	lastDuration time.Duration
+	lastStatus     string
+	lastReason     string
+	inferredFuncID int32
+	progress       *RoutineProgress
 }
 
 // RoleScheduler 为特定角色会话提供专属且隔离的任务调度器。
@@ -281,8 +290,54 @@ func (s *RoleScheduler) runLoop() {
 			"context_key", routineContextKey(item.routine),
 		)
 
-		// 注入当前调度器隔离的 DropTracker，避免不同调度器/测试间的静默丢包计数串扰。
+		startedAt := time.Now()
+		var runProgressHint string
+		var runProgressSummary string
+		s.itemsMu.Lock()
+		item.running = true
+		item.startedAt = startedAt
+		s.itemsMu.Unlock()
+
+		// 注入当前调度器隔离的 DropTracker、进度上报器与功能开放/终结探测观测器。
+		var (
+			probeMu         sync.Mutex
+			probedFirstID   int32
+			probedOpenTrue  bool
+			probedNotOpenID int32
+			probedEndedID   int32
+		)
 		execCtx := WithDropTracker(s.ctx, s.drops)
+		execCtx = WithProgressReporter(execCtx, func(p RoutineProgress) {
+			cp := p.Clone()
+			s.itemsMu.Lock()
+			item.progress = cp
+			if cp.StatusHint != "" {
+				runProgressHint = cp.StatusHint
+			}
+			if cp.Summary != "" {
+				runProgressSummary = cp.Summary
+			}
+			s.itemsMu.Unlock()
+		})
+		execCtx = client.WithFunctionProbeObserver(execCtx, func(ev client.FunctionProbeEvent) {
+			probeMu.Lock()
+			defer probeMu.Unlock()
+			if probedFirstID == 0 && ev.FunctionID > 0 {
+				probedFirstID = ev.FunctionID
+			}
+			switch ev.Kind {
+			case "open":
+				if ev.Value {
+					probedOpenTrue = true
+				} else if probedNotOpenID == 0 {
+					probedNotOpenID = ev.FunctionID
+				}
+			case "ended":
+				if ev.Value && probedEndedID == 0 {
+					probedEndedID = ev.FunctionID
+				}
+			}
+		})
 		execErr := item.routine.Execute(execCtx, s.session, s.jitter)
 		// 例程内部可能把「断线」当成普通查询失败而 return nil（例如
 		// IsFunctionOpen 报 session is not active 后直接跳过），Cron 任务就会
@@ -294,7 +349,9 @@ func (s *RoleScheduler) runLoop() {
 
 		now := time.Now()
 		s.itemsMu.Lock()
+		item.running = false
 		item.lastRun = now
+		item.lastDuration = now.Sub(startedAt)
 		item.runCount++
 		s.noteContextLocked(item.routine)
 
@@ -415,17 +472,99 @@ func (s *RoleScheduler) runLoop() {
 				)
 			}
 		}
-		if execErr == nil {
-			// 本次执行成功：清除语义冷却与调度器级连续丢包计数，恢复常规调度。
-			item.holdUntil = time.Time{}
-			s.drops.Reset(s.roleID, routineName)
+		probeMu.Lock()
+		pFirst, pOpenTrue, pNotOpen, pEnded := probedFirstID, probedOpenTrue, probedNotOpenID, probedEndedID
+		probeMu.Unlock()
+		if pFirst > 0 && item.inferredFuncID == 0 {
+			item.inferredFuncID = pFirst
+		}
+		if runProgressHint == "" {
+			if pEnded > 0 {
+				runProgressHint = StatusEnded
+				if runProgressSummary == "" {
+					runProgressSummary = fmt.Sprintf("功能 #%d 已终结（奖励转为每日终结礼包）", pEnded)
+				}
+			} else if pNotOpen > 0 && !pOpenTrue {
+				runProgressHint = StatusNotOpen
+				if runProgressSummary == "" {
+					runProgressSummary = fmt.Sprintf("功能 #%d 尚未开放", pNotOpen)
+				}
+			}
 		}
 
-		// 处理执行周期更新或单次任务移除
 		isCron := false
 		if det, ok := item.routine.(DetailedRoutine); ok && det.ScheduleType() == ScheduleCron {
 			isCron = true
 		}
+		if execErr == nil {
+			// 本次执行成功：清除语义冷却与调度器级连续丢包计数，恢复常规调度。
+			item.holdUntil = time.Time{}
+			item.coolingUntil = time.Time{}
+			s.drops.Reset(s.roleID, routineName)
+			if runProgressHint != "" {
+				item.lastStatus = runProgressHint
+				item.lastReason = runProgressSummary
+			} else if isCron {
+				item.lastStatus = StatusCompleted
+				item.lastReason = runProgressSummary
+				if item.lastReason == "" {
+					item.lastReason = "今日已执行完成"
+				}
+			} else {
+				item.lastStatus = StatusReady
+				item.lastReason = runProgressSummary
+			}
+		} else {
+			var cdErr *CooldownError
+			switch {
+			case errors.As(execErr, &cdErr):
+				item.lastStatus = classifyCooldownStatus(cdErr, now)
+				item.lastReason = strings.TrimSpace(cdErr.Reason)
+				if runProgressHint == StatusNotOpen || runProgressHint == StatusEnded || runProgressHint == StatusCompleted || runProgressHint == StatusWaitingResource {
+					item.lastStatus = runProgressHint
+					if item.lastReason == "" && runProgressSummary != "" {
+						item.lastReason = runProgressSummary
+					}
+				}
+			case errors.Is(execErr, ErrAttemptsExhausted):
+				item.lastStatus = StatusCompleted
+				item.lastReason = runProgressSummary
+				if item.lastReason == "" {
+					item.lastReason = "今日次数已耗尽"
+				}
+			case errors.Is(execErr, ErrStaminaDepleted):
+				item.lastStatus = StatusWaitingResource
+				item.lastReason = runProgressSummary
+				if item.lastReason == "" {
+					item.lastReason = "体力不足，等待恢复"
+				}
+			case errors.Is(execErr, ErrBagFull):
+				item.lastStatus = StatusWaitingResource
+				item.lastReason = runProgressSummary
+				if item.lastReason == "" {
+					item.lastReason = "背包已满，等待清理"
+				}
+			case errors.Is(execErr, ErrConditionNotMet):
+				if runProgressHint != "" {
+					item.lastStatus = runProgressHint
+					item.lastReason = runProgressSummary
+				} else {
+					item.lastStatus = StatusNotOpen
+					item.lastReason = "未满足开放或前置条件"
+				}
+			case errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed):
+				item.lastStatus = StatusCooling
+				item.lastReason = "等待会话重连后重试"
+			case errors.Is(execErr, context.DeadlineExceeded):
+				item.lastStatus = StatusCooling
+				item.lastReason = "请求超时/静默丢包，等待退避重试"
+			default:
+				item.lastStatus = StatusCooling
+				item.lastReason = execErr.Error()
+			}
+		}
+
+		// 处理执行周期更新或单次任务移除
 		if cooldownScheduled {
 			// nextRun 已由 CooldownError.Until 指定，保留该唤醒时间。
 		} else if coolingScheduled {
@@ -574,10 +713,168 @@ func (s *RoleScheduler) GetRoutineState(name string) (lastRun time.Time, nextRun
 
 	for _, it := range s.items {
 		if it.routine.Name() == name {
-			return it.lastRun, it.nextRun, it.coolingUntil, true
+			cd := it.coolingUntil
+			if it.holdUntil.After(cd) {
+				cd = it.holdUntil
+			}
+			return it.lastRun, it.nextRun, cd, true
 		}
 	}
 	return time.Time{}, time.Time{}, time.Time{}, false
+}
+
+// GetRoutineSnapshot 返回指定玩法的 8 态完整运行快照（自动融合 0/6 开放缓存、127/0 终结缓存、等级门槛与隔离状态）。
+func (s *RoleScheduler) GetRoutineSnapshot(name string) (RoutineSnapshot, bool) {
+	s.itemsMu.RLock()
+	var target *scheduledItem
+	for _, it := range s.items {
+		if it.routine.Name() == name {
+			target = it
+			break
+		}
+	}
+	if target == nil {
+		s.itemsMu.RUnlock()
+		return RoutineSnapshot{}, false
+	}
+
+	now := time.Now()
+	cd := target.coolingUntil
+	if target.holdUntil.After(cd) {
+		cd = target.holdUntil
+	}
+	snap := RoutineSnapshot{
+		Running:        target.running,
+		StartedAt:      target.startedAt,
+		LastRunAt:      target.lastRun,
+		LastDurationMs: target.lastDuration.Milliseconds(),
+		NextRunAt:      target.nextRun,
+		CoolingUntil:   cd,
+		RunCount:       target.runCount,
+		Progress:       target.progress.Clone(),
+	}
+	disabled := target.disabled
+	lastStatus := target.lastStatus
+	lastReason := target.lastReason
+	var funcID, minLv int32
+	if br, ok := target.routine.(*BaseRoutine); ok {
+		funcID = br.FunctionID()
+		minLv = br.MinLevel()
+	} else if fi, ok := target.routine.(interface{ FunctionID() int32 }); ok {
+		funcID = fi.FunctionID()
+	}
+	if funcID == 0 {
+		funcID = target.inferredFuncID
+	}
+	snap.FunctionID = funcID
+	snap.MinLevel = minLv
+	sess := s.session
+	s.itemsMu.RUnlock()
+
+	if disabled {
+		snap.Status = StatusDisabled
+		snap.Reason = "已停用"
+		return snap, true
+	}
+	if snap.Running {
+		snap.Status = StatusRunning
+		if snap.Progress != nil && snap.Progress.Summary != "" {
+			snap.Reason = snap.Progress.Summary
+		} else {
+			snap.Reason = "正在执行中"
+		}
+		return snap, true
+	}
+
+	// 零发包查询会话缓存：优先识别「已终结 (127/0)」「未开放 (等级门槛或 0/6 缓存)」「异常隔离」
+	if sess != nil {
+		if funcID > 0 {
+			if ended, known := sess.CachedFunctionEnded(funcID); known && ended {
+				snap.Status = StatusEnded
+				snap.Reason = "服务端已标记功能终结（无需继续执行）"
+				return snap, true
+			}
+		}
+		if minLv > 0 {
+			if lv := int32(sess.GetPlayerState().Level); lv > 0 && lv < minLv {
+				snap.Status = StatusNotOpen
+				snap.Reason = "角色等级未达开放门槛"
+				return snap, true
+			}
+		}
+		if funcID > 0 {
+			if open, known := sess.CachedFunctionOpen(funcID); known && !open {
+				snap.Status = StatusNotOpen
+				snap.Reason = "功能尚未开放"
+				return snap, true
+			}
+		}
+		if qUntil := sess.RoutineQuarantinedUntil(name); !qUntil.IsZero() && qUntil.After(now) {
+			snap.Status = StatusQuarantined
+			snap.CoolingUntil = qUntil
+			snap.Reason = "连续静默丢包，例程已被治理隔离"
+			return snap, true
+		}
+	}
+
+	// 若上次结果本身就是持久语义（未开放 / 已终结），在缓存未证明其状态反转前持续保留准确语义
+	if lastStatus == StatusNotOpen {
+		nowOpen := false
+		if sess != nil && funcID > 0 {
+			if open, known := sess.CachedFunctionOpen(funcID); known && open {
+				nowOpen = true
+			}
+		}
+		if !nowOpen {
+			snap.Status = StatusNotOpen
+			snap.Reason = lastReason
+			return snap, true
+		}
+	}
+	if lastStatus == StatusEnded {
+		stillEnded := true
+		if sess != nil && funcID > 0 {
+			if ended, known := sess.CachedFunctionEnded(funcID); known && !ended {
+				stillEnded = false
+			}
+		}
+		if stillEnded {
+			snap.Status = StatusEnded
+			snap.Reason = lastReason
+			return snap, true
+		}
+	}
+
+	// 今日已完结：只要未跨日且仍在挂起窗或今日已跑过 Cron
+	if lastStatus == StatusCompleted {
+		sameDay := !snap.LastRunAt.IsZero() &&
+			snap.LastRunAt.Year() == now.Year() &&
+			snap.LastRunAt.YearDay() == now.YearDay()
+		if sameDay || (!cd.IsZero() && cd.After(now)) {
+			snap.Status = StatusCompleted
+			snap.Reason = lastReason
+			return snap, true
+		}
+	}
+
+	// 资源不足 / 冷却等待：在冷却截止前维持对应语义
+	if !cd.IsZero() && cd.After(now) {
+		if lastStatus == StatusWaitingResource || lastStatus == StatusQuarantined {
+			snap.Status = lastStatus
+		} else {
+			snap.Status = StatusCooling
+		}
+		snap.Reason = lastReason
+		return snap, true
+	}
+
+	snap.Status = StatusReady
+	if lastReason != "" {
+		snap.Reason = lastReason
+	} else if snap.Progress != nil && snap.Progress.Summary != "" {
+		snap.Reason = snap.Progress.Summary
+	}
+	return snap, true
 }
 
 func (s *RoleScheduler) removeItemLocked(target *scheduledItem) {

@@ -72,12 +72,45 @@ export interface RoleInfo {
   routine_health?: RoutineHealth[]
 }
 
+export type RoutineRuntimeStatus =
+  | 'running'
+  | 'ready'
+  | 'completed'
+  | 'waiting_resource'
+  | 'cooling'
+  | 'not_open'
+  | 'ended'
+  | 'quarantined'
+  | 'disabled'
+
+export interface RoutineProgressItem {
+  key?: string
+  label: string
+  status: 'done' | 'pending' | 'running' | 'skipped' | 'blocked' | 'failed' | string
+  detail?: string
+}
+
+export interface RoutineProgressInfo {
+  status_hint?: string
+  summary: string
+  items?: RoutineProgressItem[]
+  updated_at?: string
+}
+
 export interface RoleRoutineStatus {
   role_id: string
   server_id: string
   enabled: boolean
   state: 'Active' | 'Cooling' | 'Disabled' | string
+  status?: RoutineRuntimeStatus | string
+  reason?: string
+  running?: boolean
+  last_run_at?: string
+  last_duration_ms?: number
+  next_run_at?: string
   cooling_until?: string
+  run_count?: number
+  progress?: RoutineProgressInfo
 }
 
 export interface RoutineStatus {
@@ -88,7 +121,15 @@ export interface RoutineStatus {
   description: string
   enabled: boolean
   state: 'Active' | 'Cooling' | 'Disabled' | string
+  status?: RoutineRuntimeStatus | string
+  reason?: string
+  running?: boolean
+  last_run_at?: string
+  last_duration_ms?: number
+  next_run_at?: string
   cooling_until?: string
+  run_count?: number
+  progress?: RoutineProgressInfo
   roles?: RoleRoutineStatus[]
 }
 

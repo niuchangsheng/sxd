@@ -7,6 +7,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -354,6 +355,11 @@ func (b *BaseRoutine) FunctionID() int32 {
 	return b.functionID
 }
 
+// MinLevel 返回声明的主体开放等级门槛（<= 0 表示无等级门槛）。
+func (b *BaseRoutine) MinLevel() int32 {
+	return b.minLevel
+}
+
 // SilentDropPolicy 返回声明的连续静默丢包退避策略（零值表示使用调度器默认策略）。
 func (b *BaseRoutine) SilentDropPolicy() (threshold int, retry time.Duration) {
 	return b.dropThreshold, b.dropRetry
@@ -390,6 +396,7 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 				"player_level", lv,
 				"required_level", b.minLevel,
 			)
+			ReportNotOpen(ctx, fmt.Sprintf("需达到 Lv.%d 开放（当前 Lv.%d）", b.minLevel, lv))
 			return ErrConditionNotMet
 		}
 	}
@@ -441,6 +448,7 @@ func (b *BaseRoutine) Execute(ctx context.Context, session *client.RoleSession, 
 				"routine", b.id,
 				"function_id", b.functionID,
 			)
+			ReportNotOpen(ctx, fmt.Sprintf("功能 #%d 尚未开放", b.functionID))
 			return ErrConditionNotMet
 		}
 	}

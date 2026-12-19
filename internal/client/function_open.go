@@ -40,7 +40,11 @@ func (s *RoleSession) CheckFunctionOpen(ctx context.Context, functionID int32) (
 	if err != nil {
 		return false, err
 	}
-	return parseFunctionOpenResponse(resp)
+	isOpen, pErr := parseFunctionOpenResponse(resp)
+	if pErr == nil {
+		notifyFunctionProbe(ctx, FunctionProbeEvent{FunctionID: functionID, Kind: "open", Value: isOpen})
+	}
+	return isOpen, pErr
 }
 
 // CheckFunctionOpenResync 查询功能开放状态；首个探测被服务端静默丢弃时，
@@ -55,7 +59,11 @@ func (s *RoleSession) CheckFunctionOpenResync(ctx context.Context, functionID in
 	if err != nil {
 		return false, err
 	}
-	return parseFunctionOpenResponse(resp)
+	isOpen, pErr := parseFunctionOpenResponse(resp)
+	if pErr == nil {
+		notifyFunctionProbe(ctx, FunctionProbeEvent{FunctionID: functionID, Kind: "open", Value: isOpen})
+	}
+	return isOpen, pErr
 }
 
 // parseFunctionOpenResponse 解析 0/69 回包并归一化开放状态。

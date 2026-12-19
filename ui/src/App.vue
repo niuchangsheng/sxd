@@ -226,7 +226,7 @@ onUnmounted(() => {
         </div>
 
         <DashboardView v-if="currentTab === 'dashboard'" @navigate="handleNavigate" />
-        <RoutinesView v-else-if="currentTab === 'routines'" :initial-role-id="focusRoleId" />
+        <RoutinesView v-else-if="currentTab === 'routines'" :initial-role-id="focusRoleId" @navigate="handleNavigate" />
         <ConfigView v-else-if="currentTab === 'config'" />
         <LogsView v-else-if="currentTab === 'logs'" :initial-role-id="focusRoleId" />
         <SettingsView v-else-if="currentTab === 'settings'" />

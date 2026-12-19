@@ -591,7 +591,12 @@ func sweepEliteMissionsWithoutTown(
 	ctx context.Context,
 	session *client.RoleSession,
 	dictRepo dictionary.Repository,
+	tracker ...*sweepProgressTracker,
 ) (int, error) {
+	var prog *sweepProgressTracker
+	if len(tracker) > 0 {
+		prog = tracker[0]
+	}
 	if dictRepo == nil {
 		slog.Info("数据字典不可用，跳过全局精英扫荡", "role_id", session.RoleID())
 		return 0, nil
@@ -787,13 +792,28 @@ func sweepEliteMissionsWithoutTown(
 		switch res.Result {
 		case protocol.PracticeResultSuccess:
 			swept++
+			if prog != nil {
+				prog.globalSwept++
+				mName := fmt.Sprintf("全局精英 #%d", dungeonID)
+				if mi, err := dictRepo.GetMission(int(best.MissionID)); err == nil && mi != nil && mi.Name != "" {
+					mName = fmt.Sprintf("全局精英 · %s", mi.Name)
+				}
+				prog.setGlobal(dungeonID, mName, "done", fmt.Sprintf("已扫荡（关卡 #%d）", best.MissionID))
+				prog.report(ctx, "", fmt.Sprintf("正在扫荡全局精英副本（已扫 %d 次）", prog.sweptTowns+prog.globalSwept))
+			}
 			slog.Info("精英副本扫荡成功",
 				"role_id", session.RoleID(), "dungeon_id", dungeonID, "mission_id", best.MissionID, "swept", swept)
 		case protocol.PracticeResultNotEnoughPower:
+			if prog != nil {
+				prog.setGlobal(dungeonID, fmt.Sprintf("全局精英 #%d", dungeonID), "blocked", "体力不足")
+			}
 			slog.Info("体力不足，结束全局精英扫荡",
 				"role_id", session.RoleID(), "swept", swept)
 			return swept, nil
 		case protocol.PracticeResultBagFull:
+			if prog != nil {
+				prog.setGlobal(dungeonID, fmt.Sprintf("全局精英 #%d", dungeonID), "blocked", "背包已满")
+			}
 			slog.Info("背包已满，结束全局精英扫荡",
 				"role_id", session.RoleID(), "swept", swept)
 			return swept, scheduler.ErrBagFull
@@ -825,14 +845,29 @@ func executeEliteMissionSweep(
 	totalGainExp *int64,
 	totalGainCoins *int64,
 ) (int, error) {
+	tracker := newSweepProgressTracker()
+	return executeEliteMissionSweepTracked(ctx, session, dictRepo, cfg, sweepHasStamina, totalCostStamina, totalGainExp, totalGainCoins, tracker)
+}
+
+func executeEliteMissionSweepTracked(
+	ctx context.Context,
+	session *client.RoleSession,
+	dictRepo dictionary.Repository,
+	cfg SweepConfig,
+	sweepHasStamina func() bool,
+	totalCostStamina *int,
+	totalGainExp *int64,
+	totalGainCoins *int64,
+	tracker *sweepProgressTracker,
+) (int, error) {
 	if cfg.Sweep.GlobalElite {
 		// 官方客户端 (2026-11-13 /tmp/saodang.pcapng) 在多城镇英雄副本扫荡之外
 		// 仍会使用 Module 25 全局精英扫荡；两者是不同系统，不能互相短路。
 		// 先按城镇执行 35/0→35/2→35/7，再执行 Module 25 全局精英扫荡。
 		heroCfg := cfg
 		heroCfg.Sweep.GlobalElite = false
-		heroSwept, heroErr := executeEliteMissionSweep(ctx, session, dictRepo, heroCfg,
-			sweepHasStamina, totalCostStamina, totalGainExp, totalGainCoins)
+		heroSwept, heroErr := executeEliteMissionSweepTracked(ctx, session, dictRepo, heroCfg,
+			sweepHasStamina, totalCostStamina, totalGainExp, totalGainCoins, tracker)
 		if session.IsRoutineQuarantined("dungeon_sweep") {
 			slog.Info("扫荡例程已触发静默丢包隔离，跳过全局精英扫荡阶段", "role_id", session.RoleID())
 			return heroSwept, heroErr
@@ -845,19 +880,32 @@ func executeEliteMissionSweep(
 		if cfg.Sweep.SellSweptItems && sweepHasStamina() {
 			globalPackBase = capturePackSnapshot(ctx, session)
 		}
-		globalSwept, globalErr := sweepEliteMissionsWithoutTown(ctx, session, dictRepo)
+		globalSwept, globalErr := sweepEliteMissionsWithoutTown(ctx, session, dictRepo, tracker)
 		if globalPackBase != nil {
 			if sold := sellNewPackItems(ctx, session, dictRepo, globalPackBase); sold > 0 {
 				slog.Info("全局精英扫荡物出售完成", "role_id", session.RoleID(), "sold", sold)
 			}
 		}
+		totalSwept := heroSwept + globalSwept
 		if globalErr != nil {
+			if errors.Is(globalErr, scheduler.ErrStaminaDepleted) {
+				tracker.report(ctx, scheduler.StatusWaitingResource, fmt.Sprintf("本轮已扫 %d 城 + %d 次全局精英，体力不足待恢复", heroSwept, globalSwept))
+			} else if errors.Is(globalErr, scheduler.ErrBagFull) {
+				tracker.report(ctx, scheduler.StatusWaitingResource, fmt.Sprintf("背包已满，扫荡暂停（已扫 %d 次）", totalSwept))
+			}
 			return heroSwept, globalErr
 		}
 		if heroErr != nil {
-			return heroSwept + globalSwept, heroErr
+			return totalSwept, heroErr
 		}
-		return heroSwept + globalSwept, nil
+		if tracker.pendingCount() == 0 && tracker.totalTowns > 0 {
+			if totalSwept > 0 {
+				tracker.report(ctx, scheduler.StatusCompleted, fmt.Sprintf("本轮扫荡 %d 城 + %d 次全局精英，今日精英副本已全部扫完", heroSwept, globalSwept))
+			} else {
+				tracker.report(ctx, scheduler.StatusCompleted, fmt.Sprintf("全部 %d 城英雄副本今日已扫完", tracker.totalTowns))
+			}
+		}
+		return totalSwept, nil
 	}
 	towns := eliteMissionTowns(dictRepo)
 	if len(towns) == 0 {
@@ -872,6 +920,8 @@ func executeEliteMissionSweep(
 	for i, j := 0, len(towns)-1; i < j; i, j = i+1, j-1 {
 		towns[i], towns[j] = towns[j], towns[i]
 	}
+	tracker.initTowns(dictRepo, towns)
+	tracker.report(ctx, "", fmt.Sprintf("开始巡检 %d 个英雄副本城镇", tracker.totalTowns))
 	// 严格 tmpBuff 尾链下直接以当前健康连接开始扫荡，严禁补发 0/75 heart
 	// （0/75 实测会污染连接甚至导致 35/0 220ms 内被网关 EOF 踢断）。
 	slog.Info("英雄副本多城镇扫荡",
@@ -907,6 +957,9 @@ func executeEliteMissionSweep(
 			continue
 		}
 		if !sweepHasStamina() {
+			tracker.markPendingTowns("blocked", "体力不足，待恢复后继续")
+			tracker.report(ctx, scheduler.StatusWaitingResource,
+				fmt.Sprintf("本轮已扫 %d 城，剩余 %d 城待体力恢复", successRounds, tracker.pendingCount()))
 			slog.Info("当前角色体力不足，精英副本扫荡阶段结束",
 				"role_id", session.RoleID(),
 				"remaining_stamina", session.GetStamina(),
@@ -940,7 +993,10 @@ func executeEliteMissionSweep(
 				slog.Info("查询英雄副本列表失败，跳过该城镇",
 					"role_id", session.RoleID(), "town_id", townID,
 					"consecutive_failures", consecutiveListFailures, "err", listErr)
+				tracker.setTown(dictRepo, townID, "skipped", "查询无回包（可能未解锁）")
 				if session.IsRoutineQuarantined("dungeon_sweep") || consecutiveListFailures >= 2 {
+					tracker.markPendingTowns("skipped", "前置城镇查询无回包，已中止后续扫描")
+					tracker.report(ctx, "", fmt.Sprintf("本轮已扫 %d 城（遇到未解锁/无回包城镇提前结束）", successRounds))
 					slog.Info("英雄副本列表连续查询失败或例程已隔离，提前结束本轮多城镇扫荡",
 						"role_id", session.RoleID(), "town_id", townID,
 						"consecutive_failures", consecutiveListFailures, "swept_towns", successRounds)
@@ -950,6 +1006,8 @@ func executeEliteMissionSweep(
 			}
 			consecutiveListFailures = 0
 			if list == nil || len(list.Missions) == 0 {
+				tracker.clearedTowns++
+				tracker.setTown(dictRepo, townID, "done", "今日无可扫荡副本")
 				break
 			}
 			challengeable := 0
@@ -991,8 +1049,14 @@ func executeEliteMissionSweep(
 
 			switch outcome {
 			case eliteTownNoMission:
+				tracker.clearedTowns++
+				tracker.setTown(dictRepo, townID, "done", fmt.Sprintf("今日已扫完（共 %d 关）", len(list.Missions)))
+				tracker.report(ctx, "", fmt.Sprintf("巡检中：已扫 %d 城，已核验 %d/%d 城", successRounds, successRounds+tracker.clearedTowns, tracker.totalTowns))
 				slog.Debug("该城镇暂无可扫荡英雄副本", "role_id", session.RoleID(), "town_id", townID)
 			case eliteTownNotEnoughPower:
+				tracker.setTown(dictRepo, townID, "blocked", "体力不足，待恢复")
+				tracker.markPendingTowns("blocked", "体力不足，待恢复")
+				tracker.report(ctx, scheduler.StatusWaitingResource, fmt.Sprintf("本轮已扫 %d 城，剩余 %d 城待体力恢复", successRounds, tracker.pendingCount()))
 				// 服务端返回体力不足时不要清零本地体力：实测本地 115 点仍可能
 				// 收到该结果码（英雄副本可能使用独立次数/条件）。清零会让后续
 				// 任务推图误判为体力耗尽，白白浪费一整个 30 分钟周期。
@@ -1001,6 +1065,8 @@ func executeEliteMissionSweep(
 					"local_stamina", session.GetStamina())
 				return successRounds, scheduler.ErrStaminaDepleted
 			case eliteTownIngotRisk:
+				tracker.setTown(dictRepo, townID, "skipped", "触发元宝红线停止")
+				tracker.report(ctx, "", fmt.Sprintf("本轮已扫 %d 城（遇到元宝红线安全停止）", successRounds))
 				slog.Warn("英雄副本扫荡返回元宝不足，立即停止以避免误消耗元宝", "role_id", session.RoleID(), "town_id", townID)
 				return successRounds, nil
 			case eliteTownBagFull:
@@ -1024,6 +1090,9 @@ func executeEliteMissionSweep(
 					kit.Sleep(ctx, 100*time.Millisecond)
 					continue
 				}
+				tracker.setTown(dictRepo, townID, "blocked", "背包已满待清理")
+				tracker.markPendingTowns("blocked", "背包已满待清理")
+				tracker.report(ctx, scheduler.StatusWaitingResource, fmt.Sprintf("背包已满，扫荡暂停（本轮已扫 %d 城）", successRounds))
 				slog.Warn("背包已满且无法通过出售扫荡物腾出空间，暂停精英扫荡",
 					"role_id", session.RoleID(),
 					"town_id", townID,
@@ -1032,6 +1101,9 @@ func executeEliteMissionSweep(
 				return successRounds, scheduler.ErrBagFull
 			case eliteTownDone:
 				successRounds++
+				tracker.sweptTowns++
+				tracker.setTown(dictRepo, townID, "done", fmt.Sprintf("本轮扫荡完成（%d 关）", len(list.Missions)))
+				tracker.report(ctx, "", fmt.Sprintf("正在扫荡：%s 完成（本轮已扫 %d 城）", formatTownLabel(dictRepo, townID), successRounds))
 				practiceTime := int32(0)
 				if startRes != nil {
 					practiceTime = startRes.PracticeTime
@@ -1054,6 +1126,15 @@ func executeEliteMissionSweep(
 		}
 	}
 
+	if tracker.pendingCount() == 0 && tracker.totalTowns > 0 {
+		if successRounds > 0 {
+			tracker.report(ctx, scheduler.StatusCompleted, fmt.Sprintf("本轮已扫 %d 城，全部 %d 城英雄副本今日已扫完", successRounds, tracker.totalTowns))
+		} else {
+			tracker.report(ctx, scheduler.StatusCompleted, fmt.Sprintf("全部 %d 城英雄副本今日已扫完", tracker.totalTowns))
+		}
+	} else if successRounds > 0 {
+		tracker.report(ctx, "", fmt.Sprintf("本轮已扫 %d 城（剩余 %d 城待后续巡检）", successRounds, tracker.pendingCount()))
+	}
 	return successRounds, nil
 }
 

@@ -20,6 +20,7 @@ package daily
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -124,6 +125,7 @@ type daoyuanShopSkippedIngot struct {
 
 type daoyuanShopRunState struct {
 	totalBought      int
+	skippedCoinOnly  int
 	anyTabResponded  bool
 	pendingNoDaoYuan bool
 	minFailedDaoYuan int32
@@ -131,6 +133,20 @@ type daoyuanShopRunState struct {
 	ingotAbort       bool
 	hasNonIngot      map[int32]bool
 	skippedIngot     []daoyuanShopSkippedIngot
+	progressItems    []scheduler.ProgressItem
+}
+
+func (st *daoyuanShopRunState) addItemProgress(shop string, itemID int32, name, status, detail string) {
+	label := name
+	if label == "" {
+		label = fmt.Sprintf("道具 #%d", itemID)
+	}
+	st.progressItems = append(st.progressItems, scheduler.ProgressItem{
+		Key:    fmt.Sprintf("%s:%d:%d", shop, itemID, len(st.progressItems)),
+		Label:  fmt.Sprintf("[%s] %s", shop, label),
+		Status: status,
+		Detail: detail,
+	})
 }
 
 func (st *daoyuanShopRunState) markNonIngot(itemID int32) {
@@ -192,6 +208,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return client.ErrNotConnected
 			}
 			if len(cfg.Items) == 0 {
+				scheduler.ReportCompleted(ctx, "未配置商店购买目标清单")
 				slog.Info("商店未配置任何购买目标，跳过", "role_id", session.RoleID())
 				return nil
 			}
@@ -215,6 +232,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 					"role_id", session.RoleID(), "err", fErr)
 				return nil
 			} else if !open {
+				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/VIP 商店需先解锁圣域）")
 				slog.Info("圣域功能未开放，跳过道缘商店 (132 仅圣域提供)",
 					"role_id", session.RoleID(),
 					"function_id", protocol.FunctionIDSaintArea)
@@ -241,6 +259,13 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				if remain <= 0 {
 					return nil
 				}
+				boughtHere := int16(0)
+				priceDesc := func() string {
+					if meta.CoinPrice > 0 {
+						return fmt.Sprintf("铜钱 %d/份", meta.CoinPrice)
+					}
+					return fmt.Sprintf("道源 %d/份", meta.DaoYuanPrice)
+				}()
 				step := remain
 				for remain > 0 {
 					if step > remain {
@@ -248,6 +273,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 					}
 					if st.minFailedDaoYuan > 0 && meta.DaoYuanPrice >= st.minFailedDaoYuan {
 						st.pendingNoDaoYuan = true
+						st.addItemProgress(spec.name, it.ItemID, meta.Name, "blocked", fmt.Sprintf("道源不足（%s，余 %d）", priceDesc, remain))
 						return nil
 					}
 
@@ -264,6 +290,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 					switch code {
 					case protocol.DaoyuanShopResultSuccess:
 						remain -= step
+						boughtHere += step
 						st.totalBought += int(step)
 						slog.Info("道缘商店购买成功",
 							"role_id", s.RoleID(),
@@ -276,6 +303,12 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							"coin_price", meta.CoinPrice,
 							"remain_after", remain)
 					case protocol.DaoyuanShopResultPackFull, protocol.DaoyuanShopResultLinkFatePackFul:
+						st.addItemProgress(spec.name, it.ItemID, meta.Name, "blocked", "背包已满")
+						scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+							StatusHint: scheduler.StatusWaitingResource,
+							Summary:    fmt.Sprintf("背包已满，商店购买暂停（本次已购 %d 份）", st.totalBought),
+							Items:      st.progressItems,
+						})
 						slog.Warn("道缘商店购买背包已满",
 							"role_id", s.RoleID(),
 							"shop", spec.name,
@@ -299,6 +332,11 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							st.minFailedDaoYuan = meta.DaoYuanPrice
 						}
 						st.pendingNoDaoYuan = true
+						if boughtHere > 0 {
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "blocked", fmt.Sprintf("已购 %d 份，余 %d 份道源不足（%s）", boughtHere, remain, priceDesc))
+						} else {
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "blocked", fmt.Sprintf("道源不足（%s，余 %d）", priceDesc, remain))
+						}
 						return nil
 					case protocol.DaoyuanShopResultNoIngot:
 						slog.Warn("道缘商店意外返回元宝不足，立即停止以遵守元宝红线",
@@ -328,6 +366,9 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							"count", step, "result", code, "result_text", protocol.DaoyuanShopResultText(code))
 						return nil
 					}
+				}
+				if boughtHere > 0 {
+					st.addItemProgress(spec.name, it.ItemID, meta.Name, "done", fmt.Sprintf("本次购入 %d 份（%s）", boughtHere, priceDesc))
 				}
 				return nil
 			}
@@ -407,6 +448,8 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							continue
 						}
 						if cfg.CoinOnly && (meta.DaoYuanPrice > 0 || meta.CoinPrice <= 0) {
+							st.skippedCoinOnly++
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "skipped", fmt.Sprintf("仅花铜钱模式跳过（需道源 %d）", meta.DaoYuanPrice))
 							slog.Info("当前区服配置为仅花铜钱 (coin_only)，跳过道缘商品",
 								"role_id", s.RoleID(), "shop", spec.name,
 								"index", it.Index, "item_id", it.ItemID,
@@ -420,6 +463,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 							continue
 						}
 						if it.RemainCount <= 0 {
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "done", "本周期库存已买空")
 							slog.Debug("道缘商店商品本周期库存已清零",
 								"role_id", s.RoleID(), "shop", spec.name,
 								"index", it.Index, "item_id", it.ItemID, "name", meta.Name)
@@ -468,15 +512,28 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 					return st.totalBought, cooldownUntilDailyReset("道缘商店意外触发元宝校验，停止购买")
 				}
 				if st.pendingNoDaoYuan {
-					return st.totalBought, scheduler.NewCooldown(daoyuanShortRetryCooldown, "道缘商店道缘不足，稍后补买")
+					summary := fmt.Sprintf("本次购入 %d 份，部分商品道源不足待补买", st.totalBought)
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusWaitingResource,
+						Summary:    summary,
+						Items:      st.progressItems,
+					})
+					return st.totalBought, scheduler.NewCooldown(daoyuanShortRetryCooldown, summary)
 				}
+				summary := fmt.Sprintf("本次购入 %d 份，本周期目标已购齐", st.totalBought)
 				if st.totalBought == 0 {
+					if st.skippedCoinOnly > 0 {
+						summary = fmt.Sprintf("符合铜钱策略的目标已购齐（跳过 %d 项道源商品）", st.skippedCoinOnly)
+					} else {
+						summary = "本周期目标商品已全部购齐"
+					}
 					slog.Info("商店全部页签符合条件的目标已购齐",
 						"role_id", s.RoleID(),
 						"items", cfg.Items,
 						"coin_only", cfg.CoinOnly)
 				}
-				return st.totalBought, cooldownUntilDailyReset("道缘商店本周期目标已购齐，等待次日重置核验")
+				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
+				return st.totalBought, cooldownUntilDailyReset(summary)
 			}
 
 			// Module 132 是圣域专属协议，优先在圣域会话执行；圣域不可用时

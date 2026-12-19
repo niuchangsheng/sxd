@@ -88,7 +88,13 @@ func (s *RoleSession) IsFunctionOpen(ctx context.Context, functionID int32) (boo
 	if err != nil {
 		return false, err
 	}
-	return open[functionID], nil
+	isOpen := open[functionID]
+	notifyFunctionProbe(ctx, FunctionProbeEvent{
+		FunctionID: functionID,
+		Kind:       "open",
+		Value:      isOpen,
+	})
+	return isOpen, nil
 }
 
 // RefreshPlayerFunctionsIfStale 仅在缓存为空/过期（或角色升级）时刷新，供需要批量判定的调用方使用。

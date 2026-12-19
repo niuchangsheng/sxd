@@ -1,0 +1,770 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Icon from '@/components/Icon.vue'
+import { domainLabel } from '@/lib/format'
+import {
+  effectiveRoutineStatus,
+  formatDurationMs,
+  formatStatusBadgeText,
+  getStatusMeta,
+  progressItemStyle,
+} from '@/lib/routineStatus'
+import {
+  applyDungeonQuestConfig,
+  applyDungeonSweepConfig,
+  extractDungeonQuestConfig,
+  extractDungeonSweepConfig,
+} from '@/lib/routineYaml'
+import { applyShopConfigToYaml, extractShopConfigFromYaml, type CurrencyMode } from '@/lib/shopYaml'
+import { activeNodeId, getClientForNode } from '@/stores/nodes'
+import { pushToast } from '@/stores/toast'
+import type { NavTab, RoleInfo, RoleRoutineStatus, RoutineStatus } from '@/types/api'
+
+const props = defineProps<{
+  routine: RoutineStatus | null
+  roles: RoleInfo[]
+  selectedRoleId: string
+  persistToggle: boolean
+}>()
+
+const emit = defineEmits<{
+  close: []
+  refresh: []
+  toggle: [routine: RoutineStatus, roleId: string]
+  trigger: [routine: RoutineStatus, roleId: string]
+  'update:persistToggle': [val: boolean]
+  navigate: [tab: NavTab]
+}>()
+
+const focusedRoleId = ref('')
+const itemFilter = ref<'all' | 'done' | 'attention' | 'skipped'>('all')
+
+// 专属配置编辑状态（仅在展开支持专属配置的玩法时拉取 /api/v1/config）
+const configLoading = ref(false)
+const configSaving = ref(false)
+const configLoaded = ref(false)
+const rawYaml = ref('')
+const configError = ref('')
+
+// shop 专属配置字段
+const shopCurrency = ref<CurrencyMode>('coin_and_daoyuan')
+const shopItems = ref<number[]>([])
+const shopInherited = ref(false)
+
+// dungeon (主支线推图) 专属配置字段
+const qcEnabled = ref(true)
+const qcAutoReplenish = ref(false)
+const qcMaxReplenish = ref(200)
+const qcInherited = ref(false)
+
+// dungeon_sweep (精英扫荡) 专属配置字段
+const swEnabled = ref(true)
+const swGlobalElite = ref(false)
+const swSellItems = ref(true)
+const swInherited = ref(false)
+
+const hasInlineConfig = computed(() => {
+  const id = props.routine?.id
+  return id === 'shop' || id === 'dungeon' || id === 'dungeon_sweep'
+})
+
+function roleDisplayName(roleId: string): string {
+  const found = props.roles.find((r) => r.role_id === roleId)
+  if (!found) return roleId
+  const name = found.character_name || found.role_name
+  return found.server_id ? `${name} (${found.server_id})` : name
+}
+
+function roleServerId(roleId: string): string {
+  const found = props.roles.find((r) => r.role_id === roleId)
+  return found?.server_id || ''
+}
+
+// 同步当前聚焦的角色
+watch(
+  () => [props.routine?.id, props.selectedRoleId, props.roles.length],
+  () => {
+    if (!props.routine) return
+    if (props.selectedRoleId) {
+      focusedRoleId.value = props.selectedRoleId
+    } else if (props.roles.length === 1) {
+      focusedRoleId.value = props.roles[0].role_id
+    } else if (
+      focusedRoleId.value &&
+      !props.roles.some((r) => r.role_id === focusedRoleId.value)
+    ) {
+      focusedRoleId.value = ''
+    }
+    itemFilter.value = 'all'
+    if (hasInlineConfig.value) {
+      void loadConfigForDrawer()
+    } else {
+      configLoaded.value = false
+      configError.value = ''
+    }
+  },
+  { immediate: true },
+)
+
+const activeScopeServerId = computed(() =>
+  focusedRoleId.value ? roleServerId(focusedRoleId.value) : '',
+)
+
+// 当前展示的数据源（若聚焦了具体角色且聚合列表带 roles 明细，则优先读该角色的精确快照）
+const activeSnapshot = computed<RoutineStatus | RoleRoutineStatus | null>(() => {
+  const r = props.routine
+  if (!r) return null
+  if (focusedRoleId.value && r.roles && r.roles.length > 0) {
+    const match = r.roles.find((rr) => rr.role_id === focusedRoleId.value)
+    if (match) return match
+  }
+  return r
+})
+
+const currentStatus = computed(() =>
+  activeSnapshot.value ? effectiveRoutineStatus(activeSnapshot.value) : 'ready',
+)
+const currentStatusMeta = computed(() => getStatusMeta(currentStatus.value))
+const currentBadgeText = computed(() =>
+  activeSnapshot.value ? formatStatusBadgeText(activeSnapshot.value) : '',
+)
+
+const progressItems = computed(() => activeSnapshot.value?.progress?.items ?? [])
+
+const progressCounts = computed(() => {
+  const c = { all: 0, done: 0, attention: 0, skipped: 0 }
+  for (const it of progressItems.value) {
+    c.all++
+    if (it.status === 'done') c.done++
+    else if (it.status === 'skipped') c.skipped++
+    else c.attention++
+  }
+  return c
+})
+
+const filteredProgressItems = computed(() => {
+  if (itemFilter.value === 'all') return progressItems.value
+  return progressItems.value.filter((it) => {
+    if (itemFilter.value === 'done') return it.status === 'done'
+    if (itemFilter.value === 'skipped') return it.status === 'skipped'
+    return it.status !== 'done' && it.status !== 'skipped'
+  })
+})
+
+function syncFieldsFromYaml() {
+  const id = props.routine?.id
+  const sid = activeScopeServerId.value
+  if (id === 'shop') {
+    const ov = extractShopConfigFromYaml(rawYaml.value)
+    const scope = sid && ov.byServer[sid] ? ov.byServer[sid] : ov.global
+    shopCurrency.value = scope.currencyMode
+    shopItems.value = [...scope.items]
+    shopInherited.value = Boolean(sid) && scope.inheritedCurrency
+  } else if (id === 'dungeon') {
+    const qc = extractDungeonQuestConfig(rawYaml.value, sid)
+    qcEnabled.value = qc.enabled
+    qcAutoReplenish.value = qc.autoReplenishStamina
+    qcMaxReplenish.value = qc.maxReplenishStamina
+    qcInherited.value = qc.inherited
+  } else if (id === 'dungeon_sweep') {
+    const sw = extractDungeonSweepConfig(rawYaml.value, sid)
+    swEnabled.value = sw.enabled
+    swGlobalElite.value = sw.globalElite
+    swSellItems.value = sw.sellSweptItems
+    swInherited.value = sw.inherited
+  }
+}
+
+watch(activeScopeServerId, () => {
+  if (configLoaded.value) {
+    syncFieldsFromYaml()
+  }
+})
+
+async function loadConfigForDrawer() {
+  configLoading.value = true
+  configError.value = ''
+  try {
+    const cfg = await getClientForNode(activeNodeId.value).getConfig()
+    rawYaml.value = cfg.raw_yaml || ''
+    configLoaded.value = true
+    syncFieldsFromYaml()
+  } catch (err) {
+    configError.value = err instanceof Error ? err.message : '加载节点配置失败'
+  } finally {
+    configLoading.value = false
+  }
+}
+
+async function saveInlineConfig() {
+  if (!props.routine || !configLoaded.value) return
+  configSaving.value = true
+  try {
+    const sid = activeScopeServerId.value
+    let nextYaml = rawYaml.value
+    if (props.routine.id === 'shop') {
+      nextYaml = applyShopConfigToYaml(rawYaml.value, sid, shopCurrency.value, shopItems.value)
+    } else if (props.routine.id === 'dungeon') {
+      nextYaml = applyDungeonQuestConfig(rawYaml.value, sid, {
+        enabled: qcEnabled.value,
+        autoReplenishStamina: qcAutoReplenish.value,
+        maxReplenishStamina: qcMaxReplenish.value,
+      })
+    } else if (props.routine.id === 'dungeon_sweep') {
+      nextYaml = applyDungeonSweepConfig(rawYaml.value, sid, {
+        enabled: swEnabled.value,
+        globalElite: swGlobalElite.value,
+        sellSweptItems: swSellItems.value,
+      })
+    }
+    const client = getClientForNode(activeNodeId.value)
+    const val = await client.validateConfig(nextYaml)
+    if (!val.valid) {
+      pushToast(`配置校验未通过：${val.error || 'YAML 语法或字段异常'}`, 'danger')
+      return
+    }
+    await client.saveConfig(nextYaml)
+    rawYaml.value = nextYaml
+    syncFieldsFromYaml()
+    pushToast(
+      `已保存「${props.routine.name}」${sid ? `区服 ${sid}` : '全局'}配置至 YAML（策略变更重启节点后生效）`,
+      'ok',
+    )
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存配置失败', 'danger')
+  } finally {
+    configSaving.value = false
+  }
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.routine) {
+    emit('close')
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
+</script>
+
+<template>
+  <Teleport to="body">
+    <div
+      v-if="routine"
+      class="fixed inset-0 z-40 flex justify-end"
+      style="background: rgba(10, 14, 23, 0.48)"
+      @click.self="emit('close')"
+    >
+      <aside
+        class="w-full max-w-2xl h-full flex flex-col border-l shadow-2xl overflow-hidden"
+        style="background: var(--bg-surface); border-color: var(--border-strong)"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="`${routine.name} 详情与配置`"
+      >
+        <!-- 顶栏 -->
+        <header
+          class="px-5 py-4 border-b flex items-start justify-between gap-3 shrink-0"
+          style="border-color: var(--border)"
+        >
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-[16px] font-bold tracking-tight truncate" style="color: var(--text-primary)">
+                {{ routine.name }}
+              </h2>
+              <span
+                class="font-mono-num text-[11px] px-1.5 py-0.5 rounded"
+                style="background: var(--bg-subtle); color: var(--text-secondary)"
+              >
+                {{ routine.id }}
+              </span>
+              <span
+                class="text-[11px] px-1.5 py-0.5 rounded border"
+                style="border-color: var(--border); color: var(--text-muted)"
+              >
+                {{ domainLabel(routine.domain) }} · {{ routine.schedule }}
+              </span>
+            </div>
+            <p class="mt-1 text-[12px] leading-relaxed" style="color: var(--text-secondary)">
+              {{ routine.description }}
+            </p>
+          </div>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="btn-secondary !min-h-[34px] !px-2.5"
+              title="刷新实时进度"
+              @click="emit('refresh')"
+            >
+              <Icon name="refresh" :size="14" />
+            </button>
+            <button
+              type="button"
+              class="btn-ghost !p-1.5"
+              aria-label="关闭抽屉"
+              @click="emit('close')"
+            >
+              <Icon name="x" :size="18" />
+            </button>
+          </div>
+        </header>
+
+        <!-- 角色作用域切换条（多角色节点时显示） -->
+        <div
+          v-if="roles.length > 1"
+          class="px-5 py-2.5 border-b flex flex-wrap items-center gap-1.5 shrink-0"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <span class="text-[11px] font-medium mr-1" style="color: var(--text-muted)">查看视角</span>
+          <button
+            type="button"
+            class="min-h-[28px] px-2.5 rounded-md border text-[12px] font-medium cursor-pointer"
+            :style="
+              focusedRoleId === ''
+                ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+            "
+            @click="focusedRoleId = ''"
+          >
+            全部聚合
+          </button>
+          <button
+            v-for="r in roles"
+            :key="r.role_id"
+            type="button"
+            class="min-h-[28px] px-2.5 rounded-md border text-[12px] font-medium cursor-pointer"
+            :style="
+              focusedRoleId === r.role_id
+                ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+            "
+            @click="focusedRoleId = r.role_id"
+          >
+            {{ roleDisplayName(r.role_id) }}
+          </button>
+        </div>
+
+        <!-- 主滚动区：上半段状态与明细（只读） + 下半段控制与配置（可写） -->
+        <div class="flex-1 overflow-y-auto px-5 py-4 flex flex-col gap-5">
+          <!-- ========== 上半段：实时运行态与结构化执行明细 ========== -->
+          <section class="flex flex-col gap-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[13px] font-semibold" style="color: var(--text-primary)">
+                实时执行状态与进度
+              </h3>
+              <span
+                class="inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-0.5 rounded-full border"
+                :style="{
+                  background: currentStatusMeta.bg,
+                  borderColor: currentStatusMeta.border,
+                  color: currentStatusMeta.color,
+                }"
+              >
+                <span
+                  class="w-1.5 h-1.5 rounded-full"
+                  :class="{ 'animate-pulse': currentStatus === 'running' }"
+                  :style="{ background: currentStatusMeta.dot }"
+                />
+                <span>{{ currentBadgeText }}</span>
+              </span>
+            </div>
+
+            <!-- 4 格运行指标条 -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div class="rounded-lg border px-3 py-2" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">最近执行</div>
+                <div class="font-mono-num text-[13px] font-semibold mt-0.5" style="color: var(--text-primary)">
+                  {{ activeSnapshot?.last_run_at || '尚未运行' }}
+                </div>
+              </div>
+              <div class="rounded-lg border px-3 py-2" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">最近耗时</div>
+                <div class="font-mono-num text-[13px] font-semibold mt-0.5" style="color: var(--text-primary)">
+                  {{ formatDurationMs(activeSnapshot?.last_duration_ms) }}
+                </div>
+              </div>
+              <div class="rounded-lg border px-3 py-2" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">下次唤醒</div>
+                <div class="font-mono-num text-[13px] font-semibold mt-0.5" style="color: var(--text-primary)">
+                  {{ activeSnapshot?.cooling_until || activeSnapshot?.next_run_at || '—' }}
+                </div>
+              </div>
+              <div class="rounded-lg border px-3 py-2" style="background: var(--bg-elevated); border-color: var(--border)">
+                <div class="text-[11px]" style="color: var(--text-muted)">累计次数</div>
+                <div class="font-mono-num text-[13px] font-semibold mt-0.5" style="color: var(--text-primary)">
+                  {{ activeSnapshot?.run_count ?? 0 }} 次
+                </div>
+              </div>
+            </div>
+
+            <!-- 摘要卡 -->
+            <div
+              class="rounded-xl border px-3.5 py-3 text-[12.5px] leading-relaxed"
+              :style="{
+                background: currentStatusMeta.bg,
+                borderColor: currentStatusMeta.border,
+                color: 'var(--text-primary)',
+              }"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium">
+                  {{ activeSnapshot?.progress?.summary || activeSnapshot?.reason || '暂无额外状态说明，等待下一次调度执行。' }}
+                </span>
+                <span
+                  v-if="activeSnapshot?.progress?.updated_at"
+                  class="font-mono-num text-[11px] shrink-0"
+                  style="color: var(--text-muted)"
+                >
+                  更新于 {{ activeSnapshot.progress.updated_at }}
+                </span>
+              </div>
+            </div>
+
+            <!-- 结构化明细清单（副本城镇 / 推图任务 / 商店商品等） -->
+            <div v-if="progressItems.length > 0" class="flex flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[12px] font-medium" style="color: var(--text-secondary)">
+                  执行明细 ({{ progressCounts.all }})
+                </span>
+                <div v-if="progressCounts.all > 4" class="flex items-center gap-1">
+                  <button
+                    v-for="tab in [
+                      { id: 'all', label: `全部 ${progressCounts.all}` },
+                      { id: 'done', label: `已完成 ${progressCounts.done}` },
+                      { id: 'attention', label: `待处理/受阻 ${progressCounts.attention}` },
+                      { id: 'skipped', label: `已跳过 ${progressCounts.skipped}` },
+                    ]"
+                    :key="tab.id"
+                    type="button"
+                    class="px-2 py-0.5 rounded-md border text-[11px] cursor-pointer"
+                    :style="
+                      itemFilter === tab.id
+                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                        : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-muted)' }
+                    "
+                    @click="itemFilter = tab.id as typeof itemFilter"
+                  >
+                    {{ tab.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                class="rounded-xl border divide-y max-h-72 overflow-y-auto"
+                style="border-color: var(--border); background: var(--bg-elevated)"
+              >
+                <div
+                  v-for="(it, idx) in filteredProgressItems"
+                  :key="it.key || `${it.label}-${idx}`"
+                  class="px-3 py-2 flex items-center justify-between gap-3 text-[12px]"
+                  style="border-color: var(--border)"
+                >
+                  <div class="min-w-0 flex-1">
+                    <div class="font-medium truncate" style="color: var(--text-primary)">{{ it.label }}</div>
+                    <div v-if="it.detail" class="text-[11.5px] mt-0.5 truncate" style="color: var(--text-secondary)">
+                      {{ it.detail }}
+                    </div>
+                  </div>
+                  <span
+                    class="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                    :style="{
+                      background: progressItemStyle(it.status).bg,
+                      borderColor: progressItemStyle(it.status).border,
+                      color: progressItemStyle(it.status).color,
+                    }"
+                  >
+                    {{ progressItemStyle(it.status).label }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 多角色对照表（聚合视图下展示） -->
+            <div
+              v-if="!focusedRoleId && routine.roles && routine.roles.length > 1"
+              class="flex flex-col gap-1.5"
+            >
+              <span class="text-[12px] font-medium" style="color: var(--text-secondary)">
+                各角色状态对照（点击可切换单角色明细）
+              </span>
+              <div class="rounded-xl border divide-y" style="border-color: var(--border)">
+                <button
+                  v-for="rr in routine.roles"
+                  :key="rr.role_id"
+                  type="button"
+                  class="w-full text-left px-3 py-2 flex items-center justify-between gap-3 cursor-pointer hover:opacity-90"
+                  style="border-color: var(--border)"
+                  @click="focusedRoleId = rr.role_id"
+                >
+                  <div class="min-w-0">
+                    <div class="text-[12.5px] font-semibold" style="color: var(--text-primary)">
+                      {{ roleDisplayName(rr.role_id) }}
+                    </div>
+                    <div class="text-[11.5px] truncate mt-0.5" style="color: var(--text-secondary)">
+                      {{ rr.progress?.summary || rr.reason || '暂无进度记录' }}
+                    </div>
+                  </div>
+                  <span
+                    class="shrink-0 text-[11px] font-medium px-2 py-0.5 rounded-full border"
+                    :style="{
+                      background: getStatusMeta(effectiveRoutineStatus(rr)).bg,
+                      borderColor: getStatusMeta(effectiveRoutineStatus(rr)).border,
+                      color: getStatusMeta(effectiveRoutineStatus(rr)).color,
+                    }"
+                  >
+                    {{ formatStatusBadgeText(rr) }}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <hr style="border-color: var(--border)" />
+
+          <!-- ========== 下半段：开关控制与该玩法专属配置（读写隔离，显式保存） ========== -->
+          <section class="flex flex-col gap-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-[13px] font-semibold" style="color: var(--text-primary)">
+                控制与玩法专属配置
+              </h3>
+              <span
+                class="text-[11px] px-2 py-0.5 rounded-md border"
+                style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+              >
+                作用域：{{ activeScopeServerId ? `区服 ${activeScopeServerId}` : '节点全局' }}
+              </span>
+            </div>
+
+            <!-- 开关 + 立即触发控制条 -->
+            <div
+              class="rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+              style="background: var(--bg-elevated); border-color: var(--border)"
+            >
+              <div class="flex items-center gap-3">
+                <button
+                  type="button"
+                  role="switch"
+                  :aria-checked="activeSnapshot?.enabled ?? routine.enabled"
+                  class="relative inline-flex items-center w-11 h-6 rounded-full border transition-colors cursor-pointer shrink-0"
+                  :style="
+                    (activeSnapshot?.enabled ?? routine.enabled)
+                      ? { background: 'var(--accent)', borderColor: 'var(--accent)' }
+                      : { background: 'var(--bg-subtle)', borderColor: 'var(--border-strong)' }
+                  "
+                  @click="emit('toggle', routine, focusedRoleId)"
+                >
+                  <span
+                    class="inline-block w-4 h-4 rounded-full bg-white transition-transform"
+                    :class="(activeSnapshot?.enabled ?? routine.enabled) ? 'translate-x-5.5' : 'translate-x-0.5'"
+                  />
+                </button>
+                <div class="flex flex-col">
+                  <span class="text-[13px] font-medium" style="color: var(--text-primary)">
+                    {{ (activeSnapshot?.enabled ?? routine.enabled) ? '已开启自动调度' : '已停用此玩法' }}
+                  </span>
+                  <label class="inline-flex items-center gap-1.5 text-[11.5px] cursor-pointer mt-0.5" style="color: var(--text-muted)">
+                    <input
+                      :checked="persistToggle"
+                      type="checkbox"
+                      class="accent-[var(--accent)] w-3.5 h-3.5"
+                      @change="emit('update:persistToggle', ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>开关变更同步持久化到 YAML</span>
+                  </label>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                class="btn-primary !min-h-[34px] !text-[12px]"
+                :disabled="!(activeSnapshot?.enabled ?? routine.enabled)"
+                @click="emit('trigger', routine, focusedRoleId)"
+              >
+                <Icon name="play" :size="12" />
+                <span>立即跑一次</span>
+              </button>
+            </div>
+
+            <!-- 专属配置区（shop / dungeon / dungeon_sweep） -->
+            <div v-if="hasInlineConfig" class="rounded-xl border p-4 flex flex-col gap-3" style="border-color: var(--border)">
+              <div v-if="configLoading" class="text-[12px]" style="color: var(--text-muted)">
+                正在读取节点 YAML 策略配置...
+              </div>
+              <div v-else-if="configError" class="text-[12px]" style="color: var(--danger)">
+                {{ configError }}
+              </div>
+
+              <!-- 1. 通用商店专属配置 -->
+              <template v-else-if="routine.id === 'shop'">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <div class="text-[13px] font-semibold" style="color: var(--text-primary)">货币消费策略</div>
+                    <div class="text-[11.5px] mt-0.5" style="color: var(--text-muted)">
+                      无论选择哪种模式，均严格遵守 0 元宝红线，且只购买清单内商品。
+                      <span v-if="shopInherited">（当前继承自全局配置）</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    class="p-3 rounded-lg border text-left cursor-pointer"
+                    :style="
+                      shopCurrency === 'coin_only'
+                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--text-primary)' }
+                        : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                    "
+                    @click="shopCurrency = 'coin_only'"
+                  >
+                    <div class="text-[12.5px] font-semibold">仅花铜钱 (coin_only)</div>
+                    <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">跳过所有道源/道缘商品，省下道源</div>
+                  </button>
+                  <button
+                    type="button"
+                    class="p-3 rounded-lg border text-left cursor-pointer"
+                    :style="
+                      shopCurrency === 'coin_and_daoyuan'
+                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--text-primary)' }
+                        : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                    "
+                    @click="shopCurrency = 'coin_and_daoyuan'"
+                  >
+                    <div class="text-[12.5px] font-semibold">铜钱 + 道源 (coin_and_daoyuan)</div>
+                    <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">允许购买清单内的铜钱与道源商品</div>
+                  </button>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span class="text-[12px]" style="color: var(--text-secondary)">
+                    当前已配置 <strong class="font-mono-num">{{ shopItems.length }}</strong> 种目标道具
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      class="btn-secondary !min-h-[34px] !text-[12px]"
+                      @click="emit('close'); emit('navigate', 'config')"
+                    >
+                      <Icon name="config" :size="13" />
+                      <span>打开完整商品勾选器</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-primary !min-h-[34px] !text-[12px]"
+                      :disabled="configSaving"
+                      @click="saveInlineConfig"
+                    >
+                      {{ configSaving ? '保存中...' : '校验并保存策略' }}
+                    </button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 2. 主支线推图专属配置 -->
+              <template v-else-if="routine.id === 'dungeon'">
+                <div class="text-[13px] font-semibold" style="color: var(--text-primary)">
+                  推图策略配置
+                  <span v-if="qcInherited" class="font-normal text-[11.5px] ml-1" style="color: var(--text-muted)">（当前继承自全局）</span>
+                </div>
+                <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">启用主支线自动推图循环</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">自动接任务、打主线关卡并交付结算</div>
+                  </div>
+                  <input v-model="qcEnabled" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                </label>
+                <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">推图体力不足时自动吃药补充</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">仅作用于推图（不消耗元宝，仅使用背包体力道具）</div>
+                  </div>
+                  <input v-model="qcAutoReplenish" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                </label>
+                <div v-if="qcAutoReplenish" class="flex items-center justify-between gap-3 py-1">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">单轮最多补充体力上限</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">防止单次调度吃光全部库存体力药</div>
+                  </div>
+                  <input
+                    v-model.number="qcMaxReplenish"
+                    type="number"
+                    min="0"
+                    max="2000"
+                    step="10"
+                    class="field-input !w-24 font-mono-num text-right !min-h-[34px]"
+                  />
+                </div>
+                <div class="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    class="btn-primary !min-h-[34px] !text-[12px]"
+                    :disabled="configSaving"
+                    @click="saveInlineConfig"
+                  >
+                    {{ configSaving ? '保存中...' : '校验并保存推图配置' }}
+                  </button>
+                </div>
+              </template>
+
+              <!-- 3. 精英副本扫荡专属配置 -->
+              <template v-else-if="routine.id === 'dungeon_sweep'">
+                <div class="text-[13px] font-semibold" style="color: var(--text-primary)">
+                  副本扫荡策略配置
+                  <span v-if="swInherited" class="font-normal text-[11.5px] ml-1" style="color: var(--text-muted)">（当前继承自全局）</span>
+                </div>
+                <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">启用英雄副本多城镇扫荡</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">只使用自然体力与免费扫荡，绝不消耗元宝或吃体力药</div>
+                  </div>
+                  <input v-model="swEnabled" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                </label>
+                <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">同时执行全局精英扫荡 (Mod 25)</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">在英雄城镇扫荡之后追加全局副本子关卡扫荡</div>
+                  </div>
+                  <input v-model="swGlobalElite" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                </label>
+                <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <div>
+                    <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">扫荡后自动出售扫荡掉落与装备制作卷</div>
+                    <div class="text-[11px]" style="color: var(--text-muted)">防止背包被材料/制作卷填满导致扫荡中断（保护丹药卷与元宝道具）</div>
+                  </div>
+                  <input v-model="swSellItems" type="checkbox" class="accent-[var(--accent)] w-4 h-4" />
+                </label>
+                <div class="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    class="btn-primary !min-h-[34px] !text-[12px]"
+                    :disabled="configSaving"
+                    @click="saveInlineConfig"
+                  >
+                    {{ configSaving ? '保存中...' : '校验并保存扫荡配置' }}
+                  </button>
+                </div>
+              </template>
+            </div>
+
+            <!-- 其他通用玩法的配置入口 -->
+            <div
+              v-else
+              class="rounded-xl border px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+              style="border-color: var(--border); color: var(--text-secondary)"
+            >
+              <span>此玩法以自动开关控制为主，如需调整高级参数可在配置中心 YAML 中编辑。</span>
+              <button
+                type="button"
+                class="btn-secondary !min-h-[32px] !text-[12px]"
+                @click="emit('close'); emit('navigate', 'config')"
+              >
+                <Icon name="config" :size="13" />
+                <span>前往配置中心</span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </Teleport>
+</template>

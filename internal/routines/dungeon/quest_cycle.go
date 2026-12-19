@@ -15,6 +15,7 @@ import (
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 	"sxd-pie-ng/internal/routines/kit"
 )
 
@@ -810,6 +811,13 @@ func executeAuthoritativeQuestCycle(
 	missionsReconnects := 0
 	cycleStarted := time.Now()
 	items := initialItems
+	var deliveredLabels []string
+	finalStatusHint := ""
+	finalStopReason := ""
+	defer func() {
+		reportQuestCycleProgress(ctx, session, dictRepo, items, deliveredLabels, failedMissions, missionsCleared, "", finalStatusHint, finalStopReason)
+	}()
+	reportQuestCycleProgress(ctx, session, dictRepo, items, deliveredLabels, failedMissions, missionsCleared, "", "", "")
 
 	for cycle := 1; cycle <= maxCycles; cycle++ {
 		if ctx.Err() != nil || session.State() == client.StateClosed {
@@ -883,10 +891,13 @@ func executeAuthoritativeQuestCycle(
 
 			ok, packFull := submitCompleteQuest(ctx, session, it.QuestID, resolveTownNPCID(dictRepo, questEndNPCID(q)))
 			if packFull {
+				finalStatusHint = scheduler.StatusWaitingResource
+				finalStopReason = "背包已满，无法交付任务奖励"
 				slog.Warn("背包已满，无法交付任务领取奖励，退出推图循环", "role_id", session.RoleID(), "quest_id", it.QuestID)
 				return
 			}
 			if ok {
+				deliveredLabels = append(deliveredLabels, title)
 				session.RemoveQuest(uint32(it.QuestID))
 				if q != nil {
 					session.AddRewards(q.AwardExp, q.AwardCoins)
@@ -975,6 +986,8 @@ func executeAuthoritativeQuestCycle(
 					return
 				}
 				if resCode == 7 || resCode == 17 {
+					finalStatusHint = scheduler.StatusWaitingResource
+					finalStopReason = "背包已满，无法接取新任务"
 					slog.Warn("背包已满，无法接受新任务，退出推图循环", "role_id", session.RoleID(), "quest_id", it.QuestID, "title", title)
 					return
 				}
@@ -1042,10 +1055,13 @@ func executeAuthoritativeQuestCycle(
 
 				ok, packFull := submitCompleteQuest(ctx, session, it.QuestID, resolveTownNPCID(dictRepo, questEndNPCID(q)))
 				if packFull {
+					finalStatusHint = scheduler.StatusWaitingResource
+					finalStopReason = "背包已满，无法交付对话任务"
 					slog.Warn("背包已满，无法交付对话任务", "role_id", session.RoleID(), "quest_id", q.ID)
 					return
 				}
 				if ok {
+					deliveredLabels = append(deliveredLabels, q.Title)
 					session.RemoveQuest(uint32(it.QuestID))
 					session.AddRewards(q.AwardExp, q.AwardCoins)
 					*totalGainExp += q.AwardExp
@@ -1063,10 +1079,13 @@ func executeAuthoritativeQuestCycle(
 				continue
 			}
 			if session.GetBaseStamina() < powerPerSweep && !ensureStamina() {
+				finalStatusHint = scheduler.StatusWaitingResource
+				finalStopReason = "体力不足，等待恢复"
 				slog.Info("推图体力耗尽且无可用补充道具，退出任务循环", "stamina", session.GetBaseStamina())
 				return
 			}
 
+			reportQuestCycleProgress(ctx, session, dictRepo, items, deliveredLabels, failedMissions, missionsCleared, fmt.Sprintf("%s %s", questTypeTag(q.Type), q.Title), "", "")
 			slog.Info("正在推进任务关卡挑战", "role_id", session.RoleID(), "quest_id", q.ID, "title", q.Title, "mission_id", mid, "player_level", session.GetPlayerState().Level)
 
 			if advanceQuestMission(
@@ -1087,6 +1106,8 @@ func executeAuthoritativeQuestCycle(
 				// 否则每轮固定只能推进 1 波（2026-11-20 实机，用户确认可用道具）。
 				if session.GetBaseStamina() < powerPerSweep {
 					if !ensureStamina() {
+						finalStatusHint = scheduler.StatusWaitingResource
+						finalStopReason = "体力不足，本轮推图暂歇"
 						slog.Info("任务推图体力不足且无可用补充道具，结束任务循环",
 							"role_id", session.RoleID(), "missions", missionsCleared)
 						return

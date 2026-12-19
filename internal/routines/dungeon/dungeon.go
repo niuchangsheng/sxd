@@ -91,6 +91,7 @@ func NewZodiacRoutine() scheduler.ActivityRoutine {
 			}
 			// 已通关最高天 (require_level 超过上限 250 由客户端标记 is_end)。
 			if info.RequireLevel > 250 {
+				scheduler.ReportEnded(ctx, "生肖挑战已全部通关（已达最高天）")
 				slog.Info("生肖挑战已全部通关", "role_id", session.RoleID(), "require_level", info.RequireLevel)
 				return nil
 			}

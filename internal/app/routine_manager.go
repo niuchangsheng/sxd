@@ -81,6 +81,7 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 	defer rm.mu.RUnlock()
 
 	defs := routines.GetAllDefinitions()
+	now := time.Now()
 	if roleID != "" {
 		st := rm.roles[roleID]
 		if st == nil {
@@ -89,16 +90,24 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 		res := make([]web.RoutineStatus, 0, len(defs))
 		for _, d := range defs {
 			enabled := routineEnabled(st, d)
-			state, cooling := routineState(st, d.ID, enabled)
+			rr := buildRoleRoutineStatus(st, d.ID, enabled, now)
 			res = append(res, web.RoutineStatus{
-				ID:           d.ID,
-				Name:         d.Name,
-				Domain:       d.Domain,
-				Schedule:     d.Schedule.String(),
-				Description:  d.Description,
-				Enabled:      enabled,
-				State:        state,
-				CoolingUntil: cooling,
+				ID:             d.ID,
+				Name:           d.Name,
+				Domain:         d.Domain,
+				Schedule:       d.Schedule.String(),
+				Description:    d.Description,
+				Enabled:        enabled,
+				State:          rr.State,
+				Status:         rr.Status,
+				Reason:         rr.Reason,
+				Running:        rr.Running,
+				LastRunAt:      rr.LastRunAt,
+				LastDurationMs: rr.LastDurationMs,
+				NextRunAt:      rr.NextRunAt,
+				CoolingUntil:   rr.CoolingUntil,
+				RunCount:       rr.RunCount,
+				Progress:       rr.Progress,
 			})
 		}
 		return res
@@ -108,29 +117,50 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 	for _, d := range defs {
 		enabledAny := false
 		state := "Disabled"
+		status := scheduler.StatusDisabled
+		reason := "已停用"
+		runningAny := false
 		cooling := ""
+		lastRun := ""
+		lastDurMs := int64(0)
+		nextRun := ""
+		totalRuns := 0
+		var bestProgress *web.RoutineProgressInfo
+		bestRank := 0
 		roleStates := make([]web.RoleRoutineStatus, 0, len(rm.order))
 
 		for _, rid := range rm.order {
 			st := rm.roles[rid]
 			enabled := routineEnabled(st, d)
-			roleState, roleCooling := routineState(st, d.ID, enabled)
+			rr := buildRoleRoutineStatus(st, d.ID, enabled, now)
 			if enabled {
 				enabledAny = true
 			}
-			if roleState == "Cooling" && cooling == "" {
+			if rr.Running {
+				runningAny = true
+			}
+			totalRuns += rr.RunCount
+			if rr.State == "Cooling" && cooling == "" {
 				state = "Cooling"
-				cooling = roleCooling
-			} else if roleState == "Active" && state != "Cooling" {
+				cooling = rr.CoolingUntil
+			} else if rr.State == "Active" && state != "Cooling" {
 				state = "Active"
 			}
-			roleStates = append(roleStates, web.RoleRoutineStatus{
-				RoleID:       st.roleID,
-				ServerID:     st.serverID,
-				Enabled:      enabled,
-				State:        roleState,
-				CoolingUntil: roleCooling,
-			})
+			rank := routineStatusRank(rr.Status)
+			prefer := rank > bestRank || (rank == bestRank && bestProgress == nil && rr.Progress != nil)
+			if prefer {
+				bestRank = rank
+				status = rr.Status
+				reason = rr.Reason
+				lastRun = rr.LastRunAt
+				lastDurMs = rr.LastDurationMs
+				nextRun = rr.NextRunAt
+				if rr.CoolingUntil != "" {
+					cooling = rr.CoolingUntil
+				}
+				bestProgress = rr.Progress
+			}
+			roleStates = append(roleStates, rr)
 		}
 
 		if len(rm.order) == 0 {
@@ -141,19 +171,29 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 			}
 			if enabledAny {
 				state = "Active"
+				status = scheduler.StatusReady
+				reason = ""
 			}
 		}
 
 		res = append(res, web.RoutineStatus{
-			ID:           d.ID,
-			Name:         d.Name,
-			Domain:       d.Domain,
-			Schedule:     d.Schedule.String(),
-			Description:  d.Description,
-			Enabled:      enabledAny,
-			State:        state,
-			CoolingUntil: cooling,
-			Roles:        roleStates,
+			ID:             d.ID,
+			Name:           d.Name,
+			Domain:         d.Domain,
+			Schedule:       d.Schedule.String(),
+			Description:    d.Description,
+			Enabled:        enabledAny,
+			State:          state,
+			Status:         status,
+			Reason:         reason,
+			Running:        runningAny,
+			LastRunAt:      lastRun,
+			LastDurationMs: lastDurMs,
+			NextRunAt:      nextRun,
+			CoolingUntil:   cooling,
+			RunCount:       totalRuns,
+			Progress:       bestProgress,
+			Roles:          roleStates,
 		})
 	}
 	return res
@@ -328,16 +368,99 @@ func routineEnabled(st *roleRoutineState, d routines.RoutineDefinition) bool {
 	return d.DefaultOn
 }
 
-func routineState(st *roleRoutineState, id string, enabled bool) (string, string) {
-	if !enabled {
-		return "Disabled", ""
+func formatRoutineClock(t time.Time, now time.Time) string {
+	if t.IsZero() {
+		return ""
 	}
-	if st != nil && st.sched != nil {
-		if _, _, coolingUntil, found := st.sched.GetRoutineState(id); found {
-			if coolingUntil.After(time.Now()) {
-				return "Cooling", coolingUntil.Format("15:04:05")
+	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
+		return t.Format("15:04:05")
+	}
+	return t.Format("01-02 15:04")
+}
+
+func routineStatusRank(status string) int {
+	switch status {
+	case scheduler.StatusRunning:
+		return 9
+	case scheduler.StatusQuarantined:
+		return 8
+	case scheduler.StatusWaitingResource:
+		return 7
+	case scheduler.StatusCooling:
+		return 6
+	case scheduler.StatusReady:
+		return 5
+	case scheduler.StatusCompleted:
+		return 4
+	case scheduler.StatusNotOpen:
+		return 3
+	case scheduler.StatusEnded:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func toWebProgress(p *scheduler.RoutineProgress, now time.Time) *web.RoutineProgressInfo {
+	if p == nil {
+		return nil
+	}
+	info := &web.RoutineProgressInfo{
+		StatusHint: p.StatusHint,
+		Summary:    p.Summary,
+		UpdatedAt:  formatRoutineClock(p.UpdatedAt, now),
+	}
+	if len(p.Items) > 0 {
+		info.Items = make([]web.RoutineProgressItem, len(p.Items))
+		for i, it := range p.Items {
+			info.Items[i] = web.RoutineProgressItem{
+				Key:    it.Key,
+				Label:  it.Label,
+				Status: it.Status,
+				Detail: it.Detail,
 			}
 		}
 	}
-	return "Active", ""
+	return info
+}
+
+func buildRoleRoutineStatus(st *roleRoutineState, id string, enabled bool, now time.Time) web.RoleRoutineStatus {
+	rr := web.RoleRoutineStatus{
+		Enabled: enabled,
+	}
+	if st != nil {
+		rr.RoleID = st.roleID
+		rr.ServerID = st.serverID
+	}
+	if !enabled {
+		rr.State = "Disabled"
+		rr.Status = scheduler.StatusDisabled
+		rr.Reason = "已停用"
+		return rr
+	}
+	rr.State = "Active"
+	rr.Status = scheduler.StatusReady
+	if st == nil || st.sched == nil {
+		return rr
+	}
+	snap, found := st.sched.GetRoutineSnapshot(id)
+	if !found {
+		return rr
+	}
+	rr.Status = snap.Status
+	if rr.Status == "" {
+		rr.Status = scheduler.StatusReady
+	}
+	rr.Reason = snap.Reason
+	rr.Running = snap.Running
+	rr.RunCount = snap.RunCount
+	rr.LastDurationMs = snap.LastDurationMs
+	rr.LastRunAt = formatRoutineClock(snap.LastRunAt, now)
+	rr.NextRunAt = formatRoutineClock(snap.NextRunAt, now)
+	if !snap.CoolingUntil.IsZero() && snap.CoolingUntil.After(now) {
+		rr.CoolingUntil = formatRoutineClock(snap.CoolingUntil, now)
+		rr.State = "Cooling"
+	}
+	rr.Progress = toWebProgress(snap.Progress, now)
+	return rr
 }
