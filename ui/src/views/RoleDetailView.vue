@@ -3,7 +3,14 @@ import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { ApiError } from '@/lib/api'
 import { formatCoins, formatNumber } from '@/lib/format'
+import {
+  formatCacheRemaining,
+  formatShortTimestamp,
+  readCachedRoleDetail,
+  writeCachedRoleDetail,
+} from '@/lib/inspectorCache'
 import { activeNode, activeNodeId, getClientForNode } from '@/stores/nodes'
+import { pushToast } from '@/stores/toast'
 import type { RoleAttrCategoryGroup, RoleAttrItem, RoleDetailSnapshot, RolePartnerSummary } from '@/types/api'
 
 const props = defineProps<{
@@ -15,6 +22,12 @@ const selectedPlayerRoleId = ref<number>(0)
 const loading = ref(false)
 const loadError = ref('')
 const detail = ref<RoleDetailSnapshot | null>(null)
+const cacheStatus = ref<{
+  source: 'local' | 'server_cache' | 'live'
+  cachedAt: number
+  expiresAt: number
+  staleFallback: boolean
+} | null>(null)
 
 const searchText = ref('')
 const hideZeroOptional = ref(false)
@@ -130,26 +143,89 @@ function toggleAttrDesc(attr: RoleAttrItem) {
   expandedAttrId.value = expandedAttrId.value === attr.attr_id ? null : attr.attr_id
 }
 
-async function fetchDetail(playerRoleId = 0) {
+const cacheBadgeLabel = computed(() => {
+  const cs = cacheStatus.value
+  if (!cs) return ''
+  const rem = formatCacheRemaining(cs.expiresAt)
+  if (cs.staleFallback) return `缓存已过期（${formatShortTimestamp(cs.cachedAt)}）`
+  if (cs.source === 'local') return `本地缓存 · ${rem}`
+  if (cs.source === 'server_cache') return `节点缓存 · ${rem}`
+  return `实时同步 · 1天有效`
+})
+
+const cacheBadgeTitle = computed(() => {
+  const cs = cacheStatus.value
+  if (!cs) return ''
+  return `缓存时间：${formatShortTimestamp(cs.cachedAt)}\n过期时间：${formatShortTimestamp(cs.expiresAt)}\n默认缓存 1 天，点击右侧「实时刷新」可立即从游戏服拉取最新数据`
+})
+
+async function fetchDetail(playerRoleId = 0, forceRefresh = false) {
   const roleId = selectedRoleId.value
+  const nodeId = activeNodeId.value
   if (!roleId) {
     detail.value = null
+    cacheStatus.value = null
     loadError.value = ''
     return
   }
+
+  const cached = readCachedRoleDetail(nodeId, roleId, playerRoleId)
+  if (!forceRefresh && cached && !cached.expired) {
+    detail.value = cached.data
+    selectedPlayerRoleId.value = cached.data.selected_player_role_id
+    cacheStatus.value = {
+      source: 'local',
+      cachedAt: cached.cachedAt,
+      expiresAt: cached.expiresAt,
+      staleFallback: false,
+    }
+    loadError.value = ''
+    return
+  }
+
+  if (!forceRefresh && cached && cached.expired) {
+    detail.value = cached.data
+    selectedPlayerRoleId.value = cached.data.selected_player_role_id
+    cacheStatus.value = {
+      source: 'local',
+      cachedAt: cached.cachedAt,
+      expiresAt: cached.expiresAt,
+      staleFallback: true,
+    }
+  } else if (!forceRefresh) {
+    detail.value = null
+    cacheStatus.value = null
+  }
+
   loading.value = true
   loadError.value = ''
   try {
-    const client = getClientForNode(activeNodeId.value)
-    const snap = await client.getRoleDetail(roleId, playerRoleId > 0 ? playerRoleId : undefined)
+    const client = getClientForNode(nodeId)
+    const snap = await client.getRoleDetail(
+      roleId,
+      playerRoleId > 0 ? playerRoleId : undefined,
+      forceRefresh,
+    )
     detail.value = snap
     selectedPlayerRoleId.value = snap.selected_player_role_id
-  } catch (err) {
-    if (err instanceof ApiError) {
-      loadError.value = err.message
-    } else {
-      loadError.value = err instanceof Error ? err.message : '拉取角色详细属性失败'
+    const timing = writeCachedRoleDetail(nodeId, roleId, playerRoleId, snap)
+    cacheStatus.value = {
+      source: snap.from_cache ? 'server_cache' : 'live',
+      cachedAt: timing.cachedAt,
+      expiresAt: timing.expiresAt,
+      staleFallback: false,
     }
+    if (forceRefresh) {
+      pushToast(`已从游戏服实时刷新「${snap.partner_name}」详细属性（缓存 1 天）`, 'ok', 2800)
+    }
+  } catch (err) {
+    const msg =
+      err instanceof ApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : '拉取角色详细属性失败'
+    loadError.value = detail.value ? `${msg}（当前展示上次缓存快照）` : msg
   } finally {
     loading.value = false
   }
@@ -160,14 +236,14 @@ function handleSelectRole(roleId: string) {
   selectedRoleId.value = roleId
   selectedPlayerRoleId.value = 0
   expandedAttrId.value = null
-  void fetchDetail(0)
+  void fetchDetail(0, false)
 }
 
 function handleSelectPartner(partner: RolePartnerSummary) {
   if (partner.player_role_id === selectedPlayerRoleId.value && detail.value) return
   selectedPlayerRoleId.value = partner.player_role_id
   expandedAttrId.value = null
-  void fetchDetail(partner.player_role_id)
+  void fetchDetail(partner.player_role_id, false)
 }
 
 watch(
@@ -177,6 +253,7 @@ watch(
     if (roles.length === 0) {
       selectedRoleId.value = ''
       detail.value = null
+      cacheStatus.value = null
       return
     }
     const desired =
@@ -188,9 +265,9 @@ watch(
     if (desired && desired !== selectedRoleId.value) {
       selectedRoleId.value = desired
       selectedPlayerRoleId.value = 0
-      void fetchDetail(0)
+      void fetchDetail(0, false)
     } else if (desired && !detail.value && !loading.value) {
-      void fetchDetail(selectedPlayerRoleId.value)
+      void fetchDetail(selectedPlayerRoleId.value, false)
     }
   },
   { immediate: true },
@@ -227,15 +304,27 @@ watch(
         <span v-else class="text-[12px]" style="color: var(--text-muted)">当前节点暂无角色</span>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
-        <span v-if="detail?.synced_at" class="font-mono-num text-[11px] hidden sm:inline" style="color: var(--text-muted)">
-          同步于 {{ detail.synced_at.replace('T', ' ').slice(11, 19) }}
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <span
+          v-if="cacheBadgeLabel"
+          class="font-mono-num text-[11px] px-2 py-1 rounded-md border"
+          :style="
+            cacheStatus?.staleFallback
+              ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+              : cacheStatus?.source === 'live'
+                ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+          "
+          :title="cacheBadgeTitle"
+        >
+          {{ cacheBadgeLabel }}
         </span>
         <button
           type="button"
           class="btn-primary !min-h-[34px] !px-3 !text-[12.5px]"
           :disabled="loading || !selectedRoleId"
-          @click="void fetchDetail(selectedPlayerRoleId)"
+          title="强制从游戏主服重新拉取最新数据并更新 1 天本地缓存"
+          @click="void fetchDetail(selectedPlayerRoleId, true)"
         >
           <Icon name="refresh" :size="14" :class="{ 'animate-spin': loading }" />
           <span>{{ loading ? '拉取中...' : '实时刷新' }}</span>
@@ -253,7 +342,7 @@ watch(
         <Icon name="alert" :size="16" />
         <span>{{ loadError }}</span>
       </div>
-      <button type="button" class="btn-secondary !min-h-[32px] !text-[12px]" @click="void fetchDetail(selectedPlayerRoleId)">
+      <button type="button" class="btn-secondary !min-h-[32px] !text-[12px]" @click="void fetchDetail(selectedPlayerRoleId, true)">
         重试
       </button>
     </div>

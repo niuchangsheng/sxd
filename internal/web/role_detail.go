@@ -107,6 +107,10 @@ type RoleDetailSnapshot struct {
 	Categories           []RoleAttrCategoryGroup `json:"categories"`
 	Partners             []RolePartnerSummary    `json:"partners"`
 	SyncedAt             string                  `json:"synced_at"`
+	FromCache            bool                    `json:"from_cache,omitempty"`
+	CachedAt             string                  `json:"cached_at,omitempty"`
+	ExpiresAt            string                  `json:"expires_at,omitempty"`
+	CacheTTLSec          int64                   `json:"cache_ttl_sec,omitempty"`
 }
 
 // RoleResourceWallet 角色基础货币与体力快照（展示在资源总览页顶部）。
@@ -155,12 +159,16 @@ type RoleResourcesSnapshot struct {
 	OpenCount     int                           `json:"open_count"`
 	OwnedCount    int                           `json:"owned_count"`
 	SyncedAt      string                        `json:"synced_at"`
+	FromCache     bool                          `json:"from_cache,omitempty"`
+	CachedAt      string                        `json:"cached_at,omitempty"`
+	ExpiresAt     string                        `json:"expires_at,omitempty"`
+	CacheTTLSec   int64                         `json:"cache_ttl_sec,omitempty"`
 }
 
 // RoleInspector 定义主角详细属性与资源总览的实时只读查询接口。
 type RoleInspector interface {
-	GetRoleDetail(ctx context.Context, roleID string, playerRoleID int32) (*RoleDetailSnapshot, error)
-	GetRoleResources(ctx context.Context, roleID string) (*RoleResourcesSnapshot, error)
+	GetRoleDetail(ctx context.Context, roleID string, playerRoleID int32, forceRefresh bool) (*RoleDetailSnapshot, error)
+	GetRoleResources(ctx context.Context, roleID string, forceRefresh bool) (*RoleResourcesSnapshot, error)
 }
 
 // SetRoleInspector 注册角色详细属性与资源总览查询控制器。
@@ -192,7 +200,8 @@ func (s *Server) handleRoleDetailGet(w http.ResponseWriter, r *http.Request) {
 		}
 		playerRoleID = int32(parsed)
 	}
-	snap, err := insp.GetRoleDetail(r.Context(), roleID, playerRoleID)
+	forceRefresh := isTruthyRefreshParam(r)
+	snap, err := insp.GetRoleDetail(r.Context(), roleID, playerRoleID, forceRefresh)
 	if err != nil {
 		writeInspectorError(w, err)
 		return
@@ -207,12 +216,24 @@ func (s *Server) handleRoleResourcesGet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	roleID := strings.TrimSpace(r.PathValue("roleID"))
-	snap, err := insp.GetRoleResources(r.Context(), roleID)
+	forceRefresh := isTruthyRefreshParam(r)
+	snap, err := insp.GetRoleResources(r.Context(), roleID, forceRefresh)
 	if err != nil {
 		writeInspectorError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func isTruthyRefreshParam(r *http.Request) bool {
+	q := r.URL.Query()
+	for _, key := range []string{"refresh", "force"} {
+		v := strings.ToLower(strings.TrimSpace(q.Get(key)))
+		if v == "1" || v == "true" || v == "yes" {
+			return true
+		}
+	}
+	return false
 }
 
 func writeInspectorError(w http.ResponseWriter, err error) {

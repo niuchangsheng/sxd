@@ -9,14 +9,16 @@ import (
 )
 
 type stubRoleInspector struct {
-	detail    *RoleDetailSnapshot
-	resources *RoleResourcesSnapshot
-	lastPRID  int32
-	err       error
+	detail      *RoleDetailSnapshot
+	resources   *RoleResourcesSnapshot
+	lastPRID    int32
+	lastRefresh bool
+	err         error
 }
 
-func (s *stubRoleInspector) GetRoleDetail(_ context.Context, roleID string, playerRoleID int32) (*RoleDetailSnapshot, error) {
+func (s *stubRoleInspector) GetRoleDetail(_ context.Context, roleID string, playerRoleID int32, forceRefresh bool) (*RoleDetailSnapshot, error) {
 	s.lastPRID = playerRoleID
+	s.lastRefresh = forceRefresh
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -25,7 +27,8 @@ func (s *stubRoleInspector) GetRoleDetail(_ context.Context, roleID string, play
 	return &cp, nil
 }
 
-func (s *stubRoleInspector) GetRoleResources(_ context.Context, roleID string) (*RoleResourcesSnapshot, error) {
+func (s *stubRoleInspector) GetRoleResources(_ context.Context, roleID string, forceRefresh bool) (*RoleResourcesSnapshot, error) {
+	s.lastRefresh = forceRefresh
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -63,14 +66,14 @@ func TestRoleDetailAndResourcesRoutes(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/resources", srv.handleRoleResourcesGet)
 
 	// 1. Detail with explicit player_role_id
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/roles/s0-test/detail?player_role_id=1002", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/roles/s0-test/detail?player_role_id=1002&refresh=1", nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("detail status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if stub.lastPRID != 1002 {
-		t.Fatalf("expected player_role_id=1002, got %d", stub.lastPRID)
+	if stub.lastPRID != 1002 || !stub.lastRefresh {
+		t.Fatalf("expected player_role_id=1002 refresh=true, got prid=%d refresh=%v", stub.lastPRID, stub.lastRefresh)
 	}
 	var detailGot RoleDetailSnapshot
 	if err := json.Unmarshal(rec.Body.Bytes(), &detailGot); err != nil {

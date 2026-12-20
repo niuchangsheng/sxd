@@ -1,10 +1,13 @@
 package app
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/web"
 )
 
 func TestBuildRoleDetailSnapshot(t *testing.T) {
@@ -116,5 +119,71 @@ func TestBuildRoleResourcesSnapshotSorting(t *testing.T) {
 	// Open items sorted before closed; within open, sort 1 (347) before sort 3 (1743)
 	if snap.Items[0].ItemID != 347 || snap.Items[1].ItemID != 1743 || snap.Items[2].ItemID != 1740 {
 		t.Fatalf("unexpected sort order: %+v", snap.Items)
+	}
+}
+
+func TestRoleInspectorCachePersistenceAndTTL(t *testing.T) {
+	dir := t.TempDir()
+	cachePath := dir + "/role_inspector_cache.json"
+
+	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	c1 := NewRoleDetailControllerWithCache(nil, nil, cachePath, 24*time.Hour)
+	c1.cache.nowFunc = func() time.Time { return now }
+
+	detailSnap := &web.RoleDetailSnapshot{
+		RoleID:               "s0-test",
+		CharacterName:        "遁一",
+		MainPlayerRoleID:     101,
+		SelectedPlayerRoleID: 101,
+		IsMainRole:           true,
+		PartnerName:          "遁一",
+		Level:                300,
+	}
+	resSnap := &web.RoleResourcesSnapshot{
+		RoleID:        "s0-test",
+		CharacterName: "遁一",
+		TotalCount:    317,
+		OwnedCount:    130,
+	}
+	c1.cache.PutDetail("s0-test", 0, detailSnap)
+	c1.cache.PutResources("s0-test", resSnap)
+
+	if detailSnap.FromCache || detailSnap.CacheTTLSec != 86400 {
+		t.Fatalf("expected fresh put metadata, got fromCache=%v ttl=%d", detailSnap.FromCache, detailSnap.CacheTTLSec)
+	}
+
+	// 新建实例从磁盘加载：12 小时后仍命中缓存（无需在线会话）
+	c2 := NewRoleDetailControllerWithCache(nil, nil, cachePath, 24*time.Hour)
+	c2.cache.nowFunc = func() time.Time { return now.Add(12 * time.Hour) }
+
+	gotDetail, err := c2.GetRoleDetail(context.Background(), "s0-test", 0, false)
+	if err != nil {
+		t.Fatalf("expected cached detail hit, got err: %v", err)
+	}
+	if !gotDetail.FromCache || gotDetail.PartnerName != "遁一" {
+		t.Fatalf("unexpected cached detail: %+v", gotDetail)
+	}
+	gotDetailByID, err := c2.GetRoleDetail(context.Background(), "s0-test", 101, false)
+	if err != nil || !gotDetailByID.FromCache {
+		t.Fatalf("expected cached detail hit by mainPlayerRoleID=101, got err=%v", err)
+	}
+
+	gotRes, err := c2.GetRoleResources(context.Background(), "s0-test", false)
+	if err != nil || !gotRes.FromCache || gotRes.OwnedCount != 130 {
+		t.Fatalf("expected cached resources hit, got res=%+v err=%v", gotRes, err)
+	}
+
+	// 强制刷新 (forceRefresh=true) 必须绕过缓存
+	if _, err := c2.GetRoleDetail(context.Background(), "s0-test", 0, true); err == nil {
+		t.Fatalf("expected forceRefresh=true to bypass cache")
+	}
+
+	// 超过 24 小时后过期，应不再命中缓存
+	c2.cache.nowFunc = func() time.Time { return now.Add(24*time.Hour + time.Second) }
+	if _, err := c2.GetRoleDetail(context.Background(), "s0-test", 0, false); err == nil {
+		t.Fatalf("expected expired detail cache miss")
+	}
+	if _, err := c2.GetRoleResources(context.Background(), "s0-test", false); err == nil {
+		t.Fatalf("expected expired resources cache miss")
 	}
 }

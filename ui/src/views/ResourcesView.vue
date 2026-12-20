@@ -3,7 +3,14 @@ import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { ApiError } from '@/lib/api'
 import { formatCoins, formatNumber } from '@/lib/format'
+import {
+  formatCacheRemaining,
+  formatShortTimestamp,
+  readCachedRoleResources,
+  writeCachedRoleResources,
+} from '@/lib/inspectorCache'
 import { activeNode, activeNodeId, getClientForNode } from '@/stores/nodes'
+import { pushToast } from '@/stores/toast'
 import type { RoleResourceItem, RoleResourcesSnapshot } from '@/types/api'
 
 const props = defineProps<{
@@ -14,6 +21,12 @@ const selectedRoleId = ref('')
 const loading = ref(false)
 const loadError = ref('')
 const snapshot = ref<RoleResourcesSnapshot | null>(null)
+const cacheStatus = ref<{
+  source: 'local' | 'server_cache' | 'live'
+  cachedAt: number
+  expiresAt: number
+  staleFallback: boolean
+} | null>(null)
 
 const activeCategory = ref<0 | 1 | 2 | 3>(0)
 const onlyOwned = ref(false)
@@ -103,24 +116,82 @@ function toggleExpand(item: RoleResourceItem) {
   expandedItemId.value = expandedItemId.value === item.item_id ? null : item.item_id
 }
 
-async function fetchResources() {
+const cacheBadgeLabel = computed(() => {
+  const cs = cacheStatus.value
+  if (!cs) return ''
+  const rem = formatCacheRemaining(cs.expiresAt)
+  if (cs.staleFallback) return `缓存已过期（${formatShortTimestamp(cs.cachedAt)}）`
+  if (cs.source === 'local') return `本地缓存 · ${rem}`
+  if (cs.source === 'server_cache') return `节点缓存 · ${rem}`
+  return `实时同步 · 1天有效`
+})
+
+const cacheBadgeTitle = computed(() => {
+  const cs = cacheStatus.value
+  if (!cs) return ''
+  return `缓存时间：${formatShortTimestamp(cs.cachedAt)}\n过期时间：${formatShortTimestamp(cs.expiresAt)}\n默认缓存 1 天，点击右侧「实时刷新」可立即从游戏服拉取最新数据`
+})
+
+async function fetchResources(forceRefresh = false) {
   const roleId = selectedRoleId.value
+  const nodeId = activeNodeId.value
   if (!roleId) {
     snapshot.value = null
+    cacheStatus.value = null
     loadError.value = ''
     return
   }
+
+  const cached = readCachedRoleResources(nodeId, roleId)
+  if (!forceRefresh && cached && !cached.expired) {
+    snapshot.value = cached.data
+    cacheStatus.value = {
+      source: 'local',
+      cachedAt: cached.cachedAt,
+      expiresAt: cached.expiresAt,
+      staleFallback: false,
+    }
+    loadError.value = ''
+    return
+  }
+
+  if (!forceRefresh && cached && cached.expired) {
+    snapshot.value = cached.data
+    cacheStatus.value = {
+      source: 'local',
+      cachedAt: cached.cachedAt,
+      expiresAt: cached.expiresAt,
+      staleFallback: true,
+    }
+  } else if (!forceRefresh) {
+    snapshot.value = null
+    cacheStatus.value = null
+  }
+
   loading.value = true
   loadError.value = ''
   try {
-    const client = getClientForNode(activeNodeId.value)
-    snapshot.value = await client.getRoleResources(roleId)
-  } catch (err) {
-    if (err instanceof ApiError) {
-      loadError.value = err.message
-    } else {
-      loadError.value = err instanceof Error ? err.message : '拉取资源总览失败'
+    const client = getClientForNode(nodeId)
+    const snap = await client.getRoleResources(roleId, forceRefresh)
+    snapshot.value = snap
+    const timing = writeCachedRoleResources(nodeId, roleId, snap)
+    cacheStatus.value = {
+      source: snap.from_cache ? 'server_cache' : 'live',
+      cachedAt: timing.cachedAt,
+      expiresAt: timing.expiresAt,
+      staleFallback: false,
     }
+    if (forceRefresh) {
+      pushToast(`已从游戏服实时刷新资源总览（缓存 1 天）`, 'ok', 2800)
+    }
+  } catch (err) {
+    const msg =
+      err instanceof ApiError
+        ? err.message
+        : err instanceof Error
+          ? err.message
+          : '拉取资源总览失败'
+    loadError.value = snapshot.value ? `${msg}（当前展示上次缓存快照）` : msg
   } finally {
     loading.value = false
   }
@@ -130,7 +201,7 @@ function handleSelectRole(roleId: string) {
   if (roleId === selectedRoleId.value && snapshot.value) return
   selectedRoleId.value = roleId
   expandedItemId.value = null
-  void fetchResources()
+  void fetchResources(false)
 }
 
 watch(
@@ -140,6 +211,7 @@ watch(
     if (roles.length === 0) {
       selectedRoleId.value = ''
       snapshot.value = null
+      cacheStatus.value = null
       return
     }
     const desired =
@@ -150,9 +222,9 @@ watch(
           : pickDefaultRoleId()
     if (desired && desired !== selectedRoleId.value) {
       selectedRoleId.value = desired
-      void fetchResources()
+      void fetchResources(false)
     } else if (desired && !snapshot.value && !loading.value) {
-      void fetchResources()
+      void fetchResources(false)
     }
   },
   { immediate: true },
@@ -189,15 +261,27 @@ watch(
         <span v-else class="text-[12px]" style="color: var(--text-muted)">当前节点暂无角色</span>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
-        <span v-if="snapshot?.synced_at" class="font-mono-num text-[11px] hidden sm:inline" style="color: var(--text-muted)">
-          同步于 {{ snapshot.synced_at.replace('T', ' ').slice(11, 19) }}
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <span
+          v-if="cacheBadgeLabel"
+          class="font-mono-num text-[11px] px-2 py-1 rounded-md border"
+          :style="
+            cacheStatus?.staleFallback
+              ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+              : cacheStatus?.source === 'live'
+                ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+          "
+          :title="cacheBadgeTitle"
+        >
+          {{ cacheBadgeLabel }}
         </span>
         <button
           type="button"
           class="btn-primary !min-h-[34px] !px-3 !text-[12.5px]"
           :disabled="loading || !selectedRoleId"
-          @click="void fetchResources()"
+          title="强制从游戏主服重新拉取最新数据并更新 1 天本地缓存"
+          @click="void fetchResources(true)"
         >
           <Icon name="refresh" :size="14" :class="{ 'animate-spin': loading }" />
           <span>{{ loading ? '拉取中...' : '实时刷新' }}</span>
@@ -215,7 +299,7 @@ watch(
         <Icon name="alert" :size="16" />
         <span>{{ loadError }}</span>
       </div>
-      <button type="button" class="btn-secondary !min-h-[32px] !text-[12px]" @click="void fetchResources()">
+      <button type="button" class="btn-secondary !min-h-[32px] !text-[12px]" @click="void fetchResources(true)">
         重试
       </button>
     </div>

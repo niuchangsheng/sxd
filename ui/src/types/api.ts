@@ -420,6 +420,10 @@ export interface RoleDetailSnapshot {
   categories: RoleAttrCategoryGroup[]
   partners: RolePartnerSummary[]
   synced_at: string
+  from_cache?: boolean
+  cached_at?: string
+  expires_at?: string
+  cache_ttl_sec?: number
 }
 
 export interface RoleResourceWallet {
@@ -464,4 +468,8 @@ export interface RoleResourcesSnapshot {
   open_count: number
   owned_count: number
   synced_at: string
+  from_cache?: boolean
+  cached_at?: string
+  expires_at?: string
+  cache_ttl_sec?: number
 }

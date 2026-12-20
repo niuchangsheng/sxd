@@ -11,6 +11,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
+	"sxd-pie-ng/internal/paths"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/web"
 )
@@ -34,13 +35,30 @@ const roleInspectorCallTimeout = 6 * time.Second
 type RoleDetailController struct {
 	sessions *SessionManager
 	dictRepo dictionary.Repository
+	cache    *roleInspectorCache
 }
 
-// NewRoleDetailController 创建角色详细属性与资源总览查询控制器。
+// NewRoleDetailController 创建角色详细属性与资源总览查询控制器（默认启用 1 天本地磁盘缓存）。
 func NewRoleDetailController(sessions *SessionManager, dictRepo dictionary.Repository) *RoleDetailController {
+	return NewRoleDetailControllerWithCache(
+		sessions,
+		dictRepo,
+		paths.RuntimeFile("role_inspector_cache.json"),
+		DefaultRoleInspectorCacheTTL,
+	)
+}
+
+// NewRoleDetailControllerWithCache 创建可自定义缓存路径与过期时间的查询控制器。
+func NewRoleDetailControllerWithCache(
+	sessions *SessionManager,
+	dictRepo dictionary.Repository,
+	cachePath string,
+	cacheTTL time.Duration,
+) *RoleDetailController {
 	return &RoleDetailController{
 		sessions: sessions,
 		dictRepo: dictRepo,
+		cache:    newRoleInspectorCache(cachePath, cacheTTL),
 	}
 }
 
@@ -60,7 +78,12 @@ func (c *RoleDetailController) lookupActiveSession(roleID string) (*client.RoleS
 
 // GetRoleDetail 实时拉取角色列表 (Mod 5/2) 与新版战斗详细属性 (Mod 5/20)，返回与游戏内「详细属性」完全对应的快照。
 // 当 requestedPlayerRoleID == 0 时默认查询主角；也可传入伙伴 player_role_id 切换查看伙伴详细属性。
-func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string, requestedPlayerRoleID int32) (*web.RoleDetailSnapshot, error) {
+func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string, requestedPlayerRoleID int32, forceRefresh bool) (*web.RoleDetailSnapshot, error) {
+	if !forceRefresh && c.cache != nil {
+		if cached, ok := c.cache.GetDetail(roleID, requestedPlayerRoleID); ok {
+			return cached, nil
+		}
+	}
 	sess, err := c.lookupActiveSession(roleID)
 	if err != nil {
 		return nil, err
@@ -134,7 +157,11 @@ func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string,
 		return nil, fmt.Errorf("解析角色详细属性失败: %w", err)
 	}
 
-	return buildRoleDetailSnapshot(roleID, ps, roleList, warAttr, mainPRID, targetPRID), nil
+	snap := buildRoleDetailSnapshot(roleID, ps, roleList, warAttr, mainPRID, targetPRID)
+	if c.cache != nil {
+		c.cache.PutDetail(roleID, requestedPlayerRoleID, snap)
+	}
+	return snap, nil
 }
 
 func resolveMainPlayerRoleID(roleList *protocol.RoleListResponse, fallback int32) int32 {
@@ -449,7 +476,12 @@ func buildAttrCategories(rawAttrs []protocol.RoleWarAttrEntry) []web.RoleAttrCat
 }
 
 // GetRoleResources 实时调用 Mod 556/1 (get_panel_info) 拉取角色资源总览，并与官方 317 项目录及 gamedata.db 道具词典合并。
-func (c *RoleDetailController) GetRoleResources(ctx context.Context, roleID string) (*web.RoleResourcesSnapshot, error) {
+func (c *RoleDetailController) GetRoleResources(ctx context.Context, roleID string, forceRefresh bool) (*web.RoleResourcesSnapshot, error) {
+	if !forceRefresh && c.cache != nil {
+		if cached, ok := c.cache.GetResources(roleID); ok {
+			return cached, nil
+		}
+	}
 	sess, err := c.lookupActiveSession(roleID)
 	if err != nil {
 		return nil, err
@@ -470,7 +502,11 @@ func (c *RoleDetailController) GetRoleResources(ctx context.Context, roleID stri
 		return nil, fmt.Errorf("解析资源总览失败: %w", err)
 	}
 
-	return c.buildRoleResourcesSnapshot(roleID, sess.GetPlayerState(), rows), nil
+	snap := c.buildRoleResourcesSnapshot(roleID, sess.GetPlayerState(), rows)
+	if c.cache != nil {
+		c.cache.PutResources(roleID, snap)
+	}
+	return snap, nil
 }
 
 func (c *RoleDetailController) buildRoleResourcesSnapshot(

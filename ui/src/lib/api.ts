@@ -131,11 +131,19 @@ export class NodeApiClient {
     )
   }
 
-  getRoleDetail(roleID: string, playerRoleID?: number): Promise<RoleDetailSnapshot> {
-    const qs =
-      playerRoleID && playerRoleID > 0
-        ? `?player_role_id=${encodeURIComponent(String(playerRoleID))}`
-        : ''
+  getRoleDetail(
+    roleID: string,
+    playerRoleID?: number,
+    forceRefresh = false,
+  ): Promise<RoleDetailSnapshot> {
+    const sp = new URLSearchParams()
+    if (playerRoleID && playerRoleID > 0) {
+      sp.set('player_role_id', String(playerRoleID))
+    }
+    if (forceRefresh) {
+      sp.set('refresh', '1')
+    }
+    const qs = sp.toString() ? `?${sp.toString()}` : ''
     return this.request<RoleDetailSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/detail${qs}`,
       {},
@@ -143,9 +151,10 @@ export class NodeApiClient {
     )
   }
 
-  getRoleResources(roleID: string): Promise<RoleResourcesSnapshot> {
+  getRoleResources(roleID: string, forceRefresh = false): Promise<RoleResourcesSnapshot> {
+    const qs = forceRefresh ? '?refresh=1' : ''
     return this.request<RoleResourcesSnapshot>(
-      `/api/v1/roles/${encodeURIComponent(roleID)}/resources`,
+      `/api/v1/roles/${encodeURIComponent(roleID)}/resources${qs}`,
       {},
       12000,
     )
