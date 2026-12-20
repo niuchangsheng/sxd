@@ -10,7 +10,7 @@ import (
 	"sxd-pie-ng/internal/web"
 )
 
-// ShopCatalog 基于本地 gamedata.db、官方静态表与动态商店实时缓存实现全 11 座商店商品搜索。
+// ShopCatalog 基于本地 gamedata.db、官方静态表与动态商店实时缓存实现全 12 座商店商品搜索。
 type ShopCatalog struct {
 	repo dictionary.Repository
 }
@@ -286,6 +286,35 @@ func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) 
 			PriceUnit:  "圣盟贡献",
 			Currency:   "union_contribute",
 		})
+	}
+
+	// 13. 琳琅阁（Mod 651，42 项铜钱商品 + 仅元宝档锁定参照）
+	for _, g := range protocol.LinlangPavilionCatalog {
+		name := g.Name
+		if name == "" || strings.HasPrefix(name, "道具 #") {
+			name = c.lookupItemName(g.ItemID)
+		}
+		info := web.ShopItemInfo{
+			ID:         130000 + g.SlotID,
+			ItemID:     g.ItemID,
+			Name:       name,
+			Tab:        "琳琅阁",
+			ItemCount:  g.ItemNum,
+			ItemNum:    1,
+			IsMaxLimit: true,
+			Price:      g.CostItemNum,
+		}
+		if g.CostItemID == protocol.LinlangCostCoinItemID {
+			info.CoinPrice = g.CostItemNum
+			info.PriceUnit = "铜钱"
+			info.Currency = "coin"
+		} else {
+			info.IngotPrice = g.CostItemNum
+			info.IngotOnly = true
+			info.PriceUnit = "元宝"
+			info.Currency = "ingot"
+		}
+		appendIfMatch(info)
 	}
 
 	return out, nil

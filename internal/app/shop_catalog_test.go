@@ -6,7 +6,7 @@ import (
 	"sxd-pie-ng/internal/protocol"
 )
 
-func TestShopCatalogIncludesAllElevenShops(t *testing.T) {
+func TestShopCatalogIncludesAllTwelveShops(t *testing.T) {
 	protocol.UpdateCachedSaSuperSportGoods(nil)
 	protocol.UpdateCachedSaUnionShopGoods(nil)
 	t.Cleanup(func() {
@@ -19,9 +19,26 @@ func TestShopCatalogIncludesAllElevenShops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchShopItems empty failed: %v", err)
 	}
-	// 13 限购 + 9 仙盟功勋 + 9 群盟会 + 19 云游 + 9 界渊 + 28 无尽龙域 + 14 山海 + 13 荣誉 + 60 仙盟商店 = 174
-	if len(all) != 174 {
-		t.Fatalf("expected 174 static non-db shop items when repo=nil, got %d", len(all))
+	// 13 限购 + 9 仙盟功勋 + 9 群盟会 + 19 云游 + 9 界渊 + 28 无尽龙域 + 14 山海 + 13 荣誉 + 60 仙盟商店 + 62 琳琅阁 = 236
+	if len(all) != 236 {
+		t.Fatalf("expected 236 static non-db shop items when repo=nil, got %d", len(all))
+	}
+
+	// 验证琳琅阁 62 项：42 项铜钱档 + 20 项元宝档强制锁定 ingot_only=true
+	linlang, err := cat.SearchShopItems("琳琅阁")
+	if err != nil || len(linlang) != 62 {
+		t.Fatalf("expected 62 琳琅阁 items, got %d err=%v", len(linlang), err)
+	}
+	llCoin, llIngot := 0, 0
+	for _, it := range linlang {
+		if it.IngotOnly {
+			llIngot++
+		} else if it.Currency == "coin" {
+			llCoin++
+		}
+	}
+	if llCoin != 42 || llIngot != 20 {
+		t.Fatalf("unexpected 琳琅阁 currency split: coin=%d ingot=%d", llCoin, llIngot)
 	}
 
 	// 验证云游商店 19 项中有 10 项元宝档强制锁定 ingot_only=true

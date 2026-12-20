@@ -21,8 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"log/slog"
+	"strings"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -222,6 +222,19 @@ func cooldownUntilDailyReset(reason string) error {
 	return scheduler.NewCooldown(d, reason)
 }
 
+func cooldownUntilShopWindow(nextRefresh time.Time, reason string) error {
+	d := time.Until(scheduler.NextDailyReset(time.Now()))
+	if !nextRefresh.IsZero() {
+		if d2 := time.Until(nextRefresh.Add(30 * time.Second)); d2 >= 5*time.Minute && d2 < d {
+			d = d2
+		}
+	}
+	if d < time.Minute {
+		d = time.Minute
+	}
+	return scheduler.NewCooldown(d, reason)
+}
+
 type daoyuanShopSkippedIngot struct {
 	shop       string
 	index      int8
@@ -234,6 +247,7 @@ type daoyuanShopRunState struct {
 	totalBought              int
 	skippedByCurrency        int
 	anyTabResponded          bool
+	pendingNoCoin            bool
 	pendingNoDaoYuan         bool
 	pendingNoYellowJade      bool
 	pendingNoHonor           bool
@@ -246,11 +260,12 @@ type daoyuanShopRunState struct {
 	pendingNoUnionContribute bool
 	minFailedDaoYuan         int32
 	minFailedYellowJade      int32
-	deniedMinVIP     int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
-	ingotAbort       bool
-	hasNonIngot      map[int32]bool
-	skippedIngot     []daoyuanShopSkippedIngot
-	progressItems    []scheduler.ProgressItem
+	deniedMinVIP             int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
+	ingotAbort               bool
+	hasNonIngot              map[int32]bool
+	skippedIngot             []daoyuanShopSkippedIngot
+	nextLinlangRefreshAt     time.Time
+	progressItems            []scheduler.ProgressItem
 }
 
 func (st *daoyuanShopRunState) addItemProgress(shop string, itemID int32, name, status, detail string) {
@@ -311,6 +326,9 @@ func (st *daoyuanShopRunState) isVIPDenied(needVIP int) bool {
 
 func (st *daoyuanShopRunState) lackList() []string {
 	var lacks []string
+	if st.pendingNoCoin {
+		lacks = append(lacks, "铜钱")
+	}
 	if st.pendingNoDaoYuan {
 		lacks = append(lacks, "道源")
 	}
@@ -541,6 +559,18 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return cooldownUntilDailyReset("云游商店意外触发元宝校验，停止购买")
 			}
 
+			// Phase 1E: 琳琅阁（Mod 651/0-2, 主服协议，仅铜钱 cost_item_id=1747 + 免费刷新，严禁元宝）
+			linlangDict := cfg.DictRepo
+			if linlangDict == nil {
+				linlangDict = dictionary.Default()
+			}
+			if err := runLinlangPavilionShop(ctx, session, call, cfg.Items, allowCoin, linlangDict, &sharedState); err != nil {
+				return err
+			}
+			if sharedState.ingotAbort {
+				return cooldownUntilDailyReset("琳琅阁意外触发元宝校验，停止购买")
+			}
+
 			// Phase 1C: 仙界竞技场荣誉商店（Mod 214/5-6，主服优先，无回包时在跨服阶段重试）
 			arenaResponded, err := runStArenaShop(ctx, session, call, cfg.Items, allowArenaExploit, &sharedState)
 			if err != nil {
@@ -575,7 +605,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 					}
 				}
 				scheduler.ReportCompleted(ctx, summary, sharedState.progressItems...)
-				return cooldownUntilDailyReset(summary)
+				return cooldownUntilShopWindow(sharedState.nextLinlangRefreshAt, summary)
 			}
 
 			unionOpen := true
@@ -622,8 +652,6 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 
 			ps := session.GetPlayerState()
 			vipKnown := session.PlayerStateSynced() || ps.Level > 0 || ps.VIP > 0
-
-
 
 			// buyByStock 按服务端剩余库存直接发起购买；若一次买全量返回道缘不足且库存 > 1，
 			// 则自动降级为每次买 1 份，尽量买下当前道缘可负担的份数。
@@ -1267,7 +1295,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						"allow_union_contribute", allowUnionContribute)
 				}
 				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
-				return st.totalBought, cooldownUntilDailyReset(summary)
+				return st.totalBought, cooldownUntilShopWindow(st.nextLinlangRefreshAt, summary)
 			}
 
 			// 圣域协议优先走圣域独立长连接，不可用时回退主服。

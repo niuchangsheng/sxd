@@ -44,7 +44,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
-		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 11 座可访问商店 (道缘/VIP、限购商城、云游、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
+		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 12 座可访问商店 (道缘/VIP、限购商城、云游、琳琅阁、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
 		{ID: "destiny_sword", Name: "飞剑", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键淬炼飞剑剑意 (不消耗元宝)", DefaultOn: true},
@@ -173,25 +173,25 @@ func GetAllDefinitions() []RoutineDefinition {
 
 // RegistryFactory 构建并注册所有玩法的统一工厂。
 type RegistryFactory struct {
-	qaEngine          qa.Engine
-	dictRepo          dictionary.Repository
-	dungeonCfg        dungeon.SweepConfig
-	sixRealmsCfg      dungeon.SixRealmsConfig
-	beelzebubCfg      dungeon.BeelzebubTrialsConfig
-	trainingCfg       dungeon.TrainingRoomConfig
-	jieyuanCfg        social.JieYuanBoxConfig
-	blessingCfg       social.FactionBlessingConfig
-	factionWheelCfg   social.FactionLuckyWheelConfig
-	chatRoomCfg       social.ServerChatRoomConfig
-	treasureCfg       minigame.TreasureHouseConfig
-	luckyCfg          minigame.LuckyStarConfig
+	qaEngine             qa.Engine
+	dictRepo             dictionary.Repository
+	dungeonCfg           dungeon.SweepConfig
+	sixRealmsCfg         dungeon.SixRealmsConfig
+	beelzebubCfg         dungeon.BeelzebubTrialsConfig
+	trainingCfg          dungeon.TrainingRoomConfig
+	jieyuanCfg           social.JieYuanBoxConfig
+	blessingCfg          social.FactionBlessingConfig
+	factionWheelCfg      social.FactionLuckyWheelConfig
+	chatRoomCfg          social.ServerChatRoomConfig
+	treasureCfg          minigame.TreasureHouseConfig
+	luckyCfg             minigame.LuckyStarConfig
 	masterPracticeCfg    minigame.MasterPracticeConfig
 	phantomGemLotteryCfg minigame.PhantomGemLotteryConfig
 	pilgrimageCfg        farming.PilgrimageConfig
-	spiritPoolCfg     farming.SpiritPoolConfig
-	onlineGiftCfg daily.OnlineGiftConfig
-	shopCfg       daily.ShopConfig
-	coinOnly      bool
+	spiritPoolCfg        farming.SpiritPoolConfig
+	onlineGiftCfg        daily.OnlineGiftConfig
+	shopCfg              daily.ShopConfig
+	coinOnly             bool
 }
 
 // NewRegistryFactory 创建注册工厂实例。
@@ -199,23 +199,23 @@ func NewRegistryFactory(qaEngine qa.Engine, dictRepo dictionary.Repository) *Reg
 	cfg := dungeon.DefaultSweepConfig()
 	cfg.PreferPracticeQuickly = true
 	return &RegistryFactory{
-		qaEngine:          qaEngine,
-		dictRepo:          dictRepo,
-		dungeonCfg:        cfg,
-		sixRealmsCfg:      dungeon.DefaultSixRealmsConfig(),
-		beelzebubCfg:      dungeon.DefaultBeelzebubTrialsConfig(),
-		trainingCfg:       dungeon.DefaultTrainingRoomConfig(),
-		jieyuanCfg:        social.DefaultJieYuanBoxConfig(),
-		blessingCfg:       social.DefaultFactionBlessingConfig(),
-		factionWheelCfg:   social.DefaultFactionLuckyWheelConfig(),
-		chatRoomCfg:       social.DefaultServerChatRoomConfig(),
-		treasureCfg:       minigame.DefaultTreasureHouseConfig(),
-		luckyCfg:          minigame.DefaultLuckyStarConfig(),
+		qaEngine:             qaEngine,
+		dictRepo:             dictRepo,
+		dungeonCfg:           cfg,
+		sixRealmsCfg:         dungeon.DefaultSixRealmsConfig(),
+		beelzebubCfg:         dungeon.DefaultBeelzebubTrialsConfig(),
+		trainingCfg:          dungeon.DefaultTrainingRoomConfig(),
+		jieyuanCfg:           social.DefaultJieYuanBoxConfig(),
+		blessingCfg:          social.DefaultFactionBlessingConfig(),
+		factionWheelCfg:      social.DefaultFactionLuckyWheelConfig(),
+		chatRoomCfg:          social.DefaultServerChatRoomConfig(),
+		treasureCfg:          minigame.DefaultTreasureHouseConfig(),
+		luckyCfg:             minigame.DefaultLuckyStarConfig(),
 		masterPracticeCfg:    minigame.DefaultMasterPracticeConfig(),
 		phantomGemLotteryCfg: minigame.DefaultPhantomGemLotteryConfig(),
 		pilgrimageCfg:        farming.DefaultPilgrimageConfig(),
-		spiritPoolCfg:     farming.DefaultSpiritPoolConfig(),
-		onlineGiftCfg:     daily.DefaultOnlineGiftConfig(),
+		spiritPoolCfg:        farming.DefaultSpiritPoolConfig(),
+		onlineGiftCfg:        daily.DefaultOnlineGiftConfig(),
 		shopCfg: func() daily.ShopConfig {
 			c := daily.DefaultShopConfig()
 			c.DictRepo = dictRepo

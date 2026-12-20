@@ -69,6 +69,7 @@ const SHOP_TABS = [
   'VIP8',
   '限购商城',
   '云游商店',
+  '琳琅阁',
   '圣域竞技场',
   '界渊商店',
   '无尽龙域',
@@ -1066,7 +1067,7 @@ function handleExportYaml() {
               商店统一购买清单与独立货币开关
             </h2>
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-              统一覆盖全部 <strong>11 座商店</strong>（道缘/VIP、限购商城、云游、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店）；11 种非元宝货币可任意独立组合，元宝档始终加锁不可勾选。
+              统一覆盖全部 <strong>12 座商店</strong>（道缘/VIP、限购商城、云游、琳琅阁、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店）；11 种非元宝货币可任意独立组合，元宝档始终加锁不可勾选。
             </p>
           </div>
           <button
@@ -1241,7 +1242,7 @@ function handleExportYaml() {
               v-model="shopQuery"
               type="search"
               class="field-input !pl-9"
-              placeholder="搜索商品名、页签、货币（如 云游/山海/界渊/龙域/荣誉/卡魂）或 item_id"
+              placeholder="搜索商品名、页签、货币（如 琳琅阁/云游/山海/界渊/龙域/荣誉/卡魂）或 item_id"
             />
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
@@ -1355,9 +1356,11 @@ function handleExportYaml() {
                     {{
                       it.tab === '限购商城'
                         ? `每周限购 ${it.item_num} 份`
-                        : it.tab === '仙盟功勋' || it.tab === '群盟会商店'
-                          ? `限购 ${it.item_num} 份`
-                          : `限购 ${it.item_num} 次 × ${it.item_count}`
+                        : it.tab === '琳琅阁'
+                          ? `刷新货架 × ${it.item_count}（最高 4 折）`
+                          : it.tab === '仙盟功勋' || it.tab === '群盟会商店'
+                            ? `限购 ${it.item_num} 份`
+                            : `限购 ${it.item_num} 次 × ${it.item_count}`
                     }}
                   </span>
                 </div>

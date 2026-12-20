@@ -35,7 +35,7 @@ export const CURRENCY_META: Record<
   coin: {
     label: '金币 / 铜钱',
     shortLabel: '铜钱',
-    desc: '道缘/VIP 商店与云游商店的铜钱档商品',
+    desc: '道缘/VIP 商店、云游商店与琳琅阁的铜钱档商品',
   },
   daoyuan: {
     label: '道源 / 道缘',

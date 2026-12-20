@@ -278,7 +278,7 @@ func NewRegistryFactory(
 	allowUnionContribute := sc.AllowUnionContribute()
 	factory.SetAllowDaoYuan(allowDaoYuan)
 
-	// 13. 通用商店全 11 座商店统一购买配置（严守 0 元宝红线）
+	// 13. 通用商店全 12 座商店统一购买配置（严守 0 元宝红线）
 	shopCfg := daily.DefaultShopConfig()
 	shopCfg.AllowCoin = &allowCoin
 	shopCfg.AllowDaoYuan = &allowDaoYuan

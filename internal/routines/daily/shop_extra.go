@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
@@ -985,4 +986,207 @@ func runSaUnionShop(
 		}
 	}
 	return true, nil
+}
+
+func hasLinlangCoinTargets(items []int32) bool {
+	for _, id := range items {
+		if protocol.LinlangCoinItemSet[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// 9. 琳琅阁（Mod 651/0-2，主服协议，仅铜钱 cost_item_id=1747，严禁元宝购买与元宝刷新）
+// ---------------------------------------------------------------------------
+func runLinlangPavilionShop(
+	ctx context.Context,
+	s *client.RoleSession,
+	call shopCallFn,
+	items []int32,
+	allowCoin bool,
+	dictRepo dictionary.Repository,
+	st *daoyuanShopRunState,
+) error {
+	if !hasLinlangCoinTargets(items) {
+		return nil
+	}
+	want := makeItemSet(items)
+	if !allowCoin {
+		for _, id := range items {
+			if protocol.LinlangCoinItemSet[id] {
+				st.skippedByCurrency++
+				st.addItemProgress("琳琅阁", id, lookupDictItemName(dictRepo, id), "skipped", "未开启金币/铜钱开关跳过")
+			}
+		}
+		return nil
+	}
+
+	const maxRefreshRounds = 6
+	matchedTargetOnShelf := false
+	lastShelfCount := 0
+	lastCoinShelfCount := 0
+	lastLinLangLing := int32(0)
+	for round := 0; round < maxRefreshRounds; round++ {
+		if st.ingotAbort || st.pendingNoCoin {
+			break
+		}
+		resp := call(s, protocol.BuildLinlangOpenPanelPacket(), protocol.ActionIDLinlangOpenPanel)
+		if resp == nil {
+			if round == 0 {
+				slog.Debug("琳琅阁面板无回包（功能可能未开放）", "role_id", s.RoleID())
+			}
+			return nil
+		}
+		panel, err := protocol.ParseLinlangOpenPanel(resp.Payload)
+		if err != nil {
+			slog.Warn("解析琳琅阁面板失败", "role_id", s.RoleID(), "err", err)
+			return nil
+		}
+		st.anyTabResponded = true
+
+		now := time.Now()
+		if panel.RefreshTime > 0 {
+			var nextAt time.Time
+			if panel.RefreshTime > 1_000_000_000 {
+				nextAt = time.Unix(int64(panel.RefreshTime), 0)
+			} else if panel.RefreshTime < 86400 {
+				nextAt = now.Add(time.Duration(panel.RefreshTime) * time.Second)
+			}
+			if !nextAt.IsZero() && nextAt.After(now) {
+				if st.nextLinlangRefreshAt.IsZero() || nextAt.Before(st.nextLinlangRefreshAt) {
+					st.nextLinlangRefreshAt = nextAt
+				}
+			}
+		}
+
+		slog.Info("琳琅阁面板",
+			"role_id", s.RoleID(),
+			"round", round+1,
+			"heaven", panel.TongTianTowerHeaven,
+			"items", len(panel.Items),
+			"free_refresh", panel.FreeRefreshCount,
+			"lin_lang_ling", panel.LinLangLing,
+			"ingot_refresh", panel.IngotRefreshCount,
+			"refresh_time", panel.RefreshTime,
+			"free_expire_time", panel.FreeExpireTime)
+
+		lastShelfCount = len(panel.Items)
+		lastLinLangLing = panel.LinLangLing
+		coinShelfHere := 0
+		for _, entry := range panel.Items {
+			if r, ok := protocol.ResolveLinlangShelfItem(entry); ok && r.IsCoin {
+				coinShelfHere++
+			}
+		}
+		lastCoinShelfCount = coinShelfHere
+
+		for _, entry := range panel.Items {
+			if st.ingotAbort || st.pendingNoCoin {
+				break
+			}
+			resolved, ok := protocol.ResolveLinlangShelfItem(entry)
+			if !ok {
+				continue
+			}
+			if !want[resolved.Slot.ItemID] {
+				continue
+			}
+			matchedTargetOnShelf = true
+			name := lookupDictItemName(dictRepo, resolved.Slot.ItemID)
+			// 严守 0 元宝红线：仅允许 cost_item_id == 1747 (铜钱)，其余一律硬拦截
+			if !resolved.IsCoin || resolved.IsIngot {
+				st.recordSkippedIngot("琳琅阁", 0, resolved.Slot.ItemID, name, int32(resolved.ActualCost))
+				continue
+			}
+			st.markNonIngot(resolved.Slot.ItemID)
+			if resolved.IsBuy {
+				st.addItemProgress("琳琅阁", resolved.Slot.ItemID, name, "done",
+					fmt.Sprintf("本轮已购（%d 铜钱，%d折）", resolved.ActualCost, resolved.Discount/10))
+				continue
+			}
+
+			bResp := call(s, protocol.BuildLinlangBuyItemPacket(resolved.Slot.ID), protocol.ActionIDLinlangBuyItem)
+			if bResp == nil {
+				break
+			}
+			code, rErr := protocol.ParseLinlangBuyResult(bResp.Payload)
+			if rErr != nil {
+				slog.Warn("解析琳琅阁购买结果失败", "role_id", s.RoleID(), "slot_id", resolved.Slot.ID, "err", rErr)
+				continue
+			}
+			switch code {
+			case protocol.LinlangResultSuccess:
+				st.totalBought++
+				slog.Info("琳琅阁铜钱购买成功",
+					"role_id", s.RoleID(),
+					"slot_id", resolved.Slot.ID,
+					"item_id", resolved.Slot.ItemID,
+					"name", name,
+					"count", resolved.Slot.ItemNum,
+					"coin_price", resolved.ActualCost,
+					"discount", resolved.Discount)
+				st.addItemProgress("琳琅阁", resolved.Slot.ItemID, name, "done",
+					fmt.Sprintf("购入 ×%d（%d 铜钱，%d折）", resolved.Slot.ItemNum, resolved.ActualCost, resolved.Discount/10))
+			case protocol.LinlangResultNotEnoughIngot:
+				slog.Warn("琳琅阁意外返回元宝不足，立即停止以遵守元宝红线",
+					"role_id", s.RoleID(), "slot_id", resolved.Slot.ID, "item_id", resolved.Slot.ItemID, "name", name)
+				st.ingotAbort = true
+			case protocol.LinlangResultNotEnoughCoin:
+				st.pendingNoCoin = true
+				st.addItemProgress("琳琅阁", resolved.Slot.ItemID, name, "blocked",
+					fmt.Sprintf("铜钱不足（需 %d 铜钱）", resolved.ActualCost))
+			case protocol.LinlangResultPackFull:
+				st.addItemProgress("琳琅阁", resolved.Slot.ItemID, name, "blocked", "背包已满")
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusWaitingResource,
+					Summary:    fmt.Sprintf("背包已满，琳琅阁购买暂停（本次已购 %d 份）", st.totalBought),
+					Items:      st.progressItems,
+				})
+				return scheduler.ErrBagFull
+			case protocol.LinlangResultIsBuy:
+				// 已购，跳过
+			default:
+				slog.Info("琳琅阁购买未成功，跳过该货位",
+					"role_id", s.RoleID(), "slot_id", resolved.Slot.ID, "item_id", resolved.Slot.ItemID,
+					"name", name, "result", code, "result_text", protocol.LinlangResultText(code))
+			}
+		}
+
+		if st.ingotAbort || st.pendingNoCoin {
+			break
+		}
+		// 严守 0 元宝红线：仅在存在明确免费刷新次数或琳琅特权未过期(留60秒安全余量)时执行刷新；
+		// 绝不消耗元宝刷新，也不擅自消耗玩家的琳琅令道具。
+		hasGuaranteedFreeRefresh := panel.FreeRefreshCount > 0 ||
+			(panel.FreeExpireTime > int32(now.Unix())+60 && panel.IngotRefreshCount > 0)
+		if !hasGuaranteedFreeRefresh {
+			break
+		}
+		rResp := call(s, protocol.BuildLinlangRefreshPacket(), protocol.ActionIDLinlangRefreshItem)
+		if rResp == nil {
+			break
+		}
+		rCode, rErr := protocol.ParseLinlangRefreshResult(rResp.Payload)
+		if rErr != nil {
+			break
+		}
+		if rCode == protocol.LinlangResultNotEnoughIngot {
+			slog.Warn("琳琅阁刷新意外返回元宝不足，立即中止以遵守元宝红线", "role_id", s.RoleID())
+			st.ingotAbort = true
+			break
+		}
+		if rCode != protocol.LinlangResultSuccess {
+			slog.Info("琳琅阁免费刷新结束", "role_id", s.RoleID(), "result", rCode, "result_text", protocol.LinlangResultText(rCode))
+			break
+		}
+		slog.Info("琳琅阁免费刷新成功，继续巡检新货架",
+			"role_id", s.RoleID(), "round", round+1, "free_refresh_before", panel.FreeRefreshCount)
+	}
+	if !matchedTargetOnShelf && lastShelfCount > 0 {
+		st.addItemProgress("琳琅阁", 0, "本轮货架巡检", "done",
+			fmt.Sprintf("共 %d 项（铜钱档 %d 项），暂未刷出清单目标（琳琅令 %d）", lastShelfCount, lastCoinShelfCount, lastLinLangLing))
+	}
+	return nil
 }
