@@ -181,3 +181,68 @@ export function requestAndroidBatteryExemption(): void {
 export function openAndroidAppSettings(): void {
   window.sxdAndroid?.openAppSettings()
 }
+
+export interface AndroidQrScanResult {
+  ok: boolean
+  content?: string
+  error?: string
+  cancelled?: boolean
+}
+
+export function isAndroidQrSupported(): boolean {
+  const bridge = window.sxdAndroid
+  return Boolean(
+    bridge &&
+      typeof bridge.scanQrCode === 'function' &&
+      (androidInfo.value?.qr_scan_supported ?? true),
+  )
+}
+
+function invokeNativeQr(action: 'camera' | 'gallery'): Promise<AndroidQrScanResult> {
+  const bridge = window.sxdAndroid
+  const fn = action === 'camera' ? bridge?.scanQrCode : bridge?.pickQrImageFromGallery
+  if (!fn) {
+    return Promise.resolve({
+      ok: false,
+      error: '当前版本客户端不支持原生扫码，请升级到最新 Android APK',
+    })
+  }
+
+  return new Promise<AndroidQrScanResult>((resolve) => {
+    let settled = false
+    const finish = (res: AndroidQrScanResult) => {
+      if (settled) return
+      settled = true
+      window.removeEventListener('sxd-android-qr', onEvent)
+      window.clearTimeout(timer)
+      resolve(res)
+    }
+
+    const onEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<AndroidQrScanResult>).detail
+      finish(detail || { ok: false, error: '未收到扫码结果' })
+    }
+
+    const timer = window.setTimeout(() => {
+      finish({ ok: false, cancelled: true })
+    }, 180_000)
+
+    window.addEventListener('sxd-android-qr', onEvent)
+    try {
+      fn.call(bridge)
+    } catch (err) {
+      finish({
+        ok: false,
+        error: err instanceof Error ? err.message : '唤起扫码组件失败',
+      })
+    }
+  })
+}
+
+export function scanAndroidQrCode(): Promise<AndroidQrScanResult> {
+  return invokeNativeQr('camera')
+}
+
+export function pickAndroidQrImage(): Promise<AndroidQrScanResult> {
+  return invokeNativeQr('gallery')
+}

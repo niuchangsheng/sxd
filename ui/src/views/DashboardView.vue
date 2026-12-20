@@ -4,11 +4,14 @@ import Icon from '@/components/Icon.vue'
 import RoleBagDrawer from '@/components/RoleBagDrawer.vue'
 import RoleCard from '@/components/RoleCard.vue'
 import { formatDelta, formatDuration, formatNumber } from '@/lib/format'
+import { parseNodeQrPayload } from '@/lib/nodeQr'
+import { androidInfo, isAndroidQrSupported, scanAndroidQrCode } from '@/stores/android'
 import {
   activeNodeId,
   aggregatedIngotStatus,
   aggregatedRoles,
   getClientForNode,
+  importNodesFromQr,
   isSyncingAll,
   orderedNodes,
   refreshAllNodes,
@@ -26,6 +29,33 @@ const scope = ref<'all' | string>('all')
 const showAuditRecords = ref(false)
 const reconnectingMap = reactive<Record<string, boolean>>({})
 const bagDrawerTarget = ref<{ nodeId: string; roleId: string } | null>(null)
+const qrScanning = ref(false)
+const canNativeQrScan = computed(() => Boolean(androidInfo.value) && isAndroidQrSupported())
+
+async function handleQuickScanNode() {
+  qrScanning.value = true
+  try {
+    const res = await scanAndroidQrCode()
+    if (res.cancelled) return
+    if (!res.ok || !res.content) {
+      pushToast(res.error || '未能识别二维码内容', 'warn', 4500)
+      return
+    }
+    const parsed = parseNodeQrPayload(res.content)
+    if (!parsed.ok) {
+      pushToast(parsed.error, 'danger', 5000)
+      return
+    }
+    const { added, updated } = importNodesFromQr(parsed.nodes)
+    const names = parsed.nodes.map((n) => n.label).join('、')
+    const parts: string[] = []
+    if (added > 0) parts.push(`新增 ${added} 个`)
+    if (updated > 0) parts.push(`更新 ${updated} 个`)
+    pushToast(`扫码导入成功（${parts.join('，')}：${names}），正在连接...`, 'ok', 5000)
+  } finally {
+    qrScanning.value = false
+  }
+}
 
 const bagDrawerRole = computed(() => {
   if (!bagDrawerTarget.value) return null
@@ -328,9 +358,21 @@ function handleSelectNodeCard(nodeId: string) {
         <p class="text-[12px] max-w-md" style="color: var(--text-muted)">
           请确认目标节点已启动且完成了 Bearer Token 鉴权，或前往「节点与设置」添加远程 dev / NAS 地址。
         </p>
-        <button type="button" class="btn-secondary mt-1" @click="emit('navigate', 'settings')">
-          前往节点设置
-        </button>
+        <div class="flex flex-wrap items-center justify-center gap-2 mt-1">
+          <button
+            v-if="canNativeQrScan"
+            type="button"
+            class="btn-primary"
+            :disabled="qrScanning"
+            @click="void handleQuickScanNode()"
+          >
+            <Icon name="qrcode" :size="15" />
+            <span>{{ qrScanning ? '扫码中...' : '扫码添加远程节点' }}</span>
+          </button>
+          <button type="button" class="btn-secondary" @click="emit('navigate', 'settings')">
+            前往节点设置
+          </button>
+        </div>
       </div>
     </section>
 

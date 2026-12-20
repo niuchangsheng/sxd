@@ -18,6 +18,8 @@ declare global {
       requestNotificationPermission: () => void
       requestBatteryOptimizationExemption: () => void
       openAppSettings: () => void
+      scanQrCode?: () => void
+      pickQrImageFromGallery?: () => void
     }
   }
 }

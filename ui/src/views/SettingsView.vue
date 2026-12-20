@@ -2,9 +2,11 @@
 import { computed, reactive, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { NodeApiClient } from '@/lib/api'
+import { parseNodeQrPayload } from '@/lib/nodeQr'
 import {
   activeNodeId,
   addOrUpdateNode,
+  importNodesFromQr,
   isEphemeralLocalNode,
   orderedNodes,
   prefs,
@@ -24,10 +26,13 @@ import {
 import {
   androidBusy,
   androidInfo,
+  isAndroidQrSupported,
   notifyAndroidNetworkChanged,
   openAndroidAppSettings,
+  pickAndroidQrImage,
   requestAndroidBatteryExemption,
   requestAndroidNotificationPermission,
+  scanAndroidQrCode,
   startAndroidLocalEngine,
   stopAndroidLocalEngine,
 } from '@/stores/android'
@@ -42,6 +47,52 @@ const form = reactive({
 })
 const testing = ref(false)
 const testResult = ref<{ ok: boolean; text: string } | null>(null)
+const qrScanning = ref(false)
+const showQrPasteBox = ref(false)
+const qrPasteText = ref('')
+
+const canNativeQrScan = computed(() => Boolean(androidInfo.value) && isAndroidQrSupported())
+
+function applyQrRawText(raw: string): boolean {
+  const parsed = parseNodeQrPayload(raw)
+  if (!parsed.ok) {
+    pushToast(parsed.error, 'danger', 5000)
+    return false
+  }
+  const { added, updated } = importNodesFromQr(parsed.nodes)
+  const names = parsed.nodes.map((n) => n.label).join('、')
+  const parts: string[] = []
+  if (added > 0) parts.push(`新增 ${added} 个`)
+  if (updated > 0) parts.push(`更新 ${updated} 个`)
+  pushToast(`导入节点成功（${parts.join('，')}：${names}），正在连接...`, 'ok', 5000)
+  return true
+}
+
+async function handleScanQr(mode: 'camera' | 'gallery') {
+  qrScanning.value = true
+  try {
+    const res = mode === 'camera' ? await scanAndroidQrCode() : await pickAndroidQrImage()
+    if (res.cancelled) return
+    if (!res.ok || !res.content) {
+      pushToast(res.error || '未能识别二维码内容', 'warn', 4500)
+      return
+    }
+    applyQrRawText(res.content)
+  } finally {
+    qrScanning.value = false
+  }
+}
+
+function handleImportPastedQr() {
+  if (!qrPasteText.value.trim()) {
+    pushToast('请先粘贴 sxd://node?... 链接或节点 JSON', 'warn')
+    return
+  }
+  if (applyQrRawText(qrPasteText.value)) {
+    qrPasteText.value = ''
+    showQrPasteBox.value = false
+  }
+}
 
 const containerRuntime = computed(() => {
   if (androidInfo.value) {
@@ -373,14 +424,71 @@ function handleDeleteNode(id: string, label: string) {
 
     <!-- 多节点管理（远程为主 / 本机为辅） -->
     <section class="surface-panel p-4 flex flex-col gap-4">
-      <div>
-        <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
-          多节点连接管理（远程 dev / NAS + 本机引擎）
-        </h2>
-        <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-          支持同屏聚合管理多个 <span class="font-mono-num">sxd-pie-ng</span> 实例（如 Tailscale 内网的
-          <span class="font-mono-num">http://100.x.y.z:8080</span> 与 <span class="font-mono-num">:8081</span>）。节点地址与 Token 仅保存在本机浏览器/App 存储中。
-        </p>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
+            多节点连接管理（远程 dev / NAS + 本机引擎）
+          </h2>
+          <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
+            支持同屏聚合管理多个 <span class="font-mono-num">sxd-pie-ng</span> 实例（如
+            <span class="font-mono-num">dev:8080</span> 与 <span class="font-mono-num">:8081</span>）。节点地址与 Token 仅保存在本机浏览器/App 存储中。
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          <template v-if="canNativeQrScan">
+            <button
+              type="button"
+              class="btn-primary !min-h-[36px]"
+              :disabled="qrScanning"
+              @click="void handleScanQr('camera')"
+            >
+              <Icon name="qrcode" :size="15" />
+              <span>{{ qrScanning ? '扫码中...' : '扫码添加节点' }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-secondary !min-h-[36px] !text-[12px]"
+              :disabled="qrScanning"
+              @click="void handleScanQr('gallery')"
+            >
+              <span>相册识别</span>
+            </button>
+          </template>
+          <button
+            type="button"
+            class="btn-secondary !min-h-[36px] !text-[12px]"
+            @click="showQrPasteBox = !showQrPasteBox"
+          >
+            <Icon name="qrcode" :size="14" />
+            <span>{{ showQrPasteBox ? '收起链接导入' : '链接/文本导入' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 粘贴 sxd://node?... 或合并 JSON 快速导入 -->
+      <div
+        v-if="showQrPasteBox"
+        class="p-3.5 rounded-lg border flex flex-col gap-2.5"
+        style="background: var(--bg-elevated); border-color: var(--accent-border)"
+      >
+        <div class="text-[12px]" style="color: var(--text-secondary)">
+          粘贴由 <span class="font-mono-num">dev</span> 生成的 <span class="font-mono-num">sxd://node?...</span> 链接或合并 JSON，自动解析地址与 Token 并按地址去重更新：
+        </div>
+        <textarea
+          v-model="qrPasteText"
+          rows="2"
+          class="field-input font-mono-num text-[12px]"
+          placeholder="sxd://node?v=1&label=dev-niuchangsheng&url=http%3A%2F%2F...&token=..."
+        />
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn-ghost !text-[12px]" @click="showQrPasteBox = false">
+            取消
+          </button>
+          <button type="button" class="btn-primary !min-h-[34px] !text-[12px]" @click="handleImportPastedQr">
+            解析并导入节点
+          </button>
+        </div>
       </div>
 
       <!-- 已有节点列表 -->

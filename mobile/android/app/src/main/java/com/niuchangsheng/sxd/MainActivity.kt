@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +27,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.GlobalHistogramBinarizer
+import com.google.zxing.common.HybridBinarizer
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import com.niuchangsheng.sxd.core.mobile.Mobile
 import org.json.JSONObject
 
@@ -36,6 +47,32 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { _ ->
         pushAndroidStateToWeb()
+    }
+
+    private val qrScanLauncher = registerForActivityResult(ScanContract()) { result ->
+        val content = result.contents
+        if (!content.isNullOrBlank()) {
+            pushQrResultToWeb(ok = true, content = content)
+        } else {
+            pushQrResultToWeb(ok = false, cancelled = true)
+        }
+    }
+
+    private val galleryQrLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) {
+            pushQrResultToWeb(ok = false, cancelled = true)
+            return@registerForActivityResult
+        }
+        Thread {
+            val decoded = decodeQrFromUri(uri)
+            if (!decoded.isNullOrBlank()) {
+                pushQrResultToWeb(ok = true, content = decoded)
+            } else {
+                pushQrResultToWeb(ok = false, error = "未能从所选图片中识别到有效二维码，请确认图片清晰完整")
+            }
+        }.start()
     }
 
     private val engineStateReceiver = object : BroadcastReceiver() {
@@ -160,6 +197,7 @@ class MainActivity : AppCompatActivity() {
             put("sdk_int", Build.VERSION.SDK_INT)
             put("ignoring_battery_optimizations", ignoringBattery)
             put("notification_permission_granted", notifGranted)
+            put("qr_scan_supported", true)
             put("local_engine", engineJson)
         }.toString()
     }
@@ -170,6 +208,70 @@ class MainActivity : AppCompatActivity() {
         val js = "window.dispatchEvent(new CustomEvent('sxd-android-state', { detail: $payload }));"
         runOnUiThread {
             webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun pushQrResultToWeb(
+        ok: Boolean,
+        content: String = "",
+        error: String = "",
+        cancelled: Boolean = false,
+    ) {
+        if (!::webView.isInitialized) return
+        val payload = JSONObject().apply {
+            put("ok", ok)
+            if (content.isNotEmpty()) put("content", content)
+            if (error.isNotEmpty()) put("error", error)
+            if (cancelled) put("cancelled", true)
+        }.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        val js = "window.dispatchEvent(new CustomEvent('sxd-android-qr', { detail: $payload }));"
+        runOnUiThread {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun decodeQrFromUri(uri: Uri): String? {
+        var bitmap: Bitmap? = null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxDim / sample > 1600) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, opts)
+            } ?: return null
+
+            val w = bitmap.width
+            val h = bitmap.height
+            val pixels = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            val source = RGBLuminanceSource(w, h, pixels)
+            val hints = mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+                DecodeHintType.CHARACTER_SET to "UTF-8",
+            )
+            val reader = MultiFormatReader().apply { setHints(hints) }
+            runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text }
+                .getOrElse {
+                    reader.reset()
+                    runCatching { reader.decodeWithState(BinaryBitmap(GlobalHistogramBinarizer(source))).text }.getOrNull()
+                }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            bitmap?.recycle()
         }
     }
 
@@ -232,6 +334,33 @@ class MainActivity : AppCompatActivity() {
                     data = Uri.parse("package:$packageName")
                 }
                 runCatching { startActivity(intent) }
+            }
+        }
+
+        @JavascriptInterface
+        fun scanQrCode() {
+            runOnUiThread {
+                val opts = ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("将神仙道节点二维码放入框内自动识别")
+                    setBeepEnabled(true)
+                    setBarcodeImageEnabled(false)
+                    setOrientationLocked(true)
+                }
+                runCatching { qrScanLauncher.launch(opts) }
+                    .onFailure {
+                        pushQrResultToWeb(ok = false, error = "启动相机扫码失败：${it.message ?: "请检查相机权限"}")
+                    }
+            }
+        }
+
+        @JavascriptInterface
+        fun pickQrImageFromGallery() {
+            runOnUiThread {
+                runCatching { galleryQrLauncher.launch("image/*") }
+                    .onFailure {
+                        pushQrResultToWeb(ok = false, error = "打开相册失败：${it.message ?: "请重试"}")
+                    }
             }
         }
     }

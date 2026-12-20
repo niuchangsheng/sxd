@@ -312,6 +312,57 @@ export function addOrUpdateNode(input: {
   return id
 }
 
+/**
+ * 通过二维码或链接批量导入远程节点：按归一化 baseUrl 自动去重（已存在则更新备注与 Token，不存在则新增）。
+ */
+export function importNodesFromQr(
+  items: Array<{ label: string; baseUrl: string; token: string }>,
+): { added: number; updated: number; ids: string[] } {
+  let added = 0
+  let updated = 0
+  const ids: string[] = []
+
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    const cleanUrl = normalizeBaseUrl(it.baseUrl)
+    if (!cleanUrl) continue
+
+    const matchId = nodeOrder.value.find((nid) => {
+      const st = nodeStates[nid]
+      if (!st || isEphemeralLocalNode(nid)) return false
+      return normalizeBaseUrl(st.profile.baseUrl) === cleanUrl
+    })
+
+    if (matchId) {
+      addOrUpdateNode({
+        id: matchId,
+        label: it.label || nodeStates[matchId].profile.label,
+        baseUrl: cleanUrl,
+        token: it.token || nodeStates[matchId].profile.token,
+      })
+      updated++
+      ids.push(matchId)
+    } else {
+      const id = addOrUpdateNode({
+        id: `node-${Date.now().toString(36)}-${i}`,
+        label: it.label,
+        baseUrl: cleanUrl,
+        token: it.token,
+      })
+      added++
+      ids.push(id)
+    }
+  }
+
+  // 若当前没有活跃节点或当前节点尚未在线，则自动切换到首个导入节点
+  const cur = nodeStates[activeNodeId.value]
+  if (ids.length > 0 && (!cur || cur.status !== 'online')) {
+    selectActiveNode(ids[0])
+  }
+
+  return { added, updated, ids }
+}
+
 export function setNodeToken(nodeId: string, token: string) {
   const st = nodeStates[nodeId]
   if (!st) return
