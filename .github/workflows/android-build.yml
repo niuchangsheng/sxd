@@ -117,8 +117,54 @@ jobs:
             ./pkg/mobile
           ls -lh mobile/android/app/libs/sxdcore.aar
 
-      - name: 打包 Android Release APK
+      - name: 准备 Android Release 固定签名（GitHub Secrets）
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            if [[ -z "${ANDROID_KEYSTORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEY_PASSWORD}" ]]; then
+              echo "::error::已配置 ANDROID_KEYSTORE_BASE64，但缺少 ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD 之一"
+              exit 1
+            fi
+            KS_PATH="${RUNNER_TEMP}/sxd-release.jks"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            FP="$(keytool -list -v -keystore "${KS_PATH}" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "${ANDROID_KEY_ALIAS}" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}')"
+            if [[ -z "${FP}" ]]; then
+              echo "::error::无法校验固定签名证书，请检查 ANDROID_KEYSTORE_BASE64 / 密码 / Alias 是否匹配"
+              exit 1
+            fi
+            echo "keystore_file=${KS_PATH}" >> "$GITHUB_OUTPUT"
+            echo "require_release=1" >> "$GITHUB_OUTPUT"
+            echo "sha256=${FP}" >> "$GITHUB_OUTPUT"
+            echo "✅ 已启用固定 Release 签名，证书 SHA-256: ${FP}"
+            {
+              echo "### Android APK 签名状态"
+              echo "- **模式**: 固定 Release Keystore（后续构建支持直接覆盖安装升级）"
+              echo "- **证书 SHA-256**: \`${FP}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::未配置 ANDROID_KEYSTORE_BASE64 Secret，本次构建将回退到临时随机 Debug 签名（无法直接覆盖旧包）。请配置 4 个 Secrets 固定签名。"
+            echo "keystore_file=" >> "$GITHUB_OUTPUT"
+            echo "require_release=0" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Android APK 签名状态"
+              echo "- **模式**: ⚠️ 临时随机 Debug 签名（未配置 \`ANDROID_KEYSTORE_BASE64\` Secret，下次安装会出现签名冲突）"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 打包并校验 Android Release APK
         working-directory: mobile/android
+        env:
+          SXD_KEYSTORE_FILE: ${{ steps.signing.outputs.keystore_file }}
+          SXD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SXD_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SXD_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SXD_REQUIRE_RELEASE_SIGNING: ${{ steps.signing.outputs.require_release }}
         run: |
           VER="${{ inputs.version }}"
           if [[ -z "${VER}" ]]; then
@@ -131,7 +177,12 @@ jobs:
           SXD_VERSION="${VER}" SXD_VERSION_CODE="${GITHUB_RUN_NUMBER:-1}" gradle assembleRelease --no-daemon --stacktrace
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/sxd-helper-android-arm64.apk
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --print-certs dist/sxd-helper-android-arm64.apk
           ls -lh dist/sxd-helper-android-arm64.apk
+
+      - name: 清理临时签名文件
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/sxd-release.jks"
 
       - name: 上传 Android APK 与 sxdcore.aar 产物
         uses: actions/upload-artifact@v4

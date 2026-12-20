@@ -121,6 +121,8 @@ desktop/*.syso
 # Android 构建临时产物
 *.aar
 *.apk
+*.jks
+*.keystore
 mobile/android/app/libs/
 mobile/android/app/src/main/assets/ui/
 mobile/android/local.properties
