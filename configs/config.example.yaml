@@ -67,6 +67,7 @@ scheduler:
     daily_quest: true             # 小助手日常活跃度与常规跑环
     mail_collect: true            # 邮件/好友信件附件一键领取
     online_gift: true             # 在线礼包 + 功能终结礼包
+    nimbus_gather: true           # 每日灵脉采集 (木葫芦 30 次免费)
     vip_welfare: true             # VIP每日免费礼包与官职俸禄
     god_bless: true               # 跨服天神赐福
     courtyard_pet: true           # 宠物灵符召唤 (仅 call(NORMAL), 不消耗元宝)
@@ -94,12 +95,14 @@ scheduler:
     children_practice: true       # 孩子修行每日炼体 5 次 (仅培养金，0 元宝)
     rebirth_land: true             # 轮回净地免费挂机奖励 (不消耗元宝)
     era_rebirth_attr_gift: true    # 修真境界礼包时间道具 (851/4→851/5)
+    xiuzhen_realm_award: true     # 修真境界一键礼包
     levitate_perfusion: true       # 飞升页面伙伴灌注经验 (357/1, 不耗元宝)
     activity_report: true         # 每日活跃度汇总 (只读)
     tactics_water: true           # 兵法圣水购买 (铜钱，不消耗元宝)
     partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
     xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
+    cross_keepalive: true         # 跨服辅助常驻保活
 
     # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
     herb_garden: true             # 药园播种/施肥/除草/采摘
@@ -127,6 +130,8 @@ scheduler:
 
     # 【副本 dungeon】推图、扫荡、爬塔、练功房、试炼
     dungeon: true                 # 剧情推图 + 精英副本扫荡
+    dungeon_sweep: true           # 精英副本扫荡 (仅消耗自然体力，不消耗元宝)
+    bag_cleanup: true             # 背包清理 (仅出售装备制作卷，保护丹药卷与元宝道具)
     six_realms: true              # 六道轮回爬塔与灵件处理
     demon_tower: true             # 伏魔锁妖塔挑战
     era_demon_tower: true         # 纪元锁妖塔自动首通爬塔 (不买挑战券, 不耗元宝)
@@ -144,6 +149,8 @@ scheduler:
     arena: true                   # 本服竞技场
     celestial_arena: true         # 仙界竞技场
     holy_arena: true              # 圣域竞技场 (免费席位)
+    sa_super_sport: true          # 圣域竞技场 (免费挑战)
+    abyss_clash: true             # 界渊之战 (免费挑战)
     gods_and_demons: true         # 神魔大战阵营参战
     caravan_hijack: true          # 阵营劫镖拦截
     world_boss: true              # 世界Boss准点参战
