@@ -15,7 +15,13 @@ import {
   extractDungeonQuestConfig,
   extractDungeonSweepConfig,
 } from '@/lib/routineYaml'
-import { applyShopConfigToYaml, extractShopConfigFromYaml, type CurrencyMode } from '@/lib/shopYaml'
+import {
+  ALL_ALLOWED_CURRENCIES,
+  CURRENCY_META,
+  applyShopConfigToYaml,
+  extractShopConfigFromYaml,
+  type AllowedCurrency,
+} from '@/lib/shopYaml'
 import { activeNodeId, getClientForNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type { NavTab, RoleInfo, RoleRoutineStatus, RoutineStatus } from '@/types/api'
@@ -46,10 +52,19 @@ const configLoaded = ref(false)
 const rawYaml = ref('')
 const configError = ref('')
 
-// shop 专属配置字段
-const shopCurrency = ref<CurrencyMode>('coin_and_daoyuan')
+// shop 专属配置字段（金币/铜钱、道源、黄玉牌独立多选组合）
+const shopCurrencies = ref<AllowedCurrency[]>(['coin', 'daoyuan'])
 const shopItems = ref<number[]>([])
 const shopInherited = ref(false)
+
+function toggleShopCurrency(cur: AllowedCurrency) {
+  const idx = shopCurrencies.value.indexOf(cur)
+  if (idx >= 0) {
+    shopCurrencies.value.splice(idx, 1)
+  } else {
+    shopCurrencies.value.push(cur)
+  }
+}
 
 // dungeon (主支线推图) 专属配置字段
 const qcEnabled = ref(true)
@@ -157,7 +172,7 @@ function syncFieldsFromYaml() {
   if (id === 'shop') {
     const ov = extractShopConfigFromYaml(rawYaml.value)
     const scope = sid && ov.byServer[sid] ? ov.byServer[sid] : ov.global
-    shopCurrency.value = scope.currencyMode
+    shopCurrencies.value = [...scope.allowedCurrencies]
     shopItems.value = [...scope.items]
     shopInherited.value = Boolean(sid) && scope.inheritedCurrency
   } else if (id === 'dungeon') {
@@ -203,7 +218,7 @@ async function saveInlineConfig() {
     const sid = activeScopeServerId.value
     let nextYaml = rawYaml.value
     if (props.routine.id === 'shop') {
-      nextYaml = applyShopConfigToYaml(rawYaml.value, sid, shopCurrency.value, shopItems.value)
+      nextYaml = applyShopConfigToYaml(rawYaml.value, sid, shopCurrencies.value, shopItems.value)
     } else if (props.routine.id === 'dungeon') {
       nextYaml = applyDungeonQuestConfig(rawYaml.value, sid, {
         enabled: qcEnabled.value,
@@ -599,40 +614,50 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               <template v-else-if="routine.id === 'shop'">
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <div class="text-[13px] font-semibold" style="color: var(--text-primary)">货币消费策略</div>
+                    <div class="text-[13px] font-semibold" style="color: var(--text-primary)">允许消耗的货币组合（独立多选）</div>
                     <div class="text-[11.5px] mt-0.5" style="color: var(--text-muted)">
-                      无论选择哪种模式，均严格遵守 0 元宝红线，且只购买清单内商品。
+                      金币/铜钱、道源、黄玉牌可任意组合开关；严守 0 元宝红线，且仅购买已勾选清单中的道具。
                       <span v-if="shopInherited">（当前继承自全局配置）</span>
                     </div>
                   </div>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
+                    v-for="cur in ALL_ALLOWED_CURRENCIES"
+                    :key="cur"
                     type="button"
-                    class="p-3 rounded-lg border text-left cursor-pointer"
+                    class="p-2.5 rounded-lg border text-left cursor-pointer transition-colors"
                     :style="
-                      shopCurrency === 'coin_only'
+                      shopCurrencies.includes(cur)
                         ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--text-primary)' }
                         : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
                     "
-                    @click="shopCurrency = 'coin_only'"
+                    @click="toggleShopCurrency(cur)"
                   >
-                    <div class="text-[12.5px] font-semibold">仅花铜钱 (coin_only)</div>
-                    <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">跳过所有道源/道缘商品，省下道源</div>
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="text-[12.5px] font-semibold">{{ CURRENCY_META[cur].label }}</span>
+                      <span
+                        class="w-4 h-4 rounded border flex items-center justify-center shrink-0"
+                        :style="
+                          shopCurrencies.includes(cur)
+                            ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                            : { background: 'transparent', borderColor: 'var(--border-strong)' }
+                        "
+                      >
+                        <Icon v-if="shopCurrencies.includes(cur)" name="check" :size="10" />
+                      </span>
+                    </div>
+                    <div class="text-[11px] mt-1 leading-snug" style="color: var(--text-muted)">
+                      {{ CURRENCY_META[cur].desc }}
+                    </div>
                   </button>
-                  <button
-                    type="button"
-                    class="p-3 rounded-lg border text-left cursor-pointer"
-                    :style="
-                      shopCurrency === 'coin_and_daoyuan'
-                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--text-primary)' }
-                        : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                    "
-                    @click="shopCurrency = 'coin_and_daoyuan'"
-                  >
-                    <div class="text-[12.5px] font-semibold">铜钱 + 道源 (coin_and_daoyuan)</div>
-                    <div class="text-[11px] mt-0.5" style="color: var(--text-muted)">允许购买清单内的铜钱与道源商品</div>
-                  </button>
+                </div>
+                <div
+                  v-if="shopCurrencies.length === 0"
+                  class="text-[11.5px]"
+                  style="color: var(--warn)"
+                >
+                  当前未勾选任何货币，保存后自动商店将跳过所有购买。
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-1">

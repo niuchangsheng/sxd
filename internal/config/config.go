@@ -118,10 +118,16 @@ type RoleConfig struct {
 type SchedulerConfig struct {
 	Jitter JitterConfig `yaml:"jitter"`
 	Preset string       `yaml:"preset"`
-	// CurrencyMode 货币消耗策略 (全局或 server_overrides 按区服覆盖，永不消耗元宝):
+	// CurrencyMode 兼容旧字段：货币消耗模式 (未配置 allowed_currencies 时生效，永不消耗元宝):
 	//   - "coin_and_daoyuan" (默认): 允许消耗铜钱与道源/道缘
-	//   - "coin_only": 仅允许免费操作与铜钱消耗，禁止所有消耗道源/道缘的玩法行为
-	CurrencyMode string          `yaml:"currency_mode"`
+	//   - "coin_only": 仅允许免费操作与铜钱消耗
+	CurrencyMode string `yaml:"currency_mode"`
+	// AllowedCurrencies 独立可组合货币开关列表 (全局或 server_overrides 按区服覆盖，严禁包含元宝):
+	//   - "coin":        金币/铜钱
+	//   - "daoyuan":     道源/道缘
+	//   - "yellow_jade": 黄玉牌 (限购商城·玉牌限购等)
+	// 显式配置（含空列表 []）时优先于 currency_mode；省略时自动按 currency_mode 推导。
+	AllowedCurrencies []string `yaml:"allowed_currencies,omitempty"`
 	CronTimes    []string        `yaml:"cron_times"`
 	Routines     map[string]bool `yaml:"routines"`
 	// CanaryRoutines 灰度玩法清单：仅 role.canary=true 的角色会运行这些玩法。
@@ -553,6 +559,13 @@ func LoadBytes(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: invalid scheduler.currency_mode %q (支持: %s / %s)",
 			cfg.Scheduler.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
 	}
+	if cfg.Scheduler.AllowedCurrencies != nil {
+		norm, err := NormalizeAllowedCurrencies(cfg.Scheduler.AllowedCurrencies)
+		if err != nil {
+			return nil, fmt.Errorf("config: invalid scheduler.allowed_currencies: %w", err)
+		}
+		cfg.Scheduler.AllowedCurrencies = norm
+	}
 	if err := validateShopConfig("scheduler.shop", cfg.Scheduler.Shop); err != nil {
 		return nil, err
 	}
@@ -570,6 +583,11 @@ func LoadBytes(data []byte) (*Config, error) {
 		if _, ok := NormalizeCurrencyMode(eff.CurrencyMode); !ok {
 			return nil, fmt.Errorf("config: invalid server_overrides[%s].currency_mode %q (支持: %s / %s)",
 				serverID, eff.CurrencyMode, CurrencyModeCoinOnly, CurrencyModeCoinAndDaoYuan)
+		}
+		if eff.AllowedCurrencies != nil {
+			if _, err := NormalizeAllowedCurrencies(eff.AllowedCurrencies); err != nil {
+				return nil, fmt.Errorf("config: invalid server_overrides[%s].allowed_currencies: %w", serverID, err)
+			}
 		}
 		if err := validateShopConfig(
 			fmt.Sprintf("server_overrides[%s].shop", serverID),
@@ -609,6 +627,11 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 	}
 	if mode, ok := NormalizeCurrencyMode(sc.CurrencyMode); ok {
 		sc.CurrencyMode = mode
+	}
+	if sc.AllowedCurrencies != nil {
+		if norm, err := NormalizeAllowedCurrencies(sc.AllowedCurrencies); err == nil {
+			sc.AllowedCurrencies = norm
+		}
 	}
 
 	if len(sc.CronTimes) == 0 {
@@ -796,9 +819,14 @@ const (
 	CurrencyModeCoinAndDaoYuan = "coin_and_daoyuan"
 	// CurrencyModeCoinOnly 仅允许免费操作与铜钱消耗，禁止一切消耗道源/道缘的行为。
 	CurrencyModeCoinOnly = "coin_only"
+
+	// 独立货币开关标准标识（均遵守 0 元宝红线，永不支持 ingot/元宝）。
+	CurrencyCoin       = "coin"        // 金币 / 铜钱
+	CurrencyDaoYuan    = "daoyuan"     // 道源 / 道缘
+	CurrencyYellowJade = "yellow_jade" // 黄玉牌（限购商城·玉牌限购等）
 )
 
-// NormalizeCurrencyMode 规范化货币消耗模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
+// NormalizeCurrencyMode 规范化兼容货币模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
 func NormalizeCurrencyMode(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", CurrencyModeCoinAndDaoYuan:
@@ -810,8 +838,82 @@ func NormalizeCurrencyMode(raw string) (string, bool) {
 	}
 }
 
+// NormalizeCurrencyToken 规范化单个货币标识，支持常见中英文别名；显式拒绝元宝。
+func NormalizeCurrencyToken(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "coin", "coins", "gold", "tongqian", "金币", "铜钱":
+		return CurrencyCoin, nil
+	case "daoyuan", "dao_yuan", "道源", "道缘":
+		return CurrencyDaoYuan, nil
+	case "yellow_jade", "yellowjade", "yupai", "yu_pai", "huangyupai", "huang_yu_pai", "黄玉牌", "玉牌":
+		return CurrencyYellowJade, nil
+	case "ingot", "yuanbao", "元宝":
+		return "", fmt.Errorf("0 元宝红线：禁止在 allowed_currencies 中启用元宝 (%q)", raw)
+	default:
+		return "", fmt.Errorf("不支持的货币类型 %q (支持: %s / %s / %s)", raw, CurrencyCoin, CurrencyDaoYuan, CurrencyYellowJade)
+	}
+}
+
+// NormalizeAllowedCurrencies 校验、规范化并去重货币组合列表。
+func NormalizeAllowedCurrencies(raw []string) ([]string, error) {
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		tok, err := NormalizeCurrencyToken(item)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[tok] {
+			seen[tok] = true
+			out = append(out, tok)
+		}
+	}
+	return out, nil
+}
+
+// EffectiveCurrencies 返回当前调度配置实际生效的允许货币列表。
+// 优先使用显式配置的 allowed_currencies（含空列表 []）；省略时自动兼容旧版 currency_mode。
+func (sc SchedulerConfig) EffectiveCurrencies() []string {
+	if sc.AllowedCurrencies != nil {
+		norm, err := NormalizeAllowedCurrencies(sc.AllowedCurrencies)
+		if err == nil {
+			return norm
+		}
+		return []string{}
+	}
+	mode, ok := NormalizeCurrencyMode(sc.CurrencyMode)
+	if ok && mode == CurrencyModeCoinOnly {
+		return []string{CurrencyCoin}
+	}
+	return []string{CurrencyCoin, CurrencyDaoYuan}
+}
+
+// AllowCurrency 判断当前调度配置是否允许消耗指定标准货币。
+func (sc SchedulerConfig) AllowCurrency(code string) bool {
+	want, err := NormalizeCurrencyToken(code)
+	if err != nil {
+		return false
+	}
+	for _, c := range sc.EffectiveCurrencies() {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowCoin 返回当前调度配置是否允许消耗金币/铜钱。
+func (sc SchedulerConfig) AllowCoin() bool {
+	return sc.AllowCurrency(CurrencyCoin)
+}
+
 // AllowDaoYuan 返回当前调度配置是否允许消耗道源/道缘。
 func (sc SchedulerConfig) AllowDaoYuan() bool {
-	mode, ok := NormalizeCurrencyMode(sc.CurrencyMode)
-	return ok && mode == CurrencyModeCoinAndDaoYuan
+	return sc.AllowCurrency(CurrencyDaoYuan)
+}
+
+// AllowYellowJade 返回当前调度配置是否允许消耗黄玉牌。
+func (sc SchedulerConfig) AllowYellowJade() bool {
+	return sc.AllowCurrency(CurrencyYellowJade)
 }

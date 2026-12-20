@@ -264,11 +264,18 @@ func NewRegistryFactory(
 	}
 	factory.SetSpiritPoolConfig(spCfg)
 
-	// 12. 全局/区服货币消耗模式 (coin_only=仅花铜钱, coin_and_daoyuan=铜钱+道源)
-	factory.SetAllowDaoYuan(sc.AllowDaoYuan())
+	// 12. 全局/区服独立可组合货币开关 (金币/道源/黄玉牌，严格 0 元宝红线)
+	allowCoin := sc.AllowCoin()
+	allowDaoYuan := sc.AllowDaoYuan()
+	allowYellowJade := sc.AllowYellowJade()
+	factory.SetAllowDaoYuan(allowDaoYuan)
 
-	// 13. 通用商店全商店统一购买配置 (仅允许 0 元宝道缘/铜钱档)
+	// 13. 通用商店全商店统一购买配置 (普通/VIP2/VIP5/VIP8 + 限购商城·玉牌限购，严守 0 元宝红线)
 	shopCfg := daily.DefaultShopConfig()
+	shopCfg.AllowCoin = &allowCoin
+	shopCfg.AllowDaoYuan = &allowDaoYuan
+	shopCfg.AllowYellowJade = &allowYellowJade
+	shopCfg.CoinOnly = !allowDaoYuan
 	if sc.Shop.Items != nil {
 		shopCfg.Items = append([]int32(nil), sc.Shop.Items...)
 	}

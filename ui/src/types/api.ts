@@ -145,9 +145,10 @@ export interface ShopItemInfo {
   is_max_limit: boolean
   coin_price: number
   daoyuan_price: number
+  yellow_jade_price?: number
   ingot_price: number
   ingot_only: boolean
-  currency: 'coin' | 'daoyuan' | 'ingot' | 'free' | string
+  currency: 'coin' | 'daoyuan' | 'yellow_jade' | 'ingot' | 'free' | string
 }
 
 export interface SanitizedAccount {

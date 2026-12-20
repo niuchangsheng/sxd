@@ -39,18 +39,51 @@ const (
 	daoyuanShortRetryCooldown = 4 * time.Hour
 )
 
-// ShopConfig 控制通用商店 (shop) 的统一购买清单与货币过滤策略。
+// ShopConfig 控制通用商店 (shop) 的统一购买清单与独立可组合货币开关策略。
 type ShopConfig struct {
-	// Items 统一目标道具 ID 列表（不分商店页签），按配置顺序优先购买。
+	// Items 统一目标道具 ID 列表（不分商店页签，同时覆盖普通/VIP2/VIP5/VIP8 与限购商城），按配置顺序优先购买。
 	// 为 nil 时使用默认清单 [7089, 6192, 7298] (天魂自选包/屠魔令/神甲晶石)；
 	// 显式传空切片 []int32{} 表示不购买任何商品。
 	Items []int32
-	// CoinOnly 为 true 时仅允许购买纯铜钱档商品 (coin_price > 0 && daoyuan_price == 0)，
-	// 即使目标列表中包含道缘商品也会跳过（必须与 Items 清单同时满足才可购买）。
+	// 独立货币开关（均严格遵守 0 元宝红线；任意组合启停；若三者均为 nil 则回退兼容旧字段 CoinOnly）。
+	AllowCoin       *bool // 金币/铜钱
+	AllowDaoYuan    *bool // 道源/道缘
+	AllowYellowJade *bool // 黄玉牌（限购商城·玉牌限购）
+	// CoinOnly 兼容旧配置字段：为 true 时等价于仅开启金币/铜钱、关闭道源与黄玉牌。
 	CoinOnly bool
 	// DictRepo 游戏静态数据字典，用于补齐普通商店 item_id 并校验 ingot_price == 0 与货币类型。
 	// 为 nil 时回退至 dictionary.Default()。
 	DictRepo dictionary.Repository
+}
+
+// AllowsCoin 返回是否允许消耗金币/铜钱购买商店商品。
+func (c ShopConfig) AllowsCoin() bool {
+	if c.AllowCoin != nil {
+		return *c.AllowCoin
+	}
+	if c.AllowDaoYuan != nil || c.AllowYellowJade != nil {
+		return false
+	}
+	return true
+}
+
+// AllowsDaoYuan 返回是否允许消耗道源/道缘购买商店商品。
+func (c ShopConfig) AllowsDaoYuan() bool {
+	if c.AllowDaoYuan != nil {
+		return *c.AllowDaoYuan
+	}
+	if c.AllowCoin != nil || c.AllowYellowJade != nil {
+		return false
+	}
+	return !c.CoinOnly
+}
+
+// AllowsYellowJade 返回是否允许消耗黄玉牌购买限购商城商品。
+func (c ShopConfig) AllowsYellowJade() bool {
+	if c.AllowYellowJade != nil {
+		return *c.AllowYellowJade
+	}
+	return false
 }
 
 // DefaultShopConfig 返回通用商店默认策略：
@@ -124,11 +157,13 @@ type daoyuanShopSkippedIngot struct {
 }
 
 type daoyuanShopRunState struct {
-	totalBought      int
-	skippedCoinOnly  int
-	anyTabResponded  bool
-	pendingNoDaoYuan bool
-	minFailedDaoYuan int32
+	totalBought         int
+	skippedByCurrency   int
+	anyTabResponded     bool
+	pendingNoDaoYuan    bool
+	pendingNoYellowJade bool
+	minFailedDaoYuan    int32
+	minFailedYellowJade int32
 	deniedMinVIP     int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
 	ingotAbort       bool
 	hasNonIngot      map[int32]bool
@@ -212,8 +247,185 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				slog.Info("商店未配置任何购买目标，跳过", "role_id", session.RoleID())
 				return nil
 			}
+			allowCoin := cfg.AllowsCoin()
+			allowDaoYuan := cfg.AllowsDaoYuan()
+			allowYellowJade := cfg.AllowsYellowJade()
+			if !allowCoin && !allowDaoYuan && !allowYellowJade {
+				scheduler.ReportCompleted(ctx, "金币/道源/黄玉牌货币开关均已关闭，本轮跳过购买")
+				slog.Info("商店所有货币开关均已关闭，跳过", "role_id", session.RoleID())
+				return nil
+			}
 			if jitter != nil {
 				_ = jitter.Wait(ctx)
+			}
+
+			caller := kit.NewCaller(ctx, session, callTimeout)
+			call := func(s *client.RoleSession, pkt *protocol.Packet, act uint32) *protocol.Packet {
+				resp, err := caller.CallOn(s, pkt, act)
+				if err != nil {
+					slog.Info("商店协议无回包", "role_id", s.RoleID(), "action", act, "err", err)
+					return nil
+				}
+				return resp
+			}
+
+			// Phase 1: 限购商城（玉牌限购 · Mod 2/124 -> 2/125，主服直连，不依赖圣域开放）
+			var sharedState daoyuanShopRunState
+			runYuPaiQuotaShop := func() error {
+				var targets []protocol.YuPaiQuotaGood
+				for _, wantID := range cfg.Items {
+					if g, ok := protocol.GetYuPaiQuotaGood(wantID); ok {
+						targets = append(targets, g)
+					}
+				}
+				if len(targets) == 0 {
+					return nil
+				}
+				if !allowYellowJade {
+					for _, g := range targets {
+						sharedState.skippedByCurrency++
+						sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "skipped", fmt.Sprintf("未开启黄玉牌开关跳过（需 %d 黄玉牌）", g.YellowJadePrice))
+					}
+					return nil
+				}
+
+				listResp := call(session, protocol.BuildGetYuPaiShopListPacket(), protocol.ActionIDItemGetYuPaiNPCList)
+				if listResp == nil {
+					slog.Info("限购商城(玉牌限购)列表无回包", "role_id", session.RoleID())
+					return nil
+				}
+				quotaItems, pErr := protocol.ParseYuPaiShopList(listResp.Payload)
+				if pErr != nil {
+					slog.Warn("解析限购商城(玉牌限购)列表失败", "role_id", session.RoleID(), "err", pErr)
+					return nil
+				}
+				sharedState.anyTabResponded = true
+				serverQuota := make(map[int32]int16, len(quotaItems))
+				for _, qi := range quotaItems {
+					serverQuota[qi.ItemID] = qi.BoughtTimes
+				}
+				slog.Info("限购商城(玉牌限购)列表", "role_id", session.RoleID(), "total_items", len(quotaItems))
+
+				for _, g := range targets {
+					if sharedState.ingotAbort {
+						break
+					}
+					boughtAlready, listed := serverQuota[g.ItemID]
+					if !listed {
+						continue
+					}
+					remain := int16(g.WeekLimit) - boughtAlready
+					if remain <= 0 {
+						sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "done", fmt.Sprintf("本周限购已买空（%d/%d）", boughtAlready, g.WeekLimit))
+						continue
+					}
+					if sharedState.minFailedYellowJade > 0 && g.YellowJadePrice >= sharedState.minFailedYellowJade {
+						sharedState.pendingNoYellowJade = true
+						sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "blocked", fmt.Sprintf("黄玉牌不足（%d 黄玉牌/份，余 %d）", g.YellowJadePrice, remain))
+						continue
+					}
+
+					boughtHere := int16(0)
+					itemBlockedByJade := false
+					step := remain
+					for remain > 0 {
+						if step > remain {
+							step = remain
+						}
+						resp := call(session, protocol.BuildBuyYuPaiShopItemPacket(g.ItemID, 0, step), protocol.ActionIDItemBuyYuPaiNPC)
+						if resp == nil {
+							break
+						}
+						code, rErr := protocol.ParseBuyYuPaiShopResult(resp.Payload)
+						if rErr != nil {
+							break
+						}
+						switch code {
+						case protocol.YuPaiShopResultSuccess, protocol.YuPaiShopResultActionSuccess:
+							remain -= step
+							boughtHere += step
+							sharedState.totalBought += int(step)
+							slog.Info("限购商城黄玉牌购买成功",
+								"role_id", session.RoleID(), "item_id", g.ItemID, "name", g.Name,
+								"count", step, "yellow_jade_price", g.YellowJadePrice, "remain_after", remain)
+						case protocol.YuPaiShopResultInsufficientYuPai:
+							if step > 1 {
+								step = 1
+								continue
+							}
+							if sharedState.minFailedYellowJade == 0 || g.YellowJadePrice < sharedState.minFailedYellowJade {
+								sharedState.minFailedYellowJade = g.YellowJadePrice
+							}
+							sharedState.pendingNoYellowJade = true
+							itemBlockedByJade = true
+							if boughtHere > 0 {
+								sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "blocked", fmt.Sprintf("已购 %d 份，余 %d 份黄玉牌不足（%d 黄玉牌/份）", boughtHere, remain, g.YellowJadePrice))
+							} else {
+								sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "blocked", fmt.Sprintf("黄玉牌不足（%d 黄玉牌/份，余 %d）", g.YellowJadePrice, remain))
+							}
+							remain = 0
+						case protocol.YuPaiShopResultPackFull, protocol.YuPaiShopResultNotEnoughGrid, protocol.YuPaiShopResultNoEnoughGrid, protocol.YuPaiShopResultGridMaxLimit:
+							sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "blocked", "背包已满")
+							scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+								StatusHint: scheduler.StatusWaitingResource,
+								Summary:    fmt.Sprintf("背包已满，限购商城购买暂停（本次已购 %d 份）", sharedState.totalBought),
+								Items:      sharedState.progressItems,
+							})
+							return scheduler.ErrBagFull
+						case protocol.YuPaiShopResultInsufficientIngot:
+							slog.Warn("限购商城意外返回元宝不足，立即停止以遵守元宝红线", "role_id", session.RoleID(), "item_id", g.ItemID, "name", g.Name)
+							sharedState.ingotAbort = true
+							remain = 0
+						case protocol.YuPaiShopResultBuyLimit, protocol.YuPaiShopResultMaxBuyCount:
+							remain = 0
+						default:
+							slog.Info("限购商城购买未成功，跳过该商品",
+								"role_id", session.RoleID(), "item_id", g.ItemID, "name", g.Name,
+								"result", code, "result_text", protocol.YuPaiShopResultText(code))
+							remain = 0
+						}
+					}
+					if boughtHere > 0 && !itemBlockedByJade {
+						sharedState.addItemProgress("限购商城", g.ItemID, g.Name, "done", fmt.Sprintf("本次购入 %d 份（%d 黄玉牌/份）", boughtHere, g.YellowJadePrice))
+					}
+				}
+				return nil
+			}
+
+			if err := runYuPaiQuotaShop(); err != nil {
+				return err
+			}
+			if sharedState.ingotAbort {
+				return cooldownUntilDailyReset("限购商城意外触发元宝校验，停止购买")
+			}
+
+			finishOnlyYuPai := func(note string) error {
+				if sharedState.pendingNoYellowJade {
+					summary := fmt.Sprintf("本次购入 %d 份，限购商城部分商品黄玉牌不足待补买", sharedState.totalBought)
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusWaitingResource,
+						Summary:    summary,
+						Items:      sharedState.progressItems,
+					})
+					return scheduler.NewCooldown(daoyuanShortRetryCooldown, summary)
+				}
+				summary := note
+				if summary == "" {
+					if sharedState.totalBought > 0 {
+						summary = fmt.Sprintf("本次购入 %d 份，限购商城本周期目标已购齐", sharedState.totalBought)
+					} else if !sharedState.anyTabResponded {
+						summary = "当前购买清单中未包含限购商城（黄玉牌）商品"
+					} else {
+						summary = "限购商城本周期目标已全部购齐"
+					}
+				}
+				scheduler.ReportCompleted(ctx, summary, sharedState.progressItems...)
+				return cooldownUntilDailyReset(summary)
+			}
+
+			// 若仅开启了黄玉牌（未开启金币与道源），无需再连圣域查询 Mod 132 道缘/VIP 商店。
+			if !allowCoin && !allowDaoYuan {
+				return finishOnlyYuPai("")
 			}
 
 			dictRepo := cfg.DictRepo
@@ -222,6 +434,9 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			}
 			if dictRepo == nil {
 				slog.Warn("道缘商店字典未就绪，为遵守元宝红线跳过购买", "role_id", session.RoleID())
+				if sharedState.anyTabResponded {
+					return finishOnlyYuPai("")
+				}
 				return nil
 			}
 
@@ -230,27 +445,25 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDSaintArea); fErr != nil {
 				slog.Info("圣域功能开放状态查询失败，跳过道缘商店",
 					"role_id", session.RoleID(), "err", fErr)
+				if sharedState.anyTabResponded {
+					return finishOnlyYuPai("")
+				}
 				return nil
 			} else if !open {
-				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/VIP 商店需先解锁圣域）")
 				slog.Info("圣域功能未开放，跳过道缘商店 (132 仅圣域提供)",
 					"role_id", session.RoleID(),
 					"function_id", protocol.FunctionIDSaintArea)
+				if sharedState.anyTabResponded {
+					return finishOnlyYuPai("")
+				}
+				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/VIP 商店需先解锁圣域）")
 				return nil
 			}
 
 			ps := session.GetPlayerState()
 			vipKnown := session.PlayerStateSynced() || ps.Level > 0 || ps.VIP > 0
 
-			caller := kit.NewCaller(ctx, session, callTimeout)
-			call := func(s *client.RoleSession, pkt *protocol.Packet, act uint32) *protocol.Packet {
-				resp, err := caller.CallOn(s, pkt, act)
-				if err != nil {
-					slog.Info("道缘商店协议无回包", "role_id", s.RoleID(), "action", act, "err", err)
-					return nil
-				}
-				return resp
-			}
+
 
 			// buyByStock 按服务端剩余库存直接发起购买；若一次买全量返回道缘不足且库存 > 1，
 			// 则自动降级为每次买 1 份，尽量买下当前道缘可负担的份数。
@@ -447,13 +660,22 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 								"index", it.Index, "item_id", it.ItemID, "name", meta.Name)
 							continue
 						}
-						if cfg.CoinOnly && (meta.DaoYuanPrice > 0 || meta.CoinPrice <= 0) {
-							st.skippedCoinOnly++
-							st.addItemProgress(spec.name, it.ItemID, meta.Name, "skipped", fmt.Sprintf("仅花铜钱模式跳过（需道源 %d）", meta.DaoYuanPrice))
-							slog.Info("当前区服配置为仅花铜钱 (coin_only)，跳过道缘商品",
+						if meta.DaoYuanPrice > 0 && !allowDaoYuan {
+							st.skippedByCurrency++
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "skipped", fmt.Sprintf("未开启道源开关跳过（需道源 %d）", meta.DaoYuanPrice))
+							slog.Info("未开启道源货币开关，跳过道缘商品",
 								"role_id", s.RoleID(), "shop", spec.name,
 								"index", it.Index, "item_id", it.ItemID,
 								"name", meta.Name, "daoyuan_price", meta.DaoYuanPrice)
+							continue
+						}
+						if meta.CoinPrice > 0 && meta.DaoYuanPrice == 0 && !allowCoin {
+							st.skippedByCurrency++
+							st.addItemProgress(spec.name, it.ItemID, meta.Name, "skipped", fmt.Sprintf("未开启金币/铜钱开关跳过（需铜钱 %d）", meta.CoinPrice))
+							slog.Info("未开启金币/铜钱货币开关，跳过铜钱商品",
+								"role_id", s.RoleID(), "shop", spec.name,
+								"index", it.Index, "item_id", it.ItemID,
+								"name", meta.Name, "coin_price", meta.CoinPrice)
 							continue
 						}
 						if meta.ItemNum <= 0 && meta.IsMaxLimit {
@@ -481,7 +703,11 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			}
 
 			runAll := func(s *client.RoleSession) (int, error) {
-				var st daoyuanShopRunState
+				st := sharedState
+				st.anyTabResponded = false
+				if len(sharedState.progressItems) > 0 {
+					st.progressItems = append([]scheduler.ProgressItem(nil), sharedState.progressItems...)
+				}
 				for _, spec := range allDaoyuanShopTabs {
 					if st.ingotAbort {
 						break
@@ -511,8 +737,14 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				if st.ingotAbort {
 					return st.totalBought, cooldownUntilDailyReset("道缘商店意外触发元宝校验，停止购买")
 				}
-				if st.pendingNoDaoYuan {
-					summary := fmt.Sprintf("本次购入 %d 份，部分商品道源不足待补买", st.totalBought)
+				if st.pendingNoDaoYuan || st.pendingNoYellowJade {
+					lack := "道源"
+					if st.pendingNoDaoYuan && st.pendingNoYellowJade {
+						lack = "道源与黄玉牌"
+					} else if st.pendingNoYellowJade {
+						lack = "黄玉牌"
+					}
+					summary := fmt.Sprintf("本次购入 %d 份，部分商品%s不足待补买", st.totalBought, lack)
 					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 						StatusHint: scheduler.StatusWaitingResource,
 						Summary:    summary,
@@ -522,15 +754,17 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				}
 				summary := fmt.Sprintf("本次购入 %d 份，本周期目标已购齐", st.totalBought)
 				if st.totalBought == 0 {
-					if st.skippedCoinOnly > 0 {
-						summary = fmt.Sprintf("符合铜钱策略的目标已购齐（跳过 %d 项道源商品）", st.skippedCoinOnly)
+					if st.skippedByCurrency > 0 {
+						summary = fmt.Sprintf("符合货币策略的目标已购齐（跳过 %d 项未开启货币商品）", st.skippedByCurrency)
 					} else {
 						summary = "本周期目标商品已全部购齐"
 					}
 					slog.Info("商店全部页签符合条件的目标已购齐",
 						"role_id", s.RoleID(),
 						"items", cfg.Items,
-						"coin_only", cfg.CoinOnly)
+						"allow_coin", allowCoin,
+						"allow_daoyuan", allowDaoYuan,
+						"allow_yellow_jade", allowYellowJade)
 				}
 				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
 				return st.totalBought, cooldownUntilDailyReset(summary)
@@ -560,6 +794,12 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 
 			_, err := runAll(session)
 			if errors.Is(err, errDaoyuanShopNoResponse) {
+				if sharedState.anyTabResponded {
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						Summary: fmt.Sprintf("限购商城已完成（已购 %d 份），道缘商店无回包待重试", sharedState.totalBought),
+						Items:   sharedState.progressItems,
+					})
+				}
 				// 圣域不可用且主服也丢包：保留冷却，等待圣域会话恢复。
 				return scheduler.NewCooldown(30*time.Minute, "道缘商店无回包")
 			}

@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
 import {
+  ALL_ALLOWED_CURRENCIES,
+  CURRENCY_META,
   applyShopConfigToYaml,
   extractShopConfigFromYaml,
-  type CurrencyMode,
+  type AllowedCurrency,
 } from '@/lib/shopYaml'
 import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
@@ -51,14 +53,18 @@ let qqPollingInFlight = false
 const shopItems = ref<ShopItemInfo[]>([])
 const loadingShop = ref(false)
 const shopQuery = ref('')
-const shopTabFilter = ref<'all' | '普通' | 'VIP2' | 'VIP5' | 'VIP8'>('all')
-const shopCurrencyFilter = ref<'all' | 'coin' | 'daoyuan' | 'ingot'>('all')
+const shopTabFilter = ref<'all' | '普通' | 'VIP2' | 'VIP5' | 'VIP8' | '限购商城'>('all')
+const shopCurrencyFilter = ref<'all' | 'coin' | 'daoyuan' | 'yellow_jade' | 'ingot'>('all')
 const shopScope = ref<string>('') // '' = 全局, else server_id
-const shopCurrencyMode = ref<CurrencyMode>('coin_and_daoyuan')
+const selectedCurrencies = ref<AllowedCurrency[]>(['coin', 'daoyuan'])
 const selectedShopItemIds = ref<number[]>([])
 const savingShop = ref(false)
 
 const parsedShop = computed(() => extractShopConfigFromYaml(yamlDraft.value))
+
+const activeShopScopeMeta = computed(() =>
+  shopScope.value ? parsedShop.value.byServer[shopScope.value] : parsedShop.value.global,
+)
 
 function syncShopStateFromYaml() {
   const parsed = parsedShop.value
@@ -67,9 +73,49 @@ function syncShopStateFromYaml() {
   }
   const active = shopScope.value ? parsed.byServer[shopScope.value] : parsed.global
   if (active) {
-    shopCurrencyMode.value = active.currencyMode
+    selectedCurrencies.value = [...active.allowedCurrencies]
     selectedShopItemIds.value = [...active.items]
   }
+}
+
+function toggleCurrency(cur: AllowedCurrency) {
+  const idx = selectedCurrencies.value.indexOf(cur)
+  if (idx >= 0) {
+    selectedCurrencies.value.splice(idx, 1)
+  } else {
+    selectedCurrencies.value.push(cur)
+  }
+}
+
+function currencyPillStyle(cur: AllowedCurrency, active: boolean): Record<string, string> {
+  if (!active) {
+    return {
+      background: 'var(--bg-surface)',
+      borderColor: 'var(--border-strong)',
+      color: 'var(--text-secondary)',
+    }
+  }
+  if (cur === 'coin') {
+    return { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+  }
+  if (cur === 'daoyuan') {
+    return { background: 'var(--info-soft)', borderColor: 'var(--info-border)', color: 'var(--info)' }
+  }
+  return { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+}
+
+function currencyDisabledHint(it: ShopItemInfo): string {
+  if (it.ingot_only || !selectedShopItemIds.value.includes(it.item_id)) return ''
+  if (it.currency === 'coin' && !selectedCurrencies.value.includes('coin')) {
+    return '当前未勾选「金币/铜钱」开关，实际执行时将跳过该铜钱商品'
+  }
+  if (it.currency === 'daoyuan' && !selectedCurrencies.value.includes('daoyuan')) {
+    return '当前未勾选「道源」开关，实际执行时将跳过该道源商品'
+  }
+  if (it.currency === 'yellow_jade' && !selectedCurrencies.value.includes('yellow_jade')) {
+    return '当前未勾选「黄玉牌」开关，实际执行时将跳过该限购商城商品'
+  }
+  return ''
 }
 
 watch(shopScope, () => {
@@ -191,7 +237,15 @@ const filteredShopItems = computed(() => {
     if (shopTabFilter.value !== 'all' && it.tab !== shopTabFilter.value) return false
     if (shopCurrencyFilter.value !== 'all' && it.currency !== shopCurrencyFilter.value) return false
     if (kw) {
-      const hay = `${it.name} ${it.sign || ''} ${it.tab} ${it.item_id} ${it.id}`.toLowerCase()
+      const curLabel =
+        it.currency === 'coin'
+          ? 'coin 金币 铜钱'
+          : it.currency === 'daoyuan'
+            ? 'daoyuan 道源 道缘'
+            : it.currency === 'yellow_jade'
+              ? 'yellow_jade 黄玉牌 玉牌 限购'
+              : 'ingot 元宝'
+      const hay = `${it.name} ${it.sign || ''} ${it.tab} ${curLabel} ${it.item_id} ${it.id}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -232,7 +286,7 @@ async function handleSaveShopToYaml() {
     const nextYaml = applyShopConfigToYaml(
       yamlDraft.value,
       shopScope.value,
-      shopCurrencyMode.value,
+      selectedCurrencies.value,
       selectedShopItemIds.value,
     )
     const client = getClientForNode(activeNodeId.value)
@@ -963,10 +1017,10 @@ function handleExportYaml() {
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 class="text-[15px] font-semibold" style="color: var(--text-primary)">
-              商店统一购买清单与货币模式
+              商店统一购买清单与独立货币开关
             </h2>
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-              直连 <span class="font-mono-num">gamedata.db</span> 全部道缘/VIP 商店条目；所有元宝定价条目强制加锁不可勾选，与 0 元宝红线保持一致。
+              统一覆盖普通 / VIP2 / VIP5 / VIP8 道缘商店与<strong>限购商城（黄玉牌限购）</strong>；金币/铜钱、道源、黄玉牌可任意独立组合开关，所有元宝定价条目强制加锁不可勾选。
             </p>
           </div>
           <button
@@ -1015,32 +1069,60 @@ function handleExportYaml() {
           </div>
 
           <div class="flex flex-col gap-1.5">
-            <span class="text-[12px] font-medium" style="color: var(--text-secondary)">货币消耗模式（与购买清单同时满足才会购买）</span>
+            <div class="flex flex-wrap items-center justify-between gap-1">
+              <span class="text-[12px] font-medium" style="color: var(--text-secondary)">
+                允许消耗的货币组合（独立多选，须与下方清单同时满足才会购买）
+              </span>
+              <span
+                v-if="shopScope && activeShopScopeMeta?.inheritedCurrency"
+                class="text-[11px]"
+                style="color: var(--text-muted)"
+              >
+                当前继承全局
+              </span>
+            </div>
             <div class="flex flex-wrap gap-1.5">
               <button
+                v-for="cur in ALL_ALLOWED_CURRENCIES"
+                :key="cur"
                 type="button"
-                class="min-h-[32px] px-3 rounded-md border text-[12px] font-medium cursor-pointer"
-                :style="
-                  shopCurrencyMode === 'coin_only'
-                    ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-                    : { background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
-                "
-                @click="shopCurrencyMode = 'coin_only'"
+                class="inline-flex items-center gap-1.5 min-h-[32px] px-3 rounded-md border text-[12px] font-medium cursor-pointer transition-colors"
+                :style="currencyPillStyle(cur, selectedCurrencies.includes(cur))"
+                :title="CURRENCY_META[cur].desc"
+                @click="toggleCurrency(cur)"
               >
-                仅花铜钱 (coin_only)
+                <span
+                  class="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+                  :style="
+                    selectedCurrencies.includes(cur)
+                      ? { background: 'currentColor', borderColor: 'currentColor' }
+                      : { background: 'transparent', borderColor: 'var(--border-strong)' }
+                  "
+                >
+                  <Icon
+                    v-if="selectedCurrencies.includes(cur)"
+                    name="check"
+                    :size="10"
+                    style="color: var(--bg-surface)"
+                  />
+                </span>
+                <span>{{ CURRENCY_META[cur].label }}</span>
               </button>
-              <button
-                type="button"
-                class="min-h-[32px] px-3 rounded-md border text-[12px] font-medium cursor-pointer"
-                :style="
-                  shopCurrencyMode === 'coin_and_daoyuan'
-                    ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-                    : { background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
-                "
-                @click="shopCurrencyMode = 'coin_and_daoyuan'"
+              <span
+                class="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-md border text-[11.5px] opacity-75 select-none"
+                style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)"
+                title="严守 0 元宝红线，元宝货币永不允许自动消耗"
               >
-                铜钱 + 道源 (coin_and_daoyuan)
-              </button>
+                <Icon name="lock" :size="11" />
+                <span>元宝 · 红线禁购</span>
+              </span>
+            </div>
+            <div
+              v-if="selectedCurrencies.length === 0"
+              class="text-[11.5px]"
+              style="color: var(--warn)"
+            >
+              当前未开启任何货币开关，保存后自动商店将跳过全部购买。
             </div>
           </div>
         </div>
@@ -1102,7 +1184,7 @@ function handleExportYaml() {
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto">
             <button
-              v-for="t in ['all', '普通', 'VIP2', 'VIP5', 'VIP8']"
+              v-for="t in ['all', '普通', 'VIP2', 'VIP5', 'VIP8', '限购商城']"
               :key="t"
               type="button"
               class="min-h-[36px] px-2.5 rounded-lg border text-[12px] whitespace-nowrap cursor-pointer"
@@ -1120,8 +1202,9 @@ function handleExportYaml() {
             <button
               v-for="c in [
                 { id: 'all', label: '全货币' },
-                { id: 'coin', label: '铜钱' },
+                { id: 'coin', label: '金币/铜钱' },
                 { id: 'daoyuan', label: '道源' },
+                { id: 'yellow_jade', label: '黄玉牌' },
                 { id: 'ingot', label: '元宝(锁定)' },
               ]"
               :key="c.id"
@@ -1184,15 +1267,15 @@ function handleExportYaml() {
                     {{ it.tab }}
                   </span>
                   <span v-if="it.item_num > 0" class="font-mono-num text-[11px]" style="color: var(--text-muted)">
-                    限购 {{ it.item_num }} 次 × {{ it.item_count }}
+                    {{ it.tab === '限购商城' ? `每周限购 ${it.item_num} 份` : `限购 ${it.item_num} 次 × ${it.item_count}` }}
                   </span>
                 </div>
                 <div
-                  v-if="selectedShopItemIds.includes(it.item_id) && shopCurrencyMode === 'coin_only' && it.currency === 'daoyuan'"
+                  v-if="currencyDisabledHint(it)"
                   class="mt-0.5 text-[11px]"
                   style="color: var(--warn)"
                 >
-                  当前为 coin_only 模式，实际执行时将跳过该道源档
+                  {{ currencyDisabledHint(it) }}
                 </div>
               </div>
             </div>
@@ -1205,6 +1288,13 @@ function handleExportYaml() {
               >
                 <Icon name="lock" :size="11" />
                 {{ formatNumber(it.ingot_price) }} 元宝 · 锁定
+              </span>
+              <span
+                v-else-if="it.currency === 'yellow_jade'"
+                class="px-2 py-0.5 rounded border font-medium"
+                style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
+              >
+                {{ formatNumber(it.yellow_jade_price || 0) }} 黄玉牌
               </span>
               <span
                 v-else-if="it.currency === 'daoyuan'"

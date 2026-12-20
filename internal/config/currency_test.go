@@ -1,0 +1,83 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestAllowedCurrencies_ComposableAndOverride(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "test.yaml")
+	content := `
+scheduler:
+  allowed_currencies: [coin, yellow_jade]
+  server_overrides:
+    s0:
+      allowed_currencies: [coin, daoyuan, yellow_jade]
+    s1:
+      allowed_currencies: [yellow_jade]
+    s2:
+      allowed_currencies: []
+accounts: []
+`
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if !cfg.Scheduler.AllowCoin() || cfg.Scheduler.AllowDaoYuan() || !cfg.Scheduler.AllowYellowJade() {
+		t.Fatalf("global currencies mismatch: %v", cfg.Scheduler.EffectiveCurrencies())
+	}
+
+	s0, err := cfg.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s0.AllowCoin() || !s0.AllowDaoYuan() || !s0.AllowYellowJade() {
+		t.Fatalf("s0 currencies mismatch: %v", s0.EffectiveCurrencies())
+	}
+
+	s1, err := cfg.EffectiveScheduler("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s1.AllowCoin() || s1.AllowDaoYuan() || !s1.AllowYellowJade() {
+		t.Fatalf("s1 currencies mismatch: %v", s1.EffectiveCurrencies())
+	}
+
+	s2, err := cfg.EffectiveScheduler("s2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s2.AllowCoin() || s2.AllowDaoYuan() || s2.AllowYellowJade() {
+		t.Fatalf("s2 empty currencies should disallow all, got %v", s2.EffectiveCurrencies())
+	}
+}
+
+func TestAllowedCurrencies_RejectsIngotRedline(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "ingot.yaml")
+	if err := os.WriteFile(p, []byte("scheduler:\n  allowed_currencies: [coin, ingot]\naccounts: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(p)
+	if err == nil || !strings.Contains(err.Error(), "元宝") {
+		t.Fatalf("expected 0-ingot redline rejection, got err=%v", err)
+	}
+}
+
+func TestAllowedCurrencies_LegacyFallback(t *testing.T) {
+	sc1 := SchedulerConfig{CurrencyMode: CurrencyModeCoinOnly}
+	if !sc1.AllowCoin() || sc1.AllowDaoYuan() || sc1.AllowYellowJade() {
+		t.Fatalf("legacy coin_only mismatch: %v", sc1.EffectiveCurrencies())
+	}
+	sc2 := SchedulerConfig{CurrencyMode: CurrencyModeCoinAndDaoYuan}
+	if !sc2.AllowCoin() || !sc2.AllowDaoYuan() || sc2.AllowYellowJade() {
+		t.Fatalf("legacy coin_and_daoyuan mismatch: %v", sc2.EffectiveCurrencies())
+	}
+}
