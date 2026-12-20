@@ -8,7 +8,6 @@ import (
 	_ "embed"
 	"log/slog"
 	"os"
-	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -120,11 +119,8 @@ func main() {
 
 	// 系统托盘（macOS 菜单栏 / Windows 托盘区）
 	tray := app.SystemTray.New()
-	if runtime.GOOS == "darwin" {
-		tray.SetTemplateIcon(trayIconPNG)
-	} else {
-		tray.SetIcon(trayIconPNG)
-	}
+	// 使用神仙道官方彩色小助手图标，避免 macOS SetTemplateIcon 将彩色位图抹成纯黑方块
+	tray.SetIcon(trayIconPNG)
 	tray.SetTooltip("神仙道助手 (sxd-pie-ng)")
 
 	trayMenu := app.NewMenu()
