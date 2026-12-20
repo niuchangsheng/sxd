@@ -115,6 +115,18 @@ type PlayerLoginResult struct {
 	MaxStamina int32
 	// VIP 角色 VIP 等级
 	VIP int32
+	// MainPlayerRoleID 主角实体 ID (Mod_Player_Base.get_player_info 字段 17)
+	MainPlayerRoleID int32
+	// Fame 角色声望 (字段 21)
+	Fame int32
+	// DaoYuan 角色道缘 (字段 32)
+	DaoYuan int32
+	// Exploit 角色功勋 (字段 33)
+	Exploit int32
+	// StageName 平台/区服展示名 (字段 35)
+	StageName string
+	// FullServerName 角色完整区服标识，Mod 5/20 等跨服/详情协议必填 (字段 36)
+	FullServerName string
 
 	// HasCoins/HasIngots/HasStamina/HasExtraStamina 表示对应字段在回包中确实存在。
 	// 服务端体力/货币可以合法为 0，不能用 >0 作为“是否解析成功”的判据，
@@ -293,9 +305,30 @@ func ParsePlayerLoginResult(payload []byte) (*PlayerLoginResult, error) {
 		res.VIP = int32(binary.BigEndian.Uint32(body[pos+72 : pos+76]))
 	}
 
+	if pos+88 <= len(body) {
+		res.MainPlayerRoleID = int32(binary.BigEndian.Uint32(body[pos+84 : pos+88]))
+	}
+	if pos+101 <= len(body) {
+		res.Fame = int32(binary.BigEndian.Uint32(body[pos+97 : pos+101]))
+	}
 	if pos+109 <= len(body) {
 		res.ExtraStamina = int32(binary.BigEndian.Uint32(body[pos+105 : pos+109]))
 		res.HasExtraStamina = true
+	}
+	if pos+139 <= len(body) {
+		res.DaoYuan = int32(binary.BigEndian.Uint32(body[pos+135 : pos+139]))
+	}
+	if pos+143 <= len(body) {
+		res.Exploit = int32(binary.BigEndian.Uint32(body[pos+139 : pos+143]))
+	}
+	if pos+144 < len(body) {
+		tailR := NewReader(body[pos+144:])
+		if stageName, err := tailR.ReadString(); err == nil {
+			res.StageName = stageName
+			if fullSrv, err := tailR.ReadString(); err == nil {
+				res.FullServerName = fullSrv
+			}
+		}
 	}
 
 	return res, nil

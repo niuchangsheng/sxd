@@ -344,6 +344,8 @@ function handleSelectNodeCard(nodeId: string) {
           :reconnecting="Boolean(reconnectingMap[`${role.nodeId}:${role.role_id}`])"
           @reconnect="handleReconnect"
           @open-bag="openBagDrawer"
+          @open-detail="(nid, rid) => emit('navigate', 'hero', { nodeId: nid, roleId: rid })"
+          @open-resources="(nid, rid) => emit('navigate', 'resources', { nodeId: nid, roleId: rid })"
           @open-routines="(nid, rid) => emit('navigate', 'routines', { nodeId: nid, roleId: rid })"
           @open-logs="(nid, rid) => emit('navigate', 'logs', { nodeId: nid, roleId: rid })"
         />

@@ -5,7 +5,9 @@ import type {
   LogEntry,
   NodeProfile,
   RoleBagSnapshot,
+  RoleDetailSnapshot,
   RoleInfo,
+  RoleResourcesSnapshot,
   RoutineStatus,
   SanitizedConfig,
   ServerEvent,
@@ -124,6 +126,26 @@ export class NodeApiClient {
   getRoleBag(roleID: string): Promise<RoleBagSnapshot> {
     return this.request<RoleBagSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/bag`,
+      {},
+      12000,
+    )
+  }
+
+  getRoleDetail(roleID: string, playerRoleID?: number): Promise<RoleDetailSnapshot> {
+    const qs =
+      playerRoleID && playerRoleID > 0
+        ? `?player_role_id=${encodeURIComponent(String(playerRoleID))}`
+        : ''
+    return this.request<RoleDetailSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/detail${qs}`,
+      {},
+      12000,
+    )
+  }
+
+  getRoleResources(roleID: string): Promise<RoleResourcesSnapshot> {
+    return this.request<RoleResourcesSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/resources`,
       {},
       12000,
     )

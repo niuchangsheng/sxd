@@ -20,6 +20,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   reconnect: [nodeId: string, roleId: string]
   openBag: [nodeId: string, roleId: string]
+  openDetail: [nodeId: string, roleId: string]
+  openResources: [nodeId: string, roleId: string]
   openRoutines: [nodeId: string, roleId: string]
   openLogs: [nodeId: string, roleId: string]
 }>()
@@ -256,10 +258,28 @@ const ingotDeltaTone = computed(() => {
       </div>
       <div v-else class="text-[12px]" style="color: var(--text-muted)">暂无连接指标</div>
 
-      <div class="flex items-center gap-1">
+      <div class="flex flex-wrap items-center gap-1">
         <button
           type="button"
-          class="btn-secondary !min-h-[30px] !px-2.5 !text-[12px]"
+          class="btn-secondary !min-h-[30px] !px-2 !text-[12px]"
+          title="查看主角与伙伴详细属性、绝技与神通"
+          @click="emit('openDetail', role.nodeId, role.role_id)"
+        >
+          <Icon name="hero" :size="13" />
+          <span>属性</span>
+        </button>
+        <button
+          type="button"
+          class="btn-secondary !min-h-[30px] !px-2 !text-[12px]"
+          title="查看游戏内资源总览（基础常用/进阶珍稀/幻兽宝石）"
+          @click="emit('openResources', role.nodeId, role.role_id)"
+        >
+          <Icon name="layers" :size="13" />
+          <span>资源</span>
+        </button>
+        <button
+          type="button"
+          class="btn-secondary !min-h-[30px] !px-2 !text-[12px]"
           title="查看角色属性与背包（双击打开礼包、售卖道具）"
           @click="emit('openBag', role.nodeId, role.role_id)"
         >

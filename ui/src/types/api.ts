@@ -242,7 +242,7 @@ export interface NodeRuntimeState {
   ingotAudit: IngotAuditSummary | null
 }
 
-export type NavTab = 'dashboard' | 'routines' | 'config' | 'logs' | 'settings'
+export type NavTab = 'dashboard' | 'hero' | 'resources' | 'routines' | 'config' | 'logs' | 'settings'
 
 export interface XindongCaptchaChallenge {
   session_id: string
@@ -332,4 +332,136 @@ export interface BagActionResult {
   result_code: number
   message: string
   bag?: RoleBagSnapshot
+}
+
+export interface RoleStuntInfo {
+  id: number
+  name: string
+  short_name?: string
+  description: string
+}
+
+export interface RoleSuperNaturalInfo {
+  id: number
+  name: string
+  level?: number
+  description: string
+}
+
+export interface RoleAttrItem {
+  attr_id: number
+  seq: number
+  name: string
+  short_name?: string
+  desc?: string
+  show_type: number
+  add_type: number
+  total_val: number
+  base_val: number
+  extra_val: number
+  total_text: string
+  base_text: string
+  extra_text: string
+}
+
+export interface RoleAttrCategoryGroup {
+  id: number
+  name: string
+  sign: string
+  show_type: number
+  attrs: RoleAttrItem[]
+}
+
+export interface RolePartnerSummary {
+  player_role_id: number
+  game_role_id: number
+  name: string
+  level: number
+  job_id: number
+  job_name: string
+  is_main: boolean
+  deploy_state: 'active' | 'replace' | 'idle' | string
+  wuli: number
+  jueji: number
+  fashu: number
+  fate_power: number
+}
+
+export interface RoleDetailSnapshot {
+  role_id: string
+  character_name: string
+  player_id: number
+  main_player_role_id: number
+  selected_player_role_id: number
+  is_main_role: boolean
+  partner_name: string
+  game_role_id: number
+  job_id: number
+  job_name: string
+  level: number
+  vip: number
+  become_immortal_level: number
+  immortal_realm_name?: string
+  faction_name?: string
+  sport_ranking: number
+  fame: number
+  flower_count: number
+  exp: number
+  exp_max: number
+  wuli: number
+  jueji: number
+  fashu: number
+  fate_power: number
+  artifact_level: number
+  artifact_stage: number
+  is_pass: boolean
+  stunt?: RoleStuntInfo
+  supernaturals: RoleSuperNaturalInfo[]
+  categories: RoleAttrCategoryGroup[]
+  partners: RolePartnerSummary[]
+  synced_at: string
+}
+
+export interface RoleResourceWallet {
+  level: number
+  vip: number
+  coins: number
+  ingots: number
+  stamina: number
+  max_stamina: number
+  extra_stamina: number
+  state_source: number
+}
+
+export interface RoleResourceCategorySummary {
+  type: number
+  name: string
+  total_count: number
+  open_count: number
+  owned_count: number
+}
+
+export interface RoleResourceItem {
+  item_id: number
+  name: string
+  type: number
+  category_name: string
+  sort: number
+  quantity: number
+  is_fun_open: boolean
+  unlock_hint?: string
+  quality: number
+  description?: string
+}
+
+export interface RoleResourcesSnapshot {
+  role_id: string
+  character_name: string
+  wallet: RoleResourceWallet
+  categories: RoleResourceCategorySummary[]
+  items: RoleResourceItem[]
+  total_count: number
+  open_count: number
+  owned_count: number
+  synced_at: string
 }

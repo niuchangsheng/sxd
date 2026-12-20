@@ -29,14 +29,19 @@ type PlayerState struct {
 	BagCapacity  int   `json:"bag_capacity"`
 	TownID       int   `json:"town_id"`
 	// TownMapID 角色当前所在城镇地图编号 (Mod_Town_Base.enter_town 入参)。
-	TownMapID      int               `json:"town_map_id"`
-	Quests         map[uint32]uint32 `json:"quests"`
-	IsPracticing   bool              `json:"is_practicing"`
-	PracticeExp    int64             `json:"practice_exp"`
-	Experience     int64             `json:"experience"`
-	MaxExperience  int64             `json:"max_experience"`
-	PlayerID       int32             `json:"player_id"`
-	OriginNickName string            `json:"origin_nick_name"`
+	TownMapID        int               `json:"town_map_id"`
+	Quests           map[uint32]uint32 `json:"quests"`
+	IsPracticing     bool              `json:"is_practicing"`
+	PracticeExp      int64             `json:"practice_exp"`
+	Experience       int64             `json:"experience"`
+	MaxExperience    int64             `json:"max_experience"`
+	PlayerID         int32             `json:"player_id"`
+	MainPlayerRoleID int32             `json:"main_player_role_id"`
+	Fame             int32             `json:"fame"`
+	DaoYuan          int32             `json:"dao_yuan"`
+	Exploit          int32             `json:"exploit"`
+	FullServerName   string            `json:"full_server_name"`
+	OriginNickName   string            `json:"origin_nick_name"`
 	// OnlineGiftTime 下一次在线礼包可领取的绝对 Unix 时间戳。
 	// 服务端 prop 81 下发的是剩余秒数, 收到时按客户端同款逻辑换算为 now+value。
 	OnlineGiftTime int64 `json:"online_gift_time"`
@@ -435,6 +440,21 @@ func (s *RoleSession) FetchLatestPlayerInfo(ctx context.Context) (*protocol.Play
 		}
 		if infoRes.VIP > 0 {
 			ps.VIP = int(infoRes.VIP)
+		}
+		if infoRes.MainPlayerRoleID > 0 {
+			ps.MainPlayerRoleID = infoRes.MainPlayerRoleID
+		}
+		if infoRes.Fame > 0 {
+			ps.Fame = infoRes.Fame
+		}
+		if infoRes.DaoYuan > 0 {
+			ps.DaoYuan = infoRes.DaoYuan
+		}
+		if infoRes.Exploit > 0 {
+			ps.Exploit = infoRes.Exploit
+		}
+		if infoRes.FullServerName != "" {
+			ps.FullServerName = infoRes.FullServerName
 		}
 		if infoRes.Experience > 0 {
 			ps.Experience = infoRes.Experience

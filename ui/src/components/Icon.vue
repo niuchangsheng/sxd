@@ -27,6 +27,10 @@ export type IconName =
   | 'package'
   | 'gift'
   | 'qrcode'
+  | 'hero'
+  | 'layers'
+  | 'sparkles'
+  | 'info'
 
 withDefaults(
   defineProps<{
@@ -191,6 +195,24 @@ withDefaults(
       <path d="M17 17h4v4h-4" />
       <path d="M21 14v1" />
       <path d="M14 21h1" />
+    </template>
+    <template v-else-if="name === 'hero'">
+      <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </template>
+    <template v-else-if="name === 'layers'">
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 12 12 17 22 12" />
+      <polyline points="2 17 12 22 22 17" />
+    </template>
+    <template v-else-if="name === 'sparkles'">
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+    </template>
+    <template v-else-if="name === 'info'">
+      <circle cx="12" cy="12" r="9" />
+      <line x1="12" y1="16" x2="12" y2="12" />
+      <line x1="12" y1="8" x2="12.01" y2="8" />
     </template>
   </svg>
 </template>

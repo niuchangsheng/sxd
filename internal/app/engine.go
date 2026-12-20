@@ -256,6 +256,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	sessionMgr.SetDictionary(dictRepo)
 	webServer.SetRoleController(sessionMgr)
 	webServer.SetBagController(NewBagController(sessionMgr, dictRepo))
+	webServer.SetRoleInspector(NewRoleDetailController(sessionMgr, dictRepo))
 	webServer.SetShopCatalog(NewShopCatalog(dictRepo))
 
 	cfgCtrl := NewConfigController(cfg, cfgPath, nodeName, ticketCache, xdAuth, sessionMgr)

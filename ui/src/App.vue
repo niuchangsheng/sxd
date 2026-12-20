@@ -17,6 +17,8 @@ import type { NavTab } from '@/types/api'
 import ConfigView from '@/views/ConfigView.vue'
 import DashboardView from '@/views/DashboardView.vue'
 import LogsView from '@/views/LogsView.vue'
+import ResourcesView from '@/views/ResourcesView.vue'
+import RoleDetailView from '@/views/RoleDetailView.vue'
 import RoutinesView from '@/views/RoutinesView.vue'
 import SettingsView from '@/views/SettingsView.vue'
 
@@ -26,6 +28,8 @@ const quickTokenInput = ref('')
 
 const navItems: Array<{ id: NavTab; label: string; shortLabel: string; icon: IconName }> = [
   { id: 'dashboard', label: '全局总览', shortLabel: '总览', icon: 'dashboard' },
+  { id: 'hero', label: '主角详细属性', shortLabel: '属性', icon: 'hero' },
+  { id: 'resources', label: '资源总览', shortLabel: '资源', icon: 'layers' },
   { id: 'routines', label: '玩法调度', shortLabel: '玩法', icon: 'routines' },
   { id: 'config', label: '配置与商店', shortLabel: '配置', icon: 'config' },
   { id: 'logs', label: '实时日志', shortLabel: '日志', icon: 'logs' },
@@ -226,6 +230,8 @@ onUnmounted(() => {
         </div>
 
         <DashboardView v-if="currentTab === 'dashboard'" @navigate="handleNavigate" />
+        <RoleDetailView v-else-if="currentTab === 'hero'" :initial-role-id="focusRoleId" />
+        <ResourcesView v-else-if="currentTab === 'resources'" :initial-role-id="focusRoleId" />
         <RoutinesView v-else-if="currentTab === 'routines'" :initial-role-id="focusRoleId" @navigate="handleNavigate" />
         <ConfigView v-else-if="currentTab === 'config'" />
         <LogsView v-else-if="currentTab === 'logs'" :initial-role-id="focusRoleId" />
@@ -233,22 +239,22 @@ onUnmounted(() => {
       </main>
     </div>
 
-    <!-- 移动端底部 5-Tab 导航栏（触控目标 >= 44px） -->
+    <!-- 移动端底部 7-Tab 导航栏（触控目标 >= 44px） -->
     <nav
       class="lg:hidden fixed bottom-0 inset-x-0 z-20 border-t safe-pb"
       style="background: var(--bg-surface); border-color: var(--border)"
       aria-label="底部导航"
     >
-      <div class="grid grid-cols-5 h-14">
+      <div class="grid grid-cols-7 h-14">
         <button
           v-for="item in navItems"
           :key="`mob-${item.id}`"
           type="button"
-          class="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[11px] font-medium cursor-pointer"
+          class="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10.5px] font-medium cursor-pointer"
           :style="{ color: currentTab === item.id ? 'var(--accent)' : 'var(--text-muted)' }"
           @click="handleNavigate(item.id)"
         >
-          <Icon :name="item.icon" :size="18" />
+          <Icon :name="item.icon" :size="17" />
           <span>{{ item.shortLabel }}</span>
         </button>
       </div>

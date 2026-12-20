@@ -349,6 +349,21 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 				if infoRes.VIP > 0 {
 					ps.VIP = int(infoRes.VIP)
 				}
+				if infoRes.MainPlayerRoleID > 0 {
+					ps.MainPlayerRoleID = infoRes.MainPlayerRoleID
+				}
+				if infoRes.Fame > 0 {
+					ps.Fame = infoRes.Fame
+				}
+				if infoRes.DaoYuan > 0 {
+					ps.DaoYuan = infoRes.DaoYuan
+				}
+				if infoRes.Exploit > 0 {
+					ps.Exploit = infoRes.Exploit
+				}
+				if infoRes.FullServerName != "" {
+					ps.FullServerName = infoRes.FullServerName
+				}
 				if infoRes.Experience > 0 {
 					ps.Experience = infoRes.Experience
 				}
