@@ -821,11 +821,17 @@ const (
 	CurrencyModeCoinOnly = "coin_only"
 
 	// 独立货币开关标准标识（均遵守 0 元宝红线，永不支持 ingot/元宝）。
-	CurrencyCoin         = "coin"          // 金币 / 铜钱
-	CurrencyDaoYuan      = "daoyuan"       // 道源 / 道缘
-	CurrencyYellowJade   = "yellow_jade"   // 黄玉牌（限购商城·玉牌限购）
-	CurrencyHonor        = "honor"         // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
-	CurrencySixvsixScore = "sixvsix_score" // 群盟会积分（仙盟群盟会商店 Mod 258）
+	CurrencyCoin            = "coin"             // 金币 / 铜钱（道缘/VIP 商店 + 云游商店铜钱档）
+	CurrencyDaoYuan         = "daoyuan"          // 道源 / 道缘（道缘/VIP 商店 + 云游商店道缘档等）
+	CurrencyYellowJade      = "yellow_jade"      // 黄玉牌（限购商城·玉牌限购 Mod 2/124）
+	CurrencyHonor           = "honor"            // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
+	CurrencySixvsixScore    = "sixvsix_score"    // 群盟会积分（仙盟群盟会商店 Mod 258）
+	CurrencyShengHun        = "sheng_hun"        // 圣魂（圣域竞技场商店 Mod 384）
+	CurrencyAbyssScore      = "abyss_score"      // 界渊积分（界渊之战积分商店 Mod 818）
+	CurrencyDragonCoin      = "dragon_coin"      // 龙域币（无尽龙域商店 Mod 534）
+	CurrencyShanhaiStone    = "shanhai_stone"    // 山海石（山海商店 Mod 467）
+	CurrencyArenaExploit    = "arena_exploit"    // 仙界荣誉（仙界竞技场荣誉商店 Mod 214）
+	CurrencyUnionContribute = "union_contribute" // 仙盟/圣盟贡献（仙盟商店 Mod 193 + 圣盟商店 Mod 413）
 )
 
 // NormalizeCurrencyMode 规范化兼容货币模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
@@ -854,10 +860,24 @@ func NormalizeCurrencyToken(raw string) (string, error) {
 		return CurrencyHonor, nil
 	case "sixvsix_score", "sixvsix", "union_sixvsix", "qunmenghui", "qunmenghui_score", "群盟会", "群盟会积分":
 		return CurrencySixvsixScore, nil
+	case "sheng_hun", "shenghun", "sa_super_sport", "圣魂", "圣域竞技场":
+		return CurrencyShengHun, nil
+	case "abyss_score", "abyss", "jieyuan", "界渊", "界渊积分":
+		return CurrencyAbyssScore, nil
+	case "dragon_coin", "dragoncoin", "dragon", "longyubi", "龙域币", "无尽龙域":
+		return CurrencyDragonCoin, nil
+	case "shanhai_stone", "shanhai", "shanhaishi", "山海石", "山海商店":
+		return CurrencyShanhaiStone, nil
+	case "arena_exploit", "exploit", "st_arena", "仙界荣誉", "荣誉", "战功":
+		return CurrencyArenaExploit, nil
+	case "union_contribute", "contribute", "union_contrib", "gongxian", "仙盟贡献", "圣盟贡献", "贡献":
+		return CurrencyUnionContribute, nil
 	case "ingot", "yuanbao", "元宝":
 		return "", fmt.Errorf("0 元宝红线：禁止在 allowed_currencies 中启用元宝 (%q)", raw)
 	default:
-		return "", fmt.Errorf("不支持的货币类型 %q (支持: %s / %s / %s / %s / %s)", raw, CurrencyCoin, CurrencyDaoYuan, CurrencyYellowJade, CurrencyHonor, CurrencySixvsixScore)
+		return "", fmt.Errorf("不支持的货币类型 %q (支持: %s / %s / %s / %s / %s / %s / %s / %s / %s / %s / %s)",
+			raw, CurrencyCoin, CurrencyDaoYuan, CurrencyYellowJade, CurrencyHonor, CurrencySixvsixScore,
+			CurrencyShengHun, CurrencyAbyssScore, CurrencyDragonCoin, CurrencyShanhaiStone, CurrencyArenaExploit, CurrencyUnionContribute)
 	}
 }
 
@@ -932,4 +952,34 @@ func (sc SchedulerConfig) AllowHonor() bool {
 // AllowSixvsixScore 返回当前调度配置是否允许消耗群盟会积分。
 func (sc SchedulerConfig) AllowSixvsixScore() bool {
 	return sc.AllowCurrency(CurrencySixvsixScore)
+}
+
+// AllowShengHun 返回当前调度配置是否允许消耗圣魂（圣域竞技场商店）。
+func (sc SchedulerConfig) AllowShengHun() bool {
+	return sc.AllowCurrency(CurrencyShengHun)
+}
+
+// AllowAbyssScore 返回当前调度配置是否允许消耗界渊积分（界渊之战积分商店）。
+func (sc SchedulerConfig) AllowAbyssScore() bool {
+	return sc.AllowCurrency(CurrencyAbyssScore)
+}
+
+// AllowDragonCoin 返回当前调度配置是否允许消耗龙域币（无尽龙域商店）。
+func (sc SchedulerConfig) AllowDragonCoin() bool {
+	return sc.AllowCurrency(CurrencyDragonCoin)
+}
+
+// AllowShanhaiStone 返回当前调度配置是否允许消耗山海石（山海商店）。
+func (sc SchedulerConfig) AllowShanhaiStone() bool {
+	return sc.AllowCurrency(CurrencyShanhaiStone)
+}
+
+// AllowArenaExploit 返回当前调度配置是否允许消耗仙界荣誉（仙界竞技场荣誉商店）。
+func (sc SchedulerConfig) AllowArenaExploit() bool {
+	return sc.AllowCurrency(CurrencyArenaExploit)
+}
+
+// AllowUnionContribute 返回当前调度配置是否允许消耗仙盟/圣盟贡献（仙盟商店与圣盟商店）。
+func (sc SchedulerConfig) AllowUnionContribute() bool {
+	return sc.AllowCurrency(CurrencyUnionContribute)
 }

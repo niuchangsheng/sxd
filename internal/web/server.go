@@ -186,9 +186,11 @@ type ShopItemInfo struct {
 	YellowJadePrice   int32  `json:"yellow_jade_price,omitempty"`
 	HonorPrice        int32  `json:"honor_price,omitempty"`
 	SixvsixScorePrice int32  `json:"sixvsix_score_price,omitempty"`
+	Price             int32  `json:"price,omitempty"`
+	PriceUnit         string `json:"price_unit,omitempty"`
 	IngotPrice        int32  `json:"ingot_price"`
 	IngotOnly         bool   `json:"ingot_only"`
-	Currency          string `json:"currency"` // "coin" / "daoyuan" / "yellow_jade" / "honor" / "sixvsix_score" / "ingot" / "free"
+	Currency          string `json:"currency"` // "coin"/"daoyuan"/"yellow_jade"/"honor"/"sixvsix_score"/"sheng_hun"/"abyss_score"/"dragon_coin"/"shanhai_stone"/"arena_exploit"/"union_contribute"/"ingot"/"free"
 }
 
 // ShopCatalogProvider 商店目录查询接口。

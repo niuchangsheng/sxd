@@ -23,8 +23,8 @@ func TestShopRoutine_StUnionHonorAndSixvsixShops(t *testing.T) {
 
 	sess := newDailyMockSessionWithFunctions(t, funcs, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
-		case protocol.ActionIDSaintAreaLoginInfo:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDSaintAreaLoginInfo, nil))
+		case protocol.ActionIDSaintAreaLoginInfo, protocol.ActionIDStcLoginGetInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
 		case protocol.ActionIDStUnionBesiegeHonorShopList:
 			w := protocol.NewWriter()
 			w.WriteInt32(honorBalance)

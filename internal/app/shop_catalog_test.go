@@ -1,46 +1,62 @@
 package app
 
-import "testing"
+import (
+	"testing"
 
-func TestShopCatalogIncludesYuPaiHonorAndSixvsixShops(t *testing.T) {
+	"sxd-pie-ng/internal/protocol"
+)
+
+func TestShopCatalogIncludesAllElevenShops(t *testing.T) {
+	protocol.UpdateCachedSaSuperSportGoods(nil)
+	protocol.UpdateCachedSaUnionShopGoods(nil)
+	t.Cleanup(func() {
+		protocol.UpdateCachedSaSuperSportGoods(nil)
+		protocol.UpdateCachedSaUnionShopGoods(nil)
+	})
+
 	cat := NewShopCatalog(nil)
 	all, err := cat.SearchShopItems("")
 	if err != nil {
 		t.Fatalf("SearchShopItems empty failed: %v", err)
 	}
-	// 13 限购商城 + 9 仙盟功勋 + 9 群盟会商店 = 31
-	if len(all) != 31 {
-		t.Fatalf("expected 31 static shop items when repo=nil, got %d", len(all))
+	// 13 限购 + 9 仙盟功勋 + 9 群盟会 + 19 云游 + 9 界渊 + 28 无尽龙域 + 14 山海 + 13 荣誉 + 60 仙盟商店 = 174
+	if len(all) != 174 {
+		t.Fatalf("expected 174 static non-db shop items when repo=nil, got %d", len(all))
 	}
 
-	byJade, err := cat.SearchShopItems("黄玉牌")
-	if err != nil || len(byJade) != 15 {
-		// 13 items with currency=yellow_jade + 2 items named "黄玉牌" (item_id=347) in 仙盟功勋 & 群盟会商店
-		t.Fatalf("expected search 黄玉牌 -> 15 items, got %d err=%v", len(byJade), err)
+	// 验证云游商店 19 项中有 10 项元宝档强制锁定 ingot_only=true
+	travel, err := cat.SearchShopItems("云游商店")
+	if err != nil || len(travel) != 19 {
+		t.Fatalf("expected 19 云游商店 items, got %d err=%v", len(travel), err)
 	}
-
-	byHonor, err := cat.SearchShopItems("仙盟功勋")
-	if err != nil || len(byHonor) != 9 {
-		t.Fatalf("expected 9 仙盟功勋 items, got %d err=%v", len(byHonor), err)
-	}
-	for _, it := range byHonor {
-		if it.Tab != "仙盟功勋" || it.Currency != "honor" || it.HonorPrice <= 0 || it.IngotOnly {
-			t.Fatalf("unexpected honor item: %+v", it)
+	ingotCnt, coinCnt, dyCnt := 0, 0, 0
+	for _, it := range travel {
+		switch {
+		case it.IngotOnly:
+			ingotCnt++
+		case it.Currency == "coin":
+			coinCnt++
+		case it.Currency == "daoyuan":
+			dyCnt++
 		}
 	}
-
-	bySix, err := cat.SearchShopItems("群盟会商店")
-	if err != nil || len(bySix) != 9 {
-		t.Fatalf("expected 9 群盟会商店 items, got %d err=%v", len(bySix), err)
-	}
-	for _, it := range bySix {
-		if it.Tab != "群盟会商店" || it.Currency != "sixvsix_score" || it.SixvsixScorePrice <= 0 || it.IngotOnly {
-			t.Fatalf("unexpected sixvsix item: %+v", it)
-		}
+	if coinCnt != 4 || dyCnt != 5 || ingotCnt != 10 {
+		t.Fatalf("unexpected 云游商店 currency split: coin=%d dy=%d ingot=%d", coinCnt, dyCnt, ingotCnt)
 	}
 
-	byDragon, err := cat.SearchShopItems("3726")
-	if err != nil || len(byDragon) != 1 || byDragon[0].Name != "金甲白龙" || byDragon[0].HonorPrice != 4000 {
-		t.Fatalf("expected 3726 金甲白龙 (4000 功勋), got %+v err=%v", byDragon, err)
+	// 验证动态商店缓存注入圣域竞技场 & 圣盟商店
+	protocol.UpdateCachedSaSuperSportGoods([]protocol.SaSuperSportShopGood{
+		{GoodsID: 1, ItemID: 347, Count: 10, UseCount: 0, TotalCount: 5, NeedShengHun: 100},
+	})
+	protocol.UpdateCachedSaUnionShopGoods([]protocol.SaUnionShopGood{
+		{AwardID: 2, ItemID: 1740, AwardNum: 5, Score: 150, RemainNum: 3, MaxExchange: 3, NeedLevel: 1},
+	})
+	saSport, _ := cat.SearchShopItems("圣域竞技场")
+	saUnion, _ := cat.SearchShopItems("圣盟商店")
+	if len(saSport) != 1 || saSport[0].Currency != "sheng_hun" || saSport[0].Price != 100 {
+		t.Fatalf("unexpected dynamic 圣域竞技场 items: %+v", saSport)
+	}
+	if len(saUnion) != 1 || saUnion[0].Currency != "union_contribute" || saUnion[0].Price != 150 {
+		t.Fatalf("unexpected dynamic 圣盟商店 items: %+v", saUnion)
 	}
 }

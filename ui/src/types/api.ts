@@ -148,9 +148,25 @@ export interface ShopItemInfo {
   yellow_jade_price?: number
   honor_price?: number
   sixvsix_score_price?: number
+  price?: number
+  price_unit?: string
   ingot_price: number
   ingot_only: boolean
-  currency: 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score' | 'ingot' | 'free' | string
+  currency:
+    | 'coin'
+    | 'daoyuan'
+    | 'yellow_jade'
+    | 'honor'
+    | 'sixvsix_score'
+    | 'sheng_hun'
+    | 'abyss_score'
+    | 'dragon_coin'
+    | 'shanhai_stone'
+    | 'arena_exploit'
+    | 'union_contribute'
+    | 'ingot'
+    | 'free'
+    | string
 }
 
 export interface SanitizedAccount {

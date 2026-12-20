@@ -53,12 +53,52 @@ let qqPollingInFlight = false
 const shopItems = ref<ShopItemInfo[]>([])
 const loadingShop = ref(false)
 const shopQuery = ref('')
-const shopTabFilter = ref<'all' | '普通' | 'VIP2' | 'VIP5' | 'VIP8' | '限购商城' | '仙盟功勋' | '群盟会商店'>('all')
-const shopCurrencyFilter = ref<'all' | 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score' | 'ingot'>('all')
+const shopTabFilter = ref<string>('all')
+const shopCurrencyFilter = ref<'all' | AllowedCurrency | 'ingot'>('all')
 const shopScope = ref<string>('') // '' = 全局, else server_id
 const selectedCurrencies = ref<AllowedCurrency[]>(['coin', 'daoyuan'])
 const selectedShopItemIds = ref<number[]>([])
+const customItemIdInput = ref('')
 const savingShop = ref(false)
+
+const SHOP_TABS = [
+  'all',
+  '普通',
+  'VIP2',
+  'VIP5',
+  'VIP8',
+  '限购商城',
+  '云游商店',
+  '圣域竞技场',
+  '界渊商店',
+  '无尽龙域',
+  '山海商店',
+  '荣誉商店',
+  '仙盟功勋',
+  '群盟会商店',
+  '仙盟商店',
+  '圣盟商店',
+]
+
+function addCustomShopItemId() {
+  const raw = customItemIdInput.value.trim()
+  if (!raw) return
+  const parts = raw.split(/[\s,，]+/)
+  let added = 0
+  for (const part of parts) {
+    const n = Number(part)
+    if (Number.isInteger(n) && n > 0 && !selectedShopItemIds.value.includes(n)) {
+      selectedShopItemIds.value.push(n)
+      added++
+    }
+  }
+  if (added > 0) {
+    customItemIdInput.value = ''
+    pushToast(`已添加 ${added} 个自定义道具 ID 到清单`, 'ok')
+  } else {
+    pushToast('请输入有效的正整数 item_id（支持逗号分隔）', 'warn')
+  }
+}
 
 const parsedShop = computed(() => extractShopConfigFromYaml(yamlDraft.value))
 
@@ -109,22 +149,25 @@ function currencyPillStyle(cur: AllowedCurrency, active: boolean): Record<string
 
 function currencyDisabledHint(it: ShopItemInfo): string {
   if (it.ingot_only || !selectedShopItemIds.value.includes(it.item_id)) return ''
-  if (it.currency === 'coin' && !selectedCurrencies.value.includes('coin')) {
-    return '当前未勾选「金币/铜钱」开关，实际执行时将跳过该铜钱商品'
-  }
-  if (it.currency === 'daoyuan' && !selectedCurrencies.value.includes('daoyuan')) {
-    return '当前未勾选「道源」开关，实际执行时将跳过该道源商品'
-  }
-  if (it.currency === 'yellow_jade' && !selectedCurrencies.value.includes('yellow_jade')) {
-    return '当前未勾选「黄玉牌」开关，实际执行时将跳过该限购商城商品'
-  }
-  if (it.currency === 'honor' && !selectedCurrencies.value.includes('honor')) {
-    return '当前未勾选「仙盟功勋」开关，实际执行时将跳过该功勋商店商品'
-  }
-  if (it.currency === 'sixvsix_score' && !selectedCurrencies.value.includes('sixvsix_score')) {
-    return '当前未勾选「群盟会积分」开关，实际执行时将跳过该群盟会商店商品'
+  const cur = it.currency as AllowedCurrency
+  if (ALL_ALLOWED_CURRENCIES.includes(cur) && !selectedCurrencies.value.includes(cur)) {
+    const label = CURRENCY_META[cur]?.label || cur
+    return `当前未勾选「${label}」开关，实际执行时将跳过该${it.tab}商品`
   }
   return ''
+}
+
+function itemDisplayPrice(it: ShopItemInfo): string {
+  if (it.price && it.price > 0) {
+    const unit = it.price_unit || CURRENCY_META[it.currency as AllowedCurrency]?.shortLabel || ''
+    return `${formatNumber(it.price)} ${unit}`.trim()
+  }
+  if (it.currency === 'yellow_jade') return `${formatNumber(it.yellow_jade_price || 0)} 黄玉牌`
+  if (it.currency === 'honor') return `${formatNumber(it.honor_price || 0)} 功勋`
+  if (it.currency === 'sixvsix_score') return `${formatNumber(it.sixvsix_score_price || 0)} 群盟会积分`
+  if (it.currency === 'daoyuan') return `${formatNumber(it.daoyuan_price)} 道源`
+  if (it.currency === 'coin') return `${formatNumber(it.coin_price)} 铜钱`
+  return '免费'
 }
 
 watch(shopScope, () => {
@@ -246,18 +289,8 @@ const filteredShopItems = computed(() => {
     if (shopTabFilter.value !== 'all' && it.tab !== shopTabFilter.value) return false
     if (shopCurrencyFilter.value !== 'all' && it.currency !== shopCurrencyFilter.value) return false
     if (kw) {
-      const curLabel =
-        it.currency === 'coin'
-          ? 'coin 金币 铜钱'
-          : it.currency === 'daoyuan'
-            ? 'daoyuan 道源 道缘'
-            : it.currency === 'yellow_jade'
-              ? 'yellow_jade 黄玉牌 玉牌 限购'
-              : it.currency === 'honor'
-                ? 'honor 功勋 仙盟功勋 攻城'
-                : it.currency === 'sixvsix_score'
-                  ? 'sixvsix_score 群盟会 群盟会积分 积分 6v6'
-                  : 'ingot 元宝'
+      const meta = CURRENCY_META[it.currency as AllowedCurrency]
+      const curLabel = meta ? `${it.currency} ${meta.label} ${meta.shortLabel} ${meta.desc}` : 'ingot 元宝'
       const hay = `${it.name} ${it.sign || ''} ${it.tab} ${curLabel} ${it.item_id} ${it.id}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
@@ -1033,7 +1066,7 @@ function handleExportYaml() {
               商店统一购买清单与独立货币开关
             </h2>
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-              统一覆盖普通 / VIP 道缘商店、<strong>限购商城（黄玉牌）</strong>、<strong>仙盟功勋商店</strong>与<strong>仙盟群盟会商店</strong>；五种非元宝货币可任意独立组合开关，元宝条目始终强制加锁不可勾选。
+              统一覆盖全部 <strong>11 座商店</strong>（道缘/VIP、限购商城、云游、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店）；11 种非元宝货币可任意独立组合，元宝档始终加锁不可勾选。
             </p>
           </div>
           <button
@@ -1142,18 +1175,34 @@ function handleExportYaml() {
 
         <!-- 已选商品清单 -->
         <div class="flex flex-col gap-2">
-          <div class="flex items-center justify-between text-[12px]">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[12px]">
             <span class="font-medium" style="color: var(--text-secondary)">
               当前已勾选道具 ID（共 <span class="font-mono-num">{{ selectedShopItemIds.length }}</span> 项）
             </span>
-            <button
-              v-if="selectedShopItemIds.length > 0"
-              type="button"
-              class="btn-ghost !text-[12px]"
-              @click="selectedShopItemIds = []"
-            >
-              清空清单
-            </button>
+            <div class="flex items-center gap-1.5">
+              <input
+                v-model="customItemIdInput"
+                type="text"
+                class="field-input !min-h-[30px] !py-1 !px-2 !w-44 text-[12px] font-mono-num"
+                placeholder="手动添加 item_id"
+                @keyup.enter="addCustomShopItemId"
+              />
+              <button
+                type="button"
+                class="btn-secondary !min-h-[30px] !px-2.5 !text-[12px]"
+                @click="addCustomShopItemId"
+              >
+                添加
+              </button>
+              <button
+                v-if="selectedShopItemIds.length > 0"
+                type="button"
+                class="btn-ghost !text-[12px]"
+                @click="selectedShopItemIds = []"
+              >
+                清空清单
+              </button>
+            </div>
           </div>
           <div v-if="selectedShopItemIds.length > 0" class="flex flex-wrap gap-1.5">
             <span
@@ -1180,8 +1229,8 @@ function handleExportYaml() {
         </div>
 
         <!-- 搜索与页签过滤 -->
-        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-          <div class="relative flex-1">
+        <div class="flex flex-col gap-2">
+          <div class="relative">
             <Icon
               name="search"
               :size="15"
@@ -1192,47 +1241,63 @@ function handleExportYaml() {
               v-model="shopQuery"
               type="search"
               class="field-input !pl-9"
-              placeholder="搜索商品名、页签或 item_id"
+              placeholder="搜索商品名、页签、货币（如 云游/山海/界渊/龙域/荣誉/卡魂）或 item_id"
             />
           </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto">
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
-              v-for="t in ['all', '普通', 'VIP2', 'VIP5', 'VIP8', '限购商城', '仙盟功勋', '群盟会商店']"
+              v-for="t in SHOP_TABS"
               :key="t"
               type="button"
-              class="min-h-[36px] px-2.5 rounded-lg border text-[12px] whitespace-nowrap cursor-pointer"
+              class="min-h-[32px] px-2.5 rounded-lg border text-[12px] whitespace-nowrap cursor-pointer"
               :style="
                 shopTabFilter === t
                   ? { background: 'var(--bg-subtle)', borderColor: 'var(--border-strong)', color: 'var(--text-primary)', fontWeight: 600 }
                   : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
               "
-              @click="shopTabFilter = t as typeof shopTabFilter"
+              @click="shopTabFilter = t"
             >
               {{ t === 'all' ? '全页签' : t }}
             </button>
           </div>
-          <div class="flex items-center gap-1.5 overflow-x-auto">
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             <button
-              v-for="c in [
-                { id: 'all', label: '全货币' },
-                { id: 'coin', label: '金币/铜钱' },
-                { id: 'daoyuan', label: '道源' },
-                { id: 'yellow_jade', label: '黄玉牌' },
-                { id: 'honor', label: '仙盟功勋' },
-                { id: 'sixvsix_score', label: '群盟会积分' },
-                { id: 'ingot', label: '元宝(锁定)' },
-              ]"
-              :key="c.id"
               type="button"
-              class="min-h-[36px] px-2.5 rounded-lg border text-[12px] whitespace-nowrap cursor-pointer"
+              class="min-h-[30px] px-2.5 rounded-lg border text-[11.5px] whitespace-nowrap cursor-pointer"
               :style="
-                shopCurrencyFilter === c.id
+                shopCurrencyFilter === 'all'
                   ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
                   : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
               "
-              @click="shopCurrencyFilter = c.id as typeof shopCurrencyFilter"
+              @click="shopCurrencyFilter = 'all'"
             >
-              {{ c.label }}
+              全货币
+            </button>
+            <button
+              v-for="cur in ALL_ALLOWED_CURRENCIES"
+              :key="`f-${cur}`"
+              type="button"
+              class="min-h-[30px] px-2.5 rounded-lg border text-[11.5px] whitespace-nowrap cursor-pointer"
+              :style="
+                shopCurrencyFilter === cur
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+              @click="shopCurrencyFilter = cur"
+            >
+              {{ CURRENCY_META[cur].shortLabel }}
+            </button>
+            <button
+              type="button"
+              class="min-h-[30px] px-2.5 rounded-lg border text-[11.5px] whitespace-nowrap cursor-pointer"
+              :style="
+                shopCurrencyFilter === 'ingot'
+                  ? { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+              @click="shopCurrencyFilter = 'ingot'"
+            >
+              元宝(锁定)
             </button>
           </div>
         </div>
@@ -1244,7 +1309,12 @@ function handleExportYaml() {
           正在加载 gamedata.db 商店目录...
         </div>
         <div v-else-if="filteredShopItems.length === 0" class="p-8 text-center text-[13px]" style="color: var(--text-muted)">
-          没有匹配的商店道具
+          <template v-if="shopTabFilter === '圣域竞技场' || shopTabFilter === '圣盟商店'">
+            「{{ shopTabFilter }}」商品列表由游戏服务器实时动态下发：开启对应货币开关并触发一次 shop 调度后将自动缓存至此目录；现在也可在上方勾选任意道具或直接「手动添加 item_id」。
+          </template>
+          <template v-else>
+            没有匹配的商店道具
+          </template>
         </div>
         <div v-else class="divide-y max-h-[540px] overflow-y-auto" style="border-color: var(--border)">
           <div
@@ -1308,42 +1378,35 @@ function handleExportYaml() {
                 style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)"
               >
                 <Icon name="lock" :size="11" />
-                {{ formatNumber(it.ingot_price) }} 元宝 · 锁定
+                {{ formatNumber(it.ingot_price || it.price || 0) }} 元宝 · 锁定
               </span>
               <span
                 v-else-if="it.currency === 'yellow_jade'"
                 class="px-2 py-0.5 rounded border font-medium"
                 style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
               >
-                {{ formatNumber(it.yellow_jade_price || 0) }} 黄玉牌
-              </span>
-              <span
-                v-else-if="it.currency === 'honor'"
-                class="px-2 py-0.5 rounded border font-medium"
-                style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
-              >
-                {{ formatNumber(it.honor_price || 0) }} 功勋
-              </span>
-              <span
-                v-else-if="it.currency === 'sixvsix_score'"
-                class="px-2 py-0.5 rounded border font-medium"
-                style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
-              >
-                {{ formatNumber(it.sixvsix_score_price || 0) }} 群盟会积分
+                {{ itemDisplayPrice(it) }}
               </span>
               <span
                 v-else-if="it.currency === 'daoyuan'"
                 class="px-2 py-0.5 rounded border"
                 style="background: var(--info-soft); border-color: var(--info-border); color: var(--info)"
               >
-                {{ formatNumber(it.daoyuan_price) }} 道源
+                {{ itemDisplayPrice(it) }}
               </span>
               <span
                 v-else-if="it.currency === 'coin'"
                 class="px-2 py-0.5 rounded border"
                 style="background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok)"
               >
-                {{ formatNumber(it.coin_price) }} 铜钱
+                {{ itemDisplayPrice(it) }}
+              </span>
+              <span
+                v-else-if="it.currency !== 'free'"
+                class="px-2 py-0.5 rounded border font-medium"
+                style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+              >
+                {{ itemDisplayPrice(it) }}
               </span>
               <span v-else class="px-2 py-0.5 rounded" style="background: var(--bg-subtle); color: var(--text-muted)">
                 免费

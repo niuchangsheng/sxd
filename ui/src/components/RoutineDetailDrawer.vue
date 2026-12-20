@@ -616,40 +616,36 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   <div>
                     <div class="text-[13px] font-semibold" style="color: var(--text-primary)">允许消耗的货币组合（独立多选）</div>
                     <div class="text-[11.5px] mt-0.5" style="color: var(--text-muted)">
-                      金币/铜钱、道源、黄玉牌、仙盟功勋、群盟会积分可任意组合开关；严守 0 元宝红线，且仅购买已勾选清单中的道具。
+                      全部 11 种非元宝货币可任意独立组合开关；严守 0 元宝红线，且仅购买已勾选清单中的道具。
                       <span v-if="shopInherited">（当前继承自全局配置）</span>
                     </div>
                   </div>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="flex flex-wrap gap-1.5">
                   <button
                     v-for="cur in ALL_ALLOWED_CURRENCIES"
                     :key="cur"
                     type="button"
-                    class="p-2.5 rounded-lg border text-left cursor-pointer transition-colors"
+                    class="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors"
                     :style="
                       shopCurrencies.includes(cur)
-                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--text-primary)' }
+                        ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
                         : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
                     "
+                    :title="CURRENCY_META[cur].desc"
                     @click="toggleShopCurrency(cur)"
                   >
-                    <div class="flex items-center justify-between gap-1.5">
-                      <span class="text-[12.5px] font-semibold">{{ CURRENCY_META[cur].label }}</span>
-                      <span
-                        class="w-4 h-4 rounded border flex items-center justify-center shrink-0"
-                        :style="
-                          shopCurrencies.includes(cur)
-                            ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
-                            : { background: 'transparent', borderColor: 'var(--border-strong)' }
-                        "
-                      >
-                        <Icon v-if="shopCurrencies.includes(cur)" name="check" :size="10" />
-                      </span>
-                    </div>
-                    <div class="text-[11px] mt-1 leading-snug" style="color: var(--text-muted)">
-                      {{ CURRENCY_META[cur].desc }}
-                    </div>
+                    <span
+                      class="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+                      :style="
+                        shopCurrencies.includes(cur)
+                          ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                          : { background: 'transparent', borderColor: 'var(--border-strong)' }
+                      "
+                    >
+                      <Icon v-if="shopCurrencies.includes(cur)" name="check" :size="9" />
+                    </span>
+                    <span>{{ CURRENCY_META[cur].label }}</span>
                   </button>
                 </div>
                 <div

@@ -44,7 +44,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
-		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部可访问商店 (普通/VIP2/VIP5/VIP8 + 限购商城 + 仙盟功勋 + 群盟会商店)，按统一商品清单与独立货币组合开关自动购买 (永不消耗元宝)", DefaultOn: true},
+		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 11 座可访问商店 (道缘/VIP、限购商城、云游、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
 		{ID: "destiny_sword", Name: "飞剑", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键淬炼飞剑剑意 (不消耗元宝)", DefaultOn: true},
@@ -385,7 +385,7 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewThreeWorldRoutine()
 	case "shop":
 		cfg := f.shopCfg
-		if cfg.AllowCoin == nil && cfg.AllowDaoYuan == nil && cfg.AllowYellowJade == nil && cfg.AllowHonor == nil && cfg.AllowSixvsixScore == nil {
+		if cfg.AllowCoin == nil && cfg.AllowDaoYuan == nil && cfg.AllowYellowJade == nil && cfg.AllowHonor == nil && cfg.AllowSixvsixScore == nil && cfg.AllowShengHun == nil && cfg.AllowAbyssScore == nil && cfg.AllowDragonCoin == nil && cfg.AllowShanhaiStone == nil && cfg.AllowArenaExploit == nil && cfg.AllowUnionContribute == nil {
 			cfg.CoinOnly = cfg.CoinOnly || f.coinOnly
 		}
 		return daily.NewShopRoutine(cfg)

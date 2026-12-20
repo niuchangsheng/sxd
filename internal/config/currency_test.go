@@ -129,3 +129,19 @@ accounts: []
 		t.Fatalf("s1 override failed: %v", s1.EffectiveCurrencies())
 	}
 }
+
+func TestAllowedCurrencies_AllElevenNonIngotCurrencies(t *testing.T) {
+	def := SchedulerConfig{}
+	if def.AllowShengHun() || def.AllowAbyssScore() || def.AllowDragonCoin() ||
+		def.AllowShanhaiStone() || def.AllowArenaExploit() || def.AllowUnionContribute() {
+		t.Fatalf("new shop currencies should default to false")
+	}
+	sc := SchedulerConfig{
+		AllowedCurrencies: []string{"圣魂", "界渊积分", "龙域币", "山海石", "仙界荣誉", "仙盟贡献"},
+	}
+	if !sc.AllowShengHun() || !sc.AllowAbyssScore() || !sc.AllowDragonCoin() ||
+		!sc.AllowShanhaiStone() || !sc.AllowArenaExploit() || !sc.AllowUnionContribute() ||
+		sc.AllowCoin() || sc.AllowDaoYuan() {
+		t.Fatalf("unexpected 6 new currency flags: %v", sc.EffectiveCurrencies())
+	}
+}

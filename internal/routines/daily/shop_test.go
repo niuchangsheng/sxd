@@ -44,9 +44,13 @@ func openDaoyuanShopTestDict(t *testing.T) dictionary.Repository {
 func newDaoyuanShopMockSession(t *testing.T, handler func(net.Conn, *protocol.Packet)) *client.RoleSession {
 	t.Helper()
 	return newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
-		if pkt.ActionID == protocol.ActionIDSaintAreaLoginInfo {
-			// 快速返回空凭据，跳过 5s 圣域凭据超时，直接验证商店主逻辑。
-			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDSaintAreaLoginInfo, nil))
+		if pkt.ActionID == protocol.ActionIDSaintAreaLoginInfo || pkt.ActionID == protocol.ActionIDStcLoginGetInfo {
+			// 快速返回空凭据，跳过跨服/圣域凭据超时，直接验证商店主逻辑。
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
+			return
+		}
+		if pkt.ActionID == protocol.ActionIDNewStTravelShopPanel {
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0, 0, 0, 0, 0, 0}))
 			return
 		}
 		handler(conn, pkt)

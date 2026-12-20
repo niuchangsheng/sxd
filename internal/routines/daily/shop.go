@@ -47,11 +47,17 @@ type ShopConfig struct {
 	// 显式传空切片 []int32{} 表示不购买任何商品。
 	Items []int32
 	// 独立货币开关（均严格遵守 0 元宝红线；任意组合启停；若全部为 nil 则回退兼容旧字段 CoinOnly）。
-	AllowCoin         *bool // 金币/铜钱
-	AllowDaoYuan      *bool // 道源/道缘
-	AllowYellowJade   *bool // 黄玉牌（限购商城·玉牌限购）
-	AllowHonor        *bool // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
-	AllowSixvsixScore *bool // 群盟会积分（仙盟群盟会商店 Mod 258）
+	AllowCoin            *bool // 金币/铜钱（道缘/VIP 商店 + 云游商店）
+	AllowDaoYuan         *bool // 道源/道缘（道缘/VIP 商店 + 云游商店）
+	AllowYellowJade      *bool // 黄玉牌（限购商城·玉牌限购 Mod 2/124）
+	AllowHonor           *bool // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
+	AllowSixvsixScore    *bool // 群盟会积分（仙盟群盟会商店 Mod 258）
+	AllowShengHun        *bool // 圣魂（圣域竞技场商店 Mod 384）
+	AllowAbyssScore      *bool // 界渊积分（界渊之战积分商店 Mod 818）
+	AllowDragonCoin      *bool // 龙域币（无尽龙域商店 Mod 534）
+	AllowShanhaiStone    *bool // 山海石（山海商店 Mod 467）
+	AllowArenaExploit    *bool // 仙界荣誉（仙界竞技场荣誉商店 Mod 214）
+	AllowUnionContribute *bool // 仙盟/圣盟贡献（仙盟商店 Mod 193 + 圣盟商店 Mod 413）
 	// CoinOnly 兼容旧配置字段：为 true 时等价于仅开启金币/铜钱、关闭其余货币。
 	CoinOnly bool
 	// DictRepo 游戏静态数据字典，用于补齐普通商店 item_id 并校验 ingot_price == 0 与货币类型。
@@ -60,7 +66,10 @@ type ShopConfig struct {
 }
 
 func (c ShopConfig) hasExplicitCurrencyFlags() bool {
-	return c.AllowCoin != nil || c.AllowDaoYuan != nil || c.AllowYellowJade != nil || c.AllowHonor != nil || c.AllowSixvsixScore != nil
+	return c.AllowCoin != nil || c.AllowDaoYuan != nil || c.AllowYellowJade != nil ||
+		c.AllowHonor != nil || c.AllowSixvsixScore != nil ||
+		c.AllowShengHun != nil || c.AllowAbyssScore != nil || c.AllowDragonCoin != nil ||
+		c.AllowShanhaiStone != nil || c.AllowArenaExploit != nil || c.AllowUnionContribute != nil
 }
 
 // AllowsCoin 返回是否允许消耗金币/铜钱购买商店商品。
@@ -105,6 +114,48 @@ func (c ShopConfig) AllowsHonor() bool {
 func (c ShopConfig) AllowsSixvsixScore() bool {
 	if c.AllowSixvsixScore != nil {
 		return *c.AllowSixvsixScore
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsShengHun() bool {
+	if c.AllowShengHun != nil {
+		return *c.AllowShengHun
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsAbyssScore() bool {
+	if c.AllowAbyssScore != nil {
+		return *c.AllowAbyssScore
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsDragonCoin() bool {
+	if c.AllowDragonCoin != nil {
+		return *c.AllowDragonCoin
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsShanhaiStone() bool {
+	if c.AllowShanhaiStone != nil {
+		return *c.AllowShanhaiStone
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsArenaExploit() bool {
+	if c.AllowArenaExploit != nil {
+		return *c.AllowArenaExploit
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsUnionContribute() bool {
+	if c.AllowUnionContribute != nil {
+		return *c.AllowUnionContribute
 	}
 	return false
 }
@@ -180,15 +231,21 @@ type daoyuanShopSkippedIngot struct {
 }
 
 type daoyuanShopRunState struct {
-	totalBought           int
-	skippedByCurrency     int
-	anyTabResponded       bool
-	pendingNoDaoYuan      bool
-	pendingNoYellowJade   bool
-	pendingNoHonor        bool
-	pendingNoSixvsixScore bool
-	minFailedDaoYuan      int32
-	minFailedYellowJade   int32
+	totalBought              int
+	skippedByCurrency        int
+	anyTabResponded          bool
+	pendingNoDaoYuan         bool
+	pendingNoYellowJade      bool
+	pendingNoHonor           bool
+	pendingNoSixvsixScore    bool
+	pendingNoShengHun        bool
+	pendingNoAbyssScore      bool
+	pendingNoDragonCoin      bool
+	pendingNoShanhaiStone    bool
+	pendingNoArenaExploit    bool
+	pendingNoUnionContribute bool
+	minFailedDaoYuan         int32
+	minFailedYellowJade      int32
 	deniedMinVIP     int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
 	ingotAbort       bool
 	hasNonIngot      map[int32]bool
@@ -252,6 +309,41 @@ func (st *daoyuanShopRunState) isVIPDenied(needVIP int) bool {
 	return st.deniedMinVIP > 0 && needVIP >= st.deniedMinVIP
 }
 
+func (st *daoyuanShopRunState) lackList() []string {
+	var lacks []string
+	if st.pendingNoDaoYuan {
+		lacks = append(lacks, "道源")
+	}
+	if st.pendingNoYellowJade {
+		lacks = append(lacks, "黄玉牌")
+	}
+	if st.pendingNoHonor {
+		lacks = append(lacks, "仙盟功勋")
+	}
+	if st.pendingNoSixvsixScore {
+		lacks = append(lacks, "群盟会积分")
+	}
+	if st.pendingNoShengHun {
+		lacks = append(lacks, "圣魂")
+	}
+	if st.pendingNoAbyssScore {
+		lacks = append(lacks, "界渊积分")
+	}
+	if st.pendingNoDragonCoin {
+		lacks = append(lacks, "龙域币")
+	}
+	if st.pendingNoShanhaiStone {
+		lacks = append(lacks, "山海石")
+	}
+	if st.pendingNoArenaExploit {
+		lacks = append(lacks, "仙界荣誉")
+	}
+	if st.pendingNoUnionContribute {
+		lacks = append(lacks, "仙盟/圣盟贡献")
+	}
+	return lacks
+}
+
 // NewShopRoutine 构造通用商店自动购买任务 (shop)。
 func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 	const callTimeout = 8 * time.Second
@@ -277,7 +369,14 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			allowYellowJade := cfg.AllowsYellowJade()
 			allowHonor := cfg.AllowsHonor()
 			allowSixvsixScore := cfg.AllowsSixvsixScore()
-			if !allowCoin && !allowDaoYuan && !allowYellowJade && !allowHonor && !allowSixvsixScore {
+			allowShengHun := cfg.AllowsShengHun()
+			allowAbyssScore := cfg.AllowsAbyssScore()
+			allowDragonCoin := cfg.AllowsDragonCoin()
+			allowShanhaiStone := cfg.AllowsShanhaiStone()
+			allowArenaExploit := cfg.AllowsArenaExploit()
+			allowUnionContribute := cfg.AllowsUnionContribute()
+			if !allowCoin && !allowDaoYuan && !allowYellowJade && !allowHonor && !allowSixvsixScore &&
+				!allowShengHun && !allowAbyssScore && !allowDragonCoin && !allowShanhaiStone && !allowArenaExploit && !allowUnionContribute {
 				scheduler.ReportCompleted(ctx, "全部非元宝货币开关均已关闭，本轮跳过购买")
 				slog.Info("商店所有货币开关均已关闭，跳过", "role_id", session.RoleID())
 				return nil
@@ -287,10 +386,18 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			}
 
 			caller := kit.NewCaller(ctx, session, callTimeout)
+			quickCaller := kit.NewCaller(ctx, session, 2500*time.Millisecond)
 			call := func(s *client.RoleSession, pkt *protocol.Packet, act uint32) *protocol.Packet {
 				resp, err := caller.CallOn(s, pkt, act)
 				if err != nil {
 					slog.Info("商店协议无回包", "role_id", s.RoleID(), "action", act, "err", err)
+					return nil
+				}
+				return resp
+			}
+			quickCall := func(s *client.RoleSession, pkt *protocol.Packet, act uint32) *protocol.Packet {
+				resp, err := quickCaller.CallOn(s, pkt, act)
+				if err != nil {
 					return nil
 				}
 				return resp
@@ -426,9 +533,28 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return cooldownUntilDailyReset("限购商城意外触发元宝校验，停止购买")
 			}
 
-			finishOnlyYuPai := func(note string) error {
-				if sharedState.pendingNoYellowJade {
-					summary := fmt.Sprintf("本次购入 %d 份，限购商城部分商品黄玉牌不足待补买", sharedState.totalBought)
+			// Phase 1B: 云游商店（Mod 516/0-1, 主服协议，无缝复用 coin/daoyuan，严禁元宝）
+			if err := runNewStTravelShop(ctx, session, quickCall, cfg.Items, allowCoin, allowDaoYuan, &sharedState); err != nil {
+				return err
+			}
+			if sharedState.ingotAbort {
+				return cooldownUntilDailyReset("云游商店意外触发元宝校验，停止购买")
+			}
+
+			// Phase 1C: 仙界竞技场荣誉商店（Mod 214/5-6，主服优先，无回包时在跨服阶段重试）
+			arenaResponded, err := runStArenaShop(ctx, session, call, cfg.Items, allowArenaExploit, &sharedState)
+			if err != nil {
+				return err
+			}
+
+			// Phase 1D: 无尽龙域商店（Mod 534/1-4，主服优先，无回包时在圣域阶段重试）
+			dragonResponded := runDragonAreaShop(session, call, cfg.Items, allowDragonCoin, &sharedState)
+
+			finishSharedState := func(note string) error {
+				sharedState.flushSkippedIngotLogs(session.RoleID())
+				lacks := sharedState.lackList()
+				if len(lacks) > 0 {
+					summary := fmt.Sprintf("本次购入 %d 份，部分商品%s不足待补买", sharedState.totalBought, strings.Join(lacks, "、"))
 					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 						StatusHint: scheduler.StatusWaitingResource,
 						Summary:    summary,
@@ -439,68 +565,60 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				summary := note
 				if summary == "" {
 					if sharedState.totalBought > 0 {
-						summary = fmt.Sprintf("本次购入 %d 份，限购商城本周期目标已购齐", sharedState.totalBought)
+						summary = fmt.Sprintf("本次购入 %d 份，本周期目标已购齐", sharedState.totalBought)
+					} else if sharedState.skippedByCurrency > 0 {
+						summary = fmt.Sprintf("符合货币策略的目标已购齐（跳过 %d 项未开启货币商品）", sharedState.skippedByCurrency)
 					} else if !sharedState.anyTabResponded {
-						summary = "当前购买清单中未包含限购商城（黄玉牌）商品"
+						summary = "当前购买清单中未包含已开启货币对应的商店道具"
 					} else {
-						summary = "限购商城本周期目标已全部购齐"
+						summary = "本周期目标商品已全部购齐"
 					}
 				}
 				scheduler.ReportCompleted(ctx, summary, sharedState.progressItems...)
 				return cooldownUntilDailyReset(summary)
 			}
 
-			needDaoyuanShop := allowCoin || allowDaoYuan
-			needSaintArea := needDaoyuanShop || allowHonor || allowSixvsixScore
+			unionOpen := true
+			if allowHonor || allowSixvsixScore || allowUnionContribute {
+				if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFaction); fErr == nil && !open {
+					unionOpen = false
+					slog.Info("仙盟功能未开放，跳过仙盟系列商店",
+						"role_id", session.RoleID(), "function_id", protocol.FunctionIDFaction)
+				}
+			}
 
-			// 若仅开启了黄玉牌（未开启圣域货币：金币/道源/功勋/群盟会积分），无需连接圣域。
-			if !needSaintArea {
-				return finishOnlyYuPai("")
+			// Phase 2: 仙界跨服商店（SOCKETSERVERTOWN=1：Mod 224 仙盟功勋 / Mod 258 群盟会 / Mod 193 仙盟商店 / Mod 818 界渊 / Mod 467 山海）
+			needHonor := allowHonor && hasTargetsInCatalog(cfg.Items, true, false)
+			needSixvsix := allowSixvsixScore && hasTargetsInCatalog(cfg.Items, false, true)
+			needStUnion := allowUnionContribute && hasStUnionCardSoulTargets(cfg.Items)
+			needAbyss := allowAbyssScore && hasAbyssTargets(cfg.Items)
+			needShanhai := allowShanhaiStone && hasShanhaiTargets(cfg.Items)
+			needArenaCrossRetry := allowArenaExploit && hasStArenaTargets(cfg.Items) && !arenaResponded
+			needCrossServer := needHonor || needSixvsix || needStUnion || needAbyss || needShanhai || needArenaCrossRetry
+
+			// 预先记录未开启货币的跨服商店跳过提示（不触发跨服建连）
+			if !allowAbyssScore {
+				_, _ = runAbyssClashShop(ctx, session, call, cfg.Items, false, &sharedState)
+			}
+			if !allowShanhaiStone {
+				_, _ = runStShanhaiShop(ctx, session, call, cfg.Items, false, &sharedState)
+			}
+			if !allowUnionContribute {
+				_ = runStUnionShop(session, call, cfg.Items, false, unionOpen, &sharedState)
 			}
 
 			dictRepo := cfg.DictRepo
 			if dictRepo == nil {
 				dictRepo = dictionary.Default()
 			}
+
+			needDaoyuanShop := allowCoin || allowDaoYuan
 			if needDaoyuanShop && dictRepo == nil {
 				slog.Warn("道缘商店字典未就绪，为遵守元宝红线跳过道缘/VIP 商店", "role_id", session.RoleID())
 				needDaoyuanShop = false
-				if !allowHonor && !allowSixvsixScore {
-					if sharedState.anyTabResponded {
-						return finishOnlyYuPai("")
-					}
-					return nil
-				}
 			}
-
-			// Module 132 / 224 / 258 均为圣域协议；圣域功能未开放时 (如低等级角色)
-			// 主服同样静默丢弃，直接跳过，避免每轮空等。
-			if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDSaintArea); fErr != nil {
-				slog.Info("圣域功能开放状态查询失败，跳过圣域商店",
-					"role_id", session.RoleID(), "err", fErr)
-				if sharedState.anyTabResponded {
-					return finishOnlyYuPai("")
-				}
-				return nil
-			} else if !open {
-				slog.Info("圣域功能未开放，跳过圣域商店 (132/224/258 仅圣域提供)",
-					"role_id", session.RoleID(),
-					"function_id", protocol.FunctionIDSaintArea)
-				if sharedState.anyTabResponded {
-					return finishOnlyYuPai("")
-				}
-				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/仙盟功勋/群盟会商店需先解锁圣域）")
-				return nil
-			}
-
-			unionOpen := true
-			if allowHonor || allowSixvsixScore {
-				if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFaction); fErr == nil && !open {
-					unionOpen = false
-					slog.Info("仙盟功能未开放，跳过仙盟功勋与群盟会商店",
-						"role_id", session.RoleID(), "function_id", protocol.FunctionIDFaction)
-				}
-			}
+			needDragonSARetry := allowDragonCoin && hasDragonAreaTargets(cfg.Items) && !dragonResponded
+			needSaintArea := needDaoyuanShop || allowShengHun || allowUnionContribute || needDragonSARetry
 
 			ps := session.GetPlayerState()
 			vipKnown := session.PlayerStateSynced() || ps.Level > 0 || ps.VIP > 0
@@ -1006,7 +1124,75 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return nil
 			}
 
-			runAll := func(s *client.RoleSession) (int, error) {
+			// 执行 Phase 2：仙界跨服商店（SOCKETSERVERTOWN=1，按需懒建连并复用同一跨服会话）
+			if needCrossServer {
+				crossSess := session
+				cross, cErr := session.OpenCrossServerSessionWithTimeout(ctx, 4*time.Second)
+				if cErr == nil && cross != nil {
+					crossSess = cross
+					defer cross.Close()
+				}
+				if needHonor {
+					if hErr := runHonorShop(crossSess, &sharedState); hErr != nil && !errors.Is(hErr, errDaoyuanShopNoResponse) {
+						return hErr
+					}
+				}
+				if needSixvsix {
+					if sErr := runSixvsixShop(crossSess, &sharedState); sErr != nil && !errors.Is(sErr, errDaoyuanShopNoResponse) {
+						return sErr
+					}
+				}
+				if needStUnion {
+					_ = runStUnionShop(crossSess, call, cfg.Items, true, unionOpen, &sharedState)
+				}
+				if needAbyss {
+					if _, aErr := runAbyssClashShop(ctx, crossSess, call, cfg.Items, true, &sharedState); aErr != nil {
+						return aErr
+					}
+				}
+				if needShanhai {
+					if _, shErr := runStShanhaiShop(ctx, crossSess, call, cfg.Items, true, &sharedState); shErr != nil {
+						return shErr
+					}
+				}
+				if needArenaCrossRetry && crossSess != session {
+					if _, arErr := runStArenaShop(ctx, crossSess, call, cfg.Items, true, &sharedState); arErr != nil {
+						return arErr
+					}
+				}
+			} else {
+				// 即使不需要建连跨服，也对未开启功勋/群盟会但清单命中的商品输出跳过明细
+				if !allowHonor {
+					_ = runHonorShop(session, &sharedState)
+				}
+				if !allowSixvsixScore {
+					_ = runSixvsixShop(session, &sharedState)
+				}
+			}
+
+			// 若无需执行任何圣域商店（Mod 132 / 384 / 413 / 534 重试），直接按 Phase 1+2 汇总完成。
+			if !needSaintArea {
+				return finishSharedState("")
+			}
+
+			// Phase 3: 圣域商店（Mod 132 道缘/VIP + Mod 384 圣域竞技场 + Mod 413 圣盟商店 + Mod 534 龙域回退）
+			if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDSaintArea); fErr != nil {
+				slog.Info("圣域功能开放状态查询失败，跳过圣域商店", "role_id", session.RoleID(), "err", fErr)
+				if sharedState.anyTabResponded {
+					return finishSharedState("")
+				}
+				return nil
+			} else if !open {
+				slog.Info("圣域功能未开放，跳过圣域商店 (132/384/413 仅圣域提供)",
+					"role_id", session.RoleID(), "function_id", protocol.FunctionIDSaintArea)
+				if sharedState.anyTabResponded {
+					return finishSharedState("")
+				}
+				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/圣域竞技场/圣盟商店需先解锁圣域）")
+				return nil
+			}
+
+			runSaintAreaShops := func(s *client.RoleSession) (int, error) {
 				st := sharedState
 				st.anyTabResponded = false
 				if len(sharedState.progressItems) > 0 {
@@ -1025,7 +1211,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						}
 						if err := runTab(s, spec, &st); err != nil {
 							if errors.Is(err, errDaoyuanShopNoResponse) {
-								if !st.anyTabResponded && !allowHonor && !allowSixvsixScore {
+								if !st.anyTabResponded && !allowShengHun && !allowUnionContribute && !needDragonSARetry {
 									return st.totalBought, err
 								}
 								continue
@@ -1034,45 +1220,27 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						}
 					}
 				}
-				if !st.ingotAbort {
-					if err := runHonorShop(s, &st); err != nil && !errors.Is(err, errDaoyuanShopNoResponse) {
-						return st.totalBought, err
+				if !st.ingotAbort && allowShengHun {
+					if _, ssErr := runSaSuperSportShop(ctx, s, call, cfg.Items, true, dictRepo, &st); ssErr != nil {
+						return st.totalBought, ssErr
 					}
 				}
-				if !st.ingotAbort {
-					if err := runSixvsixShop(s, &st); err != nil && !errors.Is(err, errDaoyuanShopNoResponse) {
-						return st.totalBought, err
+				if !st.ingotAbort && allowUnionContribute {
+					if _, suErr := runSaUnionShop(ctx, s, call, cfg.Items, true, dictRepo, &st); suErr != nil {
+						return st.totalBought, suErr
 					}
+				}
+				if !st.ingotAbort && needDragonSARetry && s != session {
+					_ = runDragonAreaShop(s, call, cfg.Items, true, &st)
 				}
 				st.flushSkippedIngotLogs(s.RoleID())
-				if !st.anyTabResponded {
-					// 若没有任何圣域商店需要发包（如仅开启了功勋/群盟会但清单中无对应商品），不要误报无回包！
-					if !needDaoyuanShop && !hasTargetsInCatalog(cfg.Items, allowHonor, allowSixvsixScore) {
-						if sharedState.anyTabResponded {
-							return st.totalBought, finishOnlyYuPai("")
-						}
-						summary := "当前购买清单中未包含已开启货币对应的商店道具"
-						scheduler.ReportCompleted(ctx, summary, st.progressItems...)
-						return st.totalBought, cooldownUntilDailyReset(summary)
-					}
+				if !st.anyTabResponded && !sharedState.anyTabResponded {
 					return st.totalBought, errDaoyuanShopNoResponse
 				}
 				if st.ingotAbort {
-					return st.totalBought, cooldownUntilDailyReset("道缘商店意外触发元宝校验，停止购买")
+					return st.totalBought, cooldownUntilDailyReset("商店意外触发元宝校验，停止购买")
 				}
-				var lacks []string
-				if st.pendingNoDaoYuan {
-					lacks = append(lacks, "道源")
-				}
-				if st.pendingNoYellowJade {
-					lacks = append(lacks, "黄玉牌")
-				}
-				if st.pendingNoHonor {
-					lacks = append(lacks, "仙盟功勋")
-				}
-				if st.pendingNoSixvsixScore {
-					lacks = append(lacks, "群盟会积分")
-				}
+				lacks := st.lackList()
 				if len(lacks) > 0 {
 					summary := fmt.Sprintf("本次购入 %d 份，部分商品%s不足待补买", st.totalBought, strings.Join(lacks, "、"))
 					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
@@ -1090,50 +1258,46 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						summary = "本周期目标商品已全部购齐"
 					}
 					slog.Info("商店全部页签符合条件的目标已购齐",
-						"role_id", s.RoleID(),
-						"items", cfg.Items,
-						"allow_coin", allowCoin,
-						"allow_daoyuan", allowDaoYuan,
-						"allow_yellow_jade", allowYellowJade,
-						"allow_honor", allowHonor,
-						"allow_sixvsix_score", allowSixvsixScore)
+						"role_id", s.RoleID(), "items", cfg.Items,
+						"allow_coin", allowCoin, "allow_daoyuan", allowDaoYuan,
+						"allow_yellow_jade", allowYellowJade, "allow_honor", allowHonor,
+						"allow_sixvsix_score", allowSixvsixScore, "allow_sheng_hun", allowShengHun,
+						"allow_abyss_score", allowAbyssScore, "allow_dragon_coin", allowDragonCoin,
+						"allow_shanhai_stone", allowShanhaiStone, "allow_arena_exploit", allowArenaExploit,
+						"allow_union_contribute", allowUnionContribute)
 				}
 				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
 				return st.totalBought, cooldownUntilDailyReset(summary)
 			}
 
-			// Module 132 是圣域专属协议，优先在圣域会话执行；圣域不可用时
-			// 才回退主服（主服大概率静默丢包）。
-			// 注意：凭据申请可用短超时；圣域会话本身必须绑定长生命周期 ctx，
-			// 若把短超时 ctx 传给 OpenSaintAreaSession，超时后会话会被立即关闭。
+			// 圣域协议优先走圣域独立长连接，不可用时回退主服。
 			saCtx, saCancel := context.WithTimeout(ctx, 5*time.Second)
 			cred, credErr := session.FetchSaintAreaCredentials(saCtx)
 			saCancel()
 			if credErr == nil {
 				sa, openErr := session.OpenSaintAreaSessionWithInfo(ctx, cred)
 				if openErr == nil {
-					bought, saErr := runAll(sa)
+					bought, saErr := runSaintAreaShops(sa)
 					sa.Close()
 					if !errors.Is(saErr, errDaoyuanShopNoResponse) {
 						return saErr
 					}
 					if bought > 0 {
-						return scheduler.NewCooldown(30*time.Minute, "圣域道缘商店购买中途无回包")
+						return scheduler.NewCooldown(30*time.Minute, "圣域商店购买中途无回包")
 					}
-					slog.Info("圣域道缘商店无回包，改走主服会话", "role_id", session.RoleID())
+					slog.Info("圣域商店无回包，改走主服会话", "role_id", session.RoleID())
 				}
 			}
 
-			_, err := runAll(session)
+			_, err = runSaintAreaShops(session)
 			if errors.Is(err, errDaoyuanShopNoResponse) {
 				if sharedState.anyTabResponded {
 					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
-						Summary: fmt.Sprintf("限购商城已完成（已购 %d 份），道缘商店无回包待重试", sharedState.totalBought),
+						Summary: fmt.Sprintf("主服/跨服商店已完成（已购 %d 份），圣域商店无回包待重试", sharedState.totalBought),
 						Items:   sharedState.progressItems,
 					})
 				}
-				// 圣域不可用且主服也丢包：保留冷却，等待圣域会话恢复。
-				return scheduler.NewCooldown(30*time.Minute, "道缘商店无回包")
+				return scheduler.NewCooldown(30*time.Minute, "商店无回包")
 			}
 			return err
 		},

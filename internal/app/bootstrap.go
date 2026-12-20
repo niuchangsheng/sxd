@@ -264,21 +264,33 @@ func NewRegistryFactory(
 	}
 	factory.SetSpiritPoolConfig(spCfg)
 
-	// 12. 全局/区服独立可组合货币开关 (金币/道源/黄玉牌/仙盟功勋/群盟会积分，严格 0 元宝红线)
+	// 12. 全局/区服 11 种非元宝独立货币开关（严守 0 元宝红线）
 	allowCoin := sc.AllowCoin()
 	allowDaoYuan := sc.AllowDaoYuan()
 	allowYellowJade := sc.AllowYellowJade()
 	allowHonor := sc.AllowHonor()
 	allowSixvsixScore := sc.AllowSixvsixScore()
+	allowShengHun := sc.AllowShengHun()
+	allowAbyssScore := sc.AllowAbyssScore()
+	allowDragonCoin := sc.AllowDragonCoin()
+	allowShanhaiStone := sc.AllowShanhaiStone()
+	allowArenaExploit := sc.AllowArenaExploit()
+	allowUnionContribute := sc.AllowUnionContribute()
 	factory.SetAllowDaoYuan(allowDaoYuan)
 
-	// 13. 通用商店全商店统一购买配置 (普通/VIP2/VIP5/VIP8 + 限购商城 + 仙盟功勋 + 群盟会商店，严守 0 元宝红线)
+	// 13. 通用商店全 11 座商店统一购买配置（严守 0 元宝红线）
 	shopCfg := daily.DefaultShopConfig()
 	shopCfg.AllowCoin = &allowCoin
 	shopCfg.AllowDaoYuan = &allowDaoYuan
 	shopCfg.AllowYellowJade = &allowYellowJade
 	shopCfg.AllowHonor = &allowHonor
 	shopCfg.AllowSixvsixScore = &allowSixvsixScore
+	shopCfg.AllowShengHun = &allowShengHun
+	shopCfg.AllowAbyssScore = &allowAbyssScore
+	shopCfg.AllowDragonCoin = &allowDragonCoin
+	shopCfg.AllowShanhaiStone = &allowShanhaiStone
+	shopCfg.AllowArenaExploit = &allowArenaExploit
+	shopCfg.AllowUnionContribute = &allowUnionContribute
 	shopCfg.CoinOnly = !allowDaoYuan
 	if sc.Shop.Items != nil {
 		shopCfg.Items = append([]int32(nil), sc.Shop.Items...)

@@ -1,6 +1,17 @@
 import { parseDocument, YAMLSeq } from 'yaml'
 
-export type AllowedCurrency = 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score'
+export type AllowedCurrency =
+  | 'coin'
+  | 'daoyuan'
+  | 'yellow_jade'
+  | 'honor'
+  | 'sixvsix_score'
+  | 'sheng_hun'
+  | 'abyss_score'
+  | 'dragon_coin'
+  | 'shanhai_stone'
+  | 'arena_exploit'
+  | 'union_contribute'
 export type CurrencyMode = 'coin_only' | 'coin_and_daoyuan'
 
 export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = [
@@ -9,6 +20,12 @@ export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = [
   'yellow_jade',
   'honor',
   'sixvsix_score',
+  'sheng_hun',
+  'abyss_score',
+  'dragon_coin',
+  'shanhai_stone',
+  'arena_exploit',
+  'union_contribute',
 ]
 
 export const CURRENCY_META: Record<
@@ -17,28 +34,58 @@ export const CURRENCY_META: Record<
 > = {
   coin: {
     label: '金币 / 铜钱',
-    shortLabel: '金币/铜钱',
-    desc: '购买商店中的铜钱档道具（如 VIP2/VIP5 铜钱黄玉牌）',
+    shortLabel: '铜钱',
+    desc: '道缘/VIP 商店与云游商店的铜钱档商品',
   },
   daoyuan: {
     label: '道源 / 道缘',
     shortLabel: '道源',
-    desc: '购买普通 / VIP 道缘商店的道源档道具（如天魂、屠魔令）',
+    desc: '道缘/VIP 商店与云游商店的道源档商品',
   },
   yellow_jade: {
     label: '黄玉牌',
     shortLabel: '黄玉牌',
-    desc: '购买「限购商城（玉牌限购）」的每周限购道具（13 项）',
+    desc: '限购商城（玉牌限购 Mod 2/124）每周限购道具',
   },
   honor: {
     label: '仙盟功勋',
     shortLabel: '功勋',
-    desc: '购买「仙盟功勋商店（Mod 224）」的功勋道具（9 项）',
+    desc: '仙盟功勋商店（Mod 224）',
   },
   sixvsix_score: {
     label: '群盟会积分',
     shortLabel: '群盟会积分',
-    desc: '兑换「仙盟群盟会商店（Mod 258）」的积分道具（9 项）',
+    desc: '仙盟群盟会商店（Mod 258）',
+  },
+  sheng_hun: {
+    label: '圣魂',
+    shortLabel: '圣魂',
+    desc: '圣域竞技场商店（Mod 384）',
+  },
+  abyss_score: {
+    label: '界渊积分',
+    shortLabel: '界渊积分',
+    desc: '界渊之战积分商店（Mod 818）',
+  },
+  dragon_coin: {
+    label: '龙域币',
+    shortLabel: '龙域币',
+    desc: '无尽龙域商店（Mod 534 祝福与幸运日召唤）',
+  },
+  shanhai_stone: {
+    label: '山海石',
+    shortLabel: '山海石',
+    desc: '山海商店（Mod 467）',
+  },
+  arena_exploit: {
+    label: '仙界荣誉',
+    shortLabel: '荣誉',
+    desc: '仙界竞技场荣誉商店（Mod 214）',
+  },
+  union_contribute: {
+    label: '仙盟/圣盟贡献',
+    shortLabel: '盟贡献',
+    desc: '仙盟商店（Mod 193 卡魂）与圣盟商店（Mod 413）',
   },
 }
 
@@ -95,6 +142,46 @@ export function normalizeCurrencyToken(raw: unknown): AllowedCurrency | null {
     case '群盟会':
     case '群盟会积分':
       return 'sixvsix_score'
+    case 'sheng_hun':
+    case 'shenghun':
+    case 'sa_super_sport':
+    case '圣魂':
+    case '圣域竞技场':
+      return 'sheng_hun'
+    case 'abyss_score':
+    case 'abyss':
+    case 'jieyuan':
+    case '界渊':
+    case '界渊积分':
+      return 'abyss_score'
+    case 'dragon_coin':
+    case 'dragoncoin':
+    case 'dragon':
+    case 'longyubi':
+    case '龙域币':
+    case '无尽龙域':
+      return 'dragon_coin'
+    case 'shanhai_stone':
+    case 'shanhai':
+    case 'shanhaishi':
+    case '山海石':
+    case '山海商店':
+      return 'shanhai_stone'
+    case 'arena_exploit':
+    case 'exploit':
+    case 'st_arena':
+    case '仙界荣誉':
+    case '荣誉':
+    case '战功':
+      return 'arena_exploit'
+    case 'union_contribute':
+    case 'contribute':
+    case 'union_contrib':
+    case 'gongxian':
+    case '仙盟贡献':
+    case '圣盟贡献':
+    case '贡献':
+      return 'union_contribute'
     default:
       // 严守 0 元宝红线：任何 ingot / yuanbao 或未知货币一律拒绝
       return null

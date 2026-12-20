@@ -10,7 +10,7 @@ import (
 	"sxd-pie-ng/internal/web"
 )
 
-// ShopCatalog 基于本地 gamedata.db 与官方商店目录实现全商店商品搜索（web.ShopCatalogProvider）。
+// ShopCatalog 基于本地 gamedata.db、官方静态表与动态商店实时缓存实现全 11 座商店商品搜索。
 type ShopCatalog struct {
 	repo dictionary.Repository
 }
@@ -20,11 +20,26 @@ func NewShopCatalog(repo dictionary.Repository) *ShopCatalog {
 	return &ShopCatalog{repo: repo}
 }
 
+func (c *ShopCatalog) lookupItemName(itemID int32) string {
+	if c != nil && c.repo != nil && itemID > 0 {
+		if it, err := c.repo.GetItem(int(itemID)); err == nil && it != nil && it.Name != "" {
+			return it.Name
+		}
+	}
+	return fmt.Sprintf("道具 #%d", itemID)
+}
+
 // SearchShopItems 按名称、标识、页签、货币或数字 ID 搜索商品；query 为空时返回全量商店目录。
 func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) {
 	kw := strings.ToLower(strings.TrimSpace(query))
-	out := make([]web.ShopItemInfo, 0, 128)
+	out := make([]web.ShopItemInfo, 0, 280)
+	appendIfMatch := func(info web.ShopItemInfo) {
+		if kw == "" || matchShopItem(info, kw) {
+			out = append(out, info)
+		}
+	}
 
+	// 1. 普通 / VIP2 / VIP5 / VIP8 道缘商店（gamedata.db :: daoyuanshop, 71 项）
 	if c != nil && c.repo != nil {
 		if lister, ok := c.repo.(dictionary.DaoyuanShopLister); ok {
 			items, err := lister.ListDaoyuanShopItems()
@@ -37,7 +52,8 @@ func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) 
 				}
 				tab := formatShopTab(it.NeedVIP)
 				currency, ingotOnly := classifyShopCurrency(it)
-				info := web.ShopItemInfo{
+				price, unit := daoyuanPriceUnit(it, currency)
+				appendIfMatch(web.ShopItemInfo{
 					ID:           it.ID,
 					ItemID:       it.ItemID,
 					Name:         it.Name,
@@ -49,85 +65,243 @@ func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) 
 					IsMaxLimit:   it.IsMaxLimit,
 					CoinPrice:    it.CoinPrice,
 					DaoYuanPrice: it.DaoYuanPrice,
+					Price:        price,
+					PriceUnit:    unit,
 					IngotPrice:   it.IngotPrice,
 					IngotOnly:    ingotOnly,
 					Currency:     currency,
-				}
-				if kw != "" && !matchShopItem(info, kw) {
-					continue
-				}
-				out = append(out, info)
+				})
 			}
 		}
 	}
 
-	// 追加限购商城（玉牌限购 · Mod 2/124）全部 13 项黄玉牌商品（严格 0 元宝）
+	// 2. 限购商城（玉牌限购 · Mod 2/124，13 项，黄玉牌）
 	for _, g := range protocol.YuPaiQuotaCatalog {
-		info := web.ShopItemInfo{
+		appendIfMatch(web.ShopItemInfo{
 			ID:              20000 + g.ItemID,
 			ItemID:          g.ItemID,
 			Name:            g.Name,
 			Sign:            g.Sign,
 			Tab:             "限购商城",
-			NeedVIP:         0,
 			ItemCount:       1,
 			ItemNum:         g.WeekLimit,
 			IsMaxLimit:      true,
 			YellowJadePrice: g.YellowJadePrice,
-			IngotOnly:       false,
+			Price:           g.YellowJadePrice,
+			PriceUnit:       "黄玉牌",
 			Currency:        "yellow_jade",
-		}
-		if kw != "" && !matchShopItem(info, kw) {
-			continue
-		}
-		out = append(out, info)
+		})
 	}
 
-	// 追加仙盟功勋商店（仙盟攻城战功勋商店 · Mod 224）全部 9 项功勋商品（严格 0 元宝）
+	// 3. 仙盟功勋商店（Mod 224，9 项，仙盟功勋）
 	for _, g := range protocol.StUnionHonorShopCatalog {
-		info := web.ShopItemInfo{
+		appendIfMatch(web.ShopItemInfo{
 			ID:         30000 + int32(g.ShopID),
 			ItemID:     g.ItemID,
 			Name:       g.Name,
 			Sign:       g.Sign,
 			Tab:        "仙盟功勋",
-			NeedVIP:    0,
 			ItemCount:  g.ItemCount,
 			ItemNum:    g.Limit,
 			IsMaxLimit: true,
 			HonorPrice: g.HonorPrice,
-			IngotOnly:  false,
+			Price:      g.HonorPrice,
+			PriceUnit:  "功勋",
 			Currency:   "honor",
-		}
-		if kw != "" && !matchShopItem(info, kw) {
-			continue
-		}
-		out = append(out, info)
+		})
 	}
 
-	// 追加仙盟群盟会商店（群盟会积分商店 · Mod 258）全部 9 项有效积分商品（严格 0 元宝）
+	// 4. 仙盟群盟会商店（Mod 258，9 项，群盟会积分）
 	for _, g := range protocol.StUnionSixvsixShopCatalog {
-		info := web.ShopItemInfo{
+		appendIfMatch(web.ShopItemInfo{
 			ID:                40000 + int32(g.ShopID),
 			ItemID:            g.ItemID,
 			Name:              g.Name,
 			Sign:              g.Sign,
 			Tab:               "群盟会商店",
-			NeedVIP:           0,
 			ItemCount:         g.ItemCount,
 			ItemNum:           g.LimitCount,
 			IsMaxLimit:        true,
 			SixvsixScorePrice: g.ScorePrice,
-			IngotOnly:         false,
+			Price:             g.ScorePrice,
+			PriceUnit:         "群盟会积分",
 			Currency:          "sixvsix_score",
+		})
+	}
+
+	// 5. 云游商店（新游历商店 Mod 516，19 项：铜钱/道缘/元宝，元宝档硬锁定！）
+	for _, g := range protocol.NewStTravelShopCatalog {
+		info := web.ShopItemInfo{
+			ID:         50000 + g.ShopID,
+			ItemID:     g.ItemID,
+			Name:       g.Name,
+			Tab:        "云游商店",
+			ItemCount:  g.ItemCount,
+			ItemNum:    g.LimitCount,
+			IsMaxLimit: true,
+			Price:      g.Price,
 		}
-		if kw != "" && !matchShopItem(info, kw) {
-			continue
+		switch g.MoneyType {
+		case protocol.NewStTravelMoneyCoin:
+			info.CoinPrice = g.Price
+			info.PriceUnit = "铜钱"
+			info.Currency = "coin"
+		case protocol.NewStTravelMoneyDaoYuan:
+			info.DaoYuanPrice = g.Price
+			info.PriceUnit = "道源"
+			info.Currency = "daoyuan"
+		default:
+			info.IngotPrice = g.Price
+			info.IngotOnly = true
+			info.PriceUnit = "元宝"
+			info.Currency = "ingot"
 		}
-		out = append(out, info)
+		appendIfMatch(info)
+	}
+
+	// 6. 界渊之战积分商店（Mod 818/7-8，9 项，界渊积分）
+	for _, g := range protocol.AbyssClashShopCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         60000 + g.ShopID,
+			ItemID:     g.ItemID,
+			Name:       g.Name,
+			Tab:        "界渊商店",
+			ItemCount:  g.ItemNum,
+			ItemNum:    g.Limit,
+			IsMaxLimit: true,
+			Price:      g.ScorePrice,
+			PriceUnit:  "界渊积分",
+			Currency:   "abyss_score",
+		})
+	}
+
+	// 7. 无尽龙域商店（Mod 534，7 项龙域祝福 + 21 项幸运日召唤，龙域币）
+	for _, g := range protocol.DragonAreaBlessingCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         70000 + g.BlessingID,
+			ItemID:     g.SyntheticID,
+			Name:       g.Name,
+			Sign:       g.Sign,
+			Tab:        "无尽龙域",
+			ItemCount:  1,
+			ItemNum:    1,
+			IsMaxLimit: true,
+			Price:      g.Cost,
+			PriceUnit:  "龙域币",
+			Currency:   "dragon_coin",
+		})
+	}
+	for _, g := range protocol.DragonAreaLuckyDayCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         71000 + g.DayID,
+			ItemID:     g.SyntheticID,
+			Name:       g.Name,
+			Sign:       g.Sign,
+			Tab:        "无尽龙域",
+			ItemCount:  1,
+			ItemNum:    1,
+			IsMaxLimit: true,
+			Price:      g.Cost,
+			PriceUnit:  "龙域币",
+			Currency:   "dragon_coin",
+		})
+	}
+
+	// 8. 山海商店（Mod 467/28-29，14 项，山海石）
+	for _, g := range protocol.StShanhaiShopCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         80000 + g.ShopID,
+			ItemID:     g.ItemID,
+			Name:       g.Name,
+			Tab:        "山海商店",
+			ItemCount:  g.ItemNum,
+			ItemNum:    g.Limit,
+			IsMaxLimit: true,
+			Price:      g.StonePrice,
+			PriceUnit:  "山海石",
+			Currency:   "shanhai_stone",
+		})
+	}
+
+	// 9. 仙界竞技场荣誉商店（Mod 214/5-6，13 项，仙界荣誉）
+	for _, g := range protocol.StArenaExploitShopCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         90000 + int32(g.ShopID),
+			ItemID:     g.ItemID,
+			Name:       g.Name,
+			Tab:        "荣誉商店",
+			ItemCount:  1,
+			ItemNum:    g.Limit,
+			IsMaxLimit: true,
+			Price:      g.ExploitPrice,
+			PriceUnit:  "荣誉",
+			Currency:   "arena_exploit",
+		})
+	}
+
+	// 10. 仙盟商店（Mod 193，60 项卡魂，仙盟贡献）
+	for _, g := range protocol.StUnionShopCatalog {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         100000 + int32(g.CardSoulID),
+			ItemID:     g.SyntheticID,
+			Name:       fmt.Sprintf("%s (%s)", g.Name, g.QualityName),
+			Sign:       g.Sign,
+			Tab:        "仙盟商店",
+			ItemCount:  1,
+			ItemNum:    1,
+			IsMaxLimit: true,
+			Price:      g.ContributePrice,
+			PriceUnit:  "仙盟贡献",
+			Currency:   "union_contribute",
+		})
+	}
+
+	// 11. 圣域竞技场商店（Mod 384/4 动态缓存条目，圣魂）
+	for _, g := range protocol.GetCachedSaSuperSportGoods() {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         110000 + g.GoodsID,
+			ItemID:     g.ItemID,
+			Name:       c.lookupItemName(g.ItemID),
+			Tab:        "圣域竞技场",
+			ItemCount:  g.Count,
+			ItemNum:    g.TotalCount,
+			IsMaxLimit: true,
+			Price:      g.NeedShengHun,
+			PriceUnit:  "圣魂",
+			Currency:   "sheng_hun",
+		})
+	}
+
+	// 12. 圣盟商店（Mod 413/26 动态缓存条目，圣盟贡献）
+	for _, g := range protocol.GetCachedSaUnionShopGoods() {
+		appendIfMatch(web.ShopItemInfo{
+			ID:         120000 + g.AwardID,
+			ItemID:     g.ItemID,
+			Name:       c.lookupItemName(g.ItemID),
+			Tab:        "圣盟商店",
+			ItemCount:  int32(g.AwardNum),
+			ItemNum:    int32(g.MaxExchange),
+			IsMaxLimit: true,
+			Price:      g.Score,
+			PriceUnit:  "圣盟贡献",
+			Currency:   "union_contribute",
+		})
 	}
 
 	return out, nil
+}
+
+func daoyuanPriceUnit(it *dictionary.DaoyuanShopItem, cur string) (int32, string) {
+	switch cur {
+	case "ingot":
+		return it.IngotPrice, "元宝"
+	case "daoyuan":
+		return it.DaoYuanPrice, "道源"
+	case "coin":
+		return it.CoinPrice, "铜钱"
+	default:
+		return 0, "免费"
+	}
 }
 
 func formatShopTab(needVIP int) string {
@@ -162,6 +336,18 @@ func currencyAliases(cur string) string {
 		return "honor 功勋 仙盟功勋 攻城"
 	case "sixvsix_score":
 		return "sixvsix_score 群盟会 群盟会积分 积分 6v6"
+	case "sheng_hun":
+		return "sheng_hun 圣魂 圣域竞技场"
+	case "abyss_score":
+		return "abyss_score 界渊 界渊积分 界渊之战"
+	case "dragon_coin":
+		return "dragon_coin 龙域币 无尽龙域 祝福 幸运日"
+	case "shanhai_stone":
+		return "shanhai_stone 山海石 山海商店"
+	case "arena_exploit":
+		return "arena_exploit 仙界荣誉 荣誉 战功 仙界竞技场"
+	case "union_contribute":
+		return "union_contribute 仙盟贡献 圣盟贡献 贡献"
 	case "ingot":
 		return "ingot 元宝"
 	default:
