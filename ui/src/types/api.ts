@@ -146,9 +146,11 @@ export interface ShopItemInfo {
   coin_price: number
   daoyuan_price: number
   yellow_jade_price?: number
+  honor_price?: number
+  sixvsix_score_price?: number
   ingot_price: number
   ingot_only: boolean
-  currency: 'coin' | 'daoyuan' | 'yellow_jade' | 'ingot' | 'free' | string
+  currency: 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score' | 'ingot' | 'free' | string
 }
 
 export interface SanitizedAccount {

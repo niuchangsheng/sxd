@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"log/slog"
 	"time"
 
@@ -45,15 +46,21 @@ type ShopConfig struct {
 	// 为 nil 时使用默认清单 [7089, 6192, 7298] (天魂自选包/屠魔令/神甲晶石)；
 	// 显式传空切片 []int32{} 表示不购买任何商品。
 	Items []int32
-	// 独立货币开关（均严格遵守 0 元宝红线；任意组合启停；若三者均为 nil 则回退兼容旧字段 CoinOnly）。
-	AllowCoin       *bool // 金币/铜钱
-	AllowDaoYuan    *bool // 道源/道缘
-	AllowYellowJade *bool // 黄玉牌（限购商城·玉牌限购）
-	// CoinOnly 兼容旧配置字段：为 true 时等价于仅开启金币/铜钱、关闭道源与黄玉牌。
+	// 独立货币开关（均严格遵守 0 元宝红线；任意组合启停；若全部为 nil 则回退兼容旧字段 CoinOnly）。
+	AllowCoin         *bool // 金币/铜钱
+	AllowDaoYuan      *bool // 道源/道缘
+	AllowYellowJade   *bool // 黄玉牌（限购商城·玉牌限购）
+	AllowHonor        *bool // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
+	AllowSixvsixScore *bool // 群盟会积分（仙盟群盟会商店 Mod 258）
+	// CoinOnly 兼容旧配置字段：为 true 时等价于仅开启金币/铜钱、关闭其余货币。
 	CoinOnly bool
 	// DictRepo 游戏静态数据字典，用于补齐普通商店 item_id 并校验 ingot_price == 0 与货币类型。
 	// 为 nil 时回退至 dictionary.Default()。
 	DictRepo dictionary.Repository
+}
+
+func (c ShopConfig) hasExplicitCurrencyFlags() bool {
+	return c.AllowCoin != nil || c.AllowDaoYuan != nil || c.AllowYellowJade != nil || c.AllowHonor != nil || c.AllowSixvsixScore != nil
 }
 
 // AllowsCoin 返回是否允许消耗金币/铜钱购买商店商品。
@@ -61,7 +68,7 @@ func (c ShopConfig) AllowsCoin() bool {
 	if c.AllowCoin != nil {
 		return *c.AllowCoin
 	}
-	if c.AllowDaoYuan != nil || c.AllowYellowJade != nil {
+	if c.hasExplicitCurrencyFlags() {
 		return false
 	}
 	return true
@@ -72,7 +79,7 @@ func (c ShopConfig) AllowsDaoYuan() bool {
 	if c.AllowDaoYuan != nil {
 		return *c.AllowDaoYuan
 	}
-	if c.AllowCoin != nil || c.AllowYellowJade != nil {
+	if c.hasExplicitCurrencyFlags() {
 		return false
 	}
 	return !c.CoinOnly
@@ -82,6 +89,22 @@ func (c ShopConfig) AllowsDaoYuan() bool {
 func (c ShopConfig) AllowsYellowJade() bool {
 	if c.AllowYellowJade != nil {
 		return *c.AllowYellowJade
+	}
+	return false
+}
+
+// AllowsHonor 返回是否允许消耗仙盟功勋购买仙盟功勋商店商品。
+func (c ShopConfig) AllowsHonor() bool {
+	if c.AllowHonor != nil {
+		return *c.AllowHonor
+	}
+	return false
+}
+
+// AllowsSixvsixScore 返回是否允许消耗群盟会积分购买仙盟群盟会商店商品。
+func (c ShopConfig) AllowsSixvsixScore() bool {
+	if c.AllowSixvsixScore != nil {
+		return *c.AllowSixvsixScore
 	}
 	return false
 }
@@ -157,13 +180,15 @@ type daoyuanShopSkippedIngot struct {
 }
 
 type daoyuanShopRunState struct {
-	totalBought         int
-	skippedByCurrency   int
-	anyTabResponded     bool
-	pendingNoDaoYuan    bool
-	pendingNoYellowJade bool
-	minFailedDaoYuan    int32
-	minFailedYellowJade int32
+	totalBought           int
+	skippedByCurrency     int
+	anyTabResponded       bool
+	pendingNoDaoYuan      bool
+	pendingNoYellowJade   bool
+	pendingNoHonor        bool
+	pendingNoSixvsixScore bool
+	minFailedDaoYuan      int32
+	minFailedYellowJade   int32
 	deniedMinVIP     int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
 	ingotAbort       bool
 	hasNonIngot      map[int32]bool
@@ -250,8 +275,10 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			allowCoin := cfg.AllowsCoin()
 			allowDaoYuan := cfg.AllowsDaoYuan()
 			allowYellowJade := cfg.AllowsYellowJade()
-			if !allowCoin && !allowDaoYuan && !allowYellowJade {
-				scheduler.ReportCompleted(ctx, "金币/道源/黄玉牌货币开关均已关闭，本轮跳过购买")
+			allowHonor := cfg.AllowsHonor()
+			allowSixvsixScore := cfg.AllowsSixvsixScore()
+			if !allowCoin && !allowDaoYuan && !allowYellowJade && !allowHonor && !allowSixvsixScore {
+				scheduler.ReportCompleted(ctx, "全部非元宝货币开关均已关闭，本轮跳过购买")
 				slog.Info("商店所有货币开关均已关闭，跳过", "role_id", session.RoleID())
 				return nil
 			}
@@ -423,8 +450,11 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return cooldownUntilDailyReset(summary)
 			}
 
-			// 若仅开启了黄玉牌（未开启金币与道源），无需再连圣域查询 Mod 132 道缘/VIP 商店。
-			if !allowCoin && !allowDaoYuan {
+			needDaoyuanShop := allowCoin || allowDaoYuan
+			needSaintArea := needDaoyuanShop || allowHonor || allowSixvsixScore
+
+			// 若仅开启了黄玉牌（未开启圣域货币：金币/道源/功勋/群盟会积分），无需连接圣域。
+			if !needSaintArea {
 				return finishOnlyYuPai("")
 			}
 
@@ -432,32 +462,44 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			if dictRepo == nil {
 				dictRepo = dictionary.Default()
 			}
-			if dictRepo == nil {
-				slog.Warn("道缘商店字典未就绪，为遵守元宝红线跳过购买", "role_id", session.RoleID())
-				if sharedState.anyTabResponded {
-					return finishOnlyYuPai("")
+			if needDaoyuanShop && dictRepo == nil {
+				slog.Warn("道缘商店字典未就绪，为遵守元宝红线跳过道缘/VIP 商店", "role_id", session.RoleID())
+				needDaoyuanShop = false
+				if !allowHonor && !allowSixvsixScore {
+					if sharedState.anyTabResponded {
+						return finishOnlyYuPai("")
+					}
+					return nil
 				}
-				return nil
 			}
 
-			// Module 132 是圣域专属协议；圣域功能未开放时 (如低等级角色)
-			// 主服同样静默丢弃，直接跳过，避免每轮空等 8 秒。
+			// Module 132 / 224 / 258 均为圣域协议；圣域功能未开放时 (如低等级角色)
+			// 主服同样静默丢弃，直接跳过，避免每轮空等。
 			if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDSaintArea); fErr != nil {
-				slog.Info("圣域功能开放状态查询失败，跳过道缘商店",
+				slog.Info("圣域功能开放状态查询失败，跳过圣域商店",
 					"role_id", session.RoleID(), "err", fErr)
 				if sharedState.anyTabResponded {
 					return finishOnlyYuPai("")
 				}
 				return nil
 			} else if !open {
-				slog.Info("圣域功能未开放，跳过道缘商店 (132 仅圣域提供)",
+				slog.Info("圣域功能未开放，跳过圣域商店 (132/224/258 仅圣域提供)",
 					"role_id", session.RoleID(),
 					"function_id", protocol.FunctionIDSaintArea)
 				if sharedState.anyTabResponded {
 					return finishOnlyYuPai("")
 				}
-				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/VIP 商店需先解锁圣域）")
+				scheduler.ReportNotOpen(ctx, "圣域功能尚未开放（道缘/仙盟功勋/群盟会商店需先解锁圣域）")
 				return nil
+			}
+
+			unionOpen := true
+			if allowHonor || allowSixvsixScore {
+				if open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDFaction); fErr == nil && !open {
+					unionOpen = false
+					slog.Info("仙盟功能未开放，跳过仙盟功勋与群盟会商店",
+						"role_id", session.RoleID(), "function_id", protocol.FunctionIDFaction)
+				}
 			}
 
 			ps := session.GetPlayerState()
@@ -702,49 +744,337 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 				return nil
 			}
 
+			// 仙盟攻城战功勋商店（Mod 224/1 -> 224/0，圣域协议，纯功勋 0 元宝）
+			runHonorShop := func(s *client.RoleSession, st *daoyuanShopRunState) error {
+				var targets []protocol.StUnionHonorShopGood
+				for _, wantID := range cfg.Items {
+					if g, ok := protocol.GetStUnionHonorShopGood(wantID); ok {
+						targets = append(targets, g)
+					}
+				}
+				if len(targets) == 0 {
+					return nil
+				}
+				if !allowHonor {
+					for _, g := range targets {
+						st.skippedByCurrency++
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "skipped", fmt.Sprintf("未开启仙盟功勋开关跳过（需 %d 功勋）", g.HonorPrice))
+					}
+					return nil
+				}
+				if !unionOpen {
+					for _, g := range targets {
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "skipped", "仙盟功能尚未开放")
+					}
+					return nil
+				}
+
+				listResp := call(s, protocol.BuildGetStUnionHonorShopListPacket(), protocol.ActionIDStUnionBesiegeHonorShopList)
+				if listResp == nil {
+					slog.Info("仙盟功勋商店列表无回包", "role_id", s.RoleID())
+					return errDaoyuanShopNoResponse
+				}
+				list, pErr := protocol.ParseStUnionHonorShopList(listResp.Payload)
+				if pErr != nil {
+					slog.Warn("解析仙盟功勋商店列表失败", "role_id", s.RoleID(), "err", pErr)
+					return nil
+				}
+				st.anyTabResponded = true
+				honor := list.Honor
+				slog.Info("仙盟功勋商店列表", "role_id", s.RoleID(), "honor", honor, "available", len(list.Available))
+
+				for _, g := range targets {
+					if _, canBuy := list.Available[g.ItemID]; !canBuy {
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "skipped", "该功勋商品暂不可购买/未解锁")
+						continue
+					}
+					boughtAlready := int32(list.BoughtCount[g.ItemID])
+					remain := g.Limit - boughtAlready
+					if remain <= 0 {
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "done", fmt.Sprintf("限购已买空（%d/%d）", boughtAlready, g.Limit))
+						continue
+					}
+					affordable := honor / g.HonorPrice
+					if affordable <= 0 {
+						st.pendingNoHonor = true
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "blocked", fmt.Sprintf("仙盟功勋不足（当前 %d，需 %d 功勋/份，余 %d）", honor, g.HonorPrice, remain))
+						continue
+					}
+
+					want := remain
+					if want > affordable {
+						want = affordable
+					}
+					boughtHere := int32(0)
+					itemBlocked := false
+					shopClosed := false
+					step := want
+					if step > 127 {
+						step = 127
+					}
+					for want > 0 {
+						if step > want {
+							step = want
+						}
+						resp := call(s, protocol.BuildBuyStUnionHonorShopItemPacket(g.ShopID, int8(step)), protocol.ActionIDStUnionBesiegeHonorShopBuy)
+						if resp == nil {
+							break
+						}
+						code, _, rErr := protocol.ParseBuyStUnionHonorShopResult(resp.Payload)
+						if rErr != nil {
+							break
+						}
+						switch code {
+						case protocol.HonorShopResultSuccess:
+							want -= step
+							remain -= step
+							boughtHere += step
+							st.totalBought += int(step)
+							honor -= step * g.HonorPrice
+							slog.Info("仙盟功勋商店购买成功",
+								"role_id", s.RoleID(), "shop_id", g.ShopID, "item_id", g.ItemID, "name", g.Name,
+								"count", step, "honor_price", g.HonorPrice, "honor_left", honor, "remain_after", remain)
+						case protocol.HonorShopResultNoEnoughHonor:
+							if step > 1 {
+								step = 1
+								continue
+							}
+							st.pendingNoHonor = true
+							itemBlocked = true
+							want = 0
+						case protocol.HonorShopResultFunctionNoOpen:
+							st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "skipped", "功勋商店功能未开启")
+							shopClosed = true
+							want = 0
+						case protocol.HonorShopResultAlreadyBought:
+							remain = 0
+							want = 0
+						default:
+							slog.Info("仙盟功勋商店购买未成功，跳过该商品",
+								"role_id", s.RoleID(), "item_id", g.ItemID, "name", g.Name,
+								"result", code, "result_text", protocol.HonorShopResultText(code))
+							want = 0
+						}
+					}
+					if shopClosed {
+						break
+					}
+					if remain > 0 && (itemBlocked || honor < g.HonorPrice) {
+						st.pendingNoHonor = true
+						if boughtHere > 0 {
+							st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "blocked", fmt.Sprintf("已购 %d 份，余 %d 份功勋不足（%d 功勋/份）", boughtHere, remain, g.HonorPrice))
+						} else {
+							st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "blocked", fmt.Sprintf("仙盟功勋不足（%d 功勋/份，余 %d）", g.HonorPrice, remain))
+						}
+					} else if boughtHere > 0 {
+						st.addItemProgress("仙盟功勋", g.ItemID, g.Name, "done", fmt.Sprintf("本次购入 %d 份（%d 功勋/份）", boughtHere, g.HonorPrice))
+					}
+				}
+				return nil
+			}
+
+			// 仙盟群盟会商店（Mod 258/0 -> 258/1，圣域协议，纯群盟会积分 0 元宝）
+			runSixvsixShop := func(s *client.RoleSession, st *daoyuanShopRunState) error {
+				var targets []protocol.StUnionSixvsixShopGood
+				for _, wantID := range cfg.Items {
+					if g, ok := protocol.GetStUnionSixvsixShopGood(wantID); ok {
+						targets = append(targets, g)
+					}
+				}
+				if len(targets) == 0 {
+					return nil
+				}
+				if !allowSixvsixScore {
+					for _, g := range targets {
+						st.skippedByCurrency++
+						st.addItemProgress("群盟会商店", g.ItemID, g.Name, "skipped", fmt.Sprintf("未开启群盟会积分开关跳过（需 %d 积分）", g.ScorePrice))
+					}
+					return nil
+				}
+				if !unionOpen {
+					for _, g := range targets {
+						st.addItemProgress("群盟会商店", g.ItemID, g.Name, "skipped", "仙盟功能尚未开放")
+					}
+					return nil
+				}
+
+				listResp := call(s, protocol.BuildGetStUnionSixvsixShopListPacket(), protocol.ActionIDStUnionSixvsixShopList)
+				if listResp == nil {
+					slog.Info("仙盟群盟会商店列表无回包", "role_id", s.RoleID())
+					return errDaoyuanShopNoResponse
+				}
+				list, pErr := protocol.ParseStUnionSixvsixShopList(listResp.Payload)
+				if pErr != nil {
+					slog.Warn("解析仙盟群盟会商店列表失败", "role_id", s.RoleID(), "err", pErr)
+					return nil
+				}
+				st.anyTabResponded = true
+				score := list.Score
+				slog.Info("仙盟群盟会商店列表", "role_id", s.RoleID(), "score", score, "entries", len(list.Entries))
+
+				for _, g := range targets {
+					entry, listed := list.Entries[g.ShopID]
+					if !listed {
+						continue
+					}
+					remain := g.LimitCount - int32(entry.ExchangedCount)
+					if remain <= 0 {
+						st.addItemProgress("群盟会商店", g.ItemID, g.Name, "done", fmt.Sprintf("限购已兑空（%d/%d）", entry.ExchangedCount, g.LimitCount))
+						continue
+					}
+					affordable := score / g.ScorePrice
+					if affordable <= 0 {
+						st.pendingNoSixvsixScore = true
+						st.addItemProgress("群盟会商店", g.ItemID, g.Name, "blocked", fmt.Sprintf("群盟会积分不足（当前 %d，需 %d 积分/份，余 %d）", score, g.ScorePrice, remain))
+						continue
+					}
+
+					want := remain
+					if want > affordable {
+						want = affordable
+					}
+					boughtHere := int32(0)
+					itemBlocked := false
+					itemSkipped := false
+					shopClosed := false
+					step := want
+					for want > 0 {
+						if step > want {
+							step = want
+						}
+						resp := call(s, protocol.BuildExchangeStUnionSixvsixShopItemPacket(g.ShopID, int16(step)), protocol.ActionIDStUnionSixvsixShopExchange)
+						if resp == nil {
+							break
+						}
+						code, rErr := protocol.ParseExchangeStUnionSixvsixShopResult(resp.Payload)
+						if rErr != nil {
+							break
+						}
+						switch code {
+						case protocol.SixvsixShopResultSuccess:
+							want -= step
+							remain -= step
+							boughtHere += step
+							st.totalBought += int(step)
+							score -= step * g.ScorePrice
+							slog.Info("仙盟群盟会商店兑换成功",
+								"role_id", s.RoleID(), "shop_id", g.ShopID, "item_id", g.ItemID, "name", g.Name,
+								"count", step, "score_price", g.ScorePrice, "score_left", score, "remain_after", remain)
+						case protocol.SixvsixShopResultNoEnoughScore:
+							if step > 1 {
+								step = 1
+								continue
+							}
+							st.pendingNoSixvsixScore = true
+							itemBlocked = true
+							want = 0
+						case protocol.SixvsixShopResultFunctionNoOpen:
+							st.addItemProgress("群盟会商店", g.ItemID, g.Name, "skipped", "群盟会商店功能未开放")
+							shopClosed = true
+							want = 0
+						case protocol.SixvsixShopResultItemFunctionNoOpen:
+							st.addItemProgress("群盟会商店", g.ItemID, g.Name, "skipped", "物品对应功能未开放")
+							itemSkipped = true
+							want = 0
+						case protocol.SixvsixShopResultExchangeCountLimit:
+							remain = 0
+							want = 0
+						default:
+							slog.Info("仙盟群盟会商店兑换未成功，跳过该商品",
+								"role_id", s.RoleID(), "item_id", g.ItemID, "name", g.Name,
+								"result", code, "result_text", protocol.SixvsixShopResultText(code))
+							want = 0
+						}
+					}
+					if shopClosed {
+						break
+					}
+					if itemSkipped {
+						continue
+					}
+					if remain > 0 && (itemBlocked || score < g.ScorePrice) {
+						st.pendingNoSixvsixScore = true
+						if boughtHere > 0 {
+							st.addItemProgress("群盟会商店", g.ItemID, g.Name, "blocked", fmt.Sprintf("已兑 %d 份，余 %d 份积分不足（%d 积分/份）", boughtHere, remain, g.ScorePrice))
+						} else {
+							st.addItemProgress("群盟会商店", g.ItemID, g.Name, "blocked", fmt.Sprintf("群盟会积分不足（%d 积分/份，余 %d）", g.ScorePrice, remain))
+						}
+					} else if boughtHere > 0 {
+						st.addItemProgress("群盟会商店", g.ItemID, g.Name, "done", fmt.Sprintf("本次兑换 %d 份（%d 积分/份）", boughtHere, g.ScorePrice))
+					}
+				}
+				return nil
+			}
+
 			runAll := func(s *client.RoleSession) (int, error) {
 				st := sharedState
 				st.anyTabResponded = false
 				if len(sharedState.progressItems) > 0 {
 					st.progressItems = append([]scheduler.ProgressItem(nil), sharedState.progressItems...)
 				}
-				for _, spec := range allDaoyuanShopTabs {
-					if st.ingotAbort {
-						break
-					}
-					if vipKnown && ps.VIP < spec.needVIP {
-						continue
-					}
-					if st.isVIPDenied(spec.needVIP) {
-						continue
-					}
-					if err := runTab(s, spec, &st); err != nil {
-						if errors.Is(err, errDaoyuanShopNoResponse) {
-							// 若某页签无回包且迄今尚无任何页签响应，提前结束以便回退或冷却；
-							// 若已有其他页签正常响应，则仅跳过该无回包页签，继续后续商店。
-							if !st.anyTabResponded {
-								return st.totalBought, err
-							}
+				if needDaoyuanShop {
+					for _, spec := range allDaoyuanShopTabs {
+						if st.ingotAbort {
+							break
+						}
+						if vipKnown && ps.VIP < spec.needVIP {
 							continue
 						}
+						if st.isVIPDenied(spec.needVIP) {
+							continue
+						}
+						if err := runTab(s, spec, &st); err != nil {
+							if errors.Is(err, errDaoyuanShopNoResponse) {
+								if !st.anyTabResponded && !allowHonor && !allowSixvsixScore {
+									return st.totalBought, err
+								}
+								continue
+							}
+							return st.totalBought, err
+						}
+					}
+				}
+				if !st.ingotAbort {
+					if err := runHonorShop(s, &st); err != nil && !errors.Is(err, errDaoyuanShopNoResponse) {
+						return st.totalBought, err
+					}
+				}
+				if !st.ingotAbort {
+					if err := runSixvsixShop(s, &st); err != nil && !errors.Is(err, errDaoyuanShopNoResponse) {
 						return st.totalBought, err
 					}
 				}
 				st.flushSkippedIngotLogs(s.RoleID())
 				if !st.anyTabResponded {
+					// 若没有任何圣域商店需要发包（如仅开启了功勋/群盟会但清单中无对应商品），不要误报无回包！
+					if !needDaoyuanShop && !hasTargetsInCatalog(cfg.Items, allowHonor, allowSixvsixScore) {
+						if sharedState.anyTabResponded {
+							return st.totalBought, finishOnlyYuPai("")
+						}
+						summary := "当前购买清单中未包含已开启货币对应的商店道具"
+						scheduler.ReportCompleted(ctx, summary, st.progressItems...)
+						return st.totalBought, cooldownUntilDailyReset(summary)
+					}
 					return st.totalBought, errDaoyuanShopNoResponse
 				}
 				if st.ingotAbort {
 					return st.totalBought, cooldownUntilDailyReset("道缘商店意外触发元宝校验，停止购买")
 				}
-				if st.pendingNoDaoYuan || st.pendingNoYellowJade {
-					lack := "道源"
-					if st.pendingNoDaoYuan && st.pendingNoYellowJade {
-						lack = "道源与黄玉牌"
-					} else if st.pendingNoYellowJade {
-						lack = "黄玉牌"
-					}
-					summary := fmt.Sprintf("本次购入 %d 份，部分商品%s不足待补买", st.totalBought, lack)
+				var lacks []string
+				if st.pendingNoDaoYuan {
+					lacks = append(lacks, "道源")
+				}
+				if st.pendingNoYellowJade {
+					lacks = append(lacks, "黄玉牌")
+				}
+				if st.pendingNoHonor {
+					lacks = append(lacks, "仙盟功勋")
+				}
+				if st.pendingNoSixvsixScore {
+					lacks = append(lacks, "群盟会积分")
+				}
+				if len(lacks) > 0 {
+					summary := fmt.Sprintf("本次购入 %d 份，部分商品%s不足待补买", st.totalBought, strings.Join(lacks, "、"))
 					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 						StatusHint: scheduler.StatusWaitingResource,
 						Summary:    summary,
@@ -764,7 +1094,9 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						"items", cfg.Items,
 						"allow_coin", allowCoin,
 						"allow_daoyuan", allowDaoYuan,
-						"allow_yellow_jade", allowYellowJade)
+						"allow_yellow_jade", allowYellowJade,
+						"allow_honor", allowHonor,
+						"allow_sixvsix_score", allowSixvsixScore)
 				}
 				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
 				return st.totalBought, cooldownUntilDailyReset(summary)
@@ -806,4 +1138,20 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			return err
 		},
 	)
+}
+
+func hasTargetsInCatalog(items []int32, allowHonor, allowSixvsixScore bool) bool {
+	for _, id := range items {
+		if allowHonor {
+			if _, ok := protocol.GetStUnionHonorShopGood(id); ok {
+				return true
+			}
+		}
+		if allowSixvsixScore {
+			if _, ok := protocol.GetStUnionSixvsixShopGood(id); ok {
+				return true
+			}
+		}
+	}
+	return false
 }

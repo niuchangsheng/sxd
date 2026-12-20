@@ -616,12 +616,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   <div>
                     <div class="text-[13px] font-semibold" style="color: var(--text-primary)">允许消耗的货币组合（独立多选）</div>
                     <div class="text-[11.5px] mt-0.5" style="color: var(--text-muted)">
-                      金币/铜钱、道源、黄玉牌可任意组合开关；严守 0 元宝红线，且仅购买已勾选清单中的道具。
+                      金币/铜钱、道源、黄玉牌、仙盟功勋、群盟会积分可任意组合开关；严守 0 元宝红线，且仅购买已勾选清单中的道具。
                       <span v-if="shopInherited">（当前继承自全局配置）</span>
                     </div>
                   </div>
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     v-for="cur in ALL_ALLOWED_CURRENCIES"
                     :key="cur"

@@ -821,9 +821,11 @@ const (
 	CurrencyModeCoinOnly = "coin_only"
 
 	// 独立货币开关标准标识（均遵守 0 元宝红线，永不支持 ingot/元宝）。
-	CurrencyCoin       = "coin"        // 金币 / 铜钱
-	CurrencyDaoYuan    = "daoyuan"     // 道源 / 道缘
-	CurrencyYellowJade = "yellow_jade" // 黄玉牌（限购商城·玉牌限购等）
+	CurrencyCoin         = "coin"          // 金币 / 铜钱
+	CurrencyDaoYuan      = "daoyuan"       // 道源 / 道缘
+	CurrencyYellowJade   = "yellow_jade"   // 黄玉牌（限购商城·玉牌限购）
+	CurrencyHonor        = "honor"         // 仙盟功勋（仙盟攻城战功勋商店 Mod 224）
+	CurrencySixvsixScore = "sixvsix_score" // 群盟会积分（仙盟群盟会商店 Mod 258）
 )
 
 // NormalizeCurrencyMode 规范化兼容货币模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
@@ -848,10 +850,14 @@ func NormalizeCurrencyToken(raw string) (string, error) {
 		return CurrencyDaoYuan, nil
 	case "yellow_jade", "yellowjade", "yupai", "yu_pai", "huangyupai", "huang_yu_pai", "黄玉牌", "玉牌":
 		return CurrencyYellowJade, nil
+	case "honor", "merit", "gongxun", "faction_honor", "union_honor", "功勋", "仙盟功勋":
+		return CurrencyHonor, nil
+	case "sixvsix_score", "sixvsix", "union_sixvsix", "qunmenghui", "qunmenghui_score", "群盟会", "群盟会积分":
+		return CurrencySixvsixScore, nil
 	case "ingot", "yuanbao", "元宝":
 		return "", fmt.Errorf("0 元宝红线：禁止在 allowed_currencies 中启用元宝 (%q)", raw)
 	default:
-		return "", fmt.Errorf("不支持的货币类型 %q (支持: %s / %s / %s)", raw, CurrencyCoin, CurrencyDaoYuan, CurrencyYellowJade)
+		return "", fmt.Errorf("不支持的货币类型 %q (支持: %s / %s / %s / %s / %s)", raw, CurrencyCoin, CurrencyDaoYuan, CurrencyYellowJade, CurrencyHonor, CurrencySixvsixScore)
 	}
 }
 
@@ -916,4 +922,14 @@ func (sc SchedulerConfig) AllowDaoYuan() bool {
 // AllowYellowJade 返回当前调度配置是否允许消耗黄玉牌。
 func (sc SchedulerConfig) AllowYellowJade() bool {
 	return sc.AllowCurrency(CurrencyYellowJade)
+}
+
+// AllowHonor 返回当前调度配置是否允许消耗仙盟功勋。
+func (sc SchedulerConfig) AllowHonor() bool {
+	return sc.AllowCurrency(CurrencyHonor)
+}
+
+// AllowSixvsixScore 返回当前调度配置是否允许消耗群盟会积分。
+func (sc SchedulerConfig) AllowSixvsixScore() bool {
+	return sc.AllowCurrency(CurrencySixvsixScore)
 }

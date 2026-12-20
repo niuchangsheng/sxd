@@ -1,9 +1,15 @@
 import { parseDocument, YAMLSeq } from 'yaml'
 
-export type AllowedCurrency = 'coin' | 'daoyuan' | 'yellow_jade'
+export type AllowedCurrency = 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score'
 export type CurrencyMode = 'coin_only' | 'coin_and_daoyuan'
 
-export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = ['coin', 'daoyuan', 'yellow_jade']
+export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = [
+  'coin',
+  'daoyuan',
+  'yellow_jade',
+  'honor',
+  'sixvsix_score',
+]
 
 export const CURRENCY_META: Record<
   AllowedCurrency,
@@ -23,6 +29,16 @@ export const CURRENCY_META: Record<
     label: '黄玉牌',
     shortLabel: '黄玉牌',
     desc: '购买「限购商城（玉牌限购）」的每周限购道具（13 项）',
+  },
+  honor: {
+    label: '仙盟功勋',
+    shortLabel: '功勋',
+    desc: '购买「仙盟功勋商店（Mod 224）」的功勋道具（9 项）',
+  },
+  sixvsix_score: {
+    label: '群盟会积分',
+    shortLabel: '群盟会积分',
+    desc: '兑换「仙盟群盟会商店（Mod 258）」的积分道具（9 项）',
   },
 }
 
@@ -63,6 +79,22 @@ export function normalizeCurrencyToken(raw: unknown): AllowedCurrency | null {
     case '黄玉牌':
     case '玉牌':
       return 'yellow_jade'
+    case 'honor':
+    case 'merit':
+    case 'gongxun':
+    case 'faction_honor':
+    case 'union_honor':
+    case '功勋':
+    case '仙盟功勋':
+      return 'honor'
+    case 'sixvsix_score':
+    case 'sixvsix':
+    case 'union_sixvsix':
+    case 'qunmenghui':
+    case 'qunmenghui_score':
+    case '群盟会':
+    case '群盟会积分':
+      return 'sixvsix_score'
     default:
       // 严守 0 元宝红线：任何 ingot / yuanbao 或未知货币一律拒绝
       return null

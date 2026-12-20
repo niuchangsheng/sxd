@@ -81,3 +81,51 @@ func TestAllowedCurrencies_LegacyFallback(t *testing.T) {
 		t.Fatalf("legacy coin_and_daoyuan mismatch: %v", sc2.EffectiveCurrencies())
 	}
 }
+
+func TestAllowedCurrencies_HonorAndSixvsixScore(t *testing.T) {
+	// 默认不开启功勋与群盟会积分
+	def := SchedulerConfig{}
+	if def.AllowHonor() || def.AllowSixvsixScore() {
+		t.Fatalf("honor and sixvsix_score should default to false")
+	}
+
+	// 支持中英文别名组合 + 区服覆盖完整 YAML 装载测试
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "union_shops.yaml")
+	content := `
+scheduler:
+  allowed_currencies: [金币, 功勋]
+  server_overrides:
+    s0:
+      allowed_currencies: [功勋, 群盟会积分]
+    s1:
+      allowed_currencies: [coin]
+accounts: []
+`
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if !cfg.Scheduler.AllowCoin() || cfg.Scheduler.AllowDaoYuan() || cfg.Scheduler.AllowYellowJade() || !cfg.Scheduler.AllowHonor() || cfg.Scheduler.AllowSixvsixScore() {
+		t.Fatalf("global currencies mismatch: %v", cfg.Scheduler.EffectiveCurrencies())
+	}
+
+	s0, err := cfg.EffectiveScheduler("s0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s0.AllowCoin() || !s0.AllowHonor() || !s0.AllowSixvsixScore() {
+		t.Fatalf("s0 override failed: %v", s0.EffectiveCurrencies())
+	}
+
+	s1, err := cfg.EffectiveScheduler("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s1.AllowCoin() || s1.AllowHonor() || s1.AllowSixvsixScore() {
+		t.Fatalf("s1 override failed: %v", s1.EffectiveCurrencies())
+	}
+}

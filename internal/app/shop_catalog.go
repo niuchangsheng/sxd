@@ -10,7 +10,7 @@ import (
 	"sxd-pie-ng/internal/web"
 )
 
-// ShopCatalog 基于本地 gamedata.db 与官方限购商城目录实现全商店商品搜索（web.ShopCatalogProvider）。
+// ShopCatalog 基于本地 gamedata.db 与官方商店目录实现全商店商品搜索（web.ShopCatalogProvider）。
 type ShopCatalog struct {
 	repo dictionary.Repository
 }
@@ -23,7 +23,7 @@ func NewShopCatalog(repo dictionary.Repository) *ShopCatalog {
 // SearchShopItems 按名称、标识、页签、货币或数字 ID 搜索商品；query 为空时返回全量商店目录。
 func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) {
 	kw := strings.ToLower(strings.TrimSpace(query))
-	out := make([]web.ShopItemInfo, 0, 96)
+	out := make([]web.ShopItemInfo, 0, 128)
 
 	if c != nil && c.repo != nil {
 		if lister, ok := c.repo.(dictionary.DaoyuanShopLister); ok {
@@ -83,6 +83,50 @@ func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) 
 		out = append(out, info)
 	}
 
+	// 追加仙盟功勋商店（仙盟攻城战功勋商店 · Mod 224）全部 9 项功勋商品（严格 0 元宝）
+	for _, g := range protocol.StUnionHonorShopCatalog {
+		info := web.ShopItemInfo{
+			ID:         30000 + int32(g.ShopID),
+			ItemID:     g.ItemID,
+			Name:       g.Name,
+			Sign:       g.Sign,
+			Tab:        "仙盟功勋",
+			NeedVIP:    0,
+			ItemCount:  g.ItemCount,
+			ItemNum:    g.Limit,
+			IsMaxLimit: true,
+			HonorPrice: g.HonorPrice,
+			IngotOnly:  false,
+			Currency:   "honor",
+		}
+		if kw != "" && !matchShopItem(info, kw) {
+			continue
+		}
+		out = append(out, info)
+	}
+
+	// 追加仙盟群盟会商店（群盟会积分商店 · Mod 258）全部 9 项有效积分商品（严格 0 元宝）
+	for _, g := range protocol.StUnionSixvsixShopCatalog {
+		info := web.ShopItemInfo{
+			ID:                40000 + int32(g.ShopID),
+			ItemID:            g.ItemID,
+			Name:              g.Name,
+			Sign:              g.Sign,
+			Tab:               "群盟会商店",
+			NeedVIP:           0,
+			ItemCount:         g.ItemCount,
+			ItemNum:           g.LimitCount,
+			IsMaxLimit:        true,
+			SixvsixScorePrice: g.ScorePrice,
+			IngotOnly:         false,
+			Currency:          "sixvsix_score",
+		}
+		if kw != "" && !matchShopItem(info, kw) {
+			continue
+		}
+		out = append(out, info)
+	}
+
 	return out, nil
 }
 
@@ -114,6 +158,10 @@ func currencyAliases(cur string) string {
 		return "daoyuan 道源 道缘"
 	case "yellow_jade":
 		return "yellow_jade 黄玉牌 玉牌 限购"
+	case "honor":
+		return "honor 功勋 仙盟功勋 攻城"
+	case "sixvsix_score":
+		return "sixvsix_score 群盟会 群盟会积分 积分 6v6"
 	case "ingot":
 		return "ingot 元宝"
 	default:

@@ -181,12 +181,14 @@ type ShopItemInfo struct {
 	ItemCount    int32  `json:"item_count"`
 	ItemNum      int32  `json:"item_num"`
 	IsMaxLimit   bool   `json:"is_max_limit"`
-	CoinPrice       int32  `json:"coin_price"`
-	DaoYuanPrice    int32  `json:"daoyuan_price"`
-	YellowJadePrice int32  `json:"yellow_jade_price,omitempty"`
-	IngotPrice      int32  `json:"ingot_price"`
-	IngotOnly       bool   `json:"ingot_only"`
-	Currency        string `json:"currency"` // "coin" / "daoyuan" / "yellow_jade" / "ingot" / "free"
+	CoinPrice         int32  `json:"coin_price"`
+	DaoYuanPrice      int32  `json:"daoyuan_price"`
+	YellowJadePrice   int32  `json:"yellow_jade_price,omitempty"`
+	HonorPrice        int32  `json:"honor_price,omitempty"`
+	SixvsixScorePrice int32  `json:"sixvsix_score_price,omitempty"`
+	IngotPrice        int32  `json:"ingot_price"`
+	IngotOnly         bool   `json:"ingot_only"`
+	Currency          string `json:"currency"` // "coin" / "daoyuan" / "yellow_jade" / "honor" / "sixvsix_score" / "ingot" / "free"
 }
 
 // ShopCatalogProvider 商店目录查询接口。

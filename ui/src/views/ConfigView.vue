@@ -53,8 +53,8 @@ let qqPollingInFlight = false
 const shopItems = ref<ShopItemInfo[]>([])
 const loadingShop = ref(false)
 const shopQuery = ref('')
-const shopTabFilter = ref<'all' | '普通' | 'VIP2' | 'VIP5' | 'VIP8' | '限购商城'>('all')
-const shopCurrencyFilter = ref<'all' | 'coin' | 'daoyuan' | 'yellow_jade' | 'ingot'>('all')
+const shopTabFilter = ref<'all' | '普通' | 'VIP2' | 'VIP5' | 'VIP8' | '限购商城' | '仙盟功勋' | '群盟会商店'>('all')
+const shopCurrencyFilter = ref<'all' | 'coin' | 'daoyuan' | 'yellow_jade' | 'honor' | 'sixvsix_score' | 'ingot'>('all')
 const shopScope = ref<string>('') // '' = 全局, else server_id
 const selectedCurrencies = ref<AllowedCurrency[]>(['coin', 'daoyuan'])
 const selectedShopItemIds = ref<number[]>([])
@@ -101,7 +101,10 @@ function currencyPillStyle(cur: AllowedCurrency, active: boolean): Record<string
   if (cur === 'daoyuan') {
     return { background: 'var(--info-soft)', borderColor: 'var(--info-border)', color: 'var(--info)' }
   }
-  return { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+  if (cur === 'yellow_jade') {
+    return { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+  }
+  return { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
 }
 
 function currencyDisabledHint(it: ShopItemInfo): string {
@@ -114,6 +117,12 @@ function currencyDisabledHint(it: ShopItemInfo): string {
   }
   if (it.currency === 'yellow_jade' && !selectedCurrencies.value.includes('yellow_jade')) {
     return '当前未勾选「黄玉牌」开关，实际执行时将跳过该限购商城商品'
+  }
+  if (it.currency === 'honor' && !selectedCurrencies.value.includes('honor')) {
+    return '当前未勾选「仙盟功勋」开关，实际执行时将跳过该功勋商店商品'
+  }
+  if (it.currency === 'sixvsix_score' && !selectedCurrencies.value.includes('sixvsix_score')) {
+    return '当前未勾选「群盟会积分」开关，实际执行时将跳过该群盟会商店商品'
   }
   return ''
 }
@@ -244,7 +253,11 @@ const filteredShopItems = computed(() => {
             ? 'daoyuan 道源 道缘'
             : it.currency === 'yellow_jade'
               ? 'yellow_jade 黄玉牌 玉牌 限购'
-              : 'ingot 元宝'
+              : it.currency === 'honor'
+                ? 'honor 功勋 仙盟功勋 攻城'
+                : it.currency === 'sixvsix_score'
+                  ? 'sixvsix_score 群盟会 群盟会积分 积分 6v6'
+                  : 'ingot 元宝'
       const hay = `${it.name} ${it.sign || ''} ${it.tab} ${curLabel} ${it.item_id} ${it.id}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
@@ -1020,7 +1033,7 @@ function handleExportYaml() {
               商店统一购买清单与独立货币开关
             </h2>
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
-              统一覆盖普通 / VIP2 / VIP5 / VIP8 道缘商店与<strong>限购商城（黄玉牌限购）</strong>；金币/铜钱、道源、黄玉牌可任意独立组合开关，所有元宝定价条目强制加锁不可勾选。
+              统一覆盖普通 / VIP 道缘商店、<strong>限购商城（黄玉牌）</strong>、<strong>仙盟功勋商店</strong>与<strong>仙盟群盟会商店</strong>；五种非元宝货币可任意独立组合开关，元宝条目始终强制加锁不可勾选。
             </p>
           </div>
           <button
@@ -1184,7 +1197,7 @@ function handleExportYaml() {
           </div>
           <div class="flex items-center gap-1.5 overflow-x-auto">
             <button
-              v-for="t in ['all', '普通', 'VIP2', 'VIP5', 'VIP8', '限购商城']"
+              v-for="t in ['all', '普通', 'VIP2', 'VIP5', 'VIP8', '限购商城', '仙盟功勋', '群盟会商店']"
               :key="t"
               type="button"
               class="min-h-[36px] px-2.5 rounded-lg border text-[12px] whitespace-nowrap cursor-pointer"
@@ -1205,6 +1218,8 @@ function handleExportYaml() {
                 { id: 'coin', label: '金币/铜钱' },
                 { id: 'daoyuan', label: '道源' },
                 { id: 'yellow_jade', label: '黄玉牌' },
+                { id: 'honor', label: '仙盟功勋' },
+                { id: 'sixvsix_score', label: '群盟会积分' },
                 { id: 'ingot', label: '元宝(锁定)' },
               ]"
               :key="c.id"
@@ -1267,7 +1282,13 @@ function handleExportYaml() {
                     {{ it.tab }}
                   </span>
                   <span v-if="it.item_num > 0" class="font-mono-num text-[11px]" style="color: var(--text-muted)">
-                    {{ it.tab === '限购商城' ? `每周限购 ${it.item_num} 份` : `限购 ${it.item_num} 次 × ${it.item_count}` }}
+                    {{
+                      it.tab === '限购商城'
+                        ? `每周限购 ${it.item_num} 份`
+                        : it.tab === '仙盟功勋' || it.tab === '群盟会商店'
+                          ? `限购 ${it.item_num} 份`
+                          : `限购 ${it.item_num} 次 × ${it.item_count}`
+                    }}
                   </span>
                 </div>
                 <div
@@ -1295,6 +1316,20 @@ function handleExportYaml() {
                 style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
               >
                 {{ formatNumber(it.yellow_jade_price || 0) }} 黄玉牌
+              </span>
+              <span
+                v-else-if="it.currency === 'honor'"
+                class="px-2 py-0.5 rounded border font-medium"
+                style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+              >
+                {{ formatNumber(it.honor_price || 0) }} 功勋
+              </span>
+              <span
+                v-else-if="it.currency === 'sixvsix_score'"
+                class="px-2 py-0.5 rounded border font-medium"
+                style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+              >
+                {{ formatNumber(it.sixvsix_score_price || 0) }} 群盟会积分
               </span>
               <span
                 v-else-if="it.currency === 'daoyuan'"
