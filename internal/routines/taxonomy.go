@@ -102,7 +102,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"get_peach":          {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"pet_animal":         {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "每日铜钱培养"},
 	"find_beast":          {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "异兽系统每日免费寻找"},
-	"shuiling_invitation": {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "水灵邀约每日赠礼（黄玉牌可选）"},
+	"shuiling_invitation": {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "水灵邀约每日赠礼（道具可配置）"},
 
 	// ── 6. 仙盟与社交 (alliance) ────────────────────────────────────────
 	"guild_activities":    {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},

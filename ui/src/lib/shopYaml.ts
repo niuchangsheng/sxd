@@ -89,10 +89,39 @@ export const CURRENCY_META: Record<
   },
 }
 
+export interface ShuilingGiftCatalogItem {
+  item_id: number
+  name: string
+  cost: number
+  favorability: number
+  tag: '货币' | '高好感' | '常用' | '常规'
+}
+
+export const SHUILING_GIFT_CATALOG: ShuilingGiftCatalogItem[] = [
+  { item_id: 1747, name: '铜钱', cost: 10000, favorability: 1, tag: '货币' },
+  { item_id: 347, name: '黄玉牌', cost: 80, favorability: 3, tag: '常用' },
+  { item_id: 5323, name: '育灵丹', cost: 2, favorability: 5, tag: '高好感' },
+  { item_id: 2397, name: '鸿蒙紫气', cost: 10, favorability: 4, tag: '高好感' },
+  { item_id: 4099, name: '真元', cost: 5, favorability: 4, tag: '高好感' },
+  { item_id: 2471, name: '高级灵石', cost: 12, favorability: 4, tag: '高好感' },
+  { item_id: 3783, name: '灵珠', cost: 5, favorability: 3, tag: '常用' },
+  { item_id: 4649, name: '大灵力符', cost: 4, favorability: 3, tag: '常用' },
+  { item_id: 4519, name: '驯养令', cost: 80, favorability: 3, tag: '常用' },
+  { item_id: 1740, name: '境界点', cost: 12, favorability: 3, tag: '常用' },
+  { item_id: 1743, name: '仙令', cost: 50, favorability: 2, tag: '常规' },
+  { item_id: 2263, name: '器魂', cost: 6, favorability: 2, tag: '常规' },
+  { item_id: 2395, name: '内丹', cost: 4, favorability: 2, tag: '常规' },
+  { item_id: 2452, name: '血脉精华', cost: 10, favorability: 2, tag: '常规' },
+  { item_id: 3706, name: '星魂', cost: 40, favorability: 2, tag: '常规' },
+  { item_id: 4759, name: '炼器精华', cost: 15, favorability: 2, tag: '常规' },
+  { item_id: 5277, name: '融合精华', cost: 6, favorability: 2, tag: '常规' },
+]
+
 export interface ShuilingScopeConfig {
-  allowYellowJade: boolean
+  items: number[]
   maxFavorability: number
-  reserveYellowJade: number
+  reserveCount: number
+  itemReserves: Record<number, number>
   inherited: boolean
 }
 
@@ -362,9 +391,41 @@ export function applyShopConfigToYaml(
   return doc.toString({ indent: 2, lineWidth: 120 })
 }
 
+function parseOrderedItemIds(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null
+  const out: number[] = []
+  const seen = new Set<number>()
+  for (const v of raw) {
+    const n = typeof v === 'number' ? v : Number(v)
+    if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+      seen.add(n)
+      out.push(n)
+    }
+  }
+  return out
+}
+
+function parseItemReservesMap(raw: unknown): Record<number, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const out: Record<number, number> = {}
+  let hasAny = false
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const id = Number(k)
+    const val = typeof v === 'number' ? v : Number(v)
+    if (Number.isInteger(id) && id > 0 && Number.isFinite(val) && val >= 0) {
+      out[id] = Math.floor(val)
+      hasAny = true
+    }
+  }
+  return hasAny ? out : {}
+}
+
 function parseShuilingNode(node: Record<string, unknown> | undefined): {
+  items?: number[]
   allowYellowJade?: boolean
   maxFavorability?: number
+  reserveCount?: number
+  itemReserves?: Record<number, number>
   reserveYellowJade?: number
 } {
   if (!node || typeof node !== 'object') return {}
@@ -372,15 +433,29 @@ function parseShuilingNode(node: Record<string, unknown> | undefined): {
   if (!sl || typeof sl !== 'object') return {}
   const rec = sl as Record<string, unknown>
   const out: {
+    items?: number[]
     allowYellowJade?: boolean
     maxFavorability?: number
+    reserveCount?: number
+    itemReserves?: Record<number, number>
     reserveYellowJade?: number
   } = {}
+  const parsedItems = parseOrderedItemIds(rec.items)
+  if (parsedItems !== null) {
+    out.items = parsedItems
+  }
   if (typeof rec.allow_yellow_jade === 'boolean') {
     out.allowYellowJade = rec.allow_yellow_jade
   }
   if (typeof rec.max_favorability === 'number' && Number.isFinite(rec.max_favorability) && rec.max_favorability > 0) {
     out.maxFavorability = Math.floor(rec.max_favorability)
+  }
+  if (typeof rec.reserve_count === 'number' && Number.isFinite(rec.reserve_count) && rec.reserve_count >= 0) {
+    out.reserveCount = Math.floor(rec.reserve_count)
+  }
+  const parsedReserves = parseItemReservesMap(rec.item_reserves)
+  if (parsedReserves !== undefined) {
+    out.itemReserves = parsedReserves
   }
   if (typeof rec.reserve_yellow_jade === 'number' && Number.isFinite(rec.reserve_yellow_jade) && rec.reserve_yellow_jade >= 0) {
     out.reserveYellowJade = Math.floor(rec.reserve_yellow_jade)
@@ -388,30 +463,61 @@ function parseShuilingNode(node: Record<string, unknown> | undefined): {
   return out
 }
 
+function resolveShuilingItems(
+  node: { items?: number[]; allowYellowJade?: boolean },
+  fallbackItems: number[],
+): number[] {
+  if (node.items !== undefined) return [...node.items]
+  if (node.allowYellowJade !== undefined) return node.allowYellowJade ? [347] : []
+  return [...fallbackItems]
+}
+
+function mergeItemReserves(
+  base: Record<number, number>,
+  override?: Record<number, number>,
+  legacyYJ?: number,
+): Record<number, number> {
+  const out: Record<number, number> = { ...base }
+  if (override) {
+    for (const [k, v] of Object.entries(override)) {
+      const id = Number(k)
+      if (Number.isInteger(id) && id > 0 && Number.isFinite(v) && v >= 0) {
+        out[id] = Math.floor(v)
+      }
+    }
+  }
+  if (legacyYJ !== undefined && legacyYJ > 0 && out[347] === undefined) {
+    out[347] = Math.floor(legacyYJ)
+  }
+  return out
+}
+
 export function extractShuilingConfigFromYaml(rawYaml: string): ParsedShuilingOverview {
   const defaultScope: ShuilingScopeConfig = {
-    allowYellowJade: false,
+    items: [],
     maxFavorability: 800,
-    reserveYellowJade: 0,
+    reserveCount: 0,
+    itemReserves: {},
     inherited: false,
   }
   if (!rawYaml.trim()) {
-    return { global: { ...defaultScope }, byServer: {} }
+    return { global: { ...defaultScope, items: [], itemReserves: {} }, byServer: {} }
   }
   try {
     const doc = parseDocument(rawYaml)
     const obj = doc.toJS() as Record<string, unknown> | null
     if (!obj || typeof obj !== 'object') {
-      return { global: { ...defaultScope }, byServer: {} }
+      return { global: { ...defaultScope, items: [], itemReserves: {} }, byServer: {} }
     }
     const sched = (obj.scheduler && typeof obj.scheduler === 'object'
       ? obj.scheduler
       : {}) as Record<string, unknown>
     const g = parseShuilingNode(sched)
     const globalCfg: ShuilingScopeConfig = {
-      allowYellowJade: g.allowYellowJade ?? false,
+      items: resolveShuilingItems(g, []),
       maxFavorability: g.maxFavorability ?? 800,
-      reserveYellowJade: g.reserveYellowJade ?? 0,
+      reserveCount: g.reserveCount ?? 0,
+      itemReserves: mergeItemReserves({}, g.itemReserves, g.reserveYellowJade),
       inherited: false,
     }
 
@@ -437,42 +543,85 @@ export function extractShuilingConfigFromYaml(rawYaml: string): ParsedShuilingOv
     for (const sid of servers) {
       const ov = parseShuilingNode(overrides[sid])
       const hasOverride =
+        ov.items !== undefined ||
         ov.allowYellowJade !== undefined ||
         ov.maxFavorability !== undefined ||
+        ov.reserveCount !== undefined ||
+        ov.itemReserves !== undefined ||
         ov.reserveYellowJade !== undefined
       byServer[sid] = {
-        allowYellowJade: ov.allowYellowJade ?? globalCfg.allowYellowJade,
+        items: resolveShuilingItems(ov, globalCfg.items),
         maxFavorability: ov.maxFavorability ?? globalCfg.maxFavorability,
-        reserveYellowJade: ov.reserveYellowJade ?? globalCfg.reserveYellowJade,
+        reserveCount: ov.reserveCount ?? globalCfg.reserveCount,
+        itemReserves: mergeItemReserves(globalCfg.itemReserves, ov.itemReserves, ov.reserveYellowJade),
         inherited: !hasOverride,
       }
     }
     return { global: globalCfg, byServer }
   } catch {
-    return { global: { ...defaultScope }, byServer: {} }
+    return { global: { ...defaultScope, items: [], itemReserves: {} }, byServer: {} }
   }
 }
 
 export function applyShuilingConfigToYaml(
   rawYaml: string,
   scopeServerId: string,
-  cfg: { allowYellowJade: boolean; maxFavorability: number; reserveYellowJade: number },
+  cfg: {
+    items: number[]
+    maxFavorability: number
+    reserveCount: number
+    itemReserves?: Record<number, number>
+  },
 ): string {
   const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const orderedItems: number[] = []
+  const seen = new Set<number>()
+  for (const rawId of cfg.items) {
+    const id = Math.floor(Number(rawId))
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id)
+      orderedItems.push(id)
+    }
+  }
+  const itemSeq = doc.createNode(orderedItems) as YAMLSeq
+  itemSeq.flow = true
+
   const maxFav =
     Number.isFinite(cfg.maxFavorability) && cfg.maxFavorability > 0
       ? Math.floor(cfg.maxFavorability)
       : 800
   const reserve =
-    Number.isFinite(cfg.reserveYellowJade) && cfg.reserveYellowJade >= 0
-      ? Math.floor(cfg.reserveYellowJade)
+    Number.isFinite(cfg.reserveCount) && cfg.reserveCount >= 0
+      ? Math.floor(cfg.reserveCount)
       : 0
 
   const basePath = scopeServerId
     ? ['scheduler', 'server_overrides', scopeServerId, 'shuiling_invitation']
     : ['scheduler', 'shuiling_invitation']
-  doc.setIn([...basePath, 'allow_yellow_jade'], Boolean(cfg.allowYellowJade))
+
+  doc.setIn([...basePath, 'items'], itemSeq)
   doc.setIn([...basePath, 'max_favorability'], maxFav)
-  doc.setIn([...basePath, 'reserve_yellow_jade'], reserve)
+  doc.setIn([...basePath, 'reserve_count'], reserve)
+
+  const cleanReserves: Record<number, number> = {}
+  if (cfg.itemReserves) {
+    for (const [k, v] of Object.entries(cfg.itemReserves)) {
+      const id = Math.floor(Number(k))
+      const val = Math.floor(Number(v))
+      if (Number.isInteger(id) && id > 0 && Number.isFinite(val) && val > 0) {
+        cleanReserves[id] = val
+      }
+    }
+  }
+  if (Object.keys(cleanReserves).length > 0) {
+    doc.setIn([...basePath, 'item_reserves'], cleanReserves)
+  } else {
+    doc.deleteIn([...basePath, 'item_reserves'])
+  }
+
+  // 清理旧版单开关字段，避免新旧字段并存造成困惑
+  doc.deleteIn([...basePath, 'allow_yellow_jade'])
+  doc.deleteIn([...basePath, 'reserve_yellow_jade'])
+
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

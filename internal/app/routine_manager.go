@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -197,11 +198,36 @@ func shopConfigSignature(eff config.SchedulerConfig) string {
 }
 
 func shuilingConfigSignature(eff config.SchedulerConfig) string {
-	return fmt.Sprintf("%t|%d|%d",
-		eff.AllowShuilingYellowJade(),
-		eff.ShuilingInvitation.MaxFavorability,
-		eff.ShuilingInvitation.ReserveYellowJade,
-	)
+	var b strings.Builder
+	items := eff.EffectiveShuilingItems()
+	for i, id := range items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatInt(int64(id), 10))
+	}
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatInt(int64(eff.ShuilingInvitation.MaxFavorability), 10))
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatInt(eff.ShuilingInvitation.ReserveCount, 10))
+	reserves := eff.EffectiveShuilingItemReserves()
+	if len(reserves) > 0 {
+		b.WriteByte('|')
+		keys := make([]int32, 0, len(reserves))
+		for k := range reserves {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(strconv.FormatInt(int64(k), 10))
+			b.WriteByte('=')
+			b.WriteString(strconv.FormatInt(reserves[k], 10))
+		}
+	}
+	return b.String()
 }
 
 // ListRoutines 返回玩法状态。roleID 为空时返回聚合视图，并在 Roles 中给出各角色明细。

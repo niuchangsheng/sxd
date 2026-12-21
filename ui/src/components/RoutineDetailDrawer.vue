@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import ShuilingGiftConfig, { type ShuilingLiveItemInfo } from '@/components/ShuilingGiftConfig.vue'
 import {
   getCadenceMeta,
   getCategoryMeta,
@@ -25,7 +26,9 @@ import {
   ALL_ALLOWED_CURRENCIES,
   CURRENCY_META,
   applyShopConfigToYaml,
+  applyShuilingConfigToYaml,
   extractShopConfigFromYaml,
+  extractShuilingConfigFromYaml,
   type AllowedCurrency,
 } from '@/lib/shopYaml'
 import { activeNodeId, getClientForNode } from '@/stores/nodes'
@@ -84,9 +87,16 @@ const swGlobalElite = ref(false)
 const swSellItems = ref(true)
 const swInherited = ref(false)
 
+// shuiling_invitation (水灵邀约赠礼) 专属配置字段
+const slItems = ref<number[]>([])
+const slMaxFavorability = ref(800)
+const slReserveCount = ref(0)
+const slItemReserves = ref<Record<number, number>>({})
+const slInherited = ref(false)
+
 const hasInlineConfig = computed(() => {
   const id = props.routine?.id
-  return id === 'shop' || id === 'dungeon' || id === 'dungeon_sweep'
+  return id === 'shop' || id === 'dungeon' || id === 'dungeon_sweep' || id === 'shuiling_invitation'
 })
 
 function roleDisplayName(roleId: string): string {
@@ -152,6 +162,28 @@ const currentBadgeText = computed(() =>
 
 const progressItems = computed(() => activeSnapshot.value?.progress?.items ?? [])
 
+// 解析水灵邀约实时进度明细中的各道具持有量与单次消耗，供抽屉内配置卡片直接参考
+const shuilingLiveItems = computed<Record<number, ShuilingLiveItemInfo>>(() => {
+  if (props.routine?.id !== 'shuiling_invitation') return {}
+  const map: Record<number, ShuilingLiveItemInfo> = {}
+  for (const it of progressItems.value) {
+    if (!it.key?.startsWith('item_')) continue
+    const id = Number(it.key.slice(5))
+    if (!Number.isInteger(id) || id <= 0) continue
+    const m = /持有\s*(\d+)\s*·\s*每次耗\s*(\d+)\s*\(\+(\d+)好感\)/.exec(it.detail || '')
+    const nameMatch = /^(?:#\d+\s+)?(.+?)\s*\(#\d+\)$/.exec(it.label || '')
+    if (m) {
+      map[id] = {
+        stock: Number(m[1]),
+        cost: Number(m[2]),
+        favorability: Number(m[3]),
+        name: nameMatch?.[1]?.trim(),
+      }
+    }
+  }
+  return map
+})
+
 const progressCounts = computed(() => {
   const c = { all: 0, done: 0, attention: 0, skipped: 0 }
   for (const it of progressItems.value) {
@@ -193,6 +225,14 @@ function syncFieldsFromYaml() {
     swGlobalElite.value = sw.globalElite
     swSellItems.value = sw.sellSweptItems
     swInherited.value = sw.inherited
+  } else if (id === 'shuiling_invitation') {
+    const slOv = extractShuilingConfigFromYaml(rawYaml.value)
+    const scope = sid && slOv.byServer[sid] ? slOv.byServer[sid] : slOv.global
+    slItems.value = [...scope.items]
+    slMaxFavorability.value = scope.maxFavorability
+    slReserveCount.value = scope.reserveCount
+    slItemReserves.value = { ...scope.itemReserves }
+    slInherited.value = Boolean(sid) && scope.inherited
   }
 }
 
@@ -236,6 +276,13 @@ async function saveInlineConfig() {
         enabled: swEnabled.value,
         globalElite: swGlobalElite.value,
         sellSweptItems: swSellItems.value,
+      })
+    } else if (props.routine.id === 'shuiling_invitation') {
+      nextYaml = applyShuilingConfigToYaml(rawYaml.value, sid, {
+        items: slItems.value,
+        maxFavorability: slMaxFavorability.value,
+        reserveCount: slReserveCount.value,
+        itemReserves: slItemReserves.value,
       })
     }
     const client = getClientForNode(activeNodeId.value)
@@ -780,6 +827,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                     {{ configSaving ? '保存中...' : '校验并保存扫荡配置' }}
                   </button>
                 </div>
+              </template>
+
+              <!-- 4. 水灵邀约赠礼专属配置 -->
+              <template v-else-if="routine.id === 'shuiling_invitation'">
+                <ShuilingGiftConfig
+                  v-model:items="slItems"
+                  v-model:max-favorability="slMaxFavorability"
+                  v-model:reserve-count="slReserveCount"
+                  v-model:item-reserves="slItemReserves"
+                  :scope-label="activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认'"
+                  :inherited="slInherited"
+                  :saving="configSaving"
+                  :live-items="shuilingLiveItems"
+                  compact
+                  @save="saveInlineConfig"
+                />
               </template>
             </div>
 

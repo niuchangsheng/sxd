@@ -113,7 +113,7 @@ scheduler:
     partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
     xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
-    shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 赠送黄玉牌增加好感度，黄玉牌开关可在下方 shuiling_invitation 配置)
+    shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
     cross_keepalive: true         # 跨服辅助常驻保活
 
     # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
@@ -341,12 +341,15 @@ scheduler:
   phantom_gem_lottery:
     mountain: 灵玉
 
-  # 水灵邀约赠礼（Mod 676，205 级开放，严守 0 元宝红线）
-  # allow_yellow_jade 为独立可选开关，默认关闭；开启后每日消耗黄玉牌 (item_id=347) 提升水灵好感，达到目标自动停手。
+  # 水灵邀约赠礼（Mod 676，严守 0 元宝红线）
+  # items 按优先级顺序列出允许消耗的非元宝道具 ID（留空 [] 表示仅查询好感不赠礼；前一项不足或触及保留线时自动顺延下一项）。
+  # 常见可赠道具：1747(铜钱+1), 347(黄玉牌+3), 5323(育灵丹+5), 2397(鸿蒙紫气+4), 4099(真元+4),
+  #   2471(高级灵石+4), 3783(灵珠+3), 4649(大灵力符+3), 4519(驯养令+3), 1740(境界点+3),
+  #   1743(仙令+2), 2263(器魂+2), 2395(内丹+2), 2452(血脉精华+2), 3706(星魂+2), 4759(炼器精华+2), 5277(融合精华+2)
   shuiling_invitation:
-    allow_yellow_jade: false
+    items: []
     max_favorability: 800
-    reserve_yellow_jade: 0
+    reserve_count: 0
 
   # 说明: 喜从天降、五福临门无策略参数，仅使用免费次数，不消耗元宝。
 

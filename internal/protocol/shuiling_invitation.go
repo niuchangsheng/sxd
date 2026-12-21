@@ -5,22 +5,75 @@
 // com.datas.ShuilingInvitationData 与 com.assist.server.ShuilingInvitationType：
 //   - main_panel_info        Act 0 -> 0x02A40000  查询水灵阶段、好感度、智谋值、可赠道具与今日赠礼次数
 //   - unlock_stage           Act 1 -> 0x02A40001  [Byte stage] 解锁阶段
-//   - send_favorability_item Act 2 -> 0x02A40002  [Int item_id] 赠送好感道具（如黄玉牌 347）
+//   - send_favorability_item Act 2 -> 0x02A40002  [Int item_id] 赠送好感道具（可配置任意非元宝可赠道具）
 //   - invite                 Act 3 -> 0x02A40003  招募水灵伙伴
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 const (
 	// ModuleShuilingInvitation 水灵邀约模块编号 (0x02A4)
 	ModuleShuilingInvitation uint16 = 676
-	// FunctionIDShuiLingInvitation 功能开放编号（ShuiLingInvitation，开放等级 205）
+	// FunctionIDShuiLingInvitation 功能开放编号（ShuiLingInvitation；注意字典中 205 为主线任务/功能序号而非角色等级门槛）
 	FunctionIDShuiLingInvitation int32 = 253
 	// ItemIDYellowJade 黄玉牌官方道具编号
 	ItemIDYellowJade int32 = 347
+	// ItemIDCoin 铜钱官方道具编号
+	ItemIDCoin int32 = 1747
 	// ShuilingMaxFavorability 4 阶（山海界）满好感度门槛
 	ShuilingMaxFavorability int32 = 800
 )
+
+// ShuilingGiftCatalogEntry 描述水灵邀约可赠送道具的静态参考元数据（来自实测 676/0 主面板与官方字典）。
+type ShuilingGiftCatalogEntry struct {
+	ItemID          int32
+	Name            string
+	DecreaseCount   int64
+	AddFavorability int32
+}
+
+// KnownShuilingGiftItems 官方水灵邀约常见可赠送非元宝道具清单（实测来自 676/0）。
+var KnownShuilingGiftItems = []ShuilingGiftCatalogEntry{
+	{ItemID: 1747, Name: "铜钱", DecreaseCount: 10000, AddFavorability: 1},
+	{ItemID: 347, Name: "黄玉牌", DecreaseCount: 80, AddFavorability: 3},
+	{ItemID: 5323, Name: "育灵丹", DecreaseCount: 2, AddFavorability: 5},
+	{ItemID: 2397, Name: "鸿蒙紫气", DecreaseCount: 10, AddFavorability: 4},
+	{ItemID: 4099, Name: "真元", DecreaseCount: 5, AddFavorability: 4},
+	{ItemID: 2471, Name: "高级灵石", DecreaseCount: 12, AddFavorability: 4},
+	{ItemID: 3783, Name: "灵珠", DecreaseCount: 5, AddFavorability: 3},
+	{ItemID: 4649, Name: "大灵力符", DecreaseCount: 4, AddFavorability: 3},
+	{ItemID: 4519, Name: "驯养令", DecreaseCount: 80, AddFavorability: 3},
+	{ItemID: 1740, Name: "境界点", DecreaseCount: 12, AddFavorability: 3},
+	{ItemID: 1743, Name: "仙令", DecreaseCount: 50, AddFavorability: 2},
+	{ItemID: 2263, Name: "器魂", DecreaseCount: 6, AddFavorability: 2},
+	{ItemID: 2395, Name: "内丹", DecreaseCount: 4, AddFavorability: 2},
+	{ItemID: 2452, Name: "血脉精华", DecreaseCount: 10, AddFavorability: 2},
+	{ItemID: 3706, Name: "星魂", DecreaseCount: 40, AddFavorability: 2},
+	{ItemID: 4759, Name: "炼器精华", DecreaseCount: 15, AddFavorability: 2},
+	{ItemID: 5277, Name: "融合精华", DecreaseCount: 6, AddFavorability: 2},
+}
+
+// KnownShuilingGiftName 按道具 ID 返回静态表中的中文名称（未命中返回空字符串）。
+func KnownShuilingGiftName(itemID int32) string {
+	for _, it := range KnownShuilingGiftItems {
+		if it.ItemID == itemID {
+			return it.Name
+		}
+	}
+	return ""
+}
+
+// IsShuilingForbiddenIngotItem 防御性校验 0 元宝红线：若道具名称为元宝则一律拒绝赠送。
+func IsShuilingForbiddenIngotItem(itemID int32, itemName string) bool {
+	if itemID <= 0 {
+		return true
+	}
+	name := strings.TrimSpace(itemName)
+	return name == "元宝" || name == "绑定元宝"
+}
 
 // 水灵邀约动作编号 (Mod_ShuilingInvitation_Base)。
 const (

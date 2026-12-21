@@ -338,20 +338,77 @@ type OnlineGiftConfig struct {
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。
-// 严守 0 元宝红线；黄玉牌 (item_id=347) 赠送为独立可选开关，默认关闭。
+// 严守 0 元宝红线；支持自由配置任意非元宝可赠道具 ID 列表（按顺序优先消耗），默认留空仅观察不消耗。
 type ShuilingInvitationConfig struct {
-	// AllowYellowJade 是否允许赠送黄玉牌 (item_id=347) 增加水灵好感度（可选，默认 false）。
-	AllowYellowJade *bool `yaml:"allow_yellow_jade,omitempty"`
-	// MaxFavorability 好感度目标上限（默认 800，4 阶山海界满好感；达到后自动停止赠送）。
+	// Items 允许赠送的好感道具 ID 列表（按配置顺序优先赠送；留空 [] 表示仅查询面板不赠礼）。
+	// 常见非元宝可赠道具：1747(铜钱)、347(黄玉牌)、5323(育灵丹)、2397(鸿蒙紫气)、4099(真元)、
+	// 2471(高级灵石)、3783(灵珠)、4649(大灵力符)、4519(驯养令)、1740(境界点)、1743(仙令) 等。
+	Items []int32 `yaml:"items,omitempty"`
+	// MaxFavorability 好感度目标上限（默认 800，4 阶满好感；达到后自动停止赠送）。
 	MaxFavorability int32 `yaml:"max_favorability,omitempty"`
-	// ReserveYellowJade 黄玉牌最低保留数量（可选，默认 0；低于保留线+单次消耗则停止赠送）。
+	// ReserveCount 通用最低保留数量（默认 0；单次赠送后余量低于保留线则跳过并顺延下一道具）。
+	ReserveCount int64 `yaml:"reserve_count,omitempty"`
+	// ItemReserves 按道具 ID 单独指定的最低保留数量（优先级高于 ReserveCount）。
+	ItemReserves map[int32]int64 `yaml:"item_reserves,omitempty"`
+
+	// AllowYellowJade 兼容旧版单开关配置：仅当 Items 未显式配置 (nil) 且本开关为 true 时等效于 items: [347]。
+	AllowYellowJade *bool `yaml:"allow_yellow_jade,omitempty"`
+	// ReserveYellowJade 兼容旧版黄玉牌保留线：当 ItemReserves[347] 未配置时作为黄玉牌的保留数量。
 	ReserveYellowJade int64 `yaml:"reserve_yellow_jade,omitempty"`
 }
 
-// AllowShuilingYellowJade 返回水灵邀约是否允许赠送黄玉牌（显式配置优先，默认 false）。
+// EffectiveShuilingItems 返回生效的水灵赠礼道具清单（去重、保序、过滤非法 ID）。
+// 若显式配置了 items（包括空列表 []），严格以 items 为准；仅在 items==nil 且旧版 allow_yellow_jade=true 时兼容回退为 [347]。
+func (sc SchedulerConfig) EffectiveShuilingItems() []int32 {
+	if sc.ShuilingInvitation.Items != nil {
+		out := make([]int32, 0, len(sc.ShuilingInvitation.Items))
+		seen := make(map[int32]struct{}, len(sc.ShuilingInvitation.Items))
+		for _, id := range sc.ShuilingInvitation.Items {
+			if id <= 0 {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+		return out
+	}
+	if sc.ShuilingInvitation.AllowYellowJade != nil && *sc.ShuilingInvitation.AllowYellowJade {
+		return []int32{347}
+	}
+	return nil
+}
+
+// EffectiveShuilingItemReserves 返回合并旧版 reserve_yellow_jade 后的按道具保留线映射副本。
+func (sc SchedulerConfig) EffectiveShuilingItemReserves() map[int32]int64 {
+	var out map[int32]int64
+	if len(sc.ShuilingInvitation.ItemReserves) > 0 {
+		out = make(map[int32]int64, len(sc.ShuilingInvitation.ItemReserves)+1)
+		for id, v := range sc.ShuilingInvitation.ItemReserves {
+			if id > 0 && v >= 0 {
+				out[id] = v
+			}
+		}
+	}
+	if sc.ShuilingInvitation.ReserveYellowJade > 0 {
+		if out == nil {
+			out = make(map[int32]int64, 1)
+		}
+		if _, exists := out[347]; !exists {
+			out[347] = sc.ShuilingInvitation.ReserveYellowJade
+		}
+	}
+	return out
+}
+
+// AllowShuilingYellowJade 返回水灵邀约当前是否允许赠送黄玉牌 (347)（兼容旧调用方）。
 func (sc SchedulerConfig) AllowShuilingYellowJade() bool {
-	if sc.ShuilingInvitation.AllowYellowJade != nil {
-		return *sc.ShuilingInvitation.AllowYellowJade
+	for _, id := range sc.EffectiveShuilingItems() {
+		if id == 347 {
+			return true
+		}
 	}
 	return false
 }
@@ -737,9 +794,12 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 		sc.PhantomGemLottery.Mountain = "灵玉"
 	}
 
-	// 水灵邀约好感度目标默认 800（4 阶山海界上限），保留量不小于 0。
+	// 水灵邀约好感度目标默认 800（4 阶满好感上限），保留量不小于 0。
 	if sc.ShuilingInvitation.MaxFavorability <= 0 {
 		sc.ShuilingInvitation.MaxFavorability = 800
+	}
+	if sc.ShuilingInvitation.ReserveCount < 0 {
+		sc.ShuilingInvitation.ReserveCount = 0
 	}
 	if sc.ShuilingInvitation.ReserveYellowJade < 0 {
 		sc.ShuilingInvitation.ReserveYellowJade = 0
