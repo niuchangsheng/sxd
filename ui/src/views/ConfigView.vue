@@ -6,7 +6,9 @@ import {
   ALL_ALLOWED_CURRENCIES,
   CURRENCY_META,
   applyShopConfigToYaml,
+  applyShuilingConfigToYaml,
   extractShopConfigFromYaml,
+  extractShuilingConfigFromYaml,
   type AllowedCurrency,
 } from '@/lib/shopYaml'
 import {
@@ -73,6 +75,12 @@ const selectedShopItemIds = ref<number[]>([])
 const customItemIdInput = ref('')
 const savingShop = ref(false)
 
+// 水灵邀约赠礼（黄玉牌可选）配置状态
+const shuilingAllowYellowJade = ref(false)
+const shuilingMaxFavorability = ref(800)
+const shuilingReserveYellowJade = ref(0)
+const savingShuiling = ref(false)
+
 const SHOP_TABS = [
   'all',
   '普通',
@@ -114,9 +122,14 @@ function addCustomShopItemId() {
 }
 
 const parsedShop = computed(() => extractShopConfigFromYaml(yamlDraft.value))
+const parsedShuiling = computed(() => extractShuilingConfigFromYaml(yamlDraft.value))
 
 const activeShopScopeMeta = computed(() =>
   shopScope.value ? parsedShop.value.byServer[shopScope.value] : parsedShop.value.global,
+)
+
+const activeShuilingScopeMeta = computed(() =>
+  shopScope.value ? parsedShuiling.value.byServer[shopScope.value] : parsedShuiling.value.global,
 )
 
 function syncShopStateFromYaml() {
@@ -128,6 +141,42 @@ function syncShopStateFromYaml() {
   if (active) {
     selectedCurrencies.value = [...active.allowedCurrencies]
     selectedShopItemIds.value = [...active.items]
+  }
+  const sl = shopScope.value ? parsedShuiling.value.byServer[shopScope.value] : parsedShuiling.value.global
+  if (sl) {
+    shuilingAllowYellowJade.value = sl.allowYellowJade
+    shuilingMaxFavorability.value = sl.maxFavorability
+    shuilingReserveYellowJade.value = sl.reserveYellowJade
+  }
+}
+
+async function saveShuilingConfig() {
+  savingShuiling.value = true
+  try {
+    const nextYaml = applyShuilingConfigToYaml(yamlDraft.value, shopScope.value, {
+      allowYellowJade: shuilingAllowYellowJade.value,
+      maxFavorability: shuilingMaxFavorability.value,
+      reserveYellowJade: shuilingReserveYellowJade.value,
+    })
+    const cli = getClientForNode(activeNodeId.value)
+    const check = await cli.validateConfig(nextYaml)
+    if (!check.valid) {
+      pushToast(check.error || '配置校验未通过', 'danger', 5000)
+      return
+    }
+    await cli.saveConfig(nextYaml)
+    yamlDraft.value = nextYaml
+    const scopeLabel = shopScope.value ? `区服 ${shopScope.value}` : '全局默认'
+    pushToast(
+      `已保存「${scopeLabel}」水灵邀约赠礼策略（黄玉牌${shuilingAllowYellowJade.value ? '已开启' : '已关闭'}）并热重载生效`,
+      'ok',
+      4000,
+    )
+    void refreshNode(activeNodeId.value)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存水灵赠礼配置失败', 'danger')
+  } finally {
+    savingShuiling.value = false
   }
 }
 
@@ -1379,6 +1428,99 @@ function handleExportYaml() {
               style="color: var(--warn)"
             >
               当前未开启任何货币开关，保存后自动商店将跳过全部购买。
+            </div>
+          </div>
+        </div>
+
+        <!-- 水灵邀约赠礼策略（Mod 676 · 黄玉牌独立可选） -->
+        <div
+          class="p-3.5 rounded-lg border flex flex-col gap-3"
+          style="background: var(--bg-elevated); border-color: var(--border)"
+        >
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[13px] font-semibold" style="color: var(--text-primary)">
+                  水灵邀约 · 赠礼水灵（黄玉牌可选）
+                </span>
+                <span
+                  class="text-[11px] font-mono-num px-1.5 py-0.5 rounded border"
+                  style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+                >
+                  {{ shopScope ? `区服 ${shopScope}` : '全局默认' }}
+                </span>
+                <span
+                  v-if="shopScope && activeShuilingScopeMeta?.inherited"
+                  class="text-[11px]"
+                  style="color: var(--text-muted)"
+                >
+                  当前继承全局
+                </span>
+              </div>
+              <p class="mt-0.5 text-[11.5px]" style="color: var(--text-muted)">
+                205 级开放（Mod 676）；开启后每日自动赠送黄玉牌 (#347) 提升水灵好感度，达到目标好感或触及保留数量即自动停手。
+              </p>
+            </div>
+            <button
+              type="button"
+              class="btn-primary !min-h-[32px] !px-3 !text-[12px] shrink-0 self-start sm:self-auto"
+              :disabled="savingShuiling"
+              @click="void saveShuilingConfig()"
+            >
+              <span>{{ savingShuiling ? '保存中...' : '保存水灵设置' }}</span>
+            </button>
+          </div>
+
+          <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <button
+              type="button"
+              class="inline-flex items-center gap-2 min-h-[36px] px-3 rounded-lg border text-[12.5px] font-medium cursor-pointer self-start"
+              :style="
+                shuilingAllowYellowJade
+                  ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
+              "
+              @click="shuilingAllowYellowJade = !shuilingAllowYellowJade"
+            >
+              <span
+                class="w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0"
+                :style="
+                  shuilingAllowYellowJade
+                    ? { background: 'currentColor', borderColor: 'currentColor' }
+                    : { background: 'transparent', borderColor: 'var(--border-strong)' }
+                "
+              >
+                <Icon
+                  v-if="shuilingAllowYellowJade"
+                  name="check"
+                  :size="10"
+                  style="color: var(--bg-surface)"
+                />
+              </span>
+              <span>{{ shuilingAllowYellowJade ? '已允许赠送黄玉牌 (#347)' : '不赠送黄玉牌（仅查询好感）' }}</span>
+            </button>
+
+            <div class="flex flex-wrap items-end gap-2.5">
+              <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+                <span>好感度目标上限</span>
+                <input
+                  v-model.number="shuilingMaxFavorability"
+                  type="number"
+                  min="1"
+                  max="9999"
+                  class="field-input !min-h-[34px] !py-1 !px-2 !w-28 font-mono-num text-[12.5px]"
+                />
+              </label>
+              <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+                <span>黄玉牌最低保留</span>
+                <input
+                  v-model.number="shuilingReserveYellowJade"
+                  type="number"
+                  min="0"
+                  step="10"
+                  class="field-input !min-h-[34px] !py-1 !px-2 !w-28 font-mono-num text-[12.5px]"
+                />
+              </label>
             </div>
           </div>
         </div>

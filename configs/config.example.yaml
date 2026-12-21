@@ -113,6 +113,7 @@ scheduler:
     partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
     xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
+    shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 赠送黄玉牌增加好感度，黄玉牌开关可在下方 shuiling_invitation 配置)
     cross_keepalive: true         # 跨服辅助常驻保活
 
     # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
@@ -339,6 +340,13 @@ scheduler:
   # 可选四座宝山: 沧溟 / 玄晖 / 翠青 / 灵玉（默认: 灵玉）
   phantom_gem_lottery:
     mountain: 灵玉
+
+  # 水灵邀约赠礼（Mod 676，205 级开放，严守 0 元宝红线）
+  # allow_yellow_jade 为独立可选开关，默认关闭；开启后每日消耗黄玉牌 (item_id=347) 提升水灵好感，达到目标自动停手。
+  shuiling_invitation:
+    allow_yellow_jade: false
+    max_favorability: 800
+    reserve_yellow_jade: 0
 
   # 说明: 喜从天降、五福临门无策略参数，仅使用免费次数，不消耗元宝。
 

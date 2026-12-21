@@ -89,6 +89,18 @@ export const CURRENCY_META: Record<
   },
 }
 
+export interface ShuilingScopeConfig {
+  allowYellowJade: boolean
+  maxFavorability: number
+  reserveYellowJade: number
+  inherited: boolean
+}
+
+export interface ParsedShuilingOverview {
+  global: ShuilingScopeConfig
+  byServer: Record<string, ShuilingScopeConfig>
+}
+
 export interface ShopScopeConfig {
   allowedCurrencies: AllowedCurrency[]
   currencyMode: CurrencyMode
@@ -347,5 +359,120 @@ export function applyShopConfigToYaml(
     doc.setIn(['scheduler', 'server_overrides', scopeServerId, 'shop', 'items'], itemSeq)
   }
 
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+function parseShuilingNode(node: Record<string, unknown> | undefined): {
+  allowYellowJade?: boolean
+  maxFavorability?: number
+  reserveYellowJade?: number
+} {
+  if (!node || typeof node !== 'object') return {}
+  const sl = node.shuiling_invitation
+  if (!sl || typeof sl !== 'object') return {}
+  const rec = sl as Record<string, unknown>
+  const out: {
+    allowYellowJade?: boolean
+    maxFavorability?: number
+    reserveYellowJade?: number
+  } = {}
+  if (typeof rec.allow_yellow_jade === 'boolean') {
+    out.allowYellowJade = rec.allow_yellow_jade
+  }
+  if (typeof rec.max_favorability === 'number' && Number.isFinite(rec.max_favorability) && rec.max_favorability > 0) {
+    out.maxFavorability = Math.floor(rec.max_favorability)
+  }
+  if (typeof rec.reserve_yellow_jade === 'number' && Number.isFinite(rec.reserve_yellow_jade) && rec.reserve_yellow_jade >= 0) {
+    out.reserveYellowJade = Math.floor(rec.reserve_yellow_jade)
+  }
+  return out
+}
+
+export function extractShuilingConfigFromYaml(rawYaml: string): ParsedShuilingOverview {
+  const defaultScope: ShuilingScopeConfig = {
+    allowYellowJade: false,
+    maxFavorability: 800,
+    reserveYellowJade: 0,
+    inherited: false,
+  }
+  if (!rawYaml.trim()) {
+    return { global: { ...defaultScope }, byServer: {} }
+  }
+  try {
+    const doc = parseDocument(rawYaml)
+    const obj = doc.toJS() as Record<string, unknown> | null
+    if (!obj || typeof obj !== 'object') {
+      return { global: { ...defaultScope }, byServer: {} }
+    }
+    const sched = (obj.scheduler && typeof obj.scheduler === 'object'
+      ? obj.scheduler
+      : {}) as Record<string, unknown>
+    const g = parseShuilingNode(sched)
+    const globalCfg: ShuilingScopeConfig = {
+      allowYellowJade: g.allowYellowJade ?? false,
+      maxFavorability: g.maxFavorability ?? 800,
+      reserveYellowJade: g.reserveYellowJade ?? 0,
+      inherited: false,
+    }
+
+    const servers = new Set<string>()
+    const accounts = Array.isArray(obj.accounts) ? obj.accounts : []
+    for (const acc of accounts) {
+      if (acc && typeof acc === 'object' && Array.isArray((acc as Record<string, unknown>).roles)) {
+        for (const r of (acc as Record<string, unknown>).roles as Array<Record<string, unknown>>) {
+          if (typeof r?.server_id === 'string' && r.server_id.trim()) {
+            servers.add(r.server_id.trim())
+          }
+        }
+      }
+    }
+    const overrides = (sched.server_overrides && typeof sched.server_overrides === 'object'
+      ? sched.server_overrides
+      : {}) as Record<string, Record<string, unknown>>
+    for (const sid of Object.keys(overrides)) {
+      servers.add(sid)
+    }
+
+    const byServer: Record<string, ShuilingScopeConfig> = {}
+    for (const sid of servers) {
+      const ov = parseShuilingNode(overrides[sid])
+      const hasOverride =
+        ov.allowYellowJade !== undefined ||
+        ov.maxFavorability !== undefined ||
+        ov.reserveYellowJade !== undefined
+      byServer[sid] = {
+        allowYellowJade: ov.allowYellowJade ?? globalCfg.allowYellowJade,
+        maxFavorability: ov.maxFavorability ?? globalCfg.maxFavorability,
+        reserveYellowJade: ov.reserveYellowJade ?? globalCfg.reserveYellowJade,
+        inherited: !hasOverride,
+      }
+    }
+    return { global: globalCfg, byServer }
+  } catch {
+    return { global: { ...defaultScope }, byServer: {} }
+  }
+}
+
+export function applyShuilingConfigToYaml(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: { allowYellowJade: boolean; maxFavorability: number; reserveYellowJade: number },
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const maxFav =
+    Number.isFinite(cfg.maxFavorability) && cfg.maxFavorability > 0
+      ? Math.floor(cfg.maxFavorability)
+      : 800
+  const reserve =
+    Number.isFinite(cfg.reserveYellowJade) && cfg.reserveYellowJade >= 0
+      ? Math.floor(cfg.reserveYellowJade)
+      : 0
+
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'shuiling_invitation']
+    : ['scheduler', 'shuiling_invitation']
+  doc.setIn([...basePath, 'allow_yellow_jade'], Boolean(cfg.allowYellowJade))
+  doc.setIn([...basePath, 'max_favorability'], maxFav)
+  doc.setIn([...basePath, 'reserve_yellow_jade'], reserve)
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

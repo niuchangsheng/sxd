@@ -21,8 +21,9 @@ type roleRoutineState struct {
 	serverID string
 	enabled  map[string]bool
 	sched    *scheduler.RoleScheduler
-	factory  *routines.RegistryFactory
-	shopSig  string
+	factory     *routines.RegistryFactory
+	shopSig     string
+	shuilingSig string
 }
 
 // RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
@@ -95,6 +96,7 @@ func (rm *RoutineManager) SetInitialConfig(cfg *config.Config) {
 			eff = cfg.Scheduler
 		}
 		st.shopSig = shopConfigSignature(eff)
+		st.shuilingSig = shuilingConfigSignature(eff)
 	}
 }
 
@@ -144,8 +146,11 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 
 		newShopSig := shopConfigSignature(eff)
 		shopChanged := st.shopSig == "" || st.shopSig != newShopSig
+		newShuilingSig := shuilingConfigSignature(eff)
+		shuilingChanged := st.shuilingSig == "" || st.shuilingSig != newShuilingSig
 		st.factory = newFactory
 		st.shopSig = newShopSig
+		st.shuilingSig = newShuilingSig
 
 		for _, d := range defs {
 			wantEnabled := d.DefaultOn
@@ -155,7 +160,8 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 			if st.sched != nil {
 				if _, _, _, found := st.sched.GetRoutineState(d.ID); found {
 					if rt := newFactory.CreateRoutine(d.ID); rt != nil {
-						resetCooldown := wantEnabled && d.ID == "shop" && shopChanged
+						resetCooldown := (wantEnabled && d.ID == "shop" && shopChanged) ||
+							(wantEnabled && d.ID == "shuiling_invitation" && shuilingChanged)
 						st.sched.ReplaceRoutine(rt, resetCooldown)
 					}
 				}
@@ -188,6 +194,14 @@ func shopConfigSignature(eff config.SchedulerConfig) string {
 		b.WriteString(strconv.FormatInt(int64(id), 10))
 	}
 	return b.String()
+}
+
+func shuilingConfigSignature(eff config.SchedulerConfig) string {
+	return fmt.Sprintf("%t|%d|%d",
+		eff.AllowShuilingYellowJade(),
+		eff.ShuilingInvitation.MaxFavorability,
+		eff.ShuilingInvitation.ReserveYellowJade,
+	)
 }
 
 // ListRoutines 返回玩法状态。roleID 为空时返回聚合视图，并在 Roles 中给出各角色明细。

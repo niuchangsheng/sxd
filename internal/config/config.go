@@ -157,6 +157,7 @@ type SchedulerConfig struct {
 	LegacyDaoyuanVipShop *LegacyDaoyuanVipShopConfig `yaml:"daoyuan_vip_shop,omitempty"`
 	MasterPractice       MasterPracticeConfig        `yaml:"master_practice"`
 	PhantomGemLottery    PhantomGemLotteryConfig     `yaml:"phantom_gem_lottery"`
+	ShuilingInvitation   ShuilingInvitationConfig    `yaml:"shuiling_invitation"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -334,6 +335,25 @@ type OnlineGiftConfig struct {
 	ClaimFunctionEndGifts *bool `yaml:"claim_function_end_gifts"`
 	// MaxClaimsPerGift 单个终结礼包连续领取次数上限 (默认 20)。
 	MaxClaimsPerGift int `yaml:"max_claims_per_gift"`
+}
+
+// ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。
+// 严守 0 元宝红线；黄玉牌 (item_id=347) 赠送为独立可选开关，默认关闭。
+type ShuilingInvitationConfig struct {
+	// AllowYellowJade 是否允许赠送黄玉牌 (item_id=347) 增加水灵好感度（可选，默认 false）。
+	AllowYellowJade *bool `yaml:"allow_yellow_jade,omitempty"`
+	// MaxFavorability 好感度目标上限（默认 800，4 阶山海界满好感；达到后自动停止赠送）。
+	MaxFavorability int32 `yaml:"max_favorability,omitempty"`
+	// ReserveYellowJade 黄玉牌最低保留数量（可选，默认 0；低于保留线+单次消耗则停止赠送）。
+	ReserveYellowJade int64 `yaml:"reserve_yellow_jade,omitempty"`
+}
+
+// AllowShuilingYellowJade 返回水灵邀约是否允许赠送黄玉牌（显式配置优先，默认 false）。
+func (sc SchedulerConfig) AllowShuilingYellowJade() bool {
+	if sc.ShuilingInvitation.AllowYellowJade != nil {
+		return *sc.ShuilingInvitation.AllowYellowJade
+	}
+	return false
 }
 
 // ShopConfig 通用商店自动购买配置 (scheduler.shop)。
@@ -715,6 +735,14 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 	// 多宝山普通寻宝默认选择灵玉宝山；支持 沧溟 / 玄晖 / 翠青 / 灵玉。
 	if sc.PhantomGemLottery.Mountain == "" {
 		sc.PhantomGemLottery.Mountain = "灵玉"
+	}
+
+	// 水灵邀约好感度目标默认 800（4 阶山海界上限），保留量不小于 0。
+	if sc.ShuilingInvitation.MaxFavorability <= 0 {
+		sc.ShuilingInvitation.MaxFavorability = 800
+	}
+	if sc.ShuilingInvitation.ReserveYellowJade < 0 {
+		sc.ShuilingInvitation.ReserveYellowJade = 0
 	}
 
 	// 兼容旧版玩法开关名 daoyuan_shop / daoyuan_vip_shop -> shop。

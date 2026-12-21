@@ -297,6 +297,17 @@ func NewRegistryFactory(
 	}
 	factory.SetShopConfig(shopCfg)
 
+	// 14. 水灵邀约赠礼配置（Mod 676，黄玉牌独立可选开关）
+	slCfg := daily.DefaultShuilingInvitationConfig()
+	slCfg.AllowYellowJade = sc.AllowShuilingYellowJade()
+	if sc.ShuilingInvitation.MaxFavorability > 0 {
+		slCfg.MaxFavorability = sc.ShuilingInvitation.MaxFavorability
+	}
+	if sc.ShuilingInvitation.ReserveYellowJade > 0 {
+		slCfg.ReserveYellowJade = sc.ShuilingInvitation.ReserveYellowJade
+	}
+	factory.SetShuilingInvitationConfig(slCfg)
+
 	return factory
 }
 
