@@ -15,6 +15,7 @@ import (
 // Dispatcher 负责统筹管理系统中所有角色的独立任务调度器。
 type Dispatcher struct {
 	schedulers map[string]*RoleScheduler
+	stateStore *DailyStateStore
 	mu         sync.RWMutex
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -29,6 +30,35 @@ func NewDispatcher() *Dispatcher {
 	}
 }
 
+// SetStateStore 为调度中心挂载按天隔离的玩法状态持久化存储。
+func (d *Dispatcher) SetStateStore(store *DailyStateStore) {
+	d.mu.Lock()
+	d.stateStore = store
+	scheds := make(map[string]*RoleScheduler, len(d.schedulers))
+	for rid, sched := range d.schedulers {
+		scheds[rid] = sched
+	}
+	d.mu.Unlock()
+
+	if store != nil {
+		for rid, sched := range scheds {
+			store.BindRole(rid, sched)
+		}
+	}
+}
+
+// RestoreRoleState 从已挂载的当日状态缓存中恢复指定角色的玩法运行态（需在玩法注册完成后调用）。
+func (d *Dispatcher) RestoreRoleState(roleID string) int {
+	d.mu.RLock()
+	store := d.stateStore
+	sched := d.schedulers[roleID]
+	d.mu.RUnlock()
+	if store == nil || sched == nil {
+		return 0
+	}
+	return store.RestoreRole(roleID, sched)
+}
+
 // AddRole 为指定角色注册并分配独立的调度器。
 func (d *Dispatcher) AddRole(roleID string, session *client.RoleSession, jitterCfg JitterConfig) (*RoleScheduler, error) {
 	d.mu.Lock()
@@ -41,6 +71,9 @@ func (d *Dispatcher) AddRole(roleID string, session *client.RoleSession, jitterC
 	jitter := NewJitter(jitterCfg)
 	sched := NewRoleScheduler(roleID, session, jitter)
 	d.schedulers[roleID] = sched
+	if d.stateStore != nil {
+		d.stateStore.BindRole(roleID, sched)
+	}
 
 	// 若 Dispatcher 当前已处于全局运行态，则自动启动新加入角色的调度协程
 	d.stateMu.Lock()
@@ -60,6 +93,9 @@ func (d *Dispatcher) RemoveRole(roleID string) {
 	if sched, exists := d.schedulers[roleID]; exists {
 		sched.Stop()
 		delete(d.schedulers, roleID)
+		if d.stateStore != nil {
+			d.stateStore.UnbindRole(roleID)
+		}
 	}
 }
 

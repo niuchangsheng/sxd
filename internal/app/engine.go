@@ -74,9 +74,10 @@ type Engine struct {
 	dictRepo  dictionary.Repository
 	qaEngine  qa.Engine
 
-	sessions   *SessionManager
-	dispatcher *scheduler.Dispatcher
-	routineMgr *RoutineManager
+	sessions          *SessionManager
+	dispatcher        *scheduler.Dispatcher
+	routineStateStore *scheduler.DailyStateStore
+	routineMgr        *RoutineManager
 	cfgCtrl    *ConfigController
 	webServer  *web.Server
 }
@@ -234,6 +235,8 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	}
 	sessionMgr := NewSessionManager()
 	dispatcher := scheduler.NewDispatcher()
+	routineStateStore := scheduler.NewDailyStateStore(paths.RuntimeFile(routineStateFileName(nodeName)))
+	dispatcher.SetStateStore(routineStateStore)
 
 	ticketCache := platform.NewTicketCache(90 * time.Minute)
 	ticketCache.SetMinAccountLoginInterval(3 * time.Second)
@@ -304,6 +307,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	e.qaEngine = qaEngine
 	e.sessions = sessionMgr
 	e.dispatcher = dispatcher
+	e.routineStateStore = routineStateStore
 	e.routineMgr = routineMgr
 	e.cfgCtrl = cfgCtrl
 	e.webServer = webServer
@@ -342,6 +346,7 @@ func (e *Engine) Stop(ctx context.Context) error {
 	runCancel := e.runCancel
 	webServer := e.webServer
 	dispatcher := e.dispatcher
+	routineStateStore := e.routineStateStore
 	sessions := e.sessions
 	dictRepo := e.dictRepo
 	logCloser := e.logCloser
@@ -361,6 +366,11 @@ func (e *Engine) Stop(ctx context.Context) error {
 	}
 	if dispatcher != nil {
 		dispatcher.StopAll()
+	}
+	if routineStateStore != nil {
+		if err := routineStateStore.Close(); err != nil {
+			slog.Warn("保存玩法当日运行状态失败", "error", err)
+		}
 	}
 	if sessions != nil {
 		sessions.CloseAll()

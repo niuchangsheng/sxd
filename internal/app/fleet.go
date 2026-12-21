@@ -276,8 +276,10 @@ func RegisterPlans(
 		}, p.Role.AutoLogin)
 
 		regCount := p.Factory.RegisterAll(roleSched, p.Enabled)
+		restoredCount := dispatcher.RestoreRoleState(p.RoleID)
 		slog.Info("已为角色装配自动化玩法矩阵",
-			"role_id", p.RoleID, "server_id", p.Role.ServerID, "registered_count", regCount)
+			"role_id", p.RoleID, "server_id", p.Role.ServerID,
+			"registered_count", regCount, "restored_daily_states", restoredCount)
 		routineMgr.RegisterRole(p.RoleID, p.Role.ServerID, roleSched, p.Enabled, p.Factory)
 
 		if !p.Role.AutoLogin {

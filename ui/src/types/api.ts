@@ -75,8 +75,9 @@ export interface RoleInfo {
 
 export type RoutineRuntimeStatus =
   | 'running'
-  | 'ready'
   | 'completed'
+  | 'waiting_next'
+  | 'queued'
   | 'waiting_resource'
   | 'cooling'
   | 'not_open'

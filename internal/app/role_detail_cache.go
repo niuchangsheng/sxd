@@ -238,3 +238,18 @@ func roleInspectorCacheFileName(nodeName string) string {
 	}
 	return "role_inspector_cache_" + string(b) + ".json"
 }
+
+// routineStateFileName 返回按节点名隔离的当日玩法运行状态持久化文件名（位于 data/runtime/）。
+func routineStateFileName(nodeName string) string {
+	var b []byte
+	for i := 0; i < len(nodeName); i++ {
+		ch := nodeName[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b = append(b, ch)
+		}
+	}
+	if len(b) == 0 {
+		return "routine_state.json"
+	}
+	return "routine_state_" + string(b) + ".json"
+}

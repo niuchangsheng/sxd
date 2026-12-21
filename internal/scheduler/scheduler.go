@@ -66,6 +66,10 @@ type RoleScheduler struct {
 	lastContextKey  string
 	contextSwitches int
 
+	// stateStore 可选当日运行态持久化存储；restoredLevel 记录最近已知角色等级用于升级失效 not_open 缓存。受 itemsMu 保护。
+	stateStore    *DailyStateStore
+	restoredLevel int
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -133,6 +137,21 @@ func (s *RoleScheduler) notifyWake() {
 	}
 }
 
+func (s *RoleScheduler) setStateStore(store *DailyStateStore) {
+	s.itemsMu.Lock()
+	s.stateStore = store
+	s.itemsMu.Unlock()
+}
+
+func (s *RoleScheduler) notifyStateDirty() {
+	s.itemsMu.RLock()
+	store := s.stateStore
+	s.itemsMu.RUnlock()
+	if store != nil {
+		store.MarkDirty(s.roleID)
+	}
+}
+
 // SetRoutineEnabled 动态启用或禁用特定任务。
 func (s *RoleScheduler) SetRoutineEnabled(name string, enabled bool) bool {
 	s.itemsMu.Lock()
@@ -192,6 +211,7 @@ func (s *RoleScheduler) ReplaceRoutine(routine ActivityRoutine, resetCooldown bo
 				} else {
 					it.coolingUntil = time.Time{}
 					it.holdUntil = time.Time{}
+					it.lastStatus = ""
 					it.nextRun = now
 					wake = true
 				}
@@ -203,6 +223,7 @@ func (s *RoleScheduler) ReplaceRoutine(routine ActivityRoutine, resetCooldown bo
 
 	if wake {
 		s.notifyWake()
+		s.notifyStateDirty()
 	}
 	return found
 }
@@ -586,7 +607,7 @@ func (s *RoleScheduler) runLoop() {
 					item.lastReason = "今日已执行完成"
 				}
 			} else {
-				item.lastStatus = StatusReady
+				item.lastStatus = StatusWaitingNext
 				item.lastReason = runProgressSummary
 			}
 		} else {
@@ -664,13 +685,18 @@ func (s *RoleScheduler) runLoop() {
 		} else {
 			s.removeItemLocked(item)
 		}
+		shouldPersist := !isSystemRoutine(routine)
 		s.itemsMu.Unlock()
+		if shouldPersist {
+			s.notifyStateDirty()
+		}
 	}
 }
 
 // pickNextReadyOrWait 选出最高优先级的就绪任务；若当前无就绪任务，返回距离最近
 // 待唤醒任务的时间间隔（无启用的待执行任务时返回 -1）。
 func (s *RoleScheduler) pickNextReadyOrWait() (*scheduledItem, time.Duration) {
+	s.maybeInvalidateNotOpenOnLevelUp()
 	s.itemsMu.RLock()
 	defer s.itemsMu.RUnlock()
 
@@ -777,6 +803,9 @@ func (s *RoleScheduler) TriggerRoutine(name string) bool {
 		}
 		it.holdUntil = time.Time{}
 		it.coolingUntil = time.Time{}
+		if !it.running && (it.lastStatus == StatusCompleted || it.lastStatus == StatusNotOpen || it.lastStatus == StatusCooling || it.lastStatus == StatusWaitingResource) {
+			it.lastStatus = StatusQueued
+		}
 		it.nextRun = now
 		triggered = true
 		break
@@ -785,6 +814,7 @@ func (s *RoleScheduler) TriggerRoutine(name string) bool {
 
 	if triggered {
 		s.notifyWake()
+		s.notifyStateDirty()
 	}
 	return triggered
 }
@@ -806,8 +836,9 @@ func (s *RoleScheduler) GetRoutineState(name string) (lastRun time.Time, nextRun
 	return time.Time{}, time.Time{}, time.Time{}, false
 }
 
-// GetRoutineSnapshot 返回指定玩法的 8 态完整运行快照（自动融合 0/6 开放缓存、127/0 终结缓存、等级门槛与隔离状态）。
+// GetRoutineSnapshot 返回指定玩法的完整运行快照（自动融合 0/6 开放缓存、127/0 终结缓存、等级门槛与隔离状态）。
 func (s *RoleScheduler) GetRoutineSnapshot(name string) (RoutineSnapshot, bool) {
+	s.maybeInvalidateNotOpenOnLevelUp()
 	s.itemsMu.RLock()
 	var target *scheduledItem
 	for _, it := range s.items {
@@ -951,7 +982,13 @@ func (s *RoleScheduler) GetRoutineSnapshot(name string) (RoutineSnapshot, bool) 
 		return snap, true
 	}
 
-	snap.Status = StatusReady
+	// 拆分「排队中」与「等待下次」：已跑过至少一轮且下一次唤醒在未来的循环/周期任务显示 waiting_next，
+	// 尚未轮到首次执行（run_count == 0）或已到期在队列中排队的任务显示 queued。
+	if snap.RunCount > 0 && !snap.NextRunAt.IsZero() && snap.NextRunAt.After(now) {
+		snap.Status = StatusWaitingNext
+	} else {
+		snap.Status = StatusQueued
+	}
 	if lastReason != "" {
 		snap.Reason = lastReason
 	} else if snap.Progress != nil && snap.Progress.Summary != "" {

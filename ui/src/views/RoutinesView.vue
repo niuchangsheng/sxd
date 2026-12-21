@@ -202,7 +202,7 @@ const cadenceOverview = computed(() => {
     } else if (cad === 'window') {
       stats.window.active++
       if (st === 'completed') stats.window.done++
-      else if (st === 'running' || st === 'ready') stats.window.open++
+      else if (st === 'running' || st === 'waiting_next') stats.window.open++
       else stats.window.waiting++
     }
   }
@@ -327,20 +327,22 @@ function statusSortOrder(st: RoutineRuntimeStatus): number {
       return 1
     case 'waiting_resource':
       return 2
-    case 'ready':
+    case 'waiting_next':
       return 3
     case 'cooling':
       return 4
-    case 'completed':
+    case 'queued':
       return 5
-    case 'disabled':
+    case 'completed':
       return 6
-    case 'not_open':
+    case 'disabled':
       return 7
-    case 'ended':
+    case 'not_open':
       return 8
-    default:
+    case 'ended':
       return 9
+    default:
+      return 10
   }
 }
 
@@ -507,7 +509,7 @@ async function handleToggle(r: RoutineStatus, overrideRoleId?: string) {
     if (!targetRoleId || targetRoleId === selectedRoleId.value) {
       r.enabled = next
       r.state = next ? 'Active' : 'Disabled'
-      r.status = next ? 'ready' : 'disabled'
+      r.status = next ? 'queued' : 'disabled'
     }
     pushToast(
       `${r.name} 已${next ? '开启' : '关闭'}${persistToggle.value ? '并写入配置' : '（仅内存生效）'}`,
@@ -999,9 +1001,9 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
             <span
               v-if="group.runningCount > 0"
               class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border"
-              style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+              style="background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok)"
             >
-              <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background: var(--accent)" />
+              <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background: var(--ok)" />
               <span>{{ group.runningCount }} 执行中</span>
             </span>
             <span
@@ -1151,8 +1153,19 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
                   · 上次 {{ item.last_run_at }}
                 </span>
               </div>
-              <p v-else class="mt-1 text-[12px] leading-relaxed" style="color: var(--text-secondary)">
-                {{ item.description }}
+              <p
+                v-else
+                class="mt-1 text-[12px] leading-relaxed flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                style="color: var(--text-secondary)"
+              >
+                <span>{{ item.description }}</span>
+                <span
+                  v-if="item.last_run_at"
+                  class="font-mono-num text-[11px]"
+                  style="color: var(--text-muted)"
+                >
+                  · 上次 {{ item.last_run_at }}
+                </span>
               </p>
 
               <!-- 聚合视图下的每角色实时 8 态胶囊 -->

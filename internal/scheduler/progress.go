@@ -6,17 +6,19 @@ import (
 	"time"
 )
 
-// 8 种标准玩法运行态标识（供控制面 /api/v1/routines 与前端玩法中心统一消费）。
+// 标准玩法运行态标识（供控制面 /api/v1/routines 与前端玩法中心统一消费）。
 const (
 	StatusRunning         = "running"          // 当前正在执行
 	StatusNotOpen         = "not_open"         // 功能未开放（等级门槛或 0/6、0/69 判定未解锁）
 	StatusEnded           = "ended"            // 功能已永久终结（127/0 或永久目标已达成）
 	StatusCompleted       = "completed"        // 今日已完结（次数耗尽或日常已全部完成）
 	StatusWaitingResource = "waiting_resource" // 资源前置受限（体力不足 / 背包已满等）
+	StatusWaitingNext     = "waiting_next"     // 已跑过至少一轮的循环/周期任务，等待下次调度时间
 	StatusCooling         = "cooling"          // 冷却中 / 等待活动窗口 / 丢包退避中
+	StatusQueued          = "queued"           // 排队中（尚未轮到本轮执行或等待调度队列）
 	StatusQuarantined     = "quarantined"      // 因连续静默丢包被会话治理隔离
 	StatusDisabled        = "disabled"         // 配置或手动停用
-	StatusReady           = "ready"            // 就绪待跑 / 常规周期巡检待命
+	StatusReady           = "ready"            // 兼容旧版客户端的语义别名（现已拆分为 queued / waiting_next）
 )
 
 // ProgressItem 表示单条结构化执行明细（例如单个副本扫荡状态、商店单个商品、主线任务节点）。

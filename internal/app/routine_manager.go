@@ -259,6 +259,7 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 		totalRuns := 0
 		var bestProgress *web.RoutineProgressInfo
 		bestRank := 0
+		bestRunCount := -1
 		roleStates := make([]web.RoleRoutineStatus, 0, len(rm.order))
 
 		for _, rid := range rm.order {
@@ -272,24 +273,19 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 				runningAny = true
 			}
 			totalRuns += rr.RunCount
-			if rr.State == "Cooling" && cooling == "" {
-				state = "Cooling"
-				cooling = rr.CoolingUntil
-			} else if rr.State == "Active" && state != "Cooling" {
-				state = "Active"
-			}
 			rank := routineStatusRank(rr.Status)
-			prefer := rank > bestRank || (rank == bestRank && bestProgress == nil && rr.Progress != nil)
+			prefer := rank > bestRank ||
+				(rank == bestRank && bestProgress == nil && rr.Progress != nil) ||
+				(rank == bestRank && (bestProgress == nil) == (rr.Progress == nil) && rr.RunCount > bestRunCount)
 			if prefer {
 				bestRank = rank
+				bestRunCount = rr.RunCount
 				status = rr.Status
 				reason = rr.Reason
 				lastRun = rr.LastRunAt
 				lastDurMs = rr.LastDurationMs
 				nextRun = rr.NextRunAt
-				if rr.CoolingUntil != "" {
-					cooling = rr.CoolingUntil
-				}
+				cooling = rr.CoolingUntil
 				bestProgress = rr.Progress
 			}
 			roleStates = append(roleStates, rr)
@@ -303,9 +299,15 @@ func (rm *RoutineManager) ListRoutines(roleID string) []web.RoutineStatus {
 			}
 			if enabledAny {
 				state = "Active"
-				status = scheduler.StatusReady
+				status = scheduler.StatusQueued
 				reason = ""
 			}
+		} else if !enabledAny {
+			state = "Disabled"
+		} else if cooling != "" {
+			state = "Cooling"
+		} else {
+			state = "Active"
 		}
 
 		res = append(res, web.RoutineStatus{
@@ -513,19 +515,24 @@ func formatRoutineClock(t time.Time, now time.Time) string {
 	return t.Format("01-02 15:04")
 }
 
+// routineStatusRank 定义多角色聚合视图的状态展示优先级。
+// 权重策略：执行中 / 异常 / 资源不足 > 今日已完结 > 等待下次 > 冷却等待 > 排队中 > 未开放 / 已终结 / 已停用，
+// 避免某个角色尚未轮到首次执行（queued）把另一角色已经 completed 的状态和进度覆盖成「排队中」。
 func routineStatusRank(status string) int {
 	switch status {
 	case scheduler.StatusRunning:
-		return 9
+		return 10
 	case scheduler.StatusQuarantined:
-		return 8
+		return 9
 	case scheduler.StatusWaitingResource:
-		return 7
-	case scheduler.StatusCooling:
-		return 6
-	case scheduler.StatusReady:
-		return 5
+		return 8
 	case scheduler.StatusCompleted:
+		return 7
+	case scheduler.StatusWaitingNext:
+		return 6
+	case scheduler.StatusCooling:
+		return 5
+	case scheduler.StatusQueued, scheduler.StatusReady:
 		return 4
 	case scheduler.StatusNotOpen:
 		return 3
@@ -574,7 +581,7 @@ func buildRoleRoutineStatus(st *roleRoutineState, id string, enabled bool, now t
 		return rr
 	}
 	rr.State = "Active"
-	rr.Status = scheduler.StatusReady
+	rr.Status = scheduler.StatusQueued
 	if st == nil || st.sched == nil {
 		return rr
 	}
@@ -584,7 +591,7 @@ func buildRoleRoutineStatus(st *roleRoutineState, id string, enabled bool, now t
 	}
 	rr.Status = snap.Status
 	if rr.Status == "" {
-		rr.Status = scheduler.StatusReady
+		rr.Status = scheduler.StatusQueued
 	}
 	rr.Reason = snap.Reason
 	rr.Running = snap.Running

@@ -143,7 +143,7 @@ const activeSnapshot = computed<RoutineStatus | RoleRoutineStatus | null>(() => 
 })
 
 const currentStatus = computed(() =>
-  activeSnapshot.value ? effectiveRoutineStatus(activeSnapshot.value) : 'ready',
+  activeSnapshot.value ? effectiveRoutineStatus(activeSnapshot.value) : 'queued',
 )
 const currentStatusMeta = computed(() => getStatusMeta(currentStatus.value))
 const currentBadgeText = computed(() =>

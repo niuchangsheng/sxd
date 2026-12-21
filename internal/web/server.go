@@ -125,7 +125,7 @@ type RoleRoutineStatus struct {
 	ServerID       string               `json:"server_id"`
 	Enabled        bool                 `json:"enabled"`
 	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
-	Status         string               `json:"status"`           // 标准 8 态: running | not_open | ended | completed | waiting_resource | cooling | quarantined | disabled | ready
+	Status         string               `json:"status"`           // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
 	Reason         string               `json:"reason,omitempty"`
 	Running        bool                 `json:"running,omitempty"`
 	LastRunAt      string               `json:"last_run_at,omitempty"`
@@ -148,7 +148,7 @@ type RoutineStatus struct {
 	Description    string               `json:"description"`
 	Enabled        bool                 `json:"enabled"`
 	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
-	Status         string               `json:"status"`           // 标准 8 态: running | not_open | ended | completed | waiting_resource | cooling | quarantined | disabled | ready
+	Status         string               `json:"status"`           // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
 	Reason         string               `json:"reason,omitempty"`
 	Running        bool                 `json:"running,omitempty"`
 	LastRunAt      string               `json:"last_run_at,omitempty"`
