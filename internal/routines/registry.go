@@ -22,6 +22,9 @@ type RoutineDefinition struct {
 	ID          string                 `json:"id"`
 	Name        string                 `json:"name"`
 	Domain      string                 `json:"domain"`
+	Category    string                 `json:"category,omitempty"`
+	Cadence     string                 `json:"cadence,omitempty"`
+	WindowHint  string                 `json:"window_hint,omitempty"`
 	Schedule    scheduler.ScheduleType `json:"schedule"`
 	Description string                 `json:"description"`
 	DefaultOn   bool                   `json:"default_on"`
@@ -29,7 +32,7 @@ type RoutineDefinition struct {
 
 // GetAllDefinitions 返回系统支持的全部 30+ 自动化玩法的元数据清单。
 func GetAllDefinitions() []RoutineDefinition {
-	return []RoutineDefinition{
+	defs := []RoutineDefinition{
 		// 1. Daily 领域 (5)
 		{ID: "daily_sign_in", Name: "每日签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动完成每日签到与各种更新福利礼包领取", DefaultOn: true},
 		{ID: "daily_quest", Name: "每日日常小助手", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动完成小助手日常活跃度与常规跑环", DefaultOn: true},
@@ -169,6 +172,13 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "get_peach", Name: "摘仙桃", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "摘取已召唤仙桃并用免费/铜钱次数召唤 (不消耗元宝)", DefaultOn: true},
 		{ID: "pet_animal", Name: "叶公好龙普通培养", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日叶公好龙铜钱普通培养 (不使用元宝培养)", DefaultOn: true},
 	}
+	for i := range defs {
+		tax := LookupTaxonomy(defs[i].ID, defs[i].Domain)
+		defs[i].Category = tax.Category
+		defs[i].Cadence = tax.Cadence
+		defs[i].WindowHint = tax.WindowHint
+	}
+	return defs
 }
 
 // RegistryFactory 构建并注册所有玩法的统一工厂。

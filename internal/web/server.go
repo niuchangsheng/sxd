@@ -137,6 +137,9 @@ type RoutineStatus struct {
 	ID             string               `json:"id"`
 	Name           string               `json:"name"`
 	Domain         string               `json:"domain"`
+	Category       string               `json:"category,omitempty"`
+	Cadence        string               `json:"cadence,omitempty"`
+	WindowHint     string               `json:"window_hint,omitempty"`
 	Schedule       string               `json:"schedule"`
 	Description    string               `json:"description"`
 	Enabled        bool                 `json:"enabled"`

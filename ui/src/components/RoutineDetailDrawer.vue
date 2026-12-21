@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
-import { domainLabel } from '@/lib/format'
+import {
+  getCadenceMeta,
+  getCategoryMeta,
+  resolveRoutineCadence,
+  resolveRoutineCategory,
+  resolveRoutineWindowHint,
+} from '@/lib/routineTaxonomy'
 import {
   effectiveRoutineStatus,
   formatDurationMs,
@@ -242,7 +248,7 @@ async function saveInlineConfig() {
     rawYaml.value = nextYaml
     syncFieldsFromYaml()
     pushToast(
-      `已保存「${props.routine.name}」${sid ? `区服 ${sid}` : '全局'}配置至 YAML（策略变更重启节点后生效）`,
+      `已保存「${props.routine.name}」${sid ? `区服 ${sid}` : '全局'}配置至 YAML，并已热重载生效`,
       'ok',
     )
   } catch (err) {
@@ -295,9 +301,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               </span>
               <span
                 class="text-[11px] px-1.5 py-0.5 rounded border"
-                style="border-color: var(--border); color: var(--text-muted)"
+                style="border-color: var(--border); color: var(--text-secondary)"
               >
-                {{ domainLabel(routine.domain) }} · {{ routine.schedule }}
+                {{ getCategoryMeta(resolveRoutineCategory(routine)).label }}
+              </span>
+              <span
+                class="text-[11px] font-medium px-1.5 py-0.5 rounded border"
+                :style="{
+                  background: getCadenceMeta(resolveRoutineCadence(routine)).bg,
+                  borderColor: getCadenceMeta(resolveRoutineCadence(routine)).border,
+                  color: getCadenceMeta(resolveRoutineCadence(routine)).color,
+                }"
+              >
+                {{ getCadenceMeta(resolveRoutineCadence(routine)).label }} · {{ resolveRoutineWindowHint(routine) }}
               </span>
             </div>
             <p class="mt-1 text-[12px] leading-relaxed" style="color: var(--text-secondary)">

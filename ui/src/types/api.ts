@@ -113,10 +113,27 @@ export interface RoleRoutineStatus {
   progress?: RoutineProgressInfo
 }
 
+export type RoutineCategoryId =
+  | 'welfare'
+  | 'shop'
+  | 'dungeon'
+  | 'homestead'
+  | 'alliance'
+  | 'shanhai'
+  | 'era'
+  | 'pvp'
+  | 'events'
+  | 'system'
+
+export type RoutineCadenceId = 'daily' | 'loop' | 'weekly' | 'window' | 'permanent'
+
 export interface RoutineStatus {
   id: string
   name: string
   domain: string
+  category?: RoutineCategoryId | string
+  cadence?: RoutineCadenceId | string
+  window_hint?: string
   schedule: string
   description: string
   enabled: boolean
