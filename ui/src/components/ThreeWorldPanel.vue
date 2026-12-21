@@ -133,10 +133,59 @@ function townElementsText(id: number): string {
 
 const unlockedCount = computed(() => (snap.value?.towns || []).filter((t) => t.is_unlock).length)
 
+function elementYield(t: ThreeWorldTown, elem: ThreeWorldElementKey): number {
+  switch (elem) {
+    case 'jin':
+      return t.jin
+    case 'mu':
+      return t.mu
+    case 'shui':
+      return t.shui
+    case 'huo':
+      return t.huo
+    case 'tu':
+      return t.tu
+    default:
+      return 0
+  }
+}
+
+const preferElementLabel = computed(
+  () => ELEMENT_OPTIONS.find((o) => o.value === props.yamlConfig.preferElement)?.label || '无偏向（容量大优先）',
+)
+
+// 前端即时按「已解锁优先 → 五行总和降序 → 偏向元素降序 → 容量降序 → town_id 升序」重排，
+// 切换偏向元素下拉框时无需等待网络请求即可实时预览 Top 3 与 #4/#5 兜底顺位。
+const liveRankedTowns = computed<ThreeWorldTown[]>(() => {
+  const list = [...(snap.value?.towns || [])]
+  const elem = props.yamlConfig.preferElement
+  list.sort((a, b) => {
+    if (a.is_unlock !== b.is_unlock) return a.is_unlock ? -1 : 1
+    if (a.element_sum !== b.element_sum) return b.element_sum - a.element_sum
+    if (elem) {
+      const diff = elementYield(b, elem) - elementYield(a, elem)
+      if (diff !== 0) return diff
+    }
+    if (a.capacity !== b.capacity) return b.capacity - a.capacity
+    return a.town_id - b.town_id
+  })
+  return list
+})
+
+const liveRecommendedPriorities = computed<number[]>(() => {
+  const top = liveRankedTowns.value.slice(0, 3).map((t) => t.town_id)
+  return [top[0] || 0, top[1] || 0, top[2] || 0]
+})
+
+const liveFallbackTowns = computed<ThreeWorldTown[]>(() => {
+  const topSet = new Set(liveRecommendedPriorities.value.filter((id) => id > 0))
+  return liveRankedTowns.value.filter((t) => t.is_unlock && !topSet.has(t.town_id))
+})
+
 const isCurrentOutdated = computed(() => {
   if (!snap.value || !snap.value.open || snap.value.towns.length === 0) return false
   const cur = snap.value.current_priorities || []
-  const rec = snap.value.recommended_priorities || []
+  const rec = liveRecommendedPriorities.value
   for (let i = 0; i < 3; i++) {
     if ((cur[i] || 0) !== (rec[i] || 0)) return true
   }
@@ -173,7 +222,7 @@ function moveManualTown(index: number, delta: -1 | 1) {
 }
 
 function useRecommendedInDraft() {
-  const rec = (snap.value?.recommended_priorities || []).filter((id) => id > 0)
+  const rec = liveRecommendedPriorities.value.filter((id) => id > 0)
   manualDraft.value = rec.slice(0, 3)
 }
 
@@ -412,18 +461,36 @@ function elementBadges(t: ThreeWorldTown): Array<{ label: string; color: string 
             class="p-2.5 rounded-lg border"
             style="background: var(--accent-soft); border-color: var(--accent-border)"
           >
-            <div class="font-medium mb-1.5" style="color: var(--accent)">实时推荐（已解锁 + 五行总和最高）</div>
+            <div class="font-medium mb-1.5" style="color: var(--accent)">
+              实时推荐（总和最高 · {{ preferElementLabel }}）
+            </div>
             <div class="flex flex-col gap-1">
               <div v-for="idx in [0, 1, 2]" :key="`rec-${idx}`" class="flex items-center justify-between gap-2">
                 <span class="font-semibold" style="color: var(--text-primary)">
-                  #{{ idx + 1 }} {{ townName(snap.recommended_priorities[idx] || 0) }}
+                  #{{ idx + 1 }} {{ townName(liveRecommendedPriorities[idx] || 0) }}
                 </span>
                 <span class="font-mono-num text-[11px]" style="color: var(--accent)">
-                  {{ snap.recommended_priorities[idx] ? townElementsText(snap.recommended_priorities[idx]) : '—' }}
+                  {{ liveRecommendedPriorities[idx] ? townElementsText(liveRecommendedPriorities[idx]) : '—' }}
                 </span>
               </div>
             </div>
           </div>
+        </div>
+
+        <div
+          v-if="yamlConfig.fallbackWhenFull && liveFallbackTowns.length > 0"
+          class="text-[11px] px-2.5 py-1.5 rounded-md border"
+          style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+        >
+          三档均满房时自动顺延：
+          <span class="font-medium" style="color: var(--text-primary)">
+            {{
+              liveFallbackTowns
+                .slice(0, 3)
+                .map((t, i) => `#${i + 4} ${t.name}(总${t.element_sum})`)
+                .join(' → ')
+            }}{{ liveFallbackTowns.length > 3 ? ` 等共 ${liveFallbackTowns.length} 座已解锁区域` : '' }}
+          </span>
         </div>
       </div>
 
@@ -516,7 +583,7 @@ function elementBadges(t: ThreeWorldTown): Array<{ label: string; color: string 
         <!-- 城镇网格 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-72 overflow-y-auto pr-0.5">
           <button
-            v-for="t in snap.towns"
+            v-for="t in liveRankedTowns"
             :key="`tw-${t.town_id}`"
             type="button"
             class="text-left px-2.5 py-2 rounded-lg border cursor-pointer transition-colors flex flex-col gap-1"
