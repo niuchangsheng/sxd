@@ -1061,26 +1061,33 @@ func runLinlangPavilionShop(
 			}
 		}
 
+		lastShelfCount = len(panel.Items)
+		lastLinLangLing = panel.LinLangLing
+		coinShelfHere := 0
+		coinShelfBrief := make([]string, 0, len(panel.Items))
+		for _, entry := range panel.Items {
+			if r, ok := protocol.ResolveLinlangShelfItem(entry); ok && r.IsCoin {
+				coinShelfHere++
+				stateTag := ""
+				if r.IsBuy {
+					stateTag = "(已购)"
+				}
+				coinShelfBrief = append(coinShelfBrief, fmt.Sprintf("%d:%s%s", r.Slot.ItemID, lookupDictItemName(dictRepo, r.Slot.ItemID), stateTag))
+			}
+		}
+		lastCoinShelfCount = coinShelfHere
+
 		slog.Info("琳琅阁面板",
 			"role_id", s.RoleID(),
 			"round", round+1,
 			"heaven", panel.TongTianTowerHeaven,
 			"items", len(panel.Items),
+			"coin_items", coinShelfBrief,
 			"free_refresh", panel.FreeRefreshCount,
 			"lin_lang_ling", panel.LinLangLing,
 			"ingot_refresh", panel.IngotRefreshCount,
 			"refresh_time", panel.RefreshTime,
 			"free_expire_time", panel.FreeExpireTime)
-
-		lastShelfCount = len(panel.Items)
-		lastLinLangLing = panel.LinLangLing
-		coinShelfHere := 0
-		for _, entry := range panel.Items {
-			if r, ok := protocol.ResolveLinlangShelfItem(entry); ok && r.IsCoin {
-				coinShelfHere++
-			}
-		}
-		lastCoinShelfCount = coinShelfHere
 
 		for _, entry := range panel.Items {
 			if st.ingotAbort || st.pendingNoCoin {

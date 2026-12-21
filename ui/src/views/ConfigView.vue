@@ -341,7 +341,7 @@ async function handleSaveShopToYaml() {
     await client.saveConfig(nextYaml)
     yamlDraft.value = nextYaml
     pushToast(
-      `已保存${shopScope.value ? `区服 ${shopScope.value}` : '全局'}商店清单与货币策略（下次重载或重启生效）`,
+      `已保存${shopScope.value ? `区服 ${shopScope.value}` : '全局'}商店清单与货币策略，并已热重载生效`,
       'ok',
     )
     void loadConfig()
@@ -560,7 +560,7 @@ async function handleSaveYaml() {
     const client = getClientForNode(activeNodeId.value)
     await client.validateConfig(yamlDraft.value)
     await client.saveConfig(yamlDraft.value)
-    pushToast('配置已校验并原子保存（原机密占位符已无损保留）', 'ok')
+    pushToast('配置已校验、原子保存并热重载生效（原机密占位符已无损保留）', 'ok')
     await loadConfig()
   } catch (err) {
     yamlError.value = err instanceof Error ? err.message : '保存失败'

@@ -42,8 +42,9 @@ type ConfigController struct {
 	xdLoginMgr  *platform.XindongLoginManager
 	qqLoginMgr  *platform.XindongQQLoginManager
 
-	runCtx context.Context
-	bgWg   *sync.WaitGroup
+	runCtx        context.Context
+	bgWg          *sync.WaitGroup
+	onConfigSaved func(*config.Config)
 }
 
 // NewConfigController 创建配置与凭据热更新控制器。
@@ -72,6 +73,13 @@ func (c *ConfigController) BindRuntime(ctx context.Context, wg *sync.WaitGroup) 
 	c.mu.Lock()
 	c.runCtx = ctx
 	c.bgWg = wg
+	c.mu.Unlock()
+}
+
+// SetOnConfigSaved 注册 YAML 保存成功后的热重载回调（用于实时更新运行中调度器与商店策略）。
+func (c *ConfigController) SetOnConfigSaved(fn func(*config.Config)) {
+	c.mu.Lock()
+	c.onConfigSaved = fn
 	c.mu.Unlock()
 }
 
@@ -161,7 +169,7 @@ func (c *ConfigController) ValidateRawYAML(raw string) error {
 	return err
 }
 
-// SaveRawYAML 校验并原子写回 YAML 配置文件（未改动的脱敏占位符自动保留原磁盘机密，权限 0600）。
+// SaveRawYAML 校验、原子写回 YAML 配置文件，并热重载调度配置到运行中角色（未改动的脱敏占位符自动保留原磁盘机密，权限 0600）。
 func (c *ConfigController) SaveRawYAML(raw string) error {
 	c.mu.RLock()
 	cfgPath := c.configPath
@@ -177,7 +185,23 @@ func (c *ConfigController) SaveRawYAML(raw string) error {
 	if err != nil {
 		return err
 	}
-	return config.SaveRawYAMLAtomic(cfgPath, merged)
+	nextCfg, err := config.LoadBytes(merged)
+	if err != nil {
+		return err
+	}
+	if err := config.SaveRawYAMLAtomic(cfgPath, merged); err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	c.cfg = nextCfg
+	cb := c.onConfigSaved
+	c.mu.Unlock()
+
+	if cb != nil {
+		cb(nextCfg)
+	}
+	return nil
 }
 
 // UpdateAccountCookie 热更新指定账号的 Cookie（落盘至 YAML、刷新心动认证器、作废旧票并触发重连）。

@@ -2,10 +2,15 @@ package app
 
 import (
 	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/config"
+	"sxd-pie-ng/internal/dictionary"
+	"sxd-pie-ng/internal/qa"
 	"sxd-pie-ng/internal/routines"
 	"sxd-pie-ng/internal/scheduler"
 	"sxd-pie-ng/internal/web"
@@ -17,6 +22,7 @@ type roleRoutineState struct {
 	enabled  map[string]bool
 	sched    *scheduler.RoleScheduler
 	factory  *routines.RegistryFactory
+	shopSig  string
 }
 
 // RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
@@ -73,6 +79,115 @@ func (rm *RoutineManager) RegisterRole(
 		factory:  factory,
 	}
 	rm.order = append(rm.order, roleID)
+}
+
+// SetInitialConfig 用启动时的初始配置为已登记角色记录商店策略指纹，
+// 便于后续 YAML 热保存时仅对商店配置真正发生变更的区服触发立即补买。
+func (rm *RoutineManager) SetInitialConfig(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	for _, st := range rm.roles {
+		eff, err := cfg.EffectiveScheduler(st.serverID)
+		if err != nil {
+			eff = cfg.Scheduler
+		}
+		st.shopSig = shopConfigSignature(eff)
+	}
+}
+
+// ReloadConfig 根据保存后的最新配置热重载所有运行中角色的玩法工厂、开关与策略参数。
+// 若某区服的商店配置（清单或货币开关）发生变更且 shop 处于启用态，会立即解除冷却并唤醒补买，无需重启进程。
+func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, dictRepo dictionary.Repository) {
+	if cfg == nil {
+		return
+	}
+	canaryByRole := make(map[string]bool)
+	for _, acc := range cfg.Accounts {
+		for _, role := range acc.Roles {
+			rid := fmt.Sprintf("%s-%s", role.ServerID, role.RoleName)
+			canaryByRole[rid] = role.Canary
+		}
+	}
+
+	defs := routines.GetAllDefinitions()
+	baseEnabled := BuildRoutineEnabledMap(cfg.Scheduler)
+
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+
+	rm.base = baseEnabled
+	factories := make(map[string]*routines.RegistryFactory)
+	for _, rid := range rm.order {
+		st := rm.roles[rid]
+		if st == nil {
+			continue
+		}
+		eff, err := cfg.EffectiveScheduler(st.serverID)
+		if err != nil {
+			slog.Warn("热重载区服覆盖配置合并失败，回退全局调度策略",
+				"role_id", st.roleID, "server_id", st.serverID, "error", err)
+			eff = cfg.Scheduler
+		}
+
+		factoryKey := strings.ToLower(st.serverID)
+		newFactory := factories[factoryKey]
+		if newFactory == nil {
+			newFactory = NewRegistryFactory(eff, qaEngine, dictRepo)
+			factories[factoryKey] = newFactory
+		}
+
+		newEnabled := BuildRoutineEnabledMap(eff)
+		ApplyCanaryPolicy(newEnabled, eff.CanaryRoutines, canaryByRole[st.roleID])
+
+		newShopSig := shopConfigSignature(eff)
+		shopChanged := st.shopSig == "" || st.shopSig != newShopSig
+		st.factory = newFactory
+		st.shopSig = newShopSig
+
+		for _, d := range defs {
+			wantEnabled := d.DefaultOn
+			if v, ok := newEnabled[d.ID]; ok {
+				wantEnabled = v
+			}
+			if st.sched != nil {
+				if _, _, _, found := st.sched.GetRoutineState(d.ID); found {
+					if rt := newFactory.CreateRoutine(d.ID); rt != nil {
+						resetCooldown := wantEnabled && d.ID == "shop" && shopChanged
+						st.sched.ReplaceRoutine(rt, resetCooldown)
+					}
+				}
+			}
+			rm.applyToggleLocked(st, d.ID, wantEnabled)
+		}
+		slog.Info("已热重载调度配置到运行中角色",
+			"role_id", st.roleID,
+			"server_id", st.serverID,
+			"shop_retriggered", shopChanged && st.enabled["shop"],
+		)
+	}
+}
+
+func shopConfigSignature(eff config.SchedulerConfig) string {
+	var b strings.Builder
+	b.WriteString(strings.ToLower(strings.TrimSpace(eff.CurrencyMode)))
+	b.WriteByte('|')
+	for i, c := range eff.AllowedCurrencies {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strings.ToLower(strings.TrimSpace(c)))
+	}
+	b.WriteByte('|')
+	for i, id := range eff.Shop.Items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatInt(int64(id), 10))
+	}
+	return b.String()
 }
 
 // ListRoutines 返回玩法状态。roleID 为空时返回聚合视图，并在 Roles 中给出各角色明细。

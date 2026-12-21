@@ -43,10 +43,11 @@ type scheduledItem struct {
 	running      bool
 	startedAt    time.Time
 	lastDuration time.Duration
-	lastStatus     string
-	lastReason     string
-	inferredFuncID int32
-	progress       *RoutineProgress
+	lastStatus       string
+	lastReason       string
+	inferredFuncID   int32
+	progress         *RoutineProgress
+	pendingRetrigger bool
 }
 
 // RoleScheduler 为特定角色会话提供专属且隔离的任务调度器。
@@ -169,6 +170,43 @@ func (s *RoleScheduler) Register(routine ActivityRoutine) error {
 	return nil
 }
 
+// ReplaceRoutine 热替换已注册的同名玩法实现（保留启用状态、历史执行次数与进度快照）。
+// 当 resetCooldown 为 true 且该玩法未禁用时，立即解除冷却并唤醒调度器以使新配置即时生效；
+// 若该玩法此刻正在执行中，则在本次执行结束后自动补跑一轮。
+func (s *RoleScheduler) ReplaceRoutine(routine ActivityRoutine, resetCooldown bool) bool {
+	if routine == nil {
+		return false
+	}
+	name := routine.Name()
+	s.itemsMu.Lock()
+	found := false
+	wake := false
+	now := time.Now()
+	for _, it := range s.items {
+		if it.routine.Name() == name {
+			it.routine = routine
+			found = true
+			if resetCooldown && !it.disabled {
+				if it.running {
+					it.pendingRetrigger = true
+				} else {
+					it.coolingUntil = time.Time{}
+					it.holdUntil = time.Time{}
+					it.nextRun = now
+					wake = true
+				}
+			}
+			break
+		}
+	}
+	s.itemsMu.Unlock()
+
+	if wake {
+		s.notifyWake()
+	}
+	return found
+}
+
 // Start 启动调度器后台协程。
 func (s *RoleScheduler) Start(parentCtx context.Context) error {
 	s.stateMu.Lock()
@@ -256,7 +294,10 @@ func (s *RoleScheduler) runLoop() {
 		}
 		// system 域高频维护任务（如每 20s 的 cross_keepalive）空巡检不重置待机标记，
 		// 避免每 20 秒重复刷出「本轮任务已全部执行完毕」日志。
-		if !isSystemRoutine(item.routine) {
+		s.itemsMu.RLock()
+		peekRoutine := item.routine
+		s.itemsMu.RUnlock()
+		if !isSystemRoutine(peekRoutine) {
 			idleLogged = false
 		}
 
@@ -282,21 +323,22 @@ func (s *RoleScheduler) runLoop() {
 			return
 		}
 
-		routineName := item.routine.Name()
-		slog.Debug("开始执行日常任务",
-			"role_id", s.roleID,
-			"routine", routineName,
-			"priority", item.routine.Priority(),
-			"context_key", routineContextKey(item.routine),
-		)
-
 		startedAt := time.Now()
 		var runProgressHint string
 		var runProgressSummary string
 		s.itemsMu.Lock()
+		routine := item.routine
 		item.running = true
 		item.startedAt = startedAt
 		s.itemsMu.Unlock()
+
+		routineName := routine.Name()
+		slog.Debug("开始执行日常任务",
+			"role_id", s.roleID,
+			"routine", routineName,
+			"priority", routine.Priority(),
+			"context_key", routineContextKey(routine),
+		)
 
 		// 注入当前调度器隔离的 DropTracker、进度上报器与功能开放/终结探测观测器。
 		var (
@@ -338,7 +380,7 @@ func (s *RoleScheduler) runLoop() {
 				}
 			}
 		})
-		execErr := item.routine.Execute(execCtx, s.session, s.jitter)
+		execErr := routine.Execute(execCtx, s.session, s.jitter)
 		// 例程内部可能把「断线」当成普通查询失败而 return nil（例如
 		// IsFunctionOpen 报 session is not active 后直接跳过），Cron 任务就会
 		// 直接等到次日。这里统一兜底：返回 nil 但会话已不在激活态，按断线
@@ -475,7 +517,15 @@ func (s *RoleScheduler) runLoop() {
 		probeMu.Lock()
 		pFirst, pOpenTrue, pNotOpen, pEnded := probedFirstID, probedOpenTrue, probedNotOpenID, probedEndedID
 		probeMu.Unlock()
-		if pFirst > 0 && item.inferredFuncID == 0 {
+		// 若玩法在探测到未开放/已终结子功能的同时仍显式上报了已完成或资源等待（如 shop 覆盖 12 座商店，
+		// 仅部分圣域/仙盟子商店受功能门控），则该 FunctionID 仅为子功能而非整体门槛，不得绑定为整体 inferredFuncID。
+		subFeatureOnly := (pNotOpen > 0 || pEnded > 0) &&
+			(runProgressHint == StatusCompleted || runProgressHint == StatusWaitingResource)
+		if subFeatureOnly {
+			if item.inferredFuncID != 0 && (item.inferredFuncID == pNotOpen || item.inferredFuncID == pEnded) {
+				item.inferredFuncID = 0
+			}
+		} else if pFirst > 0 && item.inferredFuncID == 0 {
 			item.inferredFuncID = pFirst
 		}
 		if runProgressHint == "" {
@@ -565,7 +615,12 @@ func (s *RoleScheduler) runLoop() {
 		}
 
 		// 处理执行周期更新或单次任务移除
-		if cooldownScheduled {
+		if item.pendingRetrigger && !item.disabled {
+			item.pendingRetrigger = false
+			item.coolingUntil = time.Time{}
+			item.holdUntil = time.Time{}
+			item.nextRun = now
+		} else if cooldownScheduled {
 			// nextRun 已由 CooldownError.Until 指定，保留该唤醒时间。
 		} else if coolingScheduled {
 			// 体力/背包/次数/静默丢包熔断：冷却结束即重新就绪，而不是被 24h Cron 推迟一天。

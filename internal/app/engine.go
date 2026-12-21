@@ -286,6 +286,10 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	webServer.SetRoutineTrigger(routineMgr)
 
 	startable := RegisterPlans(plans, sessionMgr, dispatcher, routineMgr)
+	routineMgr.SetInitialConfig(cfg)
+	cfgCtrl.SetOnConfigSaved(func(nextCfg *config.Config) {
+		routineMgr.ReloadConfig(nextCfg, qaEngine, dictRepo)
+	})
 
 	e.mu.Lock()
 	e.runCtx = runCtx
