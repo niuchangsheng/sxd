@@ -8,6 +8,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		CategoryShop:      true,
 		CategoryDungeon:   true,
 		CategoryHomestead: true,
+		CategoryGrowth:    true,
 		CategoryAlliance:  true,
 		CategoryShanhai:   true,
 		CategoryEra:       true,

@@ -19,31 +19,37 @@ export interface RoutineCadenceMeta {
   dot: string
 }
 
-/** 9 个神仙道游戏入口大区 + 置底系统保活 */
+/** 10 个神仙道游戏入口大区 + 置底系统保活 */
 export const ROUTINE_CATEGORIES: RoutineCategoryMeta[] = [
   {
     id: 'welfare',
     label: '日常福利与签到',
     shortLabel: '日常福利',
-    subtitle: '签到、小助手、邮件、在线/终结礼包、VIP 俸禄与活跃度',
+    subtitle: '签到、小助手、邮件、在线/终结礼包、VIP 俸禄、设备绑定与活跃度',
   },
   {
     id: 'shop',
     label: '商店与资源采买',
     shortLabel: '商店采买',
-    subtitle: '12 座统一商店（0 元宝红线）、兵法圣水与缘魂宝箱',
+    subtitle: '12 座统一商店按清单与货币策略自动采买（严守 0 元宝红线）',
   },
   {
     id: 'dungeon',
     label: '主线与经典副本',
     shortLabel: '主线副本',
-    subtitle: '推图、精英扫荡、背包清理、六道、伏魔塔、生肖与魔王试炼',
+    subtitle: '推图、精英扫荡、背包清理、六道、伏魔/幻魔塔、生肖、魔王、无尽龙域与九空无界',
   },
   {
     id: 'homestead',
-    label: '家园与养成挂机',
-    shortLabel: '家园养成',
-    subtitle: '药园、取经、矿山、炼宝、修炼挂机、猎命、宠物、孩子与经脉',
+    label: '家园与资源挂机',
+    shortLabel: '家园挂机',
+    subtitle: '药园、取经、矿山、炼宝、壶中界、练功房/修炼挂机、远征、宠物、住宅与孩子',
+  },
+  {
+    id: 'growth',
+    label: '角色与伙伴养成',
+    shortLabel: '角色养成',
+    subtitle: '打坐、灵脉、飞剑、神龙、猎命、灵结、飞升、法力星图、主角法相、兵法与缘魂',
   },
   {
     id: 'alliance',
@@ -55,25 +61,25 @@ export const ROUTINE_CATEGORIES: RoutineCategoryMeta[] = [
     id: 'shanhai',
     label: '山海界与通天',
     shortLabel: '山海通天',
-    subtitle: '通天塔、宗师修行、山海幻兽、多宝山、无尽洞天与法相试炼',
+    subtitle: '通天塔、通天道场、宗师修行、山海幻兽/经脉/多宝山、灵道与悟法领域',
   },
   {
     id: 'era',
     label: '纪元与秘境',
     shortLabel: '纪元秘境',
-    subtitle: '纪元系列、修真境界、百炼乾坤、五行天宫、宝库、冰窟与卡牌',
+    subtitle: '纪元全系列、轮回净地、无量劫海、无尽洞天、灵契之地、灵域猎妖、百炼、五行与卡牌',
   },
   {
     id: 'pvp',
     label: '竞技与跨服战',
     shortLabel: '竞技跨服',
-    subtitle: '本服/仙界/圣域竞技、跨服天梯、界渊之战、龙域与世界 BOSS',
+    subtitle: '本服/仙界/圣域竞技、跨服天梯、神魔大战、阵营劫镖、界渊之战与世界 BOSS',
   },
   {
     id: 'events',
     label: '限时活动与趣味',
     shortLabel: '限时趣味',
-    subtitle: '吉星高照、仙旅奇缘、金榜、钓鱼、周末狂欢、魔界远征与限时宝藏',
+    subtitle: '吉星高照、仙旅、金榜、钓鱼、天帝宝库、禁地之书、冰窟、回忆之境、周末狂欢与魔界远征',
   },
   {
     id: 'system',
@@ -110,7 +116,7 @@ export const ROUTINE_CADENCES: RoutineCadenceMeta[] = [
     id: 'weekly',
     label: '每周一次',
     shortLabel: '每周',
-    subtitle: '每周重置（圣盟幻魔塔、九空无界、跨服排位）',
+    subtitle: '每周重置（圣盟幻魔塔等周常挑战）',
     bg: 'var(--accent-soft)',
     border: 'var(--accent-border)',
     color: 'var(--accent)',
@@ -159,7 +165,7 @@ export function resolveRoutineCategory(r: Pick<RoutineStatus, 'category' | 'doma
   if (r.category && CATEGORY_MAP.has(r.category)) {
     return r.category as RoutineCategoryId
   }
-  if (r.id === 'shop' || r.id === 'tactics_water' || r.id === 'partner_link_box') return 'shop'
+  if (r.id === 'shop') return 'shop'
   switch (r.domain) {
     case 'dungeon':
       return 'dungeon'

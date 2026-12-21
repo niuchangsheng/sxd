@@ -118,6 +118,7 @@ export type RoutineCategoryId =
   | 'shop'
   | 'dungeon'
   | 'homestead'
+  | 'growth'
   | 'alliance'
   | 'shanhai'
   | 'era'
