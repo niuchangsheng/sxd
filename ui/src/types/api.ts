@@ -290,6 +290,7 @@ export interface AndroidInfo {
   ignoring_battery_optimizations: boolean
   notification_permission_granted: boolean
   qr_scan_supported?: boolean
+  qr_image_actions_supported?: boolean
   local_engine: LocalEngineStatus
 }
 

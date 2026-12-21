@@ -12,6 +12,7 @@ declare global {
     /** Phase 4 Android 原生 WebView 注入的 @JavascriptInterface 桥接对象 */
     sxdAndroid?: {
       getAndroidInfoJson: () => string
+      setThemeMode?: (isDark: boolean) => void
       startLocalEngine: () => void
       stopLocalEngine: () => void
       notifyNetworkChanged: () => void
@@ -20,6 +21,11 @@ declare global {
       openAppSettings: () => void
       scanQrCode?: () => void
       pickQrImageFromGallery?: () => void
+      showQrImageMenu?: (dataUrl: string, title: string) => void
+      saveQrAndOpenQQ?: (dataUrl: string) => void
+      recognizeQrAndOpenQQ?: (dataUrl: string) => void
+      saveQrImageToGallery?: (dataUrl: string) => void
+      shareQrImage?: (dataUrl: string) => void
     }
   }
 }

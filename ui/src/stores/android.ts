@@ -81,6 +81,12 @@ function handleAndroidStateEvent(ev: Event) {
   applyAndroidInfo(parsed, true)
 }
 
+function handleAndroidQrActionEvent(ev: Event) {
+  const detail = (ev as CustomEvent<{ ok?: boolean; action?: string; message?: string }>).detail
+  if (!detail?.message) return
+  pushToast(detail.message, detail.ok ? 'ok' : 'warn', 5000)
+}
+
 /**
  * 同步检测 Android WebView 原生桥接。
  * 返回 true 表示当前运行在 Android 客户端内，后续无需探测桌面端 /desktop/api/info。
@@ -93,6 +99,7 @@ export function initAndroidHost(): boolean {
 
   if (!listenerBound) {
     window.addEventListener('sxd-android-state', handleAndroidStateEvent)
+    window.addEventListener('sxd-android-qr-action', handleAndroidQrActionEvent)
     listenerBound = true
   }
 
@@ -245,4 +252,72 @@ export function scanAndroidQrCode(): Promise<AndroidQrScanResult> {
 
 export function pickAndroidQrImage(): Promise<AndroidQrScanResult> {
   return invokeNativeQr('gallery')
+}
+
+export function isAndroidQrImageActionsSupported(): boolean {
+  const bridge = window.sxdAndroid
+  return Boolean(
+    bridge &&
+      (typeof bridge.showQrImageMenu === 'function' || typeof bridge.saveQrAndOpenQQ === 'function'),
+  )
+}
+
+export function showAndroidQrImageMenu(dataUrl: string, title = '识别二维码'): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || typeof bridge.showQrImageMenu !== 'function' || !dataUrl) return false
+  try {
+    bridge.showQrImageMenu(dataUrl, title)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '打开二维码识别菜单失败', 'danger')
+    return false
+  }
+}
+
+export function saveQrAndOpenQQOnAndroid(dataUrl: string): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || typeof bridge.saveQrAndOpenQQ !== 'function' || !dataUrl) return false
+  try {
+    bridge.saveQrAndOpenQQ(dataUrl)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存并唤起 QQ 失败', 'danger')
+    return false
+  }
+}
+
+export function recognizeQrAndOpenQQOnAndroid(dataUrl: string): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || typeof bridge.recognizeQrAndOpenQQ !== 'function' || !dataUrl) return false
+  try {
+    bridge.recognizeQrAndOpenQQ(dataUrl)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '识别二维码并拉起 QQ 失败', 'danger')
+    return false
+  }
+}
+
+export function saveQrToGalleryOnAndroid(dataUrl: string): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || typeof bridge.saveQrImageToGallery !== 'function' || !dataUrl) return false
+  try {
+    bridge.saveQrImageToGallery(dataUrl)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存二维码到相册失败', 'danger')
+    return false
+  }
+}
+
+export function shareQrImageOnAndroid(dataUrl: string): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || typeof bridge.shareQrImage !== 'function' || !dataUrl) return false
+  try {
+    bridge.shareQrImage(dataUrl)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '分享二维码失败', 'danger')
+    return false
+  }
 }

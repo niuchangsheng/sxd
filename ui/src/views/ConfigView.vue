@@ -9,6 +9,12 @@ import {
   extractShopConfigFromYaml,
   type AllowedCurrency,
 } from '@/lib/shopYaml'
+import {
+  isAndroidQrImageActionsSupported,
+  saveQrAndOpenQQOnAndroid,
+  saveQrToGalleryOnAndroid,
+  showAndroidQrImageMenu,
+} from '@/stores/android'
 import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type { RoleInfo, SanitizedAccount, SanitizedConfig, ShopItemInfo } from '@/types/api'
@@ -46,8 +52,13 @@ const qqLoadingQr = ref(false)
 const qqStatus = ref<'idle' | 'waiting' | 'scanned' | 'success' | 'expired' | 'rejected' | 'error'>('idle')
 const qqStatusMsg = ref('')
 const qqNickname = ref('')
+const supportsAndroidQrActions = computed(() => isAndroidQrImageActionsSupported())
 let qqPollTimer: number | null = null
 let qqPollingInFlight = false
+let qqPollErrorStreak = 0
+let qqTouchHoldTimer: number | null = null
+let qqTouchStartX = 0
+let qqTouchStartY = 0
 
 // 商店配置器状态
 const shopItems = ref<ShopItemInfo[]>([])
@@ -215,10 +226,15 @@ watch(activeNodeId, () => {
 onMounted(() => {
   void loadConfig()
   void loadShopCatalog()
+  document.addEventListener('visibilitychange', handleQQResumePoll)
+  window.addEventListener('focus', handleQQResumePoll)
 })
 
 onBeforeUnmount(() => {
   stopQQPolling()
+  cancelQQQrTouchHold()
+  document.removeEventListener('visibilitychange', handleQQResumePoll)
+  window.removeEventListener('focus', handleQQResumePoll)
 })
 
 function resolveLoginMethod(acc: SanitizedAccount): 'qq' | 'password' | 'cookie' {
@@ -358,10 +374,118 @@ function stopQQPolling() {
     qqPollTimer = null
   }
   qqPollingInFlight = false
+  qqPollErrorStreak = 0
+}
+
+function handleQQResumePoll() {
+  if (document.visibilityState === 'hidden') return
+  if (qqLoginIndex.value === null || !qqSessionId.value) return
+  if (qqStatus.value !== 'waiting' && qqStatus.value !== 'scanned') return
+  void pollQQQrOnce(activeNodeId.value, qqLoginIndex.value)
+}
+
+function cancelQQQrTouchHold() {
+  if (qqTouchHoldTimer !== null) {
+    window.clearTimeout(qqTouchHoldTimer)
+    qqTouchHoldTimer = null
+  }
+}
+
+function handleQQQrTouchStart(ev: TouchEvent) {
+  if (!qqQrImg.value || qqLoadingQr.value || !supportsAndroidQrActions.value) return
+  if (qqStatus.value === 'expired' || qqStatus.value === 'rejected' || qqStatus.value === 'success') return
+  const touch = ev.touches[0]
+  if (!touch) return
+  qqTouchStartX = touch.clientX
+  qqTouchStartY = touch.clientY
+  cancelQQQrTouchHold()
+  qqTouchHoldTimer = window.setTimeout(() => {
+    qqTouchHoldTimer = null
+    if (qqQrImg.value) {
+      showAndroidQrImageMenu(qqQrImg.value, 'QQ 快捷登录二维码')
+    }
+  }, 480)
+}
+
+function handleQQQrTouchMove(ev: TouchEvent) {
+  if (qqTouchHoldTimer === null) return
+  const touch = ev.touches[0]
+  if (!touch) return
+  if (Math.hypot(touch.clientX - qqTouchStartX, touch.clientY - qqTouchStartY) > 14) {
+    cancelQQQrTouchHold()
+  }
+}
+
+function handleQQQrContextMenu(ev: Event) {
+  if (!qqQrImg.value || qqLoadingQr.value) return
+  if (supportsAndroidQrActions.value) {
+    ev.preventDefault()
+    showAndroidQrImageMenu(qqQrImg.value, 'QQ 快捷登录二维码')
+  }
+}
+
+function handleOpenQQScanner() {
+  if (!qqQrImg.value) return
+  if (!saveQrAndOpenQQOnAndroid(qqQrImg.value)) {
+    void downloadQQQrPng()
+  }
+}
+
+function handleSaveQQQr() {
+  if (!qqQrImg.value) return
+  if (supportsAndroidQrActions.value) {
+    saveQrToGalleryOnAndroid(qqQrImg.value)
+    return
+  }
+  void downloadQQQrPng()
+}
+
+function handleOpenQQQrMenu() {
+  if (!qqQrImg.value) return
+  if (!showAndroidQrImageMenu(qqQrImg.value, 'QQ 快捷登录二维码')) {
+    void downloadQQQrPng()
+  }
+}
+
+async function downloadQQQrPng() {
+  if (!qqQrImg.value) return
+  try {
+    const img = new Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('二维码图片加载失败'))
+      img.src = qqQrImg.value
+    })
+    const outSize = 720
+    const pad = 60
+    const inner = outSize - pad * 2
+    const canvas = document.createElement('canvas')
+    canvas.width = outSize
+    canvas.height = outSize
+    const ctx = canvas.getContext('2d')
+    let downloadUrl = qqQrImg.value
+    if (ctx) {
+      ctx.fillStyle = '#FFFFFF'
+      ctx.fillRect(0, 0, outSize, outSize)
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(img, pad, pad, inner, inner)
+      downloadUrl = canvas.toDataURL('image/png')
+    }
+    const a = document.createElement('a')
+    a.href = downloadUrl
+    a.download = `sxd-qq-login-qr-${Date.now()}.png`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    pushToast('高清白边二维码已保存，请打开手机 QQ 扫一扫选择该图片', 'ok', 4500)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存二维码失败', 'danger')
+  }
 }
 
 function closeQQLoginPanel() {
   stopQQPolling()
+  cancelQQQrTouchHold()
   qqLoginIndex.value = null
   qqSessionId.value = ''
   qqQrImg.value = ''
@@ -411,6 +535,9 @@ async function refreshQQQr(accountIndex: number) {
 }
 
 async function pollQQQrOnce(nodeId: string, accountIndex: number) {
+  if (document.visibilityState === 'hidden') {
+    return
+  }
   if (qqPollingInFlight || !qqSessionId.value || qqLoginIndex.value !== accountIndex || nodeId !== activeNodeId.value) {
     return
   }
@@ -421,6 +548,7 @@ async function pollQQQrOnce(nodeId: string, accountIndex: number) {
       session_id: qqSessionId.value,
     })
     if (qqLoginIndex.value !== accountIndex) return
+    qqPollErrorStreak = 0
     qqStatusMsg.value = res.message || ''
     if (res.qq_nickname) {
       qqNickname.value = res.qq_nickname
@@ -447,9 +575,13 @@ async function pollQQQrOnce(nodeId: string, accountIndex: number) {
       stopQQPolling()
     }
   } catch (err) {
-    qqStatus.value = 'error'
-    qqStatusMsg.value = err instanceof Error ? err.message : 'QQ 授权换取 Cookie 失败'
-    stopQQPolling()
+    // 单手机切到 QQ 扫码再切回时可能遇到短暂的网络挂起，容忍最多 3 次瞬时失败避免误中断轮询
+    qqPollErrorStreak++
+    if (qqPollErrorStreak >= 3) {
+      qqStatus.value = 'error'
+      qqStatusMsg.value = err instanceof Error ? err.message : 'QQ 授权换取 Cookie 失败'
+      stopQQPolling()
+    }
   } finally {
     qqPollingInFlight = false
   }
@@ -806,29 +938,40 @@ function handleExportYaml() {
               style="border-color: var(--border)"
             >
               <div class="flex flex-col items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  class="w-[164px] h-[164px] rounded-xl border bg-white p-2.5 flex items-center justify-center relative overflow-hidden cursor-pointer"
-                  style="border-color: var(--border-strong)"
-                  title="点击刷新 QQ 二维码"
-                  @click="void refreshQQQr(acc.index)"
+                <div
+                  class="w-[172px] h-[172px] rounded-xl border bg-white p-2.5 flex items-center justify-center relative overflow-hidden select-none"
+                  style="border-color: var(--border-strong); -webkit-user-select: none; -webkit-touch-callout: none"
+                  @touchstart.passive="handleQQQrTouchStart"
+                  @touchmove.passive="handleQQQrTouchMove"
+                  @touchend="cancelQQQrTouchHold"
+                  @touchcancel="cancelQQQrTouchHold"
+                  @contextmenu="handleQQQrContextMenu"
                 >
                   <img
                     v-if="qqQrImg && !qqLoadingQr"
                     :src="qqQrImg"
                     alt="QQ 互联官方登录二维码"
+                    draggable="false"
                     class="w-full h-full object-contain"
                     style="image-rendering: pixelated"
                   />
-                  <span v-else class="text-[12px] text-neutral-500">
+                  <button
+                    v-else
+                    type="button"
+                    class="w-full h-full flex items-center justify-center text-[12px] text-neutral-500 cursor-pointer"
+                    :disabled="qqLoadingQr"
+                    @click="void refreshQQQr(acc.index)"
+                  >
                     {{ qqLoadingQr ? '生成二维码中...' : '点击获取二维码' }}
-                  </span>
+                  </button>
 
                   <!-- 过期/取消/成功遮罩 -->
-                  <div
+                  <button
                     v-if="qqStatus === 'expired' || qqStatus === 'rejected' || qqStatus === 'success'"
-                    class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center px-2"
+                    type="button"
+                    class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-center px-2 cursor-pointer"
                     style="background: rgba(15, 23, 42, 0.78); color: #fff"
+                    @click="qqStatus !== 'success' && void refreshQQQr(acc.index)"
                   >
                     <Icon :name="qqStatus === 'success' ? 'check' : 'refresh'" :size="20" />
                     <span class="text-[12px] font-medium">
@@ -840,9 +983,15 @@ function handleExportYaml() {
                             : '已取消，点此重试'
                       }}
                     </span>
-                  </div>
-                </button>
-                <span class="text-[11px]" style="color: var(--text-muted)">点击二维码可随时刷新</span>
+                  </button>
+                </div>
+                <span class="text-[11px] text-center max-w-[180px]" style="color: var(--text-muted)">
+                  {{
+                    supportsAndroidQrActions
+                      ? '长按二维码可弹出识别、打开 QQ 或保存到相册'
+                      : '可点击下方按钮保存高清二维码到本地'
+                  }}
+                </span>
               </div>
 
               <div class="flex-1 min-w-0 flex flex-col gap-2.5 w-full">
@@ -895,12 +1044,53 @@ function handleExportYaml() {
                 </div>
 
                 <ol class="text-[12px] space-y-1 list-decimal list-inside" style="color: var(--text-secondary)">
-                  <li>打开手机 QQ 右上角「扫一扫」，扫描左侧官方 QQ 互联二维码；</li>
-                  <li>在手机端确认授权登录 <span class="font-mono-num">www.xd.com</span>（心动网络）；</li>
+                  <li v-if="supportsAndroidQrActions">
+                    单手机操作：<strong>长按二维码</strong>或点下方「保存到相册并打开 QQ 扫一扫」，在 QQ 扫一扫点相册选第 1 张即可；
+                  </li>
+                  <li v-else>
+                    打开手机 QQ 右上角「扫一扫」，扫描左侧官方 QQ 互联二维码（单手机可点下方「保存二维码」后在 QQ 扫一扫选择本地图片）；
+                  </li>
+                  <li>在手机端确认授权登录 <span class="font-mono-num">www.xd.com</span>（心动网络），确认后切回本应用即可自动完成；</li>
                   <li>服务端在独立隔离会话中自动提取 <span class="font-mono-num">A1/A2</span> Cookie 落盘并热重连，<strong>不污染你手机/电脑的浏览器 Cookie</strong>。</li>
                 </ol>
 
                 <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <template v-if="qqQrImg && !qqLoadingQr && qqStatus !== 'expired' && qqStatus !== 'success'">
+                    <template v-if="supportsAndroidQrActions">
+                      <button
+                        type="button"
+                        class="btn-primary !min-h-[32px] !text-[12px]"
+                        @click="handleOpenQQScanner()"
+                      >
+                        <Icon name="qrcode" :size="13" />
+                        <span>保存并打开 QQ 扫一扫</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary !min-h-[32px] !text-[12px]"
+                        @click="handleSaveQQQr()"
+                      >
+                        <Icon name="download" :size="13" />
+                        <span>保存到相册</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary !min-h-[32px] !text-[12px]"
+                        @click="handleOpenQQQrMenu()"
+                      >
+                        <span>更多识别方式</span>
+                      </button>
+                    </template>
+                    <button
+                      v-else
+                      type="button"
+                      class="btn-primary !min-h-[32px] !text-[12px]"
+                      @click="handleSaveQQQr()"
+                    >
+                      <Icon name="download" :size="13" />
+                      <span>保存二维码到本地</span>
+                    </button>
+                  </template>
                   <button
                     type="button"
                     class="btn-secondary !min-h-[32px] !text-[12px]"
