@@ -14,7 +14,10 @@
 //   - player_repair_sign_in     Act 6 -> 0x025B0006  元宝补签，严守 0 元宝红线，本包不提供也不调用。
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 const (
 	// ModuleNewYearSignIn 周年签到 / 新年签到模块编号 (0x025B)
@@ -181,6 +184,30 @@ func (info *NewYearSignInInfo) ChosenSlotCount() int {
 		}
 	}
 	return cnt
+}
+
+// TodaySignedRecord 判断主面板 signed_in_data_list 中是否已包含今日 (东八区/本地日期) 签到记录。
+// 服务端对当日已签过的角色再次发送 603/5 时可能静默丢包，前置判断可避免无谓等待超时。
+func (info *NewYearSignInInfo) TodaySignedRecord(now time.Time) (NewYearSignInDayRecord, bool) {
+	if info == nil || len(info.SignedInDays) == 0 {
+		return NewYearSignInDayRecord{}, false
+	}
+	tz := time.FixedZone("CST", 8*3600)
+	nowCST := now.In(tz)
+	y1, m1, d1 := nowCST.Date()
+	todayInt := int32(y1*10000 + int(m1)*100 + d1)
+	for _, rec := range info.SignedInDays {
+		if rec.SignedInDate == todayInt {
+			return rec, true
+		}
+		if rec.SignedInDate > 1_000_000_000 {
+			ry, rm, rd := time.Unix(int64(rec.SignedInDate), 0).In(tz).Date()
+			if ry == y1 && rm == m1 && rd == d1 {
+				return rec, true
+			}
+		}
+	}
+	return NewYearSignInDayRecord{}, false
 }
 
 // NeedsScrapSelection 返回是否尚需先选定累签伙伴碎片。

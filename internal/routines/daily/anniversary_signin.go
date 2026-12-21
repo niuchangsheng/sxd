@@ -3,13 +3,13 @@
 // 本文件实现「周年签到 / 新年签到」(Mod_NewYearSignIn_Base, Module 603 / 0x025B，活动 ID 248)：
 //   - 拉取 603/1 主面板获取活动状态、是否已开启 (is_choose_award)、4 档已选奖励、累签伙伴碎片与累签奖励；
 //   - 未开启阶段 (is_choose_award == 0)：
-//       * 默认安全策略 (AutoStart=false)：绝不擅自替用户锁定不可逆的 4 档奖励或伙伴碎片，
-//         仅上报当前已选状态 (StatusWaitingResource)，由用户在前端抽屉可视化选奖并点击开启；
-//       * 显式开启策略 (AutoStart=true)：严格校验 YAML 配齐 4 档（及可选伙伴碎片）且全部命中
-//         服务端 603/2 实时候选池后，按序发送 603/8 (若需) + 603/3 × 4 次 + 603/4 开启；
+//   - 默认安全策略 (AutoStart=false)：绝不擅自替用户锁定不可逆的 4 档奖励或伙伴碎片，
+//     仅上报当前已选状态 (StatusWaitingResource)，由用户在前端抽屉可视化选奖并点击开启；
+//   - 显式开启策略 (AutoStart=true)：严格校验 YAML 配齐 4 档（及可选伙伴碎片）且全部命中
+//     服务端 603/2 实时候选池后，按序发送 603/8 (若需) + 603/3 × 4 次 + 603/4 开启；
 //   - 已开启阶段 (is_choose_award == 1)：
-//       * 每日自动调用 603/5 免费签到 + 603/7 领取所有已达标累签里程碑奖励；
-//       * 严守 0 元宝红线，永不调用 603/6 元宝补签。
+//   - 每日自动调用 603/5 免费签到 + 603/7 领取所有已达标累签里程碑奖励；
+//   - 严守 0 元宝红线，永不调用 603/6 元宝补签。
 package daily
 
 import (
@@ -365,59 +365,74 @@ func NewAnniversarySignInRoutine(cfgs ...AnniversarySignInConfig) scheduler.Acti
 			}
 			signSummary := "今日已签"
 
-			if jitter != nil {
-				if err := jitter.Wait(ctx); err != nil {
-					return err
+			if todayRec, alreadySigned := info.TodaySignedRecord(time.Now()); alreadySigned {
+				awardDescs := make([]string, 0, len(todayRec.Awards))
+				for _, aw := range todayRec.Awards {
+					awardDescs = append(awardDescs, fmt.Sprintf("%s×%d", itemName(aw.ItemID), aw.ItemNum))
 				}
-			}
-			signResp, signErr := caller.Call(
-				protocol.BuildNewYearSignInSignInPacket(),
-				protocol.ActionIDNewYearSignInSignIn,
-			)
-			if signErr != nil {
-				if abort := caller.AbortErr(); abort != nil {
-					return abort
-				}
-				signStatusItem.Status = "blocked"
-				signStatusItem.Detail = "签到请求无回包"
-				signSummary = "签到无回包"
-			} else if actRes, pErr := protocol.ParseNewYearSignInActionResult(signResp.Payload); pErr != nil {
-				signStatusItem.Status = "blocked"
-				signStatusItem.Detail = "签到回包解析失败"
-				signSummary = "签到回包解析失败"
-			} else {
-				switch actRes.Result {
-				case protocol.NewYearSignInResultSuccess:
-					awardDescs := make([]string, 0, len(actRes.Awards))
-					for _, aw := range actRes.Awards {
-						awardDescs = append(awardDescs, fmt.Sprintf("%s×%d", itemName(aw.ItemID), aw.ItemNum))
-					}
-					gotText := strings.Join(awardDescs, "、")
-					if gotText == "" {
-						gotText = "签到奖励"
-					}
-					slog.Info("周年签到成功",
-						"role_id", session.RoleID(), "date", actRes.SignedInDate, "awards", gotText)
-					signStatusItem.Status = "done"
-					signStatusItem.Detail = fmt.Sprintf("本次签到成功（获得 %s）", gotText)
-					signSummary = fmt.Sprintf("本次签到成功（%s）", gotText)
-					if refreshed, rErr := fetchInfo(); rErr == nil && refreshed != nil {
-						info = refreshed
-					}
-				case protocol.NewYearSignInResultHadSignedIn:
-					signStatusItem.Status = "done"
+				if len(awardDescs) > 0 {
+					got := strings.Join(awardDescs, "、")
+					signStatusItem.Detail = fmt.Sprintf("今日已签到（获得 %s）", got)
+					signSummary = fmt.Sprintf("今日已签（%s）", got)
+				} else {
 					signStatusItem.Detail = "今日已签到"
 					signSummary = "今日已签"
-				case protocol.NewYearSignInResultPackFull:
-					packFull = true
+				}
+			} else {
+				if jitter != nil {
+					if err := jitter.Wait(ctx); err != nil {
+						return err
+					}
+				}
+				signResp, signErr := caller.Call(
+					protocol.BuildNewYearSignInSignInPacket(),
+					protocol.ActionIDNewYearSignInSignIn,
+				)
+				if signErr != nil {
+					if abort := caller.AbortErr(); abort != nil {
+						return abort
+					}
 					signStatusItem.Status = "blocked"
-					signStatusItem.Detail = "背包已满，待清理后重试"
-					signSummary = "背包已满待重试"
-				default:
-					desc := protocol.NewYearSignInResultDesc(actRes.Result)
-					signStatusItem.Status = "skipped"
-					signStatusItem.Detail = desc
-					signSummary = desc
+					signStatusItem.Detail = "签到请求无回包"
+					signSummary = "签到无回包"
+				} else if actRes, pErr := protocol.ParseNewYearSignInActionResult(signResp.Payload); pErr != nil {
+					signStatusItem.Status = "blocked"
+					signStatusItem.Detail = "签到回包解析失败"
+					signSummary = "签到回包解析失败"
+				} else {
+					switch actRes.Result {
+					case protocol.NewYearSignInResultSuccess:
+						awardDescs := make([]string, 0, len(actRes.Awards))
+						for _, aw := range actRes.Awards {
+							awardDescs = append(awardDescs, fmt.Sprintf("%s×%d", itemName(aw.ItemID), aw.ItemNum))
+						}
+						gotText := strings.Join(awardDescs, "、")
+						if gotText == "" {
+							gotText = "签到奖励"
+						}
+						slog.Info("周年签到成功",
+							"role_id", session.RoleID(), "date", actRes.SignedInDate, "awards", gotText)
+						signStatusItem.Status = "done"
+						signStatusItem.Detail = fmt.Sprintf("本次签到成功（获得 %s）", gotText)
+						signSummary = fmt.Sprintf("本次签到成功（%s）", gotText)
+						if refreshed, rErr := fetchInfo(); rErr == nil && refreshed != nil {
+							info = refreshed
+						}
+					case protocol.NewYearSignInResultHadSignedIn:
+						signStatusItem.Status = "done"
+						signStatusItem.Detail = "今日已签到"
+						signSummary = "今日已签"
+					case protocol.NewYearSignInResultPackFull:
+						packFull = true
+						signStatusItem.Status = "blocked"
+						signStatusItem.Detail = "背包已满，待清理后重试"
+						signSummary = "背包已满待重试"
+					default:
+						desc := protocol.NewYearSignInResultDesc(actRes.Result)
+						signStatusItem.Status = "skipped"
+						signStatusItem.Detail = desc
+						signSummary = desc
+					}
 				}
 			}
 
