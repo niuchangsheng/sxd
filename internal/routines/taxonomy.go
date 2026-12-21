@@ -179,6 +179,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"ice_cave":           {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "一键冰窟五锤探险"},
 	"memory_zone":        {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "回忆之境每日免费回忆 1 次"},
 	"weekend_event":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日全天开放"},
+	"festival_messenger": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "传统节日当天免费领取节日礼包"},
 	"devil_expedition":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
 	"endless_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
 	"fortune_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},

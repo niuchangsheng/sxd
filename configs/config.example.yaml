@@ -114,6 +114,7 @@ scheduler:
     xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
     shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
+    festival_messenger: true # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
     cross_keepalive: true         # 跨服辅助常驻保活
 
     # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
