@@ -287,6 +287,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	routineMgr.SetConfigPath(cfgPath)
 	webServer.SetRoutineProvider(routineMgr)
 	webServer.SetRoutineTrigger(routineMgr)
+	webServer.SetAnniversarySignInController(NewAnniversarySignInController(sessionMgr, dictRepo, routineMgr))
 
 	startable := RegisterPlans(plans, sessionMgr, dispatcher, routineMgr)
 	routineMgr.SetInitialConfig(cfg)

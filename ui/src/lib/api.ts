@@ -1,4 +1,6 @@
 import type {
+  AnniversaryActionResult,
+  AnniversarySignInSnapshot,
   BagActionResult,
   HealthResponse,
   IngotAuditSummary,
@@ -215,6 +217,40 @@ export class NodeApiClient {
       `/api/v1/roles/${encodeURIComponent(roleID)}/resources${qs}`,
       {},
       12000,
+    )
+  }
+
+  getRoleAnniversarySignIn(roleID: string): Promise<AnniversarySignInSnapshot> {
+    return this.request<AnniversarySignInSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/anniversary-signin`,
+      {},
+      15000,
+    )
+  }
+
+  chooseRoleAnniversaryScrap(roleID: string, scrapItemID: number): Promise<AnniversaryActionResult> {
+    return this.request<AnniversaryActionResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/anniversary-signin/choose-scrap`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ scrap_item_id: scrapItemID }),
+      },
+      15000,
+    )
+  }
+
+  saveRoleAnniversaryAwards(
+    roleID: string,
+    awards: Record<string, number>,
+    start: boolean,
+  ): Promise<AnniversaryActionResult> {
+    return this.request<AnniversaryActionResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/anniversary-signin/choose-awards`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ awards, start }),
+      },
+      20000,
     )
   }
 

@@ -503,3 +503,72 @@ export interface RoleResourcesSnapshot {
   expires_at?: string
   cache_ttl_sec?: number
 }
+
+export interface AnniversaryAwardItem {
+  item_id: number
+  name: string
+  item_num: number
+}
+
+export interface AnniversaryCandidate {
+  item_id: number
+  name: string
+  total_award_num: number
+  description?: string
+}
+
+export interface AnniversaryTier {
+  award_type: number
+  tier_name: string
+  award_times: number
+  selected_item_id: number
+  selected_item_name?: string
+  now_award_num: number
+  total_award_num: number
+  candidates: AnniversaryCandidate[]
+}
+
+export interface AnniversaryScrapOption {
+  scrap_item_id: number
+  item_name: string
+  role_id: number
+  num: number
+  limit_num: number
+  is_have_role: boolean
+}
+
+export interface AnniversaryTotalAward {
+  award_times_id: number
+  sign_times: number
+  is_get: boolean
+  can_get: boolean
+  awards: AnniversaryAwardItem[]
+}
+
+export interface AnniversarySignedDay {
+  signed_in_date: number
+  awards: AnniversaryAwardItem[]
+}
+
+export interface AnniversarySignInSnapshot {
+  role_id: string
+  character_name?: string
+  open: boolean
+  started: boolean
+  total_signed_in_count: number
+  repair_sign_in_count: number
+  choose_scrap_item_id: number
+  choose_scrap_item_name?: string
+  needs_scrap_selection: boolean
+  scrap_options: AnniversaryScrapOption[]
+  tiers: AnniversaryTier[]
+  total_awards: AnniversaryTotalAward[]
+  signed_in_days: AnniversarySignedDay[]
+  synced_at: string
+}
+
+export interface AnniversaryActionResult {
+  ok: boolean
+  message: string
+  snapshot?: AnniversarySignInSnapshot
+}

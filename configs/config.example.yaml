@@ -115,6 +115,7 @@ scheduler:
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
     shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
     festival_messenger: true # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
+    anniversary_sign_in: true # 周年签到 (Mod 603, 支持前端可视化选定 4 档奖励开启，开启后每日自动免费签到并领累签)
     cross_keepalive: true         # 跨服辅助常驻保活
 
     # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
@@ -351,6 +352,18 @@ scheduler:
     items: []
     max_favorability: 800
     reserve_count: 0
+
+  # 周年签到 / 新年签到（Mod 603，严守 0 元宝红线，永不调用元宝补签）
+  # 开启前需先设置 4 档自选奖励（1=顶级 2=高级 3=中级 4=初级）及累签伙伴碎片（若有）。
+  # 安全防误锁：auto_start 默认 false（仅展示状态，由你在前端抽屉手动选奖并确认开启）；
+  # 若需多号按 YAML 自动配置并开启，必须显式填齐 tier1~tier4（及 scrap_item_id）并把 auto_start 设为 true。
+  anniversary_sign_in:
+    auto_start: false
+    scrap_item_id: 0
+    tier1_item_id: 0
+    tier2_item_id: 0
+    tier3_item_id: 0
+    tier4_item_id: 0
 
   # 说明: 喜从天降、五福临门无策略参数，仅使用免费次数，不消耗元宝。
 

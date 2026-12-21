@@ -286,6 +286,7 @@ type Server struct {
 	xindongLogin     XindongLoginController
 	bagController    BagController
 	roleInspector    RoleInspector
+	anniversaryCtrl  AnniversarySignInController
 	logBuffer        *LogBuffer
 	eventBroker      *EventBroker
 	ingotAudit       *IngotAuditLog
@@ -468,6 +469,9 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/detail/snapshots", s.handleRoleDetailSnapshotCreate)
 	mux.HandleFunc("DELETE /api/v1/roles/{roleID}/detail/snapshots/{snapshotID}", s.handleRoleDetailSnapshotDelete)
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/resources", s.handleRoleResourcesGet)
+	mux.HandleFunc("GET /api/v1/roles/{roleID}/anniversary-signin", s.handleRoleAnniversarySignInGet)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/anniversary-signin/choose-scrap", s.handleRoleAnniversarySignInChooseScrap)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/anniversary-signin/choose-awards", s.handleRoleAnniversarySignInChooseAwards)
 	mux.HandleFunc("GET /api/v1/routines", s.handleRoutines)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/toggle", s.handleRoutineToggleV1)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/trigger", s.handleRoutineTriggerV1)

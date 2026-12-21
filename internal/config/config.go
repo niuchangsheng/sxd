@@ -158,6 +158,7 @@ type SchedulerConfig struct {
 	MasterPractice       MasterPracticeConfig        `yaml:"master_practice"`
 	PhantomGemLottery    PhantomGemLotteryConfig     `yaml:"phantom_gem_lottery"`
 	ShuilingInvitation   ShuilingInvitationConfig    `yaml:"shuiling_invitation"`
+	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -411,6 +412,40 @@ func (sc SchedulerConfig) AllowShuilingYellowJade() bool {
 		}
 	}
 	return false
+}
+
+
+// AnniversarySignInConfig 周年签到 / 新年签到策略配置 (scheduler.anniversary_sign_in, Mod 603)。
+// 严守 0 元宝红线（绝不调用元宝补签）；防误锁默认 auto_start=false，需用户手动确认或显式开启。
+type AnniversarySignInConfig struct {
+	// AutoStart 当尚未开启签到时，是否允许按下方 4 档配置自动调用 603/3×4 + 603/4 锁定开启（默认 false 防误锁）。
+	AutoStart bool `yaml:"auto_start,omitempty"`
+	// ScrapItemID 可选：累签伙伴碎片 item_id（0 表示不自动选碎片，须在前端抽屉手动选定）。
+	ScrapItemID int32 `yaml:"scrap_item_id,omitempty"`
+	// Tier1ItemID 第 1 档「顶级奖励 (5 次)」自选道具 ID。
+	Tier1ItemID int32 `yaml:"tier1_item_id,omitempty"`
+	// Tier2ItemID 第 2 档「高级奖励 (10 次)」自选道具 ID。
+	Tier2ItemID int32 `yaml:"tier2_item_id,omitempty"`
+	// Tier3ItemID 第 3 档「中级奖励 (15 次)」自选道具 ID。
+	Tier3ItemID int32 `yaml:"tier3_item_id,omitempty"`
+	// Tier4ItemID 第 4 档「初级奖励 (20 次)」自选道具 ID。
+	Tier4ItemID int32 `yaml:"tier4_item_id,omitempty"`
+}
+
+// TierItemID 返回指定档位 (1~4) 配置的道具 ID。
+func (c AnniversarySignInConfig) TierItemID(awardType int8) int32 {
+	switch awardType {
+	case 1:
+		return c.Tier1ItemID
+	case 2:
+		return c.Tier2ItemID
+	case 3:
+		return c.Tier3ItemID
+	case 4:
+		return c.Tier4ItemID
+	default:
+		return 0
+	}
 }
 
 // ShopConfig 通用商店自动购买配置 (scheduler.shop)。

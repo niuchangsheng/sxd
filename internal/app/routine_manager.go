@@ -24,7 +24,8 @@ type roleRoutineState struct {
 	sched    *scheduler.RoleScheduler
 	factory     *routines.RegistryFactory
 	shopSig     string
-	shuilingSig string
+	shuilingSig    string
+	anniversarySig string
 }
 
 // RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
@@ -98,6 +99,7 @@ func (rm *RoutineManager) SetInitialConfig(cfg *config.Config) {
 		}
 		st.shopSig = shopConfigSignature(eff)
 		st.shuilingSig = shuilingConfigSignature(eff)
+		st.anniversarySig = anniversarySignInConfigSignature(eff)
 	}
 }
 
@@ -149,9 +151,12 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 		shopChanged := st.shopSig == "" || st.shopSig != newShopSig
 		newShuilingSig := shuilingConfigSignature(eff)
 		shuilingChanged := st.shuilingSig == "" || st.shuilingSig != newShuilingSig
+		newAnnivSig := anniversarySignInConfigSignature(eff)
+		annivChanged := st.anniversarySig == "" || st.anniversarySig != newAnnivSig
 		st.factory = newFactory
 		st.shopSig = newShopSig
 		st.shuilingSig = newShuilingSig
+		st.anniversarySig = newAnnivSig
 
 		for _, d := range defs {
 			wantEnabled := d.DefaultOn
@@ -162,7 +167,8 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 				if _, _, _, found := st.sched.GetRoutineState(d.ID); found {
 					if rt := newFactory.CreateRoutine(d.ID); rt != nil {
 						resetCooldown := (wantEnabled && d.ID == "shop" && shopChanged) ||
-							(wantEnabled && d.ID == "shuiling_invitation" && shuilingChanged)
+							(wantEnabled && d.ID == "shuiling_invitation" && shuilingChanged) ||
+							(wantEnabled && d.ID == "anniversary_sign_in" && annivChanged)
 						st.sched.ReplaceRoutine(rt, resetCooldown)
 					}
 				}
@@ -195,6 +201,13 @@ func shopConfigSignature(eff config.SchedulerConfig) string {
 		b.WriteString(strconv.FormatInt(int64(id), 10))
 	}
 	return b.String()
+}
+
+func anniversarySignInConfigSignature(eff config.SchedulerConfig) string {
+	c := eff.AnniversarySignIn
+	return fmt.Sprintf("%t|%d|%d|%d|%d|%d",
+		c.AutoStart, c.ScrapItemID, c.Tier1ItemID, c.Tier2ItemID, c.Tier3ItemID, c.Tier4ItemID,
+	)
 }
 
 func shuilingConfigSignature(eff config.SchedulerConfig) string {

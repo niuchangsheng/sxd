@@ -309,6 +309,16 @@ func NewRegistryFactory(
 	slCfg.ItemReserves = sc.EffectiveShuilingItemReserves()
 	factory.SetShuilingInvitationConfig(slCfg)
 
+	// 15. 周年签到策略配置（Mod 603，默认 auto_start=false 防误锁）
+	annivCfg := daily.DefaultAnniversarySignInConfig()
+	annivCfg.AutoStart = sc.AnniversarySignIn.AutoStart
+	annivCfg.ScrapItemID = sc.AnniversarySignIn.ScrapItemID
+	annivCfg.Tier1ItemID = sc.AnniversarySignIn.Tier1ItemID
+	annivCfg.Tier2ItemID = sc.AnniversarySignIn.Tier2ItemID
+	annivCfg.Tier3ItemID = sc.AnniversarySignIn.Tier3ItemID
+	annivCfg.Tier4ItemID = sc.AnniversarySignIn.Tier4ItemID
+	factory.SetAnniversarySignInConfig(annivCfg)
+
 	return factory
 }
 

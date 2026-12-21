@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import AnniversarySignInPanel from '@/components/AnniversarySignInPanel.vue'
 import Icon from '@/components/Icon.vue'
 import ShuilingGiftConfig, { type ShuilingLiveItemInfo } from '@/components/ShuilingGiftConfig.vue'
 import {
@@ -17,10 +18,13 @@ import {
   progressItemStyle,
 } from '@/lib/routineStatus'
 import {
+  applyAnniversarySignInConfig,
   applyDungeonQuestConfig,
   applyDungeonSweepConfig,
+  extractAnniversarySignInConfig,
   extractDungeonQuestConfig,
   extractDungeonSweepConfig,
+  type AnniversarySignInYamlConfig,
 } from '@/lib/routineYaml'
 import {
   ALL_ALLOWED_CURRENCIES,
@@ -94,9 +98,26 @@ const slReserveCount = ref(0)
 const slItemReserves = ref<Record<number, number>>({})
 const slInherited = ref(false)
 
+// anniversary_sign_in (周年签到) YAML 预配字段
+const annivYamlCfg = ref<AnniversarySignInYamlConfig>({
+  autoStart: false,
+  scrapItemId: 0,
+  tier1ItemId: 0,
+  tier2ItemId: 0,
+  tier3ItemId: 0,
+  tier4ItemId: 0,
+  inherited: false,
+})
+
 const hasInlineConfig = computed(() => {
   const id = props.routine?.id
-  return id === 'shop' || id === 'dungeon' || id === 'dungeon_sweep' || id === 'shuiling_invitation'
+  return (
+    id === 'shop' ||
+    id === 'dungeon' ||
+    id === 'dungeon_sweep' ||
+    id === 'shuiling_invitation' ||
+    id === 'anniversary_sign_in'
+  )
 })
 
 function roleDisplayName(roleId: string): string {
@@ -233,6 +254,8 @@ function syncFieldsFromYaml() {
     slReserveCount.value = scope.reserveCount
     slItemReserves.value = { ...scope.itemReserves }
     slInherited.value = Boolean(sid) && scope.inherited
+  } else if (id === 'anniversary_sign_in') {
+    annivYamlCfg.value = extractAnniversarySignInConfig(rawYaml.value, sid)
   }
 }
 
@@ -284,6 +307,8 @@ async function saveInlineConfig() {
         reserveCount: slReserveCount.value,
         itemReserves: slItemReserves.value,
       })
+    } else if (props.routine.id === 'anniversary_sign_in') {
+      nextYaml = applyAnniversarySignInConfig(rawYaml.value, sid, annivYamlCfg.value)
     }
     const client = getClientForNode(activeNodeId.value)
     const val = await client.validateConfig(nextYaml)
@@ -842,6 +867,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   :live-items="shuilingLiveItems"
                   compact
                   @save="saveInlineConfig"
+                />
+              </template>
+
+              <!-- 5. 周年签到专属配置与实时 4 档选奖 -->
+              <template v-else-if="routine.id === 'anniversary_sign_in'">
+                <AnniversarySignInPanel
+                  v-model:yaml-config="annivYamlCfg"
+                  :roles="roles"
+                  :focused-role-id="focusedRoleId"
+                  :scope-label="activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认'"
+                  :saving-yaml="configSaving"
+                  @save-yaml="saveInlineConfig"
+                  @refresh="emit('refresh')"
                 />
               </template>
             </div>

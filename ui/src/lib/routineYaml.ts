@@ -168,3 +168,88 @@ export function applyDungeonSweepConfig(
   doc.setIn([...basePath, 'sell_swept_items'], Boolean(cfg.sellSweptItems))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }
+
+export interface AnniversarySignInYamlConfig {
+  autoStart: boolean
+  scrapItemId: number
+  tier1ItemId: number
+  tier2ItemId: number
+  tier3ItemId: number
+  tier4ItemId: number
+  inherited: boolean
+}
+
+export function extractAnniversarySignInConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): AnniversarySignInYamlConfig {
+  const fallback: AnniversarySignInYamlConfig = {
+    autoStart: false,
+    scrapItemId: 0,
+    tier1ItemId: 0,
+    tier2ItemId: 0,
+    tier3ItemId: 0,
+    tier4ItemId: 0,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.anniversary_sign_in)
+
+    const base: AnniversarySignInYamlConfig = {
+      autoStart: asBool(g.auto_start) ?? false,
+      scrapItemId: Math.max(0, asInt(g.scrap_item_id) ?? 0),
+      tier1ItemId: Math.max(0, asInt(g.tier1_item_id) ?? 0),
+      tier2ItemId: Math.max(0, asInt(g.tier2_item_id) ?? 0),
+      tier3ItemId: Math.max(0, asInt(g.tier3_item_id) ?? 0),
+      tier4ItemId: Math.max(0, asInt(g.tier4_item_id) ?? 0),
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovAnniv = asObj(ov.anniversary_sign_in)
+    const hasOverride =
+      asBool(ovAnniv.auto_start) !== null ||
+      asInt(ovAnniv.scrap_item_id) !== null ||
+      asInt(ovAnniv.tier1_item_id) !== null ||
+      asInt(ovAnniv.tier2_item_id) !== null ||
+      asInt(ovAnniv.tier3_item_id) !== null ||
+      asInt(ovAnniv.tier4_item_id) !== null
+
+    return {
+      autoStart: asBool(ovAnniv.auto_start) ?? base.autoStart,
+      scrapItemId: Math.max(0, asInt(ovAnniv.scrap_item_id) ?? base.scrapItemId),
+      tier1ItemId: Math.max(0, asInt(ovAnniv.tier1_item_id) ?? base.tier1ItemId),
+      tier2ItemId: Math.max(0, asInt(ovAnniv.tier2_item_id) ?? base.tier2ItemId),
+      tier3ItemId: Math.max(0, asInt(ovAnniv.tier3_item_id) ?? base.tier3ItemId),
+      tier4ItemId: Math.max(0, asInt(ovAnniv.tier4_item_id) ?? base.tier4ItemId),
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyAnniversarySignInConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<AnniversarySignInYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'anniversary_sign_in']
+    : ['scheduler', 'anniversary_sign_in']
+
+  doc.setIn([...basePath, 'auto_start'], Boolean(cfg.autoStart))
+  doc.setIn([...basePath, 'scrap_item_id'], Math.max(0, Math.floor(cfg.scrapItemId || 0)))
+  doc.setIn([...basePath, 'tier1_item_id'], Math.max(0, Math.floor(cfg.tier1ItemId || 0)))
+  doc.setIn([...basePath, 'tier2_item_id'], Math.max(0, Math.floor(cfg.tier2ItemId || 0)))
+  doc.setIn([...basePath, 'tier3_item_id'], Math.max(0, Math.floor(cfg.tier3ItemId || 0)))
+  doc.setIn([...basePath, 'tier4_item_id'], Math.max(0, Math.floor(cfg.tier4ItemId || 0)))
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
