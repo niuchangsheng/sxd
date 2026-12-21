@@ -7,8 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +29,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewAssetLoader
 import com.google.zxing.BarcodeFormat
@@ -41,6 +46,7 @@ import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
 
     private val notificationPermLauncher = registerForActivityResult(
@@ -85,15 +91,37 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        webView = WebView(this)
-        setContentView(webView)
-
-        // 适配 Android 15 (SDK 35) 强制 Edge-to-Edge 系统栏边距，防止顶栏/底部 Tab 被状态栏或导航栏遮挡
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            insets
+        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(if (isNight) Color.parseColor("#191C1B") else Color.parseColor("#FFFFFF"))
         }
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
+        applySystemBarAppearance(isNight)
+
+        // 关键修复：Chromium WebView 会忽略直接设在自身上的 setPadding，导致 Android 15 (SDK 35)
+        // Edge-to-Edge 与挖孔屏下顶栏贴在状态栏下面无法点击。改由外层 FrameLayout 承接
+        // systemBars + displayCutout + ime insets，物理下移整个 WebView 视口并消费 insets 避免重复留白。
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(rootContainer)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .setHttpAllowed(true)
@@ -165,6 +193,17 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun applySystemBarAppearance(isDark: Boolean) {
+        if (::rootContainer.isInitialized) {
+            rootContainer.setBackgroundColor(
+                if (isDark) Color.parseColor("#191C1B") else Color.parseColor("#FFFFFF"),
+            )
+        }
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !isDark
+        controller.isAppearanceLightNavigationBars = !isDark
     }
 
     private fun buildAndroidInfoJson(): String {
@@ -278,6 +317,13 @@ class MainActivity : AppCompatActivity() {
     inner class SxdAndroidBridge {
         @JavascriptInterface
         fun getAndroidInfoJson(): String = buildAndroidInfoJson()
+
+        @JavascriptInterface
+        fun setThemeMode(isDark: Boolean) {
+            runOnUiThread {
+                applySystemBarAppearance(isDark)
+            }
+        }
 
         @JavascriptInterface
         fun startLocalEngine() {

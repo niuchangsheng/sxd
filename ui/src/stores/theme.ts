@@ -25,6 +25,9 @@ function applyTheme(pref: ThemePreference) {
   if (meta) {
     meta.setAttribute('content', next === 'dark' ? '#121413' : '#F6F5F1')
   }
+  const bridge = (window as unknown as { sxdAndroid?: { setThemeMode?: (dark: boolean) => void } })
+    .sxdAndroid
+  bridge?.setThemeMode?.(next === 'dark')
 }
 
 export function initTheme() {

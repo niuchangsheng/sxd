@@ -153,17 +153,18 @@ onUnmounted(() => {
 
     <!-- 右侧主工作区 -->
     <div class="flex-1 flex flex-col min-w-0 lg:pl-60">
-      <!-- 顶部固定栏：当前节点 + 0 元宝红线常驻守卫 -->
+      <!-- 顶部固定栏：当前节点 + 0 元宝红线常驻守卫（适配安全区，避免被状态栏/刘海遮挡无法点击） -->
       <header
-        class="sticky top-0 z-10 h-14 px-4 lg:px-6 border-b flex items-center justify-between gap-3"
+        class="sticky top-0 z-20 safe-pt border-b"
         style="background: var(--bg-surface); border-color: var(--border)"
       >
-        <div class="flex items-center gap-2.5 min-w-0">
+        <div class="h-14 px-3.5 sm:px-4 lg:px-6 flex items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2 min-w-0">
           <h1 class="text-[15px] font-semibold tracking-tight truncate">{{ currentTitle }}</h1>
           <select
             :value="activeNodeId"
             aria-label="切换当前控制节点"
-            class="field-input !min-h-[32px] !py-1 !px-2 !w-auto max-w-[170px] !text-[12px]"
+            class="field-input !min-h-[34px] !py-1 !px-2 !w-auto max-w-[132px] sm:max-w-[175px] !text-[12px]"
             @change="selectActiveNode(($event.target as HTMLSelectElement).value)"
           >
             <option v-for="node in orderedNodes" :key="`sel-${node.profile.id}`" :value="node.profile.id">
@@ -172,11 +173,11 @@ onUnmounted(() => {
           </select>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <!-- 0 元宝红线常驻徽章 -->
           <button
             type="button"
-            class="inline-flex items-center gap-1.5 min-h-[32px] px-2.5 rounded-full border text-[12px] font-medium cursor-pointer"
+            class="inline-flex items-center gap-1.5 min-h-[34px] px-2.5 rounded-full border text-[12px] font-medium cursor-pointer"
             :style="
               aggregatedIngotStatus.alertCount > 0
                 ? { background: 'var(--danger)', borderColor: 'var(--danger)', color: '#fff' }
@@ -193,12 +194,13 @@ onUnmounted(() => {
 
           <button
             type="button"
-            class="btn-ghost !p-1.5 lg:hidden"
+            class="btn-ghost !min-h-[36px] !min-w-[36px] !p-1.5 lg:hidden"
             :aria-label="resolvedTheme === 'dark' ? '切换浅色主题' : '切换深色主题'"
             @click="toggleQuickTheme"
           >
             <Icon :name="resolvedTheme === 'dark' ? 'sun' : 'moon'" :size="16" />
           </button>
+        </div>
         </div>
       </header>
 
