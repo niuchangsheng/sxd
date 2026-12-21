@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import RoleComparePanel from '@/components/RoleComparePanel.vue'
 import { ApiError } from '@/lib/api'
 import { formatCoins, formatNumber } from '@/lib/format'
 import {
@@ -17,9 +18,11 @@ const props = defineProps<{
   initialRoleId?: string
 }>()
 
+const viewMode = ref<'detail' | 'compare'>('detail')
 const selectedRoleId = ref('')
 const selectedPlayerRoleId = ref<number>(0)
 const loading = ref(false)
+const savingQuickSnap = ref(false)
 const loadError = ref('')
 const detail = ref<RoleDetailSnapshot | null>(null)
 const cacheStatus = ref<{
@@ -246,6 +249,25 @@ function handleSelectPartner(partner: RolePartnerSummary) {
   void fetchDetail(partner.player_role_id, false)
 }
 
+async function handleQuickSaveSnapshot() {
+  if (!selectedRoleId.value) return
+  savingQuickSnap.value = true
+  try {
+    const rec = await getClientForNode(activeNodeId.value).createRoleDetailSnapshot(
+      selectedRoleId.value,
+      {
+        player_role_id: selectedPlayerRoleId.value,
+        refresh: false,
+      },
+    )
+    pushToast(`已存档属性快照「${rec.label}」，可随时切到「属性对比」查看变化`, 'ok', 3200)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '保存属性快照失败', 'danger')
+  } finally {
+    savingQuickSnap.value = false
+  }
+}
+
 watch(
   () => [activeNodeId.value, props.initialRoleId, availableRoles.value.map((r) => r.role_id).join(',')],
   () => {
@@ -276,9 +298,85 @@ watch(
 
 <template>
   <div class="flex flex-col gap-4">
-    <!-- 顶部角色选择与刷新控制条 -->
-    <section class="surface-panel p-3.5 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2 min-w-0">
+    <!-- 顶部视图模式切换（单人详情 ⇄ 属性对比） -->
+    <section class="surface-panel p-3.5 flex flex-col gap-3">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div
+          class="inline-flex rounded-lg border p-0.5 self-start"
+          style="background: var(--bg-subtle); border-color: var(--border)"
+        >
+          <button
+            type="button"
+            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            :style="
+              viewMode === 'detail'
+                ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { background: 'transparent', color: 'var(--text-secondary)' }
+            "
+            @click="viewMode = 'detail'"
+          >
+            <Icon name="hero" :size="14" />
+            <span>单人详情</span>
+          </button>
+          <button
+            type="button"
+            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            :style="
+              viewMode === 'compare'
+                ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { background: 'transparent', color: 'var(--text-secondary)' }
+            "
+            @click="viewMode = 'compare'"
+          >
+            <Icon name="compare" :size="14" />
+            <span>属性对比</span>
+          </button>
+        </div>
+
+        <div v-if="viewMode === 'detail'" class="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            v-if="cacheBadgeLabel"
+            class="font-mono-num text-[11px] px-2 py-1 rounded-md border"
+            :style="
+              cacheStatus?.staleFallback
+                ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+                : cacheStatus?.source === 'live'
+                  ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+                  : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+            "
+            :title="cacheBadgeTitle"
+          >
+            {{ cacheBadgeLabel }}
+          </span>
+          <button
+            type="button"
+            class="btn-secondary !min-h-[34px] !px-2.5 !text-[12px]"
+            :disabled="savingQuickSnap || !detail || !selectedRoleId"
+            title="将当前展示的属性存为历史快照，便于后续在「属性对比」中追踪成长变化"
+            @click="void handleQuickSaveSnapshot()"
+          >
+            <Icon name="clock" :size="13" />
+            <span>{{ savingQuickSnap ? '存档中...' : '存快照' }}</span>
+          </button>
+          <button
+            type="button"
+            class="btn-primary !min-h-[34px] !px-3 !text-[12.5px]"
+            :disabled="loading || !selectedRoleId"
+            title="强制从游戏主服重新拉取最新数据并更新 1 天本地缓存"
+            @click="void fetchDetail(selectedPlayerRoleId, true)"
+          >
+            <Icon name="refresh" :size="14" :class="{ 'animate-spin': loading }" />
+            <span>{{ loading ? '拉取中...' : '实时刷新' }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 单人详情角色切换条 -->
+      <div
+        v-if="viewMode === 'detail'"
+        class="flex flex-wrap items-center gap-2 min-w-0 pt-2.5 border-t"
+        style="border-color: var(--border)"
+      >
         <span class="text-[12px] font-medium shrink-0" style="color: var(--text-muted)">托管角色</span>
         <div v-if="availableRoles.length > 0" class="flex flex-wrap items-center gap-1.5">
           <button
@@ -303,34 +401,17 @@ watch(
         </div>
         <span v-else class="text-[12px]" style="color: var(--text-muted)">当前节点暂无角色</span>
       </div>
-
-      <div class="flex flex-wrap items-center gap-2 shrink-0">
-        <span
-          v-if="cacheBadgeLabel"
-          class="font-mono-num text-[11px] px-2 py-1 rounded-md border"
-          :style="
-            cacheStatus?.staleFallback
-              ? { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
-              : cacheStatus?.source === 'live'
-                ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
-                : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-          "
-          :title="cacheBadgeTitle"
-        >
-          {{ cacheBadgeLabel }}
-        </span>
-        <button
-          type="button"
-          class="btn-primary !min-h-[34px] !px-3 !text-[12.5px]"
-          :disabled="loading || !selectedRoleId"
-          title="强制从游戏主服重新拉取最新数据并更新 1 天本地缓存"
-          @click="void fetchDetail(selectedPlayerRoleId, true)"
-        >
-          <Icon name="refresh" :size="14" :class="{ 'animate-spin': loading }" />
-          <span>{{ loading ? '拉取中...' : '实时刷新' }}</span>
-        </button>
-      </div>
     </section>
+
+    <!-- 属性对比模式 -->
+    <RoleComparePanel
+      v-if="viewMode === 'compare'"
+      :initial-node-id="activeNodeId"
+      :initial-role-id="selectedRoleId"
+    />
+
+    <!-- 单人详情模式 -->
+    <template v-else>
 
     <!-- 错误提示 -->
     <div
@@ -812,6 +893,7 @@ watch(
       >
         没有匹配「{{ searchText }}」的属性项，请调整搜索词或筛选条件。
       </div>
+    </template>
     </template>
   </div>
 </template>

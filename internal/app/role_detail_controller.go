@@ -36,6 +36,7 @@ type RoleDetailController struct {
 	sessions *SessionManager
 	dictRepo dictionary.Repository
 	cache    *roleInspectorCache
+	history  *roleDetailHistoryStore
 }
 
 // NewRoleDetailController 创建角色详细属性与资源总览查询控制器（默认启用 1 天本地磁盘缓存）。
@@ -59,6 +60,7 @@ func NewRoleDetailControllerWithCache(
 		sessions: sessions,
 		dictRepo: dictRepo,
 		cache:    newRoleInspectorCache(cachePath, cacheTTL),
+		history:  newRoleDetailHistoryStore(roleDetailHistoryPathFromCache(cachePath)),
 	}
 }
 
@@ -81,6 +83,9 @@ func (c *RoleDetailController) lookupActiveSession(roleID string) (*client.RoleS
 func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string, requestedPlayerRoleID int32, forceRefresh bool) (*web.RoleDetailSnapshot, error) {
 	if !forceRefresh && c.cache != nil {
 		if cached, ok := c.cache.GetDetail(roleID, requestedPlayerRoleID); ok {
+			if c.history != nil && cached.IsMainRole {
+				c.history.EnsureDailyAuto(roleID, cached)
+			}
 			return cached, nil
 		}
 	}
@@ -161,7 +166,58 @@ func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string,
 	if c.cache != nil {
 		c.cache.PutDetail(roleID, requestedPlayerRoleID, snap)
 	}
+	if c.history != nil && snap.IsMainRole {
+		c.history.EnsureDailyAuto(roleID, snap)
+	}
 	return snap, nil
+}
+
+// ListRoleDetailSnapshots 返回指定角色的所有历史属性快照（按时间倒序）。
+func (c *RoleDetailController) ListRoleDetailSnapshots(roleID string) ([]web.RoleDetailHistoryRecord, error) {
+	if strings.TrimSpace(roleID) == "" {
+		return nil, fmt.Errorf("%w: empty role_id", web.ErrInspectorRoleNotFound)
+	}
+	if c.history == nil {
+		return []web.RoleDetailHistoryRecord{}, nil
+	}
+	list := c.history.List(roleID)
+	if len(list) == 0 && c.cache != nil {
+		if cached, ok := c.cache.GetDetail(roleID, 0); ok && cached.IsMainRole {
+			c.history.EnsureDailyAuto(roleID, cached)
+			list = c.history.List(roleID)
+		}
+	}
+	return list, nil
+}
+
+// CreateRoleDetailSnapshot 采集并持久化一条手动命名的角色详细属性快照。
+func (c *RoleDetailController) CreateRoleDetailSnapshot(
+	ctx context.Context,
+	roleID string,
+	playerRoleID int32,
+	label string,
+	forceRefresh bool,
+) (*web.RoleDetailHistoryRecord, error) {
+	snap, err := c.GetRoleDetail(ctx, roleID, playerRoleID, forceRefresh)
+	if err != nil {
+		return nil, err
+	}
+	if c.history == nil {
+		return nil, fmt.Errorf("role detail history store unavailable")
+	}
+	rec := c.history.SaveManual(roleID, label, snap)
+	if rec == nil {
+		return nil, fmt.Errorf("failed to save snapshot")
+	}
+	return rec, nil
+}
+
+// DeleteRoleDetailSnapshot 删除指定角色的历史属性快照。
+func (c *RoleDetailController) DeleteRoleDetailSnapshot(roleID, snapshotID string) error {
+	if c.history == nil || !c.history.Delete(roleID, snapshotID) {
+		return fmt.Errorf("%w: snapshot %s", web.ErrInspectorRoleNotFound, snapshotID)
+	}
+	return nil
 }
 
 func resolveMainPlayerRoleID(roleList *protocol.RoleListResponse, fallback int32) int32 {

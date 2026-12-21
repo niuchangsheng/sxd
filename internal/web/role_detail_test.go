@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +113,82 @@ func TestRoleDetailAndResourcesRoutes(t *testing.T) {
 	mux.ServeHTTP(recOff, httptest.NewRequest(http.MethodGet, "/api/v1/roles/s0-test/resources", nil))
 	if recOff.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 for offline role, got %d", recOff.Code)
+	}
+}
+
+type stubRoleInspectorWithHistory struct {
+	stubRoleInspector
+	records []RoleDetailHistoryRecord
+	deleted []string
+}
+
+func (s *stubRoleInspectorWithHistory) ListRoleDetailSnapshots(roleID string) ([]RoleDetailHistoryRecord, error) {
+	return s.records, nil
+}
+
+func (s *stubRoleInspectorWithHistory) CreateRoleDetailSnapshot(_ context.Context, roleID string, playerRoleID int32, label string, forceRefresh bool) (*RoleDetailHistoryRecord, error) {
+	s.lastPRID = playerRoleID
+	s.lastRefresh = forceRefresh
+	rec := RoleDetailHistoryRecord{
+		ID:         "snap-1",
+		RoleID:     roleID,
+		Label:      label,
+		Kind:       "manual",
+		CapturedAt: "2026-12-21T23:30:00+08:00",
+		Snapshot:   s.detail,
+	}
+	s.records = append([]RoleDetailHistoryRecord{rec}, s.records...)
+	return &rec, nil
+}
+
+func (s *stubRoleInspectorWithHistory) DeleteRoleDetailSnapshot(roleID, snapshotID string) error {
+	s.deleted = append(s.deleted, roleID+":"+snapshotID)
+	return nil
+}
+
+func TestRoleDetailHistoryRoutes(t *testing.T) {
+	srv := NewServer("127.0.0.1", 0, nil, NewLogBuffer(16), "test")
+	stub := &stubRoleInspectorWithHistory{
+		stubRoleInspector: stubRoleInspector{
+			detail: &RoleDetailSnapshot{CharacterName: "测试主角.s0", Level: 185},
+		},
+	}
+	srv.SetRoleInspector(stub)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/roles/{roleID}/detail/snapshots", srv.handleRoleDetailSnapshotsList)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/detail/snapshots", srv.handleRoleDetailSnapshotCreate)
+	mux.HandleFunc("DELETE /api/v1/roles/{roleID}/detail/snapshots/{snapshotID}", srv.handleRoleDetailSnapshotDelete)
+
+	// Create
+	reqCreate := httptest.NewRequest(http.MethodPost, "/api/v1/roles/s0-test/detail/snapshots", strings.NewReader(`{"label":"换装备前","refresh":true}`))
+	recCreate := httptest.NewRecorder()
+	mux.ServeHTTP(recCreate, reqCreate)
+	if recCreate.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, body = %s", recCreate.Code, recCreate.Body.String())
+	}
+	if !stub.lastRefresh {
+		t.Fatalf("expected refresh=true")
+	}
+
+	// List
+	recList := httptest.NewRecorder()
+	mux.ServeHTTP(recList, httptest.NewRequest(http.MethodGet, "/api/v1/roles/s0-test/detail/snapshots", nil))
+	if recList.Code != http.StatusOK {
+		t.Fatalf("list status = %d", recList.Code)
+	}
+	var list []RoleDetailHistoryRecord
+	if err := json.Unmarshal(recList.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Label != "换装备前" {
+		t.Fatalf("unexpected list: %+v err=%v", list, err)
+	}
+
+	// Delete
+	recDel := httptest.NewRecorder()
+	mux.ServeHTTP(recDel, httptest.NewRequest(http.MethodDelete, "/api/v1/roles/s0-test/detail/snapshots/snap-1", nil))
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("delete status = %d", recDel.Code)
+	}
+	if len(stub.deleted) != 1 || stub.deleted[0] != "s0-test:snap-1" {
+		t.Fatalf("unexpected deleted: %+v", stub.deleted)
 	}
 }

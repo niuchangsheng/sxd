@@ -2,7 +2,9 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -165,10 +167,27 @@ type RoleResourcesSnapshot struct {
 	CacheTTLSec   int64                         `json:"cache_ttl_sec,omitempty"`
 }
 
+// RoleDetailHistoryRecord 表示持久化存储的一条角色属性历史快照（用于成长对比）。
+type RoleDetailHistoryRecord struct {
+	ID         string              `json:"id"`
+	RoleID     string              `json:"role_id"`
+	Label      string              `json:"label"`
+	Kind       string              `json:"kind"` // "auto" | "manual"
+	CapturedAt string              `json:"captured_at"`
+	Snapshot   *RoleDetailSnapshot `json:"snapshot"`
+}
+
 // RoleInspector 定义主角详细属性与资源总览的实时只读查询接口。
 type RoleInspector interface {
 	GetRoleDetail(ctx context.Context, roleID string, playerRoleID int32, forceRefresh bool) (*RoleDetailSnapshot, error)
 	GetRoleResources(ctx context.Context, roleID string, forceRefresh bool) (*RoleResourcesSnapshot, error)
+}
+
+// RoleDetailHistoryController 可选扩展接口：提供角色详细属性历史快照的列表、保存与删除。
+type RoleDetailHistoryController interface {
+	ListRoleDetailSnapshots(roleID string) ([]RoleDetailHistoryRecord, error)
+	CreateRoleDetailSnapshot(ctx context.Context, roleID string, playerRoleID int32, label string, forceRefresh bool) (*RoleDetailHistoryRecord, error)
+	DeleteRoleDetailSnapshot(roleID, snapshotID string) error
 }
 
 // SetRoleInspector 注册角色详细属性与资源总览查询控制器。
@@ -223,6 +242,77 @@ func (s *Server) handleRoleResourcesGet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleRoleDetailSnapshotsList(w http.ResponseWriter, r *http.Request) {
+	insp := s.getRoleInspector()
+	hist, ok := insp.(RoleDetailHistoryController)
+	if !ok || hist == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role detail history unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	list, err := hist.ListRoleDetailSnapshots(roleID)
+	if err != nil {
+		writeInspectorError(w, err)
+		return
+	}
+	if list == nil {
+		list = []RoleDetailHistoryRecord{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleRoleDetailSnapshotCreate(w http.ResponseWriter, r *http.Request) {
+	insp := s.getRoleInspector()
+	hist, ok := insp.(RoleDetailHistoryController)
+	if !ok || hist == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role detail history unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	var req struct {
+		Label        string `json:"label"`
+		PlayerRoleID int32  `json:"player_role_id"`
+		Refresh      bool   `json:"refresh"`
+	}
+	if r.Body != nil {
+		defer r.Body.Close()
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+	}
+	if req.PlayerRoleID < 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid player_role_id"})
+		return
+	}
+	rec, err := hist.CreateRoleDetailSnapshot(r.Context(), roleID, req.PlayerRoleID, req.Label, req.Refresh)
+	if err != nil {
+		writeInspectorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleRoleDetailSnapshotDelete(w http.ResponseWriter, r *http.Request) {
+	insp := s.getRoleInspector()
+	hist, ok := insp.(RoleDetailHistoryController)
+	if !ok || hist == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role detail history unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	snapID := strings.TrimSpace(r.PathValue("snapshotID"))
+	if snapID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "snapshot id required"})
+		return
+	}
+	if err := hist.DeleteRoleDetailSnapshot(roleID, snapID); err != nil {
+		writeInspectorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "id": snapID})
 }
 
 func isTruthyRefreshParam(r *http.Request) bool {

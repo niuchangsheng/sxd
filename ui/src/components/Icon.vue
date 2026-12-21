@@ -31,6 +31,9 @@ export type IconName =
   | 'layers'
   | 'sparkles'
   | 'info'
+  | 'compare'
+  | 'clock'
+  | 'swap'
 
 withDefaults(
   defineProps<{
@@ -213,6 +216,22 @@ withDefaults(
       <circle cx="12" cy="12" r="9" />
       <line x1="12" y1="16" x2="12" y2="12" />
       <line x1="12" y1="8" x2="12.01" y2="8" />
+    </template>
+    <template v-else-if="name === 'compare'">
+      <rect x="3" y="4" width="7" height="16" rx="1.5" />
+      <rect x="14" y="4" width="7" height="16" rx="1.5" />
+      <path d="M10 9h4" />
+      <path d="M10 15h4" />
+    </template>
+    <template v-else-if="name === 'clock'">
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="12 7 12 12 15.5 14" />
+    </template>
+    <template v-else-if="name === 'swap'">
+      <polyline points="17 2 21 6 17 10" />
+      <path d="M3 6h18" />
+      <polyline points="7 22 3 18 7 14" />
+      <path d="M21 18H3" />
     </template>
   </svg>
 </template>

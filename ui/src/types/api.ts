@@ -446,6 +446,15 @@ export interface RoleDetailSnapshot {
   cache_ttl_sec?: number
 }
 
+export interface RoleDetailHistoryRecord {
+  id: string
+  role_id: string
+  label: string
+  kind: 'auto' | 'manual' | string
+  captured_at: string
+  snapshot: RoleDetailSnapshot
+}
+
 export interface RoleResourceWallet {
   level: number
   vip: number

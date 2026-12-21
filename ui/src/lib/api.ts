@@ -5,6 +5,7 @@ import type {
   LogEntry,
   NodeProfile,
   RoleBagSnapshot,
+  RoleDetailHistoryRecord,
   RoleDetailSnapshot,
   RoleInfo,
   RoleResourcesSnapshot,
@@ -172,6 +173,39 @@ export class NodeApiClient {
       `/api/v1/roles/${encodeURIComponent(roleID)}/detail${qs}`,
       {},
       12000,
+    )
+  }
+
+  getRoleDetailSnapshots(roleID: string): Promise<RoleDetailHistoryRecord[]> {
+    return this.request<RoleDetailHistoryRecord[]>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/detail/snapshots`,
+      {},
+      10000,
+    )
+  }
+
+  createRoleDetailSnapshot(
+    roleID: string,
+    payload: { label?: string; player_role_id?: number; refresh?: boolean } = {},
+  ): Promise<RoleDetailHistoryRecord> {
+    return this.request<RoleDetailHistoryRecord>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/detail/snapshots`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      15000,
+    )
+  }
+
+  deleteRoleDetailSnapshot(
+    roleID: string,
+    snapshotID: string,
+  ): Promise<{ status: string; id: string }> {
+    return this.request<{ status: string; id: string }>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/detail/snapshots/${encodeURIComponent(snapshotID)}`,
+      { method: 'DELETE' },
+      10000,
     )
   }
 
