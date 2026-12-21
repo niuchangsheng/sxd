@@ -515,6 +515,8 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
   if (
     ev.type === 'ingot_change' ||
     ev.type === 'role_reconnect' ||
+    ev.type === 'role_paused' ||
+    ev.type === 'role_resumed' ||
     ev.type === 'cookie_updated' ||
     ev.type === 'routine_update' ||
     ev.type === 'bag_updated' ||

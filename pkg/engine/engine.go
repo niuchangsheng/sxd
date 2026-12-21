@@ -94,3 +94,23 @@ func (e *Engine) TriggerRoutine(roleID, id string) error {
 func (e *Engine) ReconnectRole(roleID string) error {
 	return e.inner.ReconnectRole(roleID)
 }
+
+// PauseRole 主动停止指定角色挂机并断开游戏连接。
+func (e *Engine) PauseRole(roleID string) error {
+	return e.inner.PauseRole(roleID)
+}
+
+// ResumeRole 恢复指定角色挂机并重新上线。
+func (e *Engine) ResumeRole(roleID string) error {
+	return e.inner.ResumeRole(roleID)
+}
+
+// PauseAllRoles 停止当前引擎内所有角色挂机。
+func (e *Engine) PauseAllRoles() int {
+	return e.inner.PauseAllRoles()
+}
+
+// ResumeAllRoles 恢复当前引擎内所有已暂停角色挂机。
+func (e *Engine) ResumeAllRoles() int {
+	return e.inner.ResumeAllRoles()
+}

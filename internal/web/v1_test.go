@@ -28,6 +28,10 @@ func (m *v1MockRoutineProvider) ApplyPreset(string, string) error         { retu
 type stubControl struct {
 	mu          sync.Mutex
 	reconnected []string
+	paused      []string
+	resumed     []string
+	pauseAllN   int
+	resumeAllN  int
 	triggered   []string
 	cookies     map[int]string
 	savedYAML   string
@@ -39,6 +43,34 @@ func (c *stubControl) ReconnectRole(roleID string) error {
 	defer c.mu.Unlock()
 	c.reconnected = append(c.reconnected, roleID)
 	return nil
+}
+
+func (c *stubControl) PauseRole(roleID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.paused = append(c.paused, roleID)
+	return nil
+}
+
+func (c *stubControl) ResumeRole(roleID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.resumed = append(c.resumed, roleID)
+	return nil
+}
+
+func (c *stubControl) PauseAllRoles() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pauseAllN++
+	return 2
+}
+
+func (c *stubControl) ResumeAllRoles() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.resumeAllN++
+	return 2
 }
 
 func (c *stubControl) TriggerRoutine(roleID, id string) error {
@@ -274,6 +306,30 @@ func TestServerV1AuthCORSControlAndSSE(t *testing.T) {
 		t.Fatalf("reconnect status = %d", res.StatusCode)
 	}
 
+	res = doAuth(http.MethodPost, "/api/v1/roles/s0-hero/pause", nil)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("pause status = %d", res.StatusCode)
+	}
+
+	res = doAuth(http.MethodPost, "/api/v1/roles/s0-hero/resume", nil)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("resume status = %d", res.StatusCode)
+	}
+
+	res = doAuth(http.MethodPost, "/api/v1/roles/pause-all", nil)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("pause-all status = %d", res.StatusCode)
+	}
+
+	res = doAuth(http.MethodPost, "/api/v1/roles/resume-all", nil)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("resume-all status = %d", res.StatusCode)
+	}
+
 	res = doAuth(http.MethodPost, "/api/v1/roles/s0-hero/routines/shop/trigger", nil)
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -290,6 +346,15 @@ func TestServerV1AuthCORSControlAndSSE(t *testing.T) {
 	defer ctrl.mu.Unlock()
 	if len(ctrl.reconnected) != 1 || ctrl.reconnected[0] != "s0-hero" {
 		t.Fatalf("reconnected = %v", ctrl.reconnected)
+	}
+	if len(ctrl.paused) != 1 || ctrl.paused[0] != "s0-hero" {
+		t.Fatalf("paused = %v", ctrl.paused)
+	}
+	if len(ctrl.resumed) != 1 || ctrl.resumed[0] != "s0-hero" {
+		t.Fatalf("resumed = %v", ctrl.resumed)
+	}
+	if ctrl.pauseAllN != 1 || ctrl.resumeAllN != 1 {
+		t.Fatalf("pauseAllN=%d resumeAllN=%d", ctrl.pauseAllN, ctrl.resumeAllN)
 	}
 	if len(ctrl.triggered) != 1 || ctrl.triggered[0] != "s0-hero:shop" {
 		t.Fatalf("triggered = %v", ctrl.triggered)

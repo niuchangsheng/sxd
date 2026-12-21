@@ -115,6 +115,30 @@ export class NodeApiClient {
     })
   }
 
+  pauseRole(roleID: string): Promise<{ status: string; role_id: string; state: string }> {
+    return this.request(`/api/v1/roles/${encodeURIComponent(roleID)}/pause`, {
+      method: 'POST',
+    })
+  }
+
+  resumeRole(roleID: string): Promise<{ status: string; role_id: string; state: string }> {
+    return this.request(`/api/v1/roles/${encodeURIComponent(roleID)}/resume`, {
+      method: 'POST',
+    })
+  }
+
+  pauseAllRoles(): Promise<{ status: string; count: number }> {
+    return this.request('/api/v1/roles/pause-all', {
+      method: 'POST',
+    })
+  }
+
+  resumeAllRoles(): Promise<{ status: string; count: number }> {
+    return this.request('/api/v1/roles/resume-all', {
+      method: 'POST',
+    })
+  }
+
   refreshRoleAttributes(roleID: string): Promise<{ status: string; role_id: string }> {
     return this.request(
       `/api/v1/roles/${encodeURIComponent(roleID)}/refresh`,
@@ -342,6 +366,8 @@ export class NodeApiClient {
       'routine_update',
       'routine_triggered',
       'role_reconnect',
+      'role_paused',
+      'role_resumed',
       'config_saved',
       'cookie_updated',
       'bag_updated',

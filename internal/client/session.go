@@ -160,7 +160,14 @@ type RoleSession struct {
 
 	state   SessionState
 	closing bool
-	stateMu sync.RWMutex
+	paused  bool
+	// pauseCtx 绑定到当前「非暂停周期」（派生自 s.ctx）；Pause 时取消以立刻中断
+	// 正在执行的例程、派生子会话、拨号与退避睡眠，Resume 时重新派生。
+	pauseCtx    context.Context
+	pauseCancel context.CancelFunc
+	// pauseOpMu 串行化外部 Pause/Resume 操作，避免停止清理与并发恢复交错。
+	pauseOpMu sync.Mutex
+	stateMu   sync.RWMutex
 	// stateCh 在每次状态迁移时关闭并替换，供 AwaitActive 无轮询地等待状态变化。
 	stateCh chan struct{}
 	// rebuildMu 串行化「主动重建会话」决策：同一时刻只允许一个调用方拆连接，
@@ -528,6 +535,10 @@ func (s *RoleSession) setState(newState SessionState) {
 	if s.state == StateClosed || (s.closing && newState != StateClosed) {
 		return
 	}
+	// 用户主动停止挂机期间，禁止状态机将状态回退为 Connecting/Authenticating/Active/Reconnecting。
+	if s.paused && newState != StateClosed && newState != StatePaused {
+		return
+	}
 	if s.state != newState {
 		s.state = newState
 		if s.stateCh != nil {
@@ -751,11 +762,14 @@ func (s *RoleSession) callInternal(ctx context.Context, req *protocol.Packet, re
 // Start 启动独立 Goroutine 驱动的网络状态机会话。
 func (s *RoleSession) Start(parentCtx context.Context) error {
 	s.stateMu.Lock()
-	if s.state != StateDisconnected {
+	if s.state != StateDisconnected && s.state != StatePaused {
 		s.stateMu.Unlock()
 		return fmt.Errorf("client: cannot start session in state %s", s.state)
 	}
 	s.ctx, s.cancel = context.WithCancel(parentCtx)
+	if !s.paused {
+		s.pauseCtx, s.pauseCancel = context.WithCancel(s.ctx)
+	}
 	// 在锁内登记 WaitGroup：与 Close 的 stateMu 临界区互斥，避免 Add 与
 	// wg.Wait 并发（Go 不允许 Wait 与计数为 0 时的 Add 并发）。
 	s.wg.Add(1)
@@ -764,6 +778,168 @@ func (s *RoleSession) Start(parentCtx context.Context) error {
 	go s.runLoop()
 
 	return nil
+}
+
+// IsPaused 返回该角色会话当前是否处于用户主动停止挂机状态。
+func (s *RoleSession) IsPaused() bool {
+	if s == nil {
+		return false
+	}
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.paused || s.state == StatePaused
+}
+
+// pauseContext 返回当前非暂停周期的上下文（供内部建连与跨服保活使用）。
+func (s *RoleSession) pauseContext() context.Context {
+	s.stateMu.RLock()
+	pCtx := s.pauseCtx
+	sCtx := s.ctx
+	s.stateMu.RUnlock()
+	if pCtx != nil {
+		return pCtx
+	}
+	if sCtx != nil {
+		return sCtx
+	}
+	return context.Background()
+}
+
+// ActiveContext 返回同时绑定到父上下文与当前非暂停周期的派生上下文。
+// 一旦调用 Pause() 或 Close()，该上下文立即取消，从而第一时间中断正在执行的例程及其派生子会话。
+func (s *RoleSession) ActiveContext(parent context.Context) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	if s == nil {
+		return ctx, cancel
+	}
+	s.stateMu.RLock()
+	pCtx := s.pauseCtx
+	stopped := s.paused || s.state == StatePaused || s.state == StateClosed || s.closing
+	s.stateMu.RUnlock()
+	if stopped {
+		cancel()
+		return ctx, cancel
+	}
+	if pCtx == nil {
+		return ctx, cancel
+	}
+	stop := context.AfterFunc(pCtx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+// Pause 主动停止该角色挂机：立即断开主服与跨服辅助连接、中断正在执行的例程，
+// 并暂停所有自动重连与调度，避免顶掉用户手动登录的游戏客户端。
+// 与 Close 不同，Pause 是可逆的，调用 Resume 后会自动换票并恢复挂机。
+func (s *RoleSession) Pause() {
+	if s == nil {
+		return
+	}
+	s.pauseOpMu.Lock()
+	defer s.pauseOpMu.Unlock()
+
+	s.stateMu.Lock()
+	if s.state == StateClosed || s.closing {
+		s.stateMu.Unlock()
+		return
+	}
+	wasPaused := s.paused
+	s.paused = true
+	pCancel := s.pauseCancel
+	s.pauseCancel = nil
+	if s.state != StatePaused {
+		s.state = StatePaused
+		if s.stateCh != nil {
+			close(s.stateCh)
+		}
+		s.stateCh = make(chan struct{})
+	}
+	s.stateMu.Unlock()
+
+	if pCancel != nil {
+		pCancel()
+	}
+	s.suspendCrossSession()
+	s.closeCurrentConn()
+	s.intentionalReconnect.Store(false)
+
+	if !wasPaused {
+		slog.Info("已停止角色挂机并断开游戏连接", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
+	}
+}
+
+// Resume 恢复处于停止挂机状态的角色会话，唤醒状态机重新换票并上线挂机。
+func (s *RoleSession) Resume() {
+	if s == nil {
+		return
+	}
+	s.pauseOpMu.Lock()
+	defer s.pauseOpMu.Unlock()
+
+	s.stateMu.Lock()
+	if s.state == StateClosed || s.closing || !s.paused {
+		s.stateMu.Unlock()
+		return
+	}
+	s.paused = false
+	if s.ctx != nil {
+		s.pauseCtx, s.pauseCancel = context.WithCancel(s.ctx)
+		s.state = StateReconnecting
+	} else {
+		s.state = StateDisconnected
+	}
+	if s.stateCh != nil {
+		close(s.stateCh)
+	}
+	s.stateCh = make(chan struct{})
+	s.stateMu.Unlock()
+
+	slog.Info("已恢复角色挂机，正在重新登录游戏服务器", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
+}
+
+func (s *RoleSession) waitWhilePaused() (context.Context, bool, bool) {
+	waited := false
+	for {
+		s.stateMu.Lock()
+		if s.state == StateClosed || s.closing || s.ctx.Err() != nil {
+			s.stateMu.Unlock()
+			s.setState(StateClosed)
+			return nil, waited, false
+		}
+		if !s.paused {
+			if s.pauseCtx == nil || s.pauseCtx.Err() != nil {
+				s.pauseCtx, s.pauseCancel = context.WithCancel(s.ctx)
+			}
+			attemptCtx := s.pauseCtx
+			s.stateMu.Unlock()
+			return attemptCtx, waited, true
+		}
+		waited = true
+		if s.state != StatePaused {
+			s.state = StatePaused
+			if s.stateCh != nil {
+				close(s.stateCh)
+			}
+			s.stateCh = make(chan struct{})
+		}
+		ch := s.stateCh
+		s.stateMu.Unlock()
+
+		s.suspendCrossSession()
+		s.closeCurrentConn()
+
+		select {
+		case <-s.ctx.Done():
+			s.setState(StateClosed)
+			return nil, waited, false
+		case <-ch:
+		}
+	}
 }
 
 // Close 主动关闭角色会话并释放全部资源。
@@ -785,9 +961,12 @@ func (s *RoleSession) Close() {
 		s.onBeforeClose()
 	}
 
+	var pCancel context.CancelFunc
 	if !alreadyClosed {
 		s.stateMu.Lock()
 		s.state = StateClosed
+		pCancel = s.pauseCancel
+		s.pauseCancel = nil
 		// 唤醒所有 AwaitActive 等待者：会话关闭必须立即返回，而不是等到 ctx 到期。
 		if s.stateCh != nil {
 			close(s.stateCh)
@@ -796,6 +975,9 @@ func (s *RoleSession) Close() {
 		s.stateMu.Unlock()
 	}
 
+	if pCancel != nil {
+		pCancel()
+	}
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -1283,7 +1465,7 @@ func (s *RoleSession) closeCurrentConn() bool {
 // 持续被静默丢弃，客户端无法在同一连接内恢复；重连可获取全新的会话上下文。
 // 重连由 runLoop 自行完成（含凭据自愈），调用方只需等待会话重新激活。
 func (s *RoleSession) ReconnectNow() {
-	if s.State() == StateClosed {
+	if st := s.State(); st == StateClosed || st == StatePaused {
 		return
 	}
 	// 先置位再关连接：读循环可能在 closeCurrentConn 返回前就报告错误，
@@ -1350,6 +1532,14 @@ func (s *RoleSession) runLoop() {
 		default:
 		}
 
+		attemptCtx, resumedFromPause, ok := s.waitWhilePaused()
+		if !ok {
+			return
+		}
+		if resumedFromPause {
+			s.reconnectAttempts = 0
+		}
+
 		// 1. 若处于重连状态且配置了自愈回调，按需换取最新平台动态凭据。
 		// 注意：普通 EOF 不应每次重连都重新 Web 登录——同一平台账号下多个角色
 		// 共用一次登录态，频繁换票会把另一角色顶下线（2026-11-21 s0/s1 实测：
@@ -1358,15 +1548,21 @@ func (s *RoleSession) runLoop() {
 		hasRefresher := s.cfg.RefreshCredentials != nil
 		s.cfgMu.RUnlock()
 		if s.State() == StateReconnecting && hasRefresher && s.shouldRefreshCredentials() {
-			if err := s.credRefreshCallMu.Lock(s.ctx); err != nil {
-				// 会话 ctx 已取消：停机流程，直接结束状态机协程。
-				s.setState(StateClosed)
-				return
+			if err := s.credRefreshCallMu.Lock(attemptCtx); err != nil {
+				if s.ctx.Err() != nil {
+					// 会话 ctx 已取消：停机流程，直接结束状态机协程。
+					s.setState(StateClosed)
+					return
+				}
+				// 被用户 Pause 中断，回到循环顶部停泊。
+				continue
 			}
-			if s.shouldRefreshCredentials() {
+			if attemptCtx.Err() == nil && s.shouldRefreshCredentials() {
 				slog.Info("正在通过自愈管道重新换取最新平台动态凭据...", "role_id", s.cfg.RoleID)
-				if rErr := s.runRefreshCredentials(s.ctx); rErr != nil {
-					slog.Warn("凭据自愈换票未成功", "role_id", s.cfg.RoleID, "error", rErr)
+				if rErr := s.runRefreshCredentials(attemptCtx); rErr != nil {
+					if attemptCtx.Err() == nil {
+						slog.Warn("凭据自愈换票未成功", "role_id", s.cfg.RoleID, "error", rErr)
+					}
 				} else {
 					s.markCredentialRefreshed()
 					cfgNow := s.snapshotConfig()
@@ -1374,6 +1570,9 @@ func (s *RoleSession) runLoop() {
 				}
 			}
 			s.credRefreshCallMu.Unlock()
+			if attemptCtx.Err() != nil {
+				continue
+			}
 		}
 
 		if s.State() != StateReconnecting {
@@ -1383,10 +1582,16 @@ func (s *RoleSession) runLoop() {
 		// （实测连续握手超时约 75 秒）。每次重连前先断开辅助连接，
 		// 新连接激活后由 cross_keepalive 或 EnsureFreshConnection 重新建立。
 		s.suspendCrossSession()
+		if attemptCtx.Err() != nil {
+			continue
+		}
 		cfgSnap := s.snapshotConfig()
-		conn, err := cfgSnap.Dialer(s.ctx, "tcp", cfgSnap.ServerAddr)
+		conn, err := cfgSnap.Dialer(attemptCtx, "tcp", cfgSnap.ServerAddr)
 		if err != nil {
-			if !s.handleConnectFailure(err) {
+			if attemptCtx.Err() != nil && s.ctx.Err() == nil {
+				continue
+			}
+			if !s.handleConnectFailure(attemptCtx, err) {
 				return
 			}
 			continue
@@ -1394,13 +1599,18 @@ func (s *RoleSession) runLoop() {
 
 		s.stateMu.RLock()
 		isClosingOrClosed := s.state == StateClosed || s.closing
+		isPaused := s.paused
 		s.stateMu.RUnlock()
 		if isClosingOrClosed {
 			_ = conn.Close()
 			return
 		}
+		if isPaused || attemptCtx.Err() != nil {
+			_ = conn.Close()
+			continue
+		}
 
-		t := newConnTransport(s.ctx, conn, s.cfg.RoleID)
+		t := newConnTransport(attemptCtx, conn, s.cfg.RoleID)
 
 		// 先切换到 Authenticating 再暴露新 transport，确保 Send() 不会在 Connecting/Reconnecting
 		// 态看到新连接。
@@ -1435,26 +1645,45 @@ func (s *RoleSession) runLoop() {
 		// 3. 执行认证握手
 		if cfgSnap.Authenticator != nil {
 			if err := cfgSnap.Authenticator(s); err != nil {
-				slog.Info("角色身份认证失败", "role_id", s.cfg.RoleID, "error", err)
 				s.closeTransport(t)
 				t.waitReadDone()
+				if attemptCtx.Err() != nil && s.ctx.Err() == nil {
+					// 认证期间被用户 Pause 中断，直接回到停泊态，不计入握手失败或退避。
+					continue
+				}
+				slog.Info("角色身份认证失败", "role_id", s.cfg.RoleID, "error", err)
 				if s.intentionalReconnect.Swap(false) {
 					s.reconnectAttempts = 0
 					s.setState(StateReconnecting)
 					// 与 runActiveSession 的主动重建路径保持一致：网关需要时间
 					// 释放旧会话，立即重拨会被 5 秒后的 EOF 踢断新握手。
-					if !s.waitIntentionalReconnectGrace() {
+					if !s.waitIntentionalReconnectGrace(attemptCtx) {
 						return
 					}
 					continue
 				}
 				s.handshakeFailures.Add(1)
 				s.recordDisconnectReason(err)
-				if !s.handleConnectFailure(err) {
+				if !s.handleConnectFailure(attemptCtx, err) {
 					return
 				}
 				continue
 			}
+		}
+
+		// 激活前最后校验：避免握手刚完成瞬间已被 Pause 或 Close 仍错切入 StateActive。
+		s.stateMu.RLock()
+		closedBeforeActive := s.state == StateClosed || s.closing || s.ctx.Err() != nil
+		pausedBeforeActive := s.paused || attemptCtx.Err() != nil
+		s.stateMu.RUnlock()
+		if closedBeforeActive || pausedBeforeActive {
+			s.closeTransport(t)
+			t.waitReadDone()
+			if closedBeforeActive {
+				s.setState(StateClosed)
+				return
+			}
+			continue
 		}
 
 		// 4. 激活会话状态
@@ -1466,7 +1695,7 @@ func (s *RoleSession) runLoop() {
 		s.dropStaleCrossSession()
 
 		// 5. 运行激活态心跳保活与异常等待
-		if !s.runActiveSession(t) {
+		if !s.runActiveSession(attemptCtx, t) {
 			return
 		}
 	}
@@ -1590,7 +1819,7 @@ func (s *RoleSession) noteConnectFailure(err error) {
 	s.credRefreshMu.Unlock()
 }
 
-func (s *RoleSession) handleConnectFailure(err error) bool {
+func (s *RoleSession) handleConnectFailure(attemptCtx context.Context, err error) bool {
 	select {
 	case <-s.ctx.Done():
 		s.setState(StateClosed)
@@ -1638,16 +1867,21 @@ func (s *RoleSession) handleConnectFailure(err error) bool {
 		"error", err,
 	)
 
+	timer := time.NewTimer(waitDuration)
+	defer timer.Stop()
 	select {
 	case <-s.ctx.Done():
 		s.setState(StateClosed)
 		return false
-	case <-time.After(waitDuration):
+	case <-attemptCtx.Done():
+		// 退避期间收到 Pause，立刻退出等待并返回顶部停泊。
+		return true
+	case <-timer.C:
 		return true
 	}
 }
 
-func (s *RoleSession) runActiveSession(t *connTransport) bool {
+func (s *RoleSession) runActiveSession(attemptCtx context.Context, t *connTransport) bool {
 	var tickCh <-chan time.Time
 	if s.cfg.HeartbeatInterval > 0 {
 		ticker := time.NewTicker(s.cfg.HeartbeatInterval)
@@ -1671,6 +1905,16 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 			s.setState(StateClosed)
 			return false
 
+		case <-attemptCtx.Done():
+			s.closeTransport(t)
+			if s.ctx.Err() != nil {
+				s.setState(StateClosed)
+				return false
+			}
+			t.waitReadDone()
+			s.suspendCrossSession()
+			return true
+
 		case <-stableTimer.C:
 			// 连接已稳定存活，重置异常重试计数
 			s.reconnectAttempts = 0
@@ -1680,26 +1924,30 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 			s.credRefreshMu.Unlock()
 
 		case err := <-t.readErrCh:
-			slog.Info("网络读取循环退出", "role_id", s.cfg.RoleID, "error", err)
 			s.closeTransport(t)
 			t.waitReadDone()
+			if attemptCtx.Err() != nil && s.ctx.Err() == nil {
+				s.suspendCrossSession()
+				return true
+			}
+			slog.Info("网络读取循环退出", "role_id", s.cfg.RoleID, "error", err)
 			// 主动重建（ReconnectNow / EnsureFreshConnection）不计入失败计数并清零旧计数；
 			// 真实网关留出短暂释放窗口，避免 0ms 立即重拨撞上旧会话未释放而被 EOF。
 			if s.intentionalReconnect.Swap(false) {
 				s.reconnectAttempts = 0
 				s.setState(StateReconnecting)
-				return s.waitIntentionalReconnectGrace()
+				return s.waitIntentionalReconnectGrace(attemptCtx)
 			}
 			s.passiveDisconnects.Add(1)
 			s.recordDisconnectReason(err)
-			return s.handleConnectFailure(err)
+			return s.handleConnectFailure(attemptCtx, err)
 
 		case <-tickCh:
 			// 半开僵尸连接检测：空闲期长时间未收到任何下行包且无在途业务请求时，
 			// 发送一次无害必回包只读探针 (0/6)，超时即判定半开连接并立即触发重连。
 			if s.cfg.StaleProbeInterval > 0 && !t.hasPending() {
 				if lastRx := s.LastRxTime(); !lastRx.IsZero() && time.Since(lastRx) >= s.cfg.StaleProbeInterval {
-					probeCtx, probeCancel := context.WithTimeout(s.ctx, s.cfg.HeartbeatTimeout)
+					probeCtx, probeCancel := context.WithTimeout(attemptCtx, s.cfg.HeartbeatTimeout)
 					_, probeErr := s.Call(
 						probeCtx,
 						protocol.BuildGetPlayerFunctionsPacket(s.LastBusinessActionID()),
@@ -1707,24 +1955,28 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 					)
 					probeCancel()
 					if probeErr != nil {
+						s.closeTransport(t)
+						t.waitReadDone()
+						if attemptCtx.Err() != nil && s.ctx.Err() == nil {
+							s.suspendCrossSession()
+							return true
+						}
 						slog.Warn("半开连接活性探针无回包，主动断开重连",
 							"role_id", s.cfg.RoleID,
 							"idle_rx", time.Since(lastRx).Round(time.Second),
 							"error", probeErr,
 						)
-						s.closeTransport(t)
-						t.waitReadDone()
 						if s.intentionalReconnect.Swap(false) {
 							s.reconnectAttempts = 0
 							s.setState(StateReconnecting)
-							return s.waitIntentionalReconnectGrace()
+							return s.waitIntentionalReconnectGrace(attemptCtx)
 						}
 						s.staleProbeTriggers.Add(1)
 						s.passiveDisconnects.Add(1)
 						s.recordDisconnectReason(ErrStaleConnection)
 						// 传入 ErrStaleConnection 而非原始 context.DeadlineExceeded，
 						// 避免被 reconnectWait 误判为「登录握手超时」而强等 20s。
-						return s.handleConnectFailure(ErrStaleConnection)
+						return s.handleConnectFailure(attemptCtx, ErrStaleConnection)
 					}
 					continue
 				}
@@ -1741,23 +1993,27 @@ func (s *RoleSession) runActiveSession(t *connTransport) bool {
 
 			heartbeat := protocol.NewPacket(s.cfg.HeartbeatActionID, nil)
 			if err := s.Send(heartbeat); err != nil {
-				slog.Warn("发送心跳失败", "role_id", s.cfg.RoleID, "error", err)
 				s.closeTransport(t)
 				t.waitReadDone()
+				if attemptCtx.Err() != nil && s.ctx.Err() == nil {
+					s.suspendCrossSession()
+					return true
+				}
+				slog.Warn("发送心跳失败", "role_id", s.cfg.RoleID, "error", err)
 				if s.intentionalReconnect.Swap(false) {
 					s.reconnectAttempts = 0
 					s.setState(StateReconnecting)
-					return s.waitIntentionalReconnectGrace()
+					return s.waitIntentionalReconnectGrace(attemptCtx)
 				}
 				s.passiveDisconnects.Add(1)
 				s.recordDisconnectReason(err)
-				return s.handleConnectFailure(err)
+				return s.handleConnectFailure(attemptCtx, err)
 			}
 		}
 	}
 }
 
-func (s *RoleSession) waitIntentionalReconnectGrace() bool {
+func (s *RoleSession) waitIntentionalReconnectGrace(attemptCtx context.Context) bool {
 	if s.isCustomDialer || intentionalReconnectGrace <= 0 {
 		return true
 	}
@@ -1767,6 +2023,8 @@ func (s *RoleSession) waitIntentionalReconnectGrace() bool {
 	case <-s.ctx.Done():
 		s.setState(StateClosed)
 		return false
+	case <-attemptCtx.Done():
+		return true
 	case <-timer.C:
 		return true
 	}

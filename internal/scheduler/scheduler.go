@@ -318,9 +318,23 @@ func (s *RoleScheduler) runLoop() {
 			continue
 		}
 
+		// 绑定当前非暂停周期上下文：一旦用户点击「停止挂机」，立即中断抖动等待与在途例程。
+		activeCtx := s.ctx
+		var cancelActive context.CancelFunc
+		if s.session != nil {
+			activeCtx, cancelActive = s.session.ActiveContext(s.ctx)
+		}
+
 		// 动作前强制注入拟人防封抖动延迟
-		if err := s.jitter.Wait(s.ctx); err != nil {
-			return
+		if err := s.jitter.Wait(activeCtx); err != nil {
+			if cancelActive != nil {
+				cancelActive()
+			}
+			if s.ctx.Err() != nil {
+				return
+			}
+			// 因用户停止挂机导致抖动等待取消，回到循环顶部等待会话恢复激活。
+			continue
 		}
 
 		startedAt := time.Now()
@@ -348,7 +362,7 @@ func (s *RoleScheduler) runLoop() {
 			probedNotOpenID int32
 			probedEndedID   int32
 		)
-		execCtx := WithDropTracker(s.ctx, s.drops)
+		execCtx := WithDropTracker(activeCtx, s.drops)
 		execCtx = WithProgressReporter(execCtx, func(p RoutineProgress) {
 			cp := p.Clone()
 			s.itemsMu.Lock()
@@ -381,6 +395,10 @@ func (s *RoleScheduler) runLoop() {
 			}
 		})
 		execErr := routine.Execute(execCtx, s.session, s.jitter)
+		if cancelActive != nil {
+			cancelActive()
+		}
+		pausedDuringRun := s.session != nil && s.session.IsPaused()
 		// 例程内部可能把「断线」当成普通查询失败而 return nil（例如
 		// IsFunctionOpen 报 session is not active 后直接跳过），Cron 任务就会
 		// 直接等到次日。这里统一兜底：返回 nil 但会话已不在激活态，按断线
@@ -435,6 +453,13 @@ func (s *RoleScheduler) runLoop() {
 					"role_id", s.roleID,
 					"routine", routineName,
 					"cooling_until", item.coolingUntil,
+				)
+			} else if pausedDuringRun && (errors.Is(execErr, context.Canceled) || errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed)) {
+				// 用户手动停止挂机中断了本轮例程：不计入失败或静默丢包，恢复挂机后尽快续跑。
+				retrySoon = true
+				slog.Info("用户停止挂机，已中断当前例程，恢复挂机后继续",
+					"role_id", s.roleID,
+					"routine", routineName,
 				)
 			} else if errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed) {
 				// 执行中途断线：本轮确实没做完（可能还有剩余次数），
@@ -602,6 +627,9 @@ func (s *RoleScheduler) runLoop() {
 					item.lastStatus = StatusNotOpen
 					item.lastReason = "未满足开放或前置条件"
 				}
+			case pausedDuringRun && (errors.Is(execErr, context.Canceled) || errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed)):
+				item.lastStatus = StatusCooling
+				item.lastReason = "已停止挂机，恢复后继续"
 			case errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed):
 				item.lastStatus = StatusCooling
 				item.lastReason = "等待会话重连后重试"

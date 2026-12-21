@@ -300,6 +300,11 @@ func (c *ConfigController) refreshAndReconnectTargets(runCtx context.Context, ta
 				"role_id", ent.info.RoleID, "error", err)
 		}
 
+		if ent.sess.IsPaused() {
+			slog.Info("Cookie 热更新已刷新凭据，但角色处于停止挂机状态，保持暂停待手动恢复",
+				"role_id", ent.info.RoleID)
+			continue
+		}
 		if ent.sess.State() == client.StateDisconnected {
 			if ent.autoLogin {
 				if startErr := ent.sess.Start(runCtx); startErr != nil {

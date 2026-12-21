@@ -20,6 +20,8 @@ const (
 	StateReconnecting
 	// StateClosed 会话主动销毁关闭，资源已全部回收
 	StateClosed
+	// StatePaused 用户主动停止挂机：已断开游戏连接并暂停自动重连与调度，可随时恢复
+	StatePaused
 )
 
 func (s SessionState) String() string {
@@ -36,6 +38,8 @@ func (s SessionState) String() string {
 		return "Reconnecting"
 	case StateClosed:
 		return "Closed"
+	case StatePaused:
+		return "Paused"
 	default:
 		return "Unknown"
 	}

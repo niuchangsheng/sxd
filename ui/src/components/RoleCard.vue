@@ -15,10 +15,13 @@ const props = defineProps<{
   role: AggregatedRole
   showNodeTag: boolean
   reconnecting?: boolean
+  pausing?: boolean
 }>()
 
 const emit = defineEmits<{
   reconnect: [nodeId: string, roleId: string]
+  pause: [nodeId: string, roleId: string]
+  resume: [nodeId: string, roleId: string]
   openBag: [nodeId: string, roleId: string]
   openDetail: [nodeId: string, roleId: string]
   openResources: [nodeId: string, roleId: string]
@@ -50,6 +53,8 @@ const townText = computed(() => {
 })
 
 const stateMeta = computed(() => formatRoleState(props.role.state))
+const isPaused = computed(() => props.role.state === 'Paused')
+const canPause = computed(() => !isPaused.value && props.role.state !== 'Closed')
 const staminaPct = computed(() => {
   const a = props.role.assets
   if (!a || !a.max_stamina || a.max_stamina <= 0) return 0
@@ -72,9 +77,9 @@ const ingotDeltaTone = computed(() => {
 
 <template>
   <article class="surface-panel p-4 flex flex-col gap-3.5 min-w-0">
-    <!-- 顶部身份栏 -->
-    <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0 flex-1">
+    <!-- 顶部身份栏（移动端自动分两行，避免挤压左侧角色信息） -->
+    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+      <div class="min-w-0 sm:flex-1">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-[16px] font-semibold tracking-tight truncate" style="color: var(--text-primary)">
             {{ displayName }}
@@ -111,8 +116,8 @@ const ingotDeltaTone = computed(() => {
         </div>
       </div>
 
-      <!-- 状态标签 + 重连 -->
-      <div class="flex items-center gap-2 shrink-0">
+      <!-- 状态标签 + 停止/恢复挂机 + 重连 -->
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
         <span
           class="inline-flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-full border"
           :style="
@@ -126,16 +131,42 @@ const ingotDeltaTone = computed(() => {
           "
         >
           <Icon
-            :name="stateMeta.tone === 'ok' ? 'check' : stateMeta.tone === 'danger' ? 'x' : 'wifi'"
+            :name="isPaused ? 'pause' : stateMeta.tone === 'ok' ? 'check' : stateMeta.tone === 'danger' ? 'x' : 'wifi'"
             :size="12"
           />
           {{ stateMeta.label }}
         </span>
 
         <button
+          v-if="isPaused"
+          type="button"
+          class="btn-primary !min-h-[32px] !px-2.5 !text-[12px]"
+          :disabled="pausing"
+          title="恢复该角色自动挂机并重新登录游戏服务器"
+          @click="emit('resume', role.nodeId, role.role_id)"
+        >
+          <Icon name="play" :size="12" />
+          <span>{{ pausing ? '恢复中...' : '恢复挂机' }}</span>
+        </button>
+
+        <button
+          v-else-if="canPause"
           type="button"
           class="btn-secondary !min-h-[32px] !px-2.5 !text-[12px]"
-          :disabled="reconnecting"
+          style="border-color: var(--warn-border); color: var(--warn)"
+          :disabled="pausing"
+          title="停止该角色挂机并断开游戏连接（不会自动重连，可安全手动上号）"
+          @click="emit('pause', role.nodeId, role.role_id)"
+        >
+          <Icon name="pause" :size="12" />
+          <span>{{ pausing ? '停止中...' : '停止挂机' }}</span>
+        </button>
+
+        <button
+          v-if="!isPaused"
+          type="button"
+          class="btn-secondary !min-h-[32px] !px-2.5 !text-[12px]"
+          :disabled="reconnecting || pausing"
           title="主动重建该角色网关连接"
           @click="emit('reconnect', role.nodeId, role.role_id)"
         >
@@ -143,6 +174,16 @@ const ingotDeltaTone = computed(() => {
           <span>重连</span>
         </button>
       </div>
+    </div>
+
+    <!-- 停止挂机状态提示条 -->
+    <div
+      v-if="isPaused"
+      class="px-3 py-2 rounded-lg border text-[12px] flex items-center gap-2"
+      style="background: var(--bg-subtle); border-color: var(--border-strong); color: var(--text-secondary)"
+    >
+      <Icon name="pause" :size="13" class="shrink-0" style="color: var(--warn)" />
+      <span>挂机已停止 · 已断开游戏连接并暂停自动重连，现在可以安全手动上号游玩；玩完点「恢复挂机」即可续挂。</span>
     </div>
 
     <!-- 核心资产网格 -->

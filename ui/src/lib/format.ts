@@ -47,6 +47,8 @@ export function formatRoleState(state: string): {
     case 'Authenticating':
     case 'Reconnecting':
       return { label: state === 'Reconnecting' ? '重连中' : '登录中', tone: 'warn' }
+    case 'Paused':
+      return { label: '已停止挂机', tone: 'muted' }
     case 'Disconnected':
       return { label: '未连接', tone: 'muted' }
     case 'Closed':

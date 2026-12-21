@@ -7,6 +7,7 @@ export interface HealthResponse {
   time: string
   roles_total: number
   roles_online: number
+  roles_paused?: number
   ingot_alert_count: number
   auth_required: boolean
 }

@@ -28,6 +28,8 @@ const emit = defineEmits<{
 const scope = ref<'all' | string>('all')
 const showAuditRecords = ref(false)
 const reconnectingMap = reactive<Record<string, boolean>>({})
+const pausingMap = reactive<Record<string, boolean>>({})
+const batchPauseBusy = ref(false)
 const bagDrawerTarget = ref<{ nodeId: string; roleId: string } | null>(null)
 const qrScanning = ref(false)
 const canNativeQrScan = computed(() => Boolean(androidInfo.value) && isAndroidQrSupported())
@@ -83,6 +85,18 @@ const totalOnlineRoles = computed(
   () => aggregatedRoles.value.filter((r) => r.state === 'Active').length,
 )
 
+const totalPausedRoles = computed(
+  () => aggregatedRoles.value.filter((r) => r.state === 'Paused').length,
+)
+
+const visibleRunningCount = computed(
+  () => visibleRoles.value.filter((r) => r.state !== 'Paused' && r.state !== 'Closed').length,
+)
+
+const visiblePausedCount = computed(
+  () => visibleRoles.value.filter((r) => r.state === 'Paused').length,
+)
+
 async function handleReconnect(nodeId: string, roleId: string) {
   const key = `${nodeId}:${roleId}`
   reconnectingMap[key] = true
@@ -94,6 +108,71 @@ async function handleReconnect(nodeId: string, roleId: string) {
     pushToast(err instanceof Error ? err.message : '重连指令失败', 'danger')
   } finally {
     reconnectingMap[key] = false
+  }
+}
+
+async function handlePauseRole(nodeId: string, roleId: string) {
+  const key = `${nodeId}:${roleId}`
+  pausingMap[key] = true
+  try {
+    await getClientForNode(nodeId).pauseRole(roleId)
+    pushToast(`已停止 ${roleId} 挂机并断开游戏连接，可安全手动上号`, 'ok', 4000)
+    await refreshNode(nodeId)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '停止挂机失败', 'danger')
+  } finally {
+    pausingMap[key] = false
+  }
+}
+
+async function handleResumeRole(nodeId: string, roleId: string) {
+  const key = `${nodeId}:${roleId}`
+  pausingMap[key] = true
+  try {
+    await getClientForNode(nodeId).resumeRole(roleId)
+    pushToast(`已恢复 ${roleId} 挂机，正在重新登录上线...`, 'ok', 3500)
+    await refreshNode(nodeId)
+    window.setTimeout(() => void refreshNode(nodeId), 2500)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '恢复挂机失败', 'danger')
+  } finally {
+    pausingMap[key] = false
+  }
+}
+
+async function handleBatchPause(action: 'pause' | 'resume') {
+  const targetNodeIds =
+    scope.value === 'all'
+      ? orderedNodes.value.filter((n) => n.status === 'online').map((n) => n.profile.id)
+      : [scope.value]
+  if (targetNodeIds.length === 0) return
+
+  batchPauseBusy.value = true
+  try {
+    let totalCount = 0
+    for (const nid of targetNodeIds) {
+      const cli = getClientForNode(nid)
+      const res = action === 'pause' ? await cli.pauseAllRoles() : await cli.resumeAllRoles()
+      totalCount += res.count || 0
+    }
+    if (action === 'pause') {
+      pushToast(`已停止当前视图 ${totalCount} 个角色挂机，可安全手动上号`, 'ok', 4000)
+    } else {
+      pushToast(`已恢复当前视图 ${totalCount} 个角色挂机，正在重新上线...`, 'ok', 3500)
+    }
+    await Promise.all(targetNodeIds.map((nid) => refreshNode(nid)))
+    if (action === 'resume') {
+      window.setTimeout(() => {
+        void Promise.all(targetNodeIds.map((nid) => refreshNode(nid)))
+      }, 2500)
+    }
+  } catch (err) {
+    pushToast(
+      err instanceof Error ? err.message : action === 'pause' ? '批量停止挂机失败' : '批量恢复挂机失败',
+      'danger',
+    )
+  } finally {
+    batchPauseBusy.value = false
   }
 }
 
@@ -149,6 +228,9 @@ function handleSelectNodeCard(nodeId: string) {
             <p class="mt-0.5 text-[12px]" style="color: var(--text-secondary)">
               已聚合 {{ onlineNodesCount }}/{{ orderedNodes.length }} 个节点 · 在线角色
               <span class="font-mono-num font-medium">{{ totalOnlineRoles }}/{{ aggregatedRoles.length }}</span>
+              <span v-if="totalPausedRoles > 0" class="font-mono-num" style="color: var(--warn)">
+                · 已停止 {{ totalPausedRoles }}
+              </span>
               · 所有角色元宝余额变动实时审计
             </p>
           </div>
@@ -283,7 +365,11 @@ function handleSelectNodeCard(nodeId: string) {
           <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px]" style="color: var(--text-muted)">
             <span class="font-mono-num truncate">{{ node.profile.baseUrl || '同源地址' }}</span>
             <span v-if="node.health" class="font-mono-num shrink-0">
-              {{ node.health.roles_online }}/{{ node.health.roles_total }} 在线 · {{ formatDuration(node.health.uptime_sec) }}
+              {{ node.health.roles_online }}/{{ node.health.roles_total }} 在线
+              <span v-if="(node.health.roles_paused || 0) > 0" style="color: var(--warn)">
+                · {{ node.health.roles_paused }} 暂停
+              </span>
+              · {{ formatDuration(node.health.uptime_sec) }}
             </span>
             <span v-else class="truncate" style="color: var(--warn)">
               {{ node.lastError || '等待首次连接' }}
@@ -295,8 +381,8 @@ function handleSelectNodeCard(nodeId: string) {
 
     <!-- 角色舰队 -->
     <section class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-[14px] font-semibold" style="color: var(--text-primary)">
             角色资产与连接状态
           </h2>
@@ -305,33 +391,57 @@ function handleSelectNodeCard(nodeId: string) {
           </span>
         </div>
 
-        <div v-if="orderedNodes.length > 1" class="flex items-center gap-1.5 text-[12px]">
+        <div class="flex flex-wrap items-center gap-1.5 text-[12px]">
           <button
+            v-if="visibleRunningCount > 0"
             type="button"
-            class="px-2.5 py-1 rounded-md border cursor-pointer"
-            :style="
-              scope === 'all'
-                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
-                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-            "
-            @click="scope = 'all'"
+            class="btn-secondary !min-h-[30px] !px-2.5 !text-[12px]"
+            style="border-color: var(--warn-border); color: var(--warn)"
+            :disabled="batchPauseBusy"
+            @click="void handleBatchPause('pause')"
           >
-            全部节点
+            <Icon name="pause" :size="12" />
+            <span>{{ visibleRoles.length > 1 ? '全部停止挂机' : '停止挂机' }}</span>
           </button>
           <button
-            v-for="node in orderedNodes"
-            :key="`filter-${node.profile.id}`"
+            v-if="visiblePausedCount > 0"
             type="button"
-            class="px-2.5 py-1 rounded-md border cursor-pointer"
-            :style="
-              scope === node.profile.id
-                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
-                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-            "
-            @click="scope = node.profile.id"
+            class="btn-primary !min-h-[30px] !px-2.5 !text-[12px]"
+            :disabled="batchPauseBusy"
+            @click="void handleBatchPause('resume')"
           >
-            {{ node.health?.node_name || node.profile.label }}
+            <Icon name="play" :size="12" />
+            <span>{{ visiblePausedCount > 1 ? '全部恢复挂机' : '恢复挂机' }}</span>
           </button>
+
+          <template v-if="orderedNodes.length > 1">
+            <button
+              type="button"
+              class="px-2.5 py-1 rounded-md border cursor-pointer"
+              :style="
+                scope === 'all'
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+              @click="scope = 'all'"
+            >
+              全部节点
+            </button>
+            <button
+              v-for="node in orderedNodes"
+              :key="`filter-${node.profile.id}`"
+              type="button"
+              class="px-2.5 py-1 rounded-md border cursor-pointer"
+              :style="
+                scope === node.profile.id
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              "
+              @click="scope = node.profile.id"
+            >
+              {{ node.health?.node_name || node.profile.label }}
+            </button>
+          </template>
         </div>
       </div>
 
@@ -342,7 +452,10 @@ function handleSelectNodeCard(nodeId: string) {
           :role="role"
           :show-node-tag="orderedNodes.length > 1"
           :reconnecting="Boolean(reconnectingMap[`${role.nodeId}:${role.role_id}`])"
+          :pausing="Boolean(pausingMap[`${role.nodeId}:${role.role_id}`])"
           @reconnect="handleReconnect"
+          @pause="handlePauseRole"
+          @resume="handleResumeRole"
           @open-bag="openBagDrawer"
           @open-detail="(nid, rid) => emit('navigate', 'hero', { nodeId: nid, roleId: rid })"
           @open-resources="(nid, rid) => emit('navigate', 'resources', { nodeId: nid, roleId: rid })"

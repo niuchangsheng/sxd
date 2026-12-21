@@ -17,7 +17,7 @@ import {
   ROUTINE_CADENCES,
   ROUTINE_CATEGORIES,
 } from '@/lib/routineTaxonomy'
-import { activeNode, activeNodeId, getClientForNode } from '@/stores/nodes'
+import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type {
   NavTab,
@@ -87,6 +87,37 @@ watch(groupBy, (mode) => {
 })
 
 const nodeRoles = computed(() => activeNode.value.roles || [])
+const pausedScopeRoles = computed(() => {
+  const list = selectedRoleId.value
+    ? nodeRoles.value.filter((r) => r.role_id === selectedRoleId.value)
+    : nodeRoles.value
+  return list.filter((r) => r.state === 'Paused')
+})
+const resumingPaused = ref(false)
+
+async function handleResumePausedRoles() {
+  if (pausedScopeRoles.value.length === 0) return
+  resumingPaused.value = true
+  try {
+    const cli = getClientForNode(activeNodeId.value)
+    if (selectedRoleId.value) {
+      await cli.resumeRole(selectedRoleId.value)
+      pushToast(`已恢复 ${roleShortLabel(selectedRoleId.value)} 挂机，正在重新上线...`, 'ok', 3500)
+    } else {
+      const res = await cli.resumeAllRoles()
+      pushToast(`已恢复当前节点 ${res.count} 个角色挂机，正在重新上线...`, 'ok', 3500)
+    }
+    await refreshNode(activeNodeId.value)
+    window.setTimeout(() => {
+      void refreshNode(activeNodeId.value)
+      void loadRoutines(true)
+    }, 2500)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '恢复挂机失败', 'danger')
+  } finally {
+    resumingPaused.value = false
+  }
+}
 
 function roleShortLabel(roleId: string): string {
   const found = nodeRoles.value.find((r) => r.role_id === roleId)
@@ -526,6 +557,36 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
 
 <template>
   <div class="flex flex-col gap-3.5">
+    <!-- 停止挂机提醒条（当前视图包含已停止挂机的角色时展示，支持一键恢复） -->
+    <div
+      v-if="pausedScopeRoles.length > 0"
+      class="rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+      style="background: var(--warn-soft); border-color: var(--warn-border)"
+    >
+      <div class="flex items-start gap-2 min-w-0 text-[12.5px]" style="color: var(--text-primary)">
+        <Icon name="pause" :size="15" class="shrink-0 mt-0.5" style="color: var(--warn)" />
+        <span>
+          <strong class="font-semibold">
+            {{
+              pausedScopeRoles.length === 1
+                ? `${roleShortLabel(pausedScopeRoles[0].role_id)} 已停止挂机`
+                : `当前有 ${pausedScopeRoles.length} 个角色已停止挂机`
+            }}
+          </strong>
+          · 调度器已暂停执行并断开游戏连接，现在可以安全手动上号游玩。
+        </span>
+      </div>
+      <button
+        type="button"
+        class="btn-primary !min-h-[32px] !px-3 !text-[12px] shrink-0 self-start sm:self-auto"
+        :disabled="resumingPaused"
+        @click="void handleResumePausedRoles()"
+      >
+        <Icon name="play" :size="12" />
+        <span>{{ resumingPaused ? '恢复中...' : '恢复挂机' }}</span>
+      </button>
+    </div>
+
     <!-- 1. 顶部「今日调度概览条」：4 种刷新节奏核心数字，点击可直达对应周期分组 -->
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
       <!-- 每日一次 -->

@@ -148,7 +148,7 @@ func (s *RoleSession) EnsureCrossSessionAlive(ctx context.Context) error {
 	}()
 
 	// 第二阶段：无锁建连（dial + 登录最长约 30s），不阻塞主服重连/关闭/观测。
-	life := s.ctx
+	life := s.pauseContext()
 	if life == nil {
 		life = ctx
 	}
@@ -286,7 +286,7 @@ func (s *RoleSession) restoreCrossKeepalive() {
 			"role_id", s.RoleID(), "conn_age", time.Since(since).Round(time.Second))
 		return
 	}
-	rCtx, cancel := context.WithTimeout(WithRoutineID(s.ctx, "cross_keepalive"), 8*time.Second)
+	rCtx, cancel := context.WithTimeout(WithRoutineID(s.pauseContext(), "cross_keepalive"), 8*time.Second)
 	defer cancel()
 	if err := s.EnsureCrossSessionAlive(rCtx); err != nil && s.ctx.Err() == nil {
 		slog.Debug("跨服业务结束后恢复常驻辅助连接未成功，交由保活例程重试",

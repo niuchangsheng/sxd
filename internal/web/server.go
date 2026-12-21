@@ -94,9 +94,13 @@ type RoleProvider interface {
 	ListRoles() []RoleInfo
 }
 
-// RoleController 角色控制接口（主动重连等写操作）。
+// RoleController 角色控制接口（主动重连、停止/恢复挂机等写操作）。
 type RoleController interface {
 	ReconnectRole(roleID string) error
+	PauseRole(roleID string) error
+	ResumeRole(roleID string) error
+	PauseAllRoles() int
+	ResumeAllRoles() int
 }
 
 // RoutineProgressItem 表示单条结构化执行明细（如单个副本扫荡、主线任务节点或商店商品）。
@@ -450,7 +454,11 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	mux.HandleFunc("GET /api/v1/roles", s.handleRoles)
+	mux.HandleFunc("POST /api/v1/roles/pause-all", s.handleRolesPauseAll)
+	mux.HandleFunc("POST /api/v1/roles/resume-all", s.handleRolesResumeAll)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/reconnect", s.handleRoleReconnect)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/pause", s.handleRolePause)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/resume", s.handleRoleResume)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/refresh", s.handleRoleRefresh)
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/bag", s.handleRoleBagGet)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/use", s.handleRoleBagUse)
@@ -528,13 +536,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	version := s.version
 	s.mu.RUnlock()
 
-	total, online := 0, 0
+	total, online, paused := 0, 0, 0
 	if rp != nil {
 		roles := rp.ListRoles()
 		total = len(roles)
 		for _, role := range roles {
 			if strings.EqualFold(role.State, "Active") {
 				online++
+			} else if strings.EqualFold(role.State, "Paused") {
+				paused++
 			}
 		}
 	}
@@ -553,6 +563,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"time":              time.Now().Format(time.RFC3339),
 		"roles_total":       total,
 		"roles_online":      online,
+		"roles_paused":      paused,
 		"ingot_alert_count": alerts,
 		"auth_required":     authReq,
 	})
@@ -600,6 +611,82 @@ func (s *Server) handleRoleReconnect(w http.ResponseWriter, r *http.Request) {
 		broker.Publish("role_reconnect", roleID, map[string]string{"role_id": roleID})
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role_id": roleID})
+}
+
+func (s *Server) handleRolePause(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	s.mu.RLock()
+	rc := s.roleController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role controller unavailable"})
+		return
+	}
+	if err := rc.PauseRole(roleID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("role_paused", roleID, map[string]string{"role_id": roleID})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role_id": roleID, "state": "Paused"})
+}
+
+func (s *Server) handleRoleResume(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("roleID")
+	s.mu.RLock()
+	rc := s.roleController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role controller unavailable"})
+		return
+	}
+	if err := rc.ResumeRole(roleID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if broker != nil {
+		broker.Publish("role_resumed", roleID, map[string]string{"role_id": roleID})
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "role_id": roleID, "state": "Reconnecting"})
+}
+
+func (s *Server) handleRolesPauseAll(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rc := s.roleController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role controller unavailable"})
+		return
+	}
+	count := rc.PauseAllRoles()
+	if broker != nil {
+		broker.Publish("role_paused", "", map[string]any{"scope": "all", "count": count})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "count": count})
+}
+
+func (s *Server) handleRolesResumeAll(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rc := s.roleController
+	broker := s.eventBroker
+	s.mu.RUnlock()
+
+	if rc == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role controller unavailable"})
+		return
+	}
+	count := rc.ResumeAllRoles()
+	if broker != nil {
+		broker.Publish("role_resumed", "", map[string]any{"scope": "all", "count": count})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "count": count})
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {

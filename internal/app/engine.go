@@ -439,6 +439,50 @@ func (e *Engine) ReconnectRole(roleID string) error {
 	return sm.ReconnectRole(roleID)
 }
 
+// PauseRole 主动停止指定角色挂机并断开游戏连接。
+func (e *Engine) PauseRole(roleID string) error {
+	e.mu.RLock()
+	sm := e.sessions
+	e.mu.RUnlock()
+	if sm == nil {
+		return fmt.Errorf("engine not started")
+	}
+	return sm.PauseRole(roleID)
+}
+
+// ResumeRole 恢复指定角色挂机并重新上线。
+func (e *Engine) ResumeRole(roleID string) error {
+	e.mu.RLock()
+	sm := e.sessions
+	e.mu.RUnlock()
+	if sm == nil {
+		return fmt.Errorf("engine not started")
+	}
+	return sm.ResumeRole(roleID)
+}
+
+// PauseAllRoles 停止本节点全部角色挂机。
+func (e *Engine) PauseAllRoles() int {
+	e.mu.RLock()
+	sm := e.sessions
+	e.mu.RUnlock()
+	if sm == nil {
+		return 0
+	}
+	return sm.PauseAllRoles()
+}
+
+// ResumeAllRoles 恢复本节点全部已暂停角色的挂机。
+func (e *Engine) ResumeAllRoles() int {
+	e.mu.RLock()
+	sm := e.sessions
+	e.mu.RUnlock()
+	if sm == nil {
+		return 0
+	}
+	return sm.ResumeAllRoles()
+}
+
 func deriveNodeName(explicit, configPath string) string {
 	if s := strings.TrimSpace(explicit); s != "" {
 		return s

@@ -171,8 +171,76 @@ func (m *SessionManager) ReconnectRole(roleID string) error {
 	if !ok || ent == nil || ent.sess == nil {
 		return fmt.Errorf("未知角色 %q", roleID)
 	}
+	if ent.sess.IsPaused() {
+		return fmt.Errorf("角色 %q 当前已停止挂机，请先点击「恢复挂机」", roleID)
+	}
 	ent.sess.ReconnectNow()
 	return nil
+}
+
+// PauseRole 主动停止指定角色挂机并断开游戏连接（不再自动重连）。
+func (m *SessionManager) PauseRole(roleID string) error {
+	m.mu.RLock()
+	ent, ok := m.byID[roleID]
+	m.mu.RUnlock()
+	if !ok || ent == nil || ent.sess == nil {
+		return fmt.Errorf("未知角色 %q", roleID)
+	}
+	ent.sess.Pause()
+	return nil
+}
+
+// ResumeRole 恢复指定角色挂机并重新上线。
+func (m *SessionManager) ResumeRole(roleID string) error {
+	m.mu.RLock()
+	ent, ok := m.byID[roleID]
+	m.mu.RUnlock()
+	if !ok || ent == nil || ent.sess == nil {
+		return fmt.Errorf("未知角色 %q", roleID)
+	}
+	ent.sess.Resume()
+	return nil
+}
+
+// PauseAllRoles 停止当前节点下所有已纳管角色的挂机并断开游戏连接，返回受影响角色数。
+func (m *SessionManager) PauseAllRoles() int {
+	m.mu.RLock()
+	sessions := make([]*client.RoleSession, 0, len(m.entries))
+	for _, ent := range m.entries {
+		if ent.sess != nil {
+			sessions = append(sessions, ent.sess)
+		}
+	}
+	m.mu.RUnlock()
+	count := 0
+	for _, sess := range sessions {
+		if sess.State() == client.StateClosed {
+			continue
+		}
+		sess.Pause()
+		count++
+	}
+	return count
+}
+
+// ResumeAllRoles 恢复当前节点下所有处于停止挂机状态的角色，返回恢复的角色数。
+func (m *SessionManager) ResumeAllRoles() int {
+	m.mu.RLock()
+	sessions := make([]*client.RoleSession, 0, len(m.entries))
+	for _, ent := range m.entries {
+		if ent.sess != nil {
+			sessions = append(sessions, ent.sess)
+		}
+	}
+	m.mu.RUnlock()
+	count := 0
+	for _, sess := range sessions {
+		if sess.IsPaused() {
+			sess.Resume()
+			count++
+		}
+	}
+	return count
 }
 
 // NotifyNetworkChanged 向所有活跃角色会话广播底层网络切换事件。
