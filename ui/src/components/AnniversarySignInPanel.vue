@@ -39,7 +39,7 @@ const draftAwards = reactive<Record<string, number>>({
 })
 
 watch(
-  () => [props.focusedRoleId, props.roles.map((r) => r.role_id).join(',')],
+  [() => props.focusedRoleId, () => props.roles.map((r) => r.role_id).join(',')],
   () => {
     if (props.focusedRoleId && props.roles.some((r) => r.role_id === props.focusedRoleId)) {
       selectedRoleId.value = props.focusedRoleId
@@ -86,8 +86,10 @@ async function fetchSnapshot() {
 }
 
 watch(
-  () => [selectedRoleId.value, activeNodeId.value],
-  () => {
+  [() => selectedRoleId.value, () => activeNodeId.value],
+  ([nextRole, nextNode], prev) => {
+    if (prev && prev[0] === nextRole && prev[1] === nextNode) return
+    if (!nextRole) return
     void fetchSnapshot()
   },
   { immediate: true },

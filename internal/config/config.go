@@ -159,6 +159,7 @@ type SchedulerConfig struct {
 	PhantomGemLottery    PhantomGemLotteryConfig     `yaml:"phantom_gem_lottery"`
 	ShuilingInvitation   ShuilingInvitationConfig    `yaml:"shuiling_invitation"`
 	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in"`
+	ThreeWorld           ThreeWorldConfig            `yaml:"three_world"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -448,6 +449,76 @@ func (c AnniversarySignInConfig) TierItemID(awardType int8) int32 {
 	}
 }
 
+// 三界修炼自动修炼优先级策略常量。
+const (
+	ThreeWorldModeMaxElements = "max_elements" // 自动按五行总数和最高动态重排 Top 3（默认）
+	ThreeWorldModeManual      = "manual"       // 按 manual_towns 固定 3 档同步
+	ThreeWorldModeOff         = "off"          // 不修改游戏内已保存的自动修炼优先级
+)
+
+// ThreeWorldConfig 三界修炼 / 人界自动修炼策略配置 (scheduler.three_world, Mod 529/531)。
+// 严守 0 元宝红线（绝不调用 531/15 元宝加速）。
+type ThreeWorldConfig struct {
+	// AutoPriorityMode 自动修炼 3 优先级管理模式：
+	//   - "max_elements"（默认）：每次调度/跨日新区域解锁时自动选出五行总数和最高的 3 座已解锁城镇并同步 531/28；
+	//   - "manual"：使用 ManualTowns 指定的 1~3 座城镇顺序同步 531/28；
+	//   - "off"：保持游戏内原有优先级配置不做改动。
+	AutoPriorityMode string `yaml:"auto_priority_mode,omitempty"`
+	// PreferElement 可选：五行总数和相同时优先偏向的单一元素（"" / "jin" / "mu" / "shui" / "huo" / "tu"）。
+	PreferElement string `yaml:"prefer_element,omitempty"`
+	// ManualTowns 当 auto_priority_mode="manual" 时使用的城镇 ID 优先级列表（最多 3 项，按 1/2/3 顺位）。
+	ManualTowns []int32 `yaml:"manual_towns,omitempty"`
+	// FallbackWhenFull 当 3 档优先城镇全部满房 (ROOM_FULL) 时，是否自动顺延尝试其余已解锁城镇中五行总和最高者（默认 true）。
+	FallbackWhenFull *bool `yaml:"fallback_when_full,omitempty"`
+}
+
+// NormalizeThreeWorldMode 规范化三界修炼优先级模式。
+func NormalizeThreeWorldMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", ThreeWorldModeMaxElements:
+		return ThreeWorldModeMaxElements, true
+	case ThreeWorldModeManual:
+		return ThreeWorldModeManual, true
+	case ThreeWorldModeOff:
+		return ThreeWorldModeOff, true
+	default:
+		return "", false
+	}
+}
+
+// EffectiveMode 返回归一化后的三界自动修炼优先级模式。
+func (c ThreeWorldConfig) EffectiveMode() string {
+	if m, ok := NormalizeThreeWorldMode(c.AutoPriorityMode); ok {
+		return m
+	}
+	return ThreeWorldModeMaxElements
+}
+
+// EffectivePreferElement 返回归一化后的五行偏向元素（"" 或 jin/mu/shui/huo/tu）。
+func (c ThreeWorldConfig) EffectivePreferElement() string {
+	return protocol.NormalizeThreeWorldElement(c.PreferElement)
+}
+
+// EffectiveFallbackWhenFull 返回 3 档满房时是否允许顺延尝试其他已解锁城镇（默认 true）。
+func (c ThreeWorldConfig) EffectiveFallbackWhenFull() bool {
+	if c.FallbackWhenFull == nil {
+		return true
+	}
+	return *c.FallbackWhenFull
+}
+
+func validateThreeWorldConfig(prefix string, c ThreeWorldConfig) error {
+	if _, ok := NormalizeThreeWorldMode(c.AutoPriorityMode); !ok {
+		return fmt.Errorf("config: invalid %s.auto_priority_mode %q (支持: %s / %s / %s)",
+			prefix, c.AutoPriorityMode, ThreeWorldModeMaxElements, ThreeWorldModeManual, ThreeWorldModeOff)
+	}
+	if strings.TrimSpace(c.PreferElement) != "" && protocol.NormalizeThreeWorldElement(c.PreferElement) == "" {
+		return fmt.Errorf("config: invalid %s.prefer_element %q (支持: jin / mu / shui / huo / tu)",
+			prefix, c.PreferElement)
+	}
+	return nil
+}
+
 // ShopConfig 通用商店自动购买配置 (scheduler.shop)。
 // 运行时遍历角色有权限的全部商店页签，按统一 Items 清单叠加 currency_mode 与 0 元宝红线过滤，按库存全量购买。
 type ShopConfig struct {
@@ -681,6 +752,9 @@ func LoadBytes(data []byte) (*Config, error) {
 	if err := validateShopConfig("scheduler.shop", cfg.Scheduler.Shop); err != nil {
 		return nil, err
 	}
+	if err := validateThreeWorldConfig("scheduler.three_world", cfg.Scheduler.ThreeWorld); err != nil {
+		return nil, err
+	}
 
 	// 预校验所有区服覆盖，避免运行期才发现覆盖节点非法。
 	for serverID := range cfg.Scheduler.ServerOverrides {
@@ -704,6 +778,12 @@ func LoadBytes(data []byte) (*Config, error) {
 		if err := validateShopConfig(
 			fmt.Sprintf("server_overrides[%s].shop", serverID),
 			eff.Shop,
+		); err != nil {
+			return nil, err
+		}
+		if err := validateThreeWorldConfig(
+			fmt.Sprintf("server_overrides[%s].three_world", serverID),
+			eff.ThreeWorld,
 		); err != nil {
 			return nil, err
 		}
@@ -838,6 +918,16 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 	}
 	if sc.ShuilingInvitation.ReserveYellowJade < 0 {
 		sc.ShuilingInvitation.ReserveYellowJade = 0
+	}
+
+	// 三界修炼自动修炼默认按五行总数和动态选 Top 3，且 3 档满房时允许顺延尝试其他已解锁高产区。
+	if mode, ok := NormalizeThreeWorldMode(sc.ThreeWorld.AutoPriorityMode); ok {
+		sc.ThreeWorld.AutoPriorityMode = mode
+	}
+	sc.ThreeWorld.PreferElement = protocol.NormalizeThreeWorldElement(sc.ThreeWorld.PreferElement)
+	if sc.ThreeWorld.FallbackWhenFull == nil {
+		fb := true
+		sc.ThreeWorld.FallbackWhenFull = &fb
 	}
 
 	// 兼容旧版玩法开关名 daoyuan_shop / daoyuan_vip_shop -> shop。

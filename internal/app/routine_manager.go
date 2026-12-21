@@ -26,6 +26,7 @@ type roleRoutineState struct {
 	shopSig     string
 	shuilingSig    string
 	anniversarySig string
+	threeWorldSig  string
 }
 
 // RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
@@ -100,6 +101,7 @@ func (rm *RoutineManager) SetInitialConfig(cfg *config.Config) {
 		st.shopSig = shopConfigSignature(eff)
 		st.shuilingSig = shuilingConfigSignature(eff)
 		st.anniversarySig = anniversarySignInConfigSignature(eff)
+		st.threeWorldSig = threeWorldConfigSignature(eff)
 	}
 }
 
@@ -153,10 +155,13 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 		shuilingChanged := st.shuilingSig == "" || st.shuilingSig != newShuilingSig
 		newAnnivSig := anniversarySignInConfigSignature(eff)
 		annivChanged := st.anniversarySig == "" || st.anniversarySig != newAnnivSig
+		newThreeWorldSig := threeWorldConfigSignature(eff)
+		threeWorldChanged := st.threeWorldSig == "" || st.threeWorldSig != newThreeWorldSig
 		st.factory = newFactory
 		st.shopSig = newShopSig
 		st.shuilingSig = newShuilingSig
 		st.anniversarySig = newAnnivSig
+		st.threeWorldSig = newThreeWorldSig
 
 		for _, d := range defs {
 			wantEnabled := d.DefaultOn
@@ -168,7 +173,8 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 					if rt := newFactory.CreateRoutine(d.ID); rt != nil {
 						resetCooldown := (wantEnabled && d.ID == "shop" && shopChanged) ||
 							(wantEnabled && d.ID == "shuiling_invitation" && shuilingChanged) ||
-							(wantEnabled && d.ID == "anniversary_sign_in" && annivChanged)
+							(wantEnabled && d.ID == "anniversary_sign_in" && annivChanged) ||
+							(wantEnabled && d.ID == "three_world" && threeWorldChanged)
 						st.sched.ReplaceRoutine(rt, resetCooldown)
 					}
 				}
@@ -208,6 +214,25 @@ func anniversarySignInConfigSignature(eff config.SchedulerConfig) string {
 	return fmt.Sprintf("%t|%d|%d|%d|%d|%d",
 		c.AutoStart, c.ScrapItemID, c.Tier1ItemID, c.Tier2ItemID, c.Tier3ItemID, c.Tier4ItemID,
 	)
+}
+
+func threeWorldConfigSignature(eff config.SchedulerConfig) string {
+	c := eff.ThreeWorld
+	var b strings.Builder
+	b.WriteString(c.EffectiveMode())
+	b.WriteByte('|')
+	b.WriteString(c.EffectivePreferElement())
+	b.WriteByte('|')
+	if c.EffectiveFallbackWhenFull() {
+		b.WriteByte('1')
+	} else {
+		b.WriteByte('0')
+	}
+	b.WriteByte('|')
+	for _, tid := range c.ManualTowns {
+		fmt.Fprintf(&b, "%d,", tid)
+	}
+	return b.String()
 }
 
 func shuilingConfigSignature(eff config.SchedulerConfig) string {

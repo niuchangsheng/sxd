@@ -5,6 +5,7 @@
 package routines
 
 import (
+	"sxd-pie-ng/internal/config"
 	"sxd-pie-ng/internal/dictionary"
 	"sxd-pie-ng/internal/qa"
 	"sxd-pie-ng/internal/routines/daily"
@@ -43,7 +44,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "god_bless", Name: "跨服天神赐福", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领用跨服天神赐福增益点数", DefaultOn: true},
 		{ID: "partner_practice", Name: "幻境修炼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "开始/结算幻境修炼免费收益 (不加速、不雇佣)", DefaultOn: true},
 		{ID: "fairyland_dispatch", Name: "宠物仙域游历", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "免费派遣宠物游历并领取任务奖励 (不买礼包)", DefaultOn: true},
-		{ID: "three_world", Name: "三界修炼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "人界修炼开始/结算 (不使用加速)", DefaultOn: true},
+		{ID: "three_world", Name: "三界修炼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "人界修炼自动重排五行总和最高 3 优先级、跨服进房与结算 (0 元宝，不使用加速)", DefaultOn: true},
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
@@ -206,6 +207,7 @@ type RegistryFactory struct {
 	shopCfg              daily.ShopConfig
 	shuilingCfg          daily.ShuilingInvitationConfig
 	anniversarySignInCfg daily.AnniversarySignInConfig
+	threeWorldCfg        config.ThreeWorldConfig
 	coinOnly             bool
 }
 
@@ -331,6 +333,11 @@ func (f *RegistryFactory) SetAnniversarySignInConfig(cfg daily.AnniversarySignIn
 	f.anniversarySignInCfg = cfg
 }
 
+// SetThreeWorldConfig 设置三界修炼自动修炼 3 优先级策略配置。
+func (f *RegistryFactory) SetThreeWorldConfig(cfg config.ThreeWorldConfig) {
+	f.threeWorldCfg = cfg
+}
+
 // SetShopConfig 设置通用商店自动购买配置。
 func (f *RegistryFactory) SetShopConfig(cfg daily.ShopConfig) {
 	if cfg.DictRepo == nil {
@@ -418,7 +425,7 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 	case "fairyland_dispatch":
 		return daily.NewFairylandDispatchRoutine()
 	case "three_world":
-		return daily.NewThreeWorldRoutine()
+		return daily.NewThreeWorldRoutineWithConfig(f.threeWorldCfg)
 	case "shop":
 		cfg := f.shopCfg
 		if cfg.AllowCoin == nil && cfg.AllowDaoYuan == nil && cfg.AllowYellowJade == nil && cfg.AllowHonor == nil && cfg.AllowSixvsixScore == nil && cfg.AllowShengHun == nil && cfg.AllowAbyssScore == nil && cfg.AllowDragonCoin == nil && cfg.AllowShanhaiStone == nil && cfg.AllowArenaExploit == nil && cfg.AllowUnionContribute == nil {

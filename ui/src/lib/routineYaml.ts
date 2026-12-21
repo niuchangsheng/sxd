@@ -253,3 +253,118 @@ export function applyAnniversarySignInConfig(
   doc.setIn([...basePath, 'tier4_item_id'], Math.max(0, Math.floor(cfg.tier4ItemId || 0)))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }
+
+export interface ThreeWorldYamlConfig {
+  autoPriorityMode: 'max_elements' | 'manual' | 'off'
+  preferElement: '' | 'jin' | 'mu' | 'shui' | 'huo' | 'tu'
+  manualTowns: number[]
+  fallbackWhenFull: boolean
+  inherited: boolean
+}
+
+function asThreeWorldMode(v: unknown): 'max_elements' | 'manual' | 'off' | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (s === 'max_elements' || s === 'manual' || s === 'off') return s
+  return null
+}
+
+function asThreeWorldElem(v: unknown): '' | 'jin' | 'mu' | 'shui' | 'huo' | 'tu' | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (s === '' || s === 'jin' || s === 'mu' || s === 'shui' || s === 'huo' || s === 'tu') {
+    return s
+  }
+  return null
+}
+
+function asIntArray(v: unknown): number[] | null {
+  if (!Array.isArray(v)) return null
+  const out: number[] = []
+  const seen = new Set<number>()
+  for (const item of v) {
+    const n = asInt(item)
+    if (n !== null && n > 0 && !seen.has(n)) {
+      seen.add(n)
+      out.push(n)
+      if (out.length >= 3) break
+    }
+  }
+  return out
+}
+
+export function extractThreeWorldConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): ThreeWorldYamlConfig {
+  const fallback: ThreeWorldYamlConfig = {
+    autoPriorityMode: 'max_elements',
+    preferElement: '',
+    manualTowns: [],
+    fallbackWhenFull: true,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.three_world)
+
+    const base: ThreeWorldYamlConfig = {
+      autoPriorityMode: asThreeWorldMode(g.auto_priority_mode) ?? 'max_elements',
+      preferElement: asThreeWorldElem(g.prefer_element) ?? '',
+      manualTowns: asIntArray(g.manual_towns) ?? [],
+      fallbackWhenFull: asBool(g.fallback_when_full) ?? true,
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovTw = asObj(ov.three_world)
+    const hasOverride =
+      asThreeWorldMode(ovTw.auto_priority_mode) !== null ||
+      asThreeWorldElem(ovTw.prefer_element) !== null ||
+      asIntArray(ovTw.manual_towns) !== null ||
+      asBool(ovTw.fallback_when_full) !== null
+
+    return {
+      autoPriorityMode: asThreeWorldMode(ovTw.auto_priority_mode) ?? base.autoPriorityMode,
+      preferElement: asThreeWorldElem(ovTw.prefer_element) ?? base.preferElement,
+      manualTowns: asIntArray(ovTw.manual_towns) ?? [...base.manualTowns],
+      fallbackWhenFull: asBool(ovTw.fallback_when_full) ?? base.fallbackWhenFull,
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyThreeWorldConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<ThreeWorldYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'three_world']
+    : ['scheduler', 'three_world']
+
+  const cleanTowns: number[] = []
+  const seen = new Set<number>()
+  for (const tid of cfg.manualTowns || []) {
+    const n = Math.floor(Number(tid) || 0)
+    if (n > 0 && !seen.has(n)) {
+      seen.add(n)
+      cleanTowns.push(n)
+      if (cleanTowns.length >= 3) break
+    }
+  }
+
+  doc.setIn([...basePath, 'auto_priority_mode'], cfg.autoPriorityMode || 'max_elements')
+  doc.setIn([...basePath, 'prefer_element'], cfg.preferElement || '')
+  doc.setIn([...basePath, 'fallback_when_full'], Boolean(cfg.fallbackWhenFull))
+  doc.setIn([...basePath, 'manual_towns'], cleanTowns)
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}

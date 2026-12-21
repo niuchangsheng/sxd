@@ -149,6 +149,13 @@ watch([activeNodeId, selectedRoleId], () => {
   void loadRoutines()
 })
 
+watch(selectedRoutineId, (id, prev) => {
+  // 关闭详情抽屉后立即静默同步一次最新状态
+  if (id === null && prev !== null) {
+    void loadRoutines(true)
+  }
+})
+
 onMounted(() => {
   if (
     selectedRoleId.value &&
@@ -159,6 +166,8 @@ onMounted(() => {
   void loadRoutines()
   autoRefreshTimer = setInterval(() => {
     if (typeof document !== 'undefined' && document.hidden) return
+    // 打开详情配置抽屉期间暂停自动刷新，避免影响用户手动配置
+    if (selectedRoutineId.value !== null) return
     void loadRoutines(true)
   }, 12000)
 })

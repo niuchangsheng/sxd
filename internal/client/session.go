@@ -223,6 +223,13 @@ type RoleSession struct {
 	// 否则会阻塞主服重连（suspendCrossSession）、Close 与 /api/roles 观测。
 	crossBuilding bool
 
+	// twMu 保护常驻三界跨服会话 (Mod 529/531)：实测三界跨服 TCP 断开会被服务端立刻移出修炼房间，
+	// 因此对齐官方 ThreeWorldController.checkLogin 保持单条常驻连接并复用于例程与控制台查询。
+	twMu        sync.Mutex
+	twSession   *RoleSession
+	twFieldID   int32
+	twParentGen uint64
+
 	// knownGoodTownID 缓存主服 EnterTown 返回 code=0 的有效城镇地图 ID。
 	knownGoodTownID atomic.Int32
 
@@ -1006,6 +1013,7 @@ func (s *RoleSession) finalize() {
 			// 期间不应阻塞父会话的跨服会话查询与重建。
 			cs.Close()
 		}
+		s.closeThreeWorldSession()
 
 		s.closeCurrentConn()
 		slog.Info("角色会话已安全关闭", "role_id", s.cfg.RoleID, "role_name", s.cfg.RoleName)
@@ -1693,6 +1701,7 @@ func (s *RoleSession) runLoop() {
 		// 保留到下一次被动断线会把后者误判为主动重建。
 		s.intentionalReconnect.Store(false)
 		s.dropStaleCrossSession()
+		s.dropStaleThreeWorldSession()
 
 		// 5. 运行激活态心跳保活与异常等待
 		if !s.runActiveSession(attemptCtx, t) {

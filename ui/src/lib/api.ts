@@ -15,6 +15,10 @@ import type {
   SanitizedConfig,
   ServerEvent,
   ShopItemInfo,
+  ThreeWorldActionResult,
+  ThreeWorldElementKey,
+  ThreeWorldSaveRequest,
+  ThreeWorldSnapshot,
   XindongCaptchaChallenge,
   XindongQQQRChallenge,
   XindongQQQRPollResponse,
@@ -249,6 +253,32 @@ export class NodeApiClient {
       {
         method: 'POST',
         body: JSON.stringify({ awards, start }),
+      },
+      20000,
+    )
+  }
+
+  getRoleThreeWorld(
+    roleID: string,
+    preferElement: ThreeWorldElementKey = '',
+  ): Promise<ThreeWorldSnapshot> {
+    const qs = preferElement ? `?prefer_element=${encodeURIComponent(preferElement)}` : ''
+    return this.request<ThreeWorldSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/three-world${qs}`,
+      {},
+      15000,
+    )
+  }
+
+  setRoleThreeWorldAutoPractice(
+    roleID: string,
+    payload: ThreeWorldSaveRequest,
+  ): Promise<ThreeWorldActionResult> {
+    return this.request<ThreeWorldActionResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/three-world/auto-practice`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
       },
       20000,
     )

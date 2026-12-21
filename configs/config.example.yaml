@@ -357,6 +357,17 @@ scheduler:
   # 开启前需先设置 4 档自选奖励（1=顶级 2=高级 3=中级 4=初级）及累签伙伴碎片（若有）。
   # 安全防误锁：auto_start 默认 false（仅展示状态，由你在前端抽屉手动选奖并确认开启）；
   # 若需多号按 YAML 自动配置并开启，必须显式填齐 tier1~tier4（及 scrap_item_id）并把 auto_start 设为 true。
+  # 三界修炼 / 人界自动修炼 3 优先级策略 (Mod 529/531，0 元宝红线，绝不加速)
+  # auto_priority_mode:
+  #   - max_elements (默认): 每次调度及每日 00:05 新区域解锁后自动按五行总数和重排 Top 3 并同步 531/28
+  #   - manual: 按 manual_towns 指定的 1~3 座城镇顺序同步
+  #   - off: 不修改游戏内原有优先级
+  three_world:
+    auto_priority_mode: max_elements
+    prefer_element: ""              # 可选同总和偏向元素: "" / jin / mu / shui / huo / tu
+    fallback_when_full: true        # 3 档全满房时顺延尝试其他已解锁高产区
+    manual_towns: []                # 仅 manual 模式生效，例如 [131, 141, 142]
+
   anniversary_sign_in:
     auto_start: false
     scrap_item_id: 0

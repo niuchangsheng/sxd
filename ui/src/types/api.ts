@@ -572,3 +572,65 @@ export interface AnniversaryActionResult {
   message: string
   snapshot?: AnniversarySignInSnapshot
 }
+
+export type ThreeWorldPriorityMode = 'max_elements' | 'manual' | 'off'
+export type ThreeWorldElementKey = '' | 'jin' | 'mu' | 'shui' | 'huo' | 'tu'
+
+export interface ThreeWorldTown {
+  town_id: number
+  name: string
+  tier_name: string
+  town_type: number
+  room_num: number
+  room_limit: number
+  capacity: number
+  jin: number
+  mu: number
+  shui: number
+  huo: number
+  tu: number
+  element_sum: number
+  elements_text: string
+  is_unlock: boolean
+  seq: number
+  recommended_rank: number
+}
+
+export interface ThreeWorldSnapshot {
+  role_id: string
+  character_name?: string
+  function_open: boolean
+  open: boolean
+  status: number
+  status_text: string
+  field_id: number
+  next_time: number
+  next_time_text?: string
+  next_refine: number
+  next_refine_text?: string
+  current_town_id: number
+  current_town_name?: string
+  current_room_id: number
+  refine_times: number
+  refine_max: number
+  week_num: number
+  week_max: number
+  current_priorities: number[]
+  recommended_priorities: number[]
+  towns: ThreeWorldTown[]
+  catalog: ThreeWorldTown[]
+  synced_at: string
+}
+
+export interface ThreeWorldSaveRequest {
+  mode: 'auto' | 'manual'
+  prefer_element?: ThreeWorldElementKey
+  town_ids?: number[]
+  trigger_now?: boolean
+}
+
+export interface ThreeWorldActionResult {
+  ok: boolean
+  message: string
+  snapshot?: ThreeWorldSnapshot
+}

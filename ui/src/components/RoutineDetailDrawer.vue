@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AnniversarySignInPanel from '@/components/AnniversarySignInPanel.vue'
 import Icon from '@/components/Icon.vue'
 import ShuilingGiftConfig, { type ShuilingLiveItemInfo } from '@/components/ShuilingGiftConfig.vue'
+import ThreeWorldPanel from '@/components/ThreeWorldPanel.vue'
 import {
   getCadenceMeta,
   getCategoryMeta,
@@ -21,10 +22,13 @@ import {
   applyAnniversarySignInConfig,
   applyDungeonQuestConfig,
   applyDungeonSweepConfig,
+  applyThreeWorldConfig,
   extractAnniversarySignInConfig,
   extractDungeonQuestConfig,
   extractDungeonSweepConfig,
+  extractThreeWorldConfig,
   type AnniversarySignInYamlConfig,
+  type ThreeWorldYamlConfig,
 } from '@/lib/routineYaml'
 import {
   ALL_ALLOWED_CURRENCIES,
@@ -109,6 +113,15 @@ const annivYamlCfg = ref<AnniversarySignInYamlConfig>({
   inherited: false,
 })
 
+// three_world (三界修炼自动修炼 3 优先级) YAML 策略字段
+const twYamlCfg = ref<ThreeWorldYamlConfig>({
+  autoPriorityMode: 'max_elements',
+  preferElement: '',
+  manualTowns: [],
+  fallbackWhenFull: true,
+  inherited: false,
+})
+
 const hasInlineConfig = computed(() => {
   const id = props.routine?.id
   return (
@@ -116,7 +129,8 @@ const hasInlineConfig = computed(() => {
     id === 'dungeon' ||
     id === 'dungeon_sweep' ||
     id === 'shuiling_invitation' ||
-    id === 'anniversary_sign_in'
+    id === 'anniversary_sign_in' ||
+    id === 'three_world'
   )
 })
 
@@ -132,11 +146,16 @@ function roleServerId(roleId: string): string {
   return found?.server_id || ''
 }
 
-// 同步当前聚焦的角色
+// 仅在打开或切换至不同玩法时初始化聚焦视角并加载 YAML 配置，避免后台刷新清空手动草稿
 watch(
-  () => [props.routine?.id, props.selectedRoleId, props.roles.length],
-  () => {
-    if (!props.routine) return
+  () => props.routine?.id ?? '',
+  (newId, oldId) => {
+    if (!newId) {
+      configLoaded.value = false
+      configError.value = ''
+      return
+    }
+    if (newId === oldId) return
     if (props.selectedRoleId) {
       focusedRoleId.value = props.selectedRoleId
     } else if (props.roles.length === 1) {
@@ -148,14 +167,38 @@ watch(
       focusedRoleId.value = ''
     }
     itemFilter.value = 'all'
+    configLoaded.value = false
+    configError.value = ''
     if (hasInlineConfig.value) {
       void loadConfigForDrawer()
-    } else {
-      configLoaded.value = false
-      configError.value = ''
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.selectedRoleId,
+  (val) => {
+    if (!props.routine) return
+    if (val) {
+      focusedRoleId.value = val
+    }
+  },
+)
+
+watch(
+  () => props.roles.map((r) => r.role_id).join(','),
+  () => {
+    if (!props.routine) return
+    if (!focusedRoleId.value && props.roles.length === 1) {
+      focusedRoleId.value = props.roles[0].role_id
+    } else if (
+      focusedRoleId.value &&
+      !props.roles.some((r) => r.role_id === focusedRoleId.value)
+    ) {
+      focusedRoleId.value = props.roles.length === 1 ? props.roles[0].role_id : ''
+    }
+  },
 )
 
 const activeScopeServerId = computed(() =>
@@ -256,11 +299,13 @@ function syncFieldsFromYaml() {
     slInherited.value = Boolean(sid) && scope.inherited
   } else if (id === 'anniversary_sign_in') {
     annivYamlCfg.value = extractAnniversarySignInConfig(rawYaml.value, sid)
+  } else if (id === 'three_world') {
+    twYamlCfg.value = extractThreeWorldConfig(rawYaml.value, sid)
   }
 }
 
-watch(activeScopeServerId, () => {
-  if (configLoaded.value) {
+watch(activeScopeServerId, (newSid, oldSid) => {
+  if (configLoaded.value && newSid !== oldSid) {
     syncFieldsFromYaml()
   }
 })
@@ -309,6 +354,8 @@ async function saveInlineConfig() {
       })
     } else if (props.routine.id === 'anniversary_sign_in') {
       nextYaml = applyAnniversarySignInConfig(rawYaml.value, sid, annivYamlCfg.value)
+    } else if (props.routine.id === 'three_world') {
+      nextYaml = applyThreeWorldConfig(rawYaml.value, sid, twYamlCfg.value)
     }
     const client = getClientForNode(activeNodeId.value)
     const val = await client.validateConfig(nextYaml)
@@ -394,10 +441,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
           </div>
 
           <div class="flex items-center gap-1.5 shrink-0">
+            <span
+              class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md border text-[11px]"
+              style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-muted)"
+              title="配置抽屉打开期间已暂停列表自动刷新，保存或关闭后恢复"
+            >
+              已暂停自动刷新
+            </span>
             <button
               type="button"
               class="btn-secondary !min-h-[34px] !px-2.5"
-              title="刷新实时进度"
+              title="手动刷新实时进度（抽屉打开期间已暂停自动刷新）"
               @click="emit('refresh')"
             >
               <Icon name="refresh" :size="14" />
@@ -689,9 +743,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               </button>
             </div>
 
-            <!-- 专属配置区（shop / dungeon / dungeon_sweep） -->
+            <!-- 专属配置区（shop / dungeon / dungeon_sweep / shuiling_invitation / anniversary_sign_in / three_world） -->
             <div v-if="hasInlineConfig" class="rounded-xl border p-4 flex flex-col gap-3" style="border-color: var(--border)">
-              <div v-if="configLoading" class="text-[12px]" style="color: var(--text-muted)">
+              <div v-if="configLoading && !configLoaded" class="text-[12px]" style="color: var(--text-muted)">
                 正在读取节点 YAML 策略配置...
               </div>
               <div v-else-if="configError" class="text-[12px]" style="color: var(--danger)">
@@ -874,6 +928,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               <template v-else-if="routine.id === 'anniversary_sign_in'">
                 <AnniversarySignInPanel
                   v-model:yaml-config="annivYamlCfg"
+                  :roles="roles"
+                  :focused-role-id="focusedRoleId"
+                  :scope-label="activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认'"
+                  :saving-yaml="configSaving"
+                  @save-yaml="saveInlineConfig"
+                  @refresh="emit('refresh')"
+                />
+              </template>
+
+              <!-- 6. 三界修炼自动修炼 3 优先级实时同步与 YAML 策略 -->
+              <template v-else-if="routine.id === 'three_world'">
+                <ThreeWorldPanel
+                  v-model:yaml-config="twYamlCfg"
                   :roles="roles"
                   :focused-role-id="focusedRoleId"
                   :scope-label="activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认'"

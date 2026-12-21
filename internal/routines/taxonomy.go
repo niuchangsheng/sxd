@@ -77,7 +77,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"rune_refine":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "默认关闭（0 元宝保护）"},
 	"training_room":      {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "练功房定时续位收菜"},
 	"partner_practice":   {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "修炼结算与自动开启"},
-	"three_world":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "修炼结算与自动开启"},
+	"three_world":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "五行优先级自动重排与修炼结算"},
 	"saint_practice":     {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "圣域修炼房定时收经验"},
 	"expedition":         {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "远征完成自动续派"},
 	"fairyland_dispatch": {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "宠物游历完成自动续派"},

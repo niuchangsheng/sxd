@@ -287,6 +287,7 @@ type Server struct {
 	bagController    BagController
 	roleInspector    RoleInspector
 	anniversaryCtrl  AnniversarySignInController
+	threeWorldCtrl   ThreeWorldController
 	logBuffer        *LogBuffer
 	eventBroker      *EventBroker
 	ingotAudit       *IngotAuditLog
@@ -472,6 +473,8 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/anniversary-signin", s.handleRoleAnniversarySignInGet)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/anniversary-signin/choose-scrap", s.handleRoleAnniversarySignInChooseScrap)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/anniversary-signin/choose-awards", s.handleRoleAnniversarySignInChooseAwards)
+	mux.HandleFunc("GET /api/v1/roles/{roleID}/three-world", s.handleRoleThreeWorldGet)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/three-world/auto-practice", s.handleRoleThreeWorldSetAutoPractice)
 	mux.HandleFunc("GET /api/v1/routines", s.handleRoutines)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/toggle", s.handleRoutineToggleV1)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/trigger", s.handleRoutineTriggerV1)
