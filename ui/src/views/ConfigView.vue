@@ -13,6 +13,7 @@ import {
   isAndroidQrImageActionsSupported,
   saveQrAndOpenQQOnAndroid,
   saveQrToGalleryOnAndroid,
+  sendQrToQQOnAndroid,
   showAndroidQrImageMenu,
 } from '@/stores/android'
 import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
@@ -424,6 +425,13 @@ function handleQQQrContextMenu(ev: Event) {
   }
 }
 
+function handleSendQQQr() {
+  if (!qqQrImg.value) return
+  if (!sendQrToQQOnAndroid(qqQrImg.value)) {
+    void downloadQQQrPng()
+  }
+}
+
 function handleOpenQQScanner() {
   if (!qqQrImg.value) return
   if (!saveQrAndOpenQQOnAndroid(qqQrImg.value)) {
@@ -716,17 +724,20 @@ function handleExportYaml() {
 <template>
   <div class="flex flex-col gap-4">
     <!-- 顶部二级导航 -->
-    <div class="flex flex-wrap items-center justify-between gap-2.5">
-      <div class="inline-flex p-1 rounded-lg border" style="background: var(--bg-subtle); border-color: var(--border)">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      <div
+        class="w-full sm:w-auto grid grid-cols-3 sm:inline-flex p-1 rounded-lg border"
+        style="background: var(--bg-subtle); border-color: var(--border)"
+      >
         <button
           v-for="tab in [
-            { id: 'accounts', label: '账号与登录 Cookie' },
-            { id: 'shop', label: '商店可视化配置' },
-            { id: 'yaml', label: '专家 YAML' },
+            { id: 'accounts', label: '账号与 Cookie', desktopLabel: '账号与登录 Cookie' },
+            { id: 'shop', label: '商店配置', desktopLabel: '商店可视化配置' },
+            { id: 'yaml', label: '专家 YAML', desktopLabel: '专家 YAML' },
           ]"
           :key="tab.id"
           type="button"
-          class="min-h-[34px] px-3.5 rounded-md text-[13px] font-medium cursor-pointer transition-colors"
+          class="min-h-[34px] px-2 sm:px-3.5 rounded-md text-[12px] sm:text-[13px] font-medium cursor-pointer transition-colors text-center whitespace-nowrap"
           :style="
             subTab === tab.id
               ? { background: 'var(--bg-surface)', color: 'var(--text-primary)' }
@@ -734,15 +745,16 @@ function handleExportYaml() {
           "
           @click="subTab = tab.id as SubTab"
         >
-          {{ tab.label }}
+          <span class="sm:hidden">{{ tab.label }}</span>
+          <span class="hidden sm:inline">{{ tab.desktopLabel }}</span>
         </button>
       </div>
 
-      <div class="flex items-center gap-2 text-[12px]" style="color: var(--text-muted)">
+      <div class="flex items-center justify-between sm:justify-end gap-2 text-[12px]" style="color: var(--text-muted)">
         <span v-if="configData?.config_path" class="font-mono-num hidden md:inline truncate max-w-[320px]">
           {{ configData.config_path }}
         </span>
-        <button type="button" class="btn-secondary !min-h-[34px]" :disabled="loadingConfig" @click="void loadConfig()">
+        <button type="button" class="btn-secondary !min-h-[34px] ml-auto sm:ml-0" :disabled="loadingConfig" @click="void loadConfig()">
           <Icon name="refresh" :size="14" :class="{ 'animate-spin': loadingConfig }" />
           <span>重新读取</span>
         </button>
@@ -774,8 +786,8 @@ function handleExportYaml() {
             class="p-3.5 rounded-lg border flex flex-col gap-3"
             style="background: var(--bg-elevated); border-color: var(--border)"
           >
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div class="min-w-0 flex-1">
+            <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+              <div class="w-full sm:flex-1 min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-mono-num text-[11px] px-1.5 py-0.5 rounded border" style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)">
                     #{{ acc.index }}
@@ -863,7 +875,7 @@ function handleExportYaml() {
               </div>
 
               <!-- 针对登录方式的操作按钮组 -->
-              <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <div class="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:shrink-0">
                 <!-- QQ 快捷登录号：主操作 = QQ 扫码登录 -->
                 <template v-if="resolveLoginMethod(acc) === 'qq'">
                   <button
@@ -988,7 +1000,7 @@ function handleExportYaml() {
                 <span class="text-[11px] text-center max-w-[180px]" style="color: var(--text-muted)">
                   {{
                     supportsAndroidQrActions
-                      ? '长按二维码可弹出识别、打开 QQ 或保存到相册'
+                      ? '长按二维码可发给 QQ、存相册或分享'
                       : '可点击下方按钮保存高清二维码到本地'
                   }}
                 </span>
@@ -1045,7 +1057,7 @@ function handleExportYaml() {
 
                 <ol class="text-[12px] space-y-1 list-decimal list-inside" style="color: var(--text-secondary)">
                   <li v-if="supportsAndroidQrActions">
-                    单手机操作：<strong>长按二维码</strong>或点下方「保存到相册并打开 QQ 扫一扫」，在 QQ 扫一扫点相册选第 1 张即可；
+                    单手机推荐点下方「<strong>直接发给 QQ 识别</strong>」（选「我的电脑」发送后，点开图片长按「识别图中二维码」）；或点「存相册并开 QQ」后在 QQ 右上角「+」→ 扫一扫 → 相册选第 1 张；
                   </li>
                   <li v-else>
                     打开手机 QQ 右上角「扫一扫」，扫描左侧官方 QQ 互联二维码（单手机可点下方「保存二维码」后在 QQ 扫一扫选择本地图片）；
@@ -1054,37 +1066,44 @@ function handleExportYaml() {
                   <li>服务端在独立隔离会话中自动提取 <span class="font-mono-num">A1/A2</span> Cookie 落盘并热重连，<strong>不污染你手机/电脑的浏览器 Cookie</strong>。</li>
                 </ol>
 
-                <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <div class="w-full grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-end gap-2 pt-1">
                   <template v-if="qqQrImg && !qqLoadingQr && qqStatus !== 'expired' && qqStatus !== 'success'">
                     <template v-if="supportsAndroidQrActions">
                       <button
                         type="button"
-                        class="btn-primary !min-h-[32px] !text-[12px]"
-                        @click="handleOpenQQScanner()"
+                        class="btn-primary col-span-2 sm:col-span-1 !min-h-[36px] sm:!min-h-[32px] !text-[12px]"
+                        @click="handleSendQQQr()"
                       >
                         <Icon name="qrcode" :size="13" />
-                        <span>保存并打开 QQ 扫一扫</span>
+                        <span>直接发给 QQ 识别（推荐）</span>
                       </button>
                       <button
                         type="button"
-                        class="btn-secondary !min-h-[32px] !text-[12px]"
+                        class="btn-secondary !min-h-[34px] sm:!min-h-[32px] !text-[12px]"
+                        @click="handleOpenQQScanner()"
+                      >
+                        <span>存相册并开 QQ</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary !min-h-[34px] sm:!min-h-[32px] !text-[12px]"
                         @click="handleSaveQQQr()"
                       >
                         <Icon name="download" :size="13" />
-                        <span>保存到相册</span>
+                        <span>仅存相册</span>
                       </button>
                       <button
                         type="button"
-                        class="btn-secondary !min-h-[32px] !text-[12px]"
+                        class="btn-secondary !min-h-[34px] sm:!min-h-[32px] !text-[12px]"
                         @click="handleOpenQQQrMenu()"
                       >
-                        <span>更多识别方式</span>
+                        <span>更多选项</span>
                       </button>
                     </template>
                     <button
                       v-else
                       type="button"
-                      class="btn-primary !min-h-[32px] !text-[12px]"
+                      class="btn-primary col-span-2 sm:col-span-1 !min-h-[36px] sm:!min-h-[32px] !text-[12px]"
                       @click="handleSaveQQQr()"
                     >
                       <Icon name="download" :size="13" />
@@ -1093,7 +1112,7 @@ function handleExportYaml() {
                   </template>
                   <button
                     type="button"
-                    class="btn-secondary !min-h-[32px] !text-[12px]"
+                    class="btn-secondary !min-h-[34px] sm:!min-h-[32px] !text-[12px]"
                     :disabled="qqLoadingQr"
                     @click="void refreshQQQr(acc.index)"
                   >
@@ -1102,7 +1121,7 @@ function handleExportYaml() {
                   </button>
                   <button
                     type="button"
-                    class="btn-ghost !min-h-[32px] !text-[12px]"
+                    class="btn-ghost col-span-2 sm:col-span-1 !min-h-[32px] !text-[12px]"
                     @click="closeQQLoginPanel()"
                   >
                     关闭
@@ -1175,7 +1194,7 @@ function handleExportYaml() {
             >
               <div
                 v-if="resolveLoginMethod(acc) === 'qq'"
-                class="p-2.5 rounded-lg border text-[12px] flex flex-wrap items-center justify-between gap-2"
+                class="p-2.5 rounded-lg border text-[12px] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
                 style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
               >
                 <span>

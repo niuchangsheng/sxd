@@ -22,6 +22,7 @@ declare global {
       scanQrCode?: () => void
       pickQrImageFromGallery?: () => void
       showQrImageMenu?: (dataUrl: string, title: string) => void
+      sendQrToQQ?: (dataUrl: string) => void
       saveQrAndOpenQQ?: (dataUrl: string) => void
       recognizeQrAndOpenQQ?: (dataUrl: string) => void
       saveQrImageToGallery?: (dataUrl: string) => void

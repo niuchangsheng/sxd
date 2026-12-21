@@ -274,6 +274,20 @@ export function showAndroidQrImageMenu(dataUrl: string, title = '识别二维码
   }
 }
 
+export function sendQrToQQOnAndroid(dataUrl: string): boolean {
+  const bridge = window.sxdAndroid
+  if (!bridge || !dataUrl) return false
+  const fn = bridge.sendQrToQQ || bridge.recognizeQrAndOpenQQ || bridge.shareQrImage
+  if (typeof fn !== 'function') return false
+  try {
+    fn.call(bridge, dataUrl)
+    return true
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '发送二维码到 QQ 失败', 'danger')
+    return false
+  }
+}
+
 export function saveQrAndOpenQQOnAndroid(dataUrl: string): boolean {
   const bridge = window.sxdAndroid
   if (!bridge || typeof bridge.saveQrAndOpenQQ !== 'function' || !dataUrl) return false

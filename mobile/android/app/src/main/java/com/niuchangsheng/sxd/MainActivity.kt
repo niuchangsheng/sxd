@@ -3,6 +3,7 @@ package com.niuchangsheng.sxd
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -57,7 +58,6 @@ import com.niuchangsheng.sxd.core.mobile.Mobile
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -495,31 +495,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 尝试依次拉起：手机 QQ 扫一扫 -> 通用 mqqapi 扫一扫 -> 手机 QQ 主界面 -> TIM 主界面。
-     * 返回拉起模式：scanner / qq_home / tim / not_installed。
+     * 打开手机 QQ（优先 com.tencent.mobileqq，其次 TIM）。
+     * 注：手机 QQ 9.x 起已屏蔽外部应用通过 mqqapi://qrcode/scan_qrcode 直跳扫一扫，
+     * 直接用包启动 Intent 打开 QQ 最干净稳定，不会闪白页。
      */
-    private fun launchQQScanner(): String {
-        val scanUri = Uri.parse("mqqapi://qrcode/scan_qrcode?version=1&src_type=app")
-        val qqScanIntent = Intent(Intent.ACTION_VIEW, scanUri).apply {
-            setPackage("com.tencent.mobileqq")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { startActivity(qqScanIntent) }.isSuccess) {
-            return "scanner"
-        }
-
-        val anyScanIntent = Intent(Intent.ACTION_VIEW, scanUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { startActivity(anyScanIntent) }.isSuccess) {
-            return "scanner"
-        }
-
+    private fun launchQQApp(): String {
         val qqHome = packageManager.getLaunchIntentForPackage("com.tencent.mobileqq")?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (qqHome != null && runCatching { startActivity(qqHome) }.isSuccess) {
-            return "qq_home"
+            return "qq"
         }
 
         val timHome = packageManager.getLaunchIntentForPackage("com.tencent.tim")?.apply {
@@ -532,34 +517,111 @@ class MainActivity : AppCompatActivity() {
         return "not_installed"
     }
 
-    private fun launchQQWithDecodedUrl(targetUrl: String): Boolean {
-        val lower = targetUrl.lowercase(Locale.US)
-        val isTencentUrl = lower.contains("qq.com") || lower.contains("tencent.com") || lower.contains("qzone")
-        if (!isTencentUrl) {
-            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun writeShareableQrUri(crisp: Bitmap): Uri? {
+        return try {
+            val dir = File(cacheDir, "shared_qr")
+            if (!dir.exists()) {
+                dir.mkdirs()
+            } else {
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
             }
-            return runCatching { startActivity(viewIntent) }.isSuccess
+            val outFile = File(dir, "sxd_qq_qr_${System.currentTimeMillis()}.png")
+            FileOutputStream(outFile).use { fos ->
+                if (!crisp.compress(Bitmap.CompressFormat.PNG, 100, fos)) {
+                    throw IllegalStateException("PNG 编码失败")
+                }
+            }
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+        } catch (_: Throwable) {
+            null
         }
-
-        val b64 = Base64.encodeToString(targetUrl.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
-        val encoded = Uri.encode(b64)
-        val mqqUri = Uri.parse(
-            "mqqapi://forward/url?url_prefix=$encoded&version=1&src_type=web&style=default",
-        )
-        val qqIntent = Intent(Intent.ACTION_VIEW, mqqUri).apply {
-            setPackage("com.tencent.mobileqq")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        if (runCatching { startActivity(qqIntent) }.isSuccess) {
-            return true
-        }
-        val genericIntent = Intent(Intent.ACTION_VIEW, mqqUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching { startActivity(genericIntent) }.isSuccess
     }
 
+    private fun buildImageSendIntent(shareUri: Uri, targetPkg: String? = null): Intent {
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, shareUri)
+            clipData = ClipData.newRawUri("SXD QQ QR", shareUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!targetPkg.isNullOrBlank()) {
+                setPackage(targetPkg)
+            }
+        }
+    }
+
+    /**
+     * 推荐单手机方案：直接定向把高清白边二维码发给手机 QQ（同步备份一份到相册兜底）。
+     * 在 QQ 联系人页点「我的电脑」发送 → 点开图片长按 →「识别图中二维码」即可确认登录。
+     */
+    private fun handleSendQrToQQ(dataUrl: String) {
+        Thread {
+            val src = decodeDataUrlToBitmap(dataUrl)
+            if (src == null) {
+                val msg = "二维码图片解析失败，请刷新后重试"
+                showNativeToast(msg)
+                pushQrActionResultToWeb(false, "send_qq", msg)
+                return@Thread
+            }
+            val crisp = prepareCrispQrBitmap(src)
+            src.recycle()
+            val saveRes = saveCrispQrToGallery(crisp)
+            val shareUri = writeShareableQrUri(crisp)
+            crisp.recycle()
+
+            runOnUiThread {
+                if (shareUri == null) {
+                    val msg = if (saveRes.ok) {
+                        "已保存到相册 (${saveRes.displayPath})，请切到 QQ 扫一扫 → 相册选第 1 张"
+                    } else {
+                        "生成二维码分享文件失败，请改用「仅保存到相册」"
+                    }
+                    showNativeToast(msg)
+                    pushQrActionResultToWeb(saveRes.ok, "send_qq", msg)
+                    return@runOnUiThread
+                }
+
+                // 优先直达手机 QQ 发送图片页，其次 TIM，最后回退系统分享面板（支持双开/分身 QQ）
+                val qqIntent = buildImageSendIntent(shareUri, "com.tencent.mobileqq")
+                if (runCatching { startActivity(qqIntent) }.isSuccess) {
+                    val msg = "已调起 QQ 发送图片：选「我的电脑」发送后，点开图片长按「识别图中二维码」"
+                    showNativeToast(msg)
+                    pushQrActionResultToWeb(true, "send_qq", msg)
+                    return@runOnUiThread
+                }
+
+                val timIntent = buildImageSendIntent(shareUri, "com.tencent.tim")
+                if (runCatching { startActivity(timIntent) }.isSuccess) {
+                    val msg = "已调起 TIM 发送图片：发给自己后长按图片「识别图中二维码」"
+                    showNativeToast(msg)
+                    pushQrActionResultToWeb(true, "send_qq", msg)
+                    return@runOnUiThread
+                }
+
+                val chooser = Intent.createChooser(
+                    buildImageSendIntent(shareUri, null),
+                    "发送二维码到 QQ（选「我的电脑」后长按图片识别）",
+                )
+                if (runCatching { startActivity(chooser) }.isSuccess) {
+                    val msg = "请在分享列表选择 QQ → 发给「我的电脑」后长按图片识别"
+                    showNativeToast(msg)
+                    pushQrActionResultToWeb(true, "send_qq", msg)
+                } else {
+                    val msg = if (saveRes.ok) {
+                        "二维码已保存到相册 (${saveRes.displayPath})，请手动打开 QQ 扫一扫选择相册第 1 张"
+                    } else {
+                        "未检测到手机 QQ，请先保存相册后手动扫码"
+                    }
+                    showNativeToast(msg)
+                    pushQrActionResultToWeb(saveRes.ok, "send_qq", msg)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * 标准相册方案：将 720x720 高清白边二维码存入系统相册第 1 张，再切到手机 QQ。
+     */
     private fun handleSaveQrAndOpenQQ(dataUrl: String) {
         Thread {
             val src = decodeDataUrlToBitmap(dataUrl)
@@ -575,68 +637,19 @@ class MainActivity : AppCompatActivity() {
             crisp.recycle()
 
             runOnUiThread {
-                val mode = launchQQScanner()
+                val mode = launchQQApp()
                 val msg = when {
-                    saveRes.ok && mode == "scanner" ->
-                        "二维码已保存到相册，正在打开 QQ 扫一扫（请点右下角「相册」选第 1 张）"
-                    saveRes.ok && (mode == "qq_home" || mode == "tim") ->
-                        "二维码已保存到相册，正在打开 QQ（点右上角 + → 扫一扫 → 相册第 1 张）"
+                    saveRes.ok && (mode == "qq" || mode == "tim") ->
+                        "二维码已存相册第 1 张，请点 QQ 右上角「+」→ 扫一扫 → 相册选择第 1 张"
                     saveRes.ok ->
                         "二维码已保存到相册 (${saveRes.displayPath})，未检测到手机 QQ，请手动打开 QQ 扫码"
-                    mode == "scanner" ->
-                        "已打开 QQ 扫一扫（相册保存失败：${saveRes.error}）"
+                    mode == "qq" || mode == "tim" ->
+                        "已打开 QQ（相册保存失败：${saveRes.error}）"
                     else ->
-                        saveRes.error.ifEmpty { "未能保存二维码或唤起手机 QQ" }
+                        saveRes.error.ifEmpty { "未能保存二维码或打开手机 QQ" }
                 }
                 showNativeToast(msg)
                 pushQrActionResultToWeb(saveRes.ok || mode != "not_installed", "save_and_open_qq", msg)
-            }
-        }.start()
-    }
-
-    private fun handleRecognizeAndOpenQQ(dataUrl: String) {
-        Thread {
-            val src = decodeDataUrlToBitmap(dataUrl)
-            if (src == null) {
-                val msg = "二维码图片解析失败，请刷新后重试"
-                showNativeToast(msg)
-                pushQrActionResultToWeb(false, "recognize_qq", msg)
-                return@Thread
-            }
-            val decoded = decodeQrFromBitmap(src)
-            val crisp = prepareCrispQrBitmap(src)
-            src.recycle()
-            // 同步自动备份高清二维码到相册：即使 QQ 拦截直跳外链，也可直接在 QQ 扫一扫选相册第 1 张
-            val saveRes = saveCrispQrToGallery(crisp)
-            crisp.recycle()
-
-            runOnUiThread {
-                if (!decoded.isNullOrBlank() && (decoded.startsWith("http://") || decoded.startsWith("https://"))) {
-                    if (launchQQWithDecodedUrl(decoded)) {
-                        val msg = if (saveRes.ok) {
-                            "已识别并拉起 QQ 授权（同时已备份到相册，若未自动弹出确认可点 QQ 扫一扫选相册第 1 张）"
-                        } else {
-                            "已识别二维码并拉起 QQ"
-                        }
-                        showNativeToast(msg)
-                        pushQrActionResultToWeb(true, "recognize_qq", msg)
-                        return@runOnUiThread
-                    }
-                }
-                // 直跳不可用或未装 QQ 时，优雅降级为打开 QQ 扫一扫 / 提示相册扫码
-                val mode = launchQQScanner()
-                val msg = when {
-                    mode == "scanner" && saveRes.ok ->
-                        "已保存到相册并打开 QQ 扫一扫，请点右下角「相册」选第 1 张完成登录"
-                    mode != "not_installed" && saveRes.ok ->
-                        "已保存到相册并打开 QQ，请进入扫一扫选择相册第 1 张二维码"
-                    saveRes.ok ->
-                        "二维码已保存到相册 (${saveRes.displayPath})，请手动切到 QQ 扫一扫选择本地图片"
-                    else ->
-                        saveRes.error.ifEmpty { "未能拉起手机 QQ，请检查是否已安装 QQ" }
-                }
-                showNativeToast(msg)
-                pushQrActionResultToWeb(saveRes.ok || mode != "not_installed", "recognize_qq", msg)
             }
         }.start()
     }
@@ -656,7 +669,7 @@ class MainActivity : AppCompatActivity() {
             crisp.recycle()
 
             val msg = if (saveRes.ok) {
-                "二维码已保存到本地相册 (${saveRes.displayPath})，请切到 QQ 扫一扫选相册第 1 张"
+                "高清二维码已保存到相册 (${saveRes.displayPath})，切到 QQ 扫一扫 → 相册选第 1 张即可"
             } else {
                 saveRes.error
             }
@@ -676,41 +689,24 @@ class MainActivity : AppCompatActivity() {
             }
             val crisp = prepareCrispQrBitmap(src)
             src.recycle()
-            val shareUri = try {
-                val dir = File(cacheDir, "shared_qr")
-                if (!dir.exists()) {
-                    dir.mkdirs()
-                } else {
-                    dir.listFiles()?.forEach { runCatching { it.delete() } }
-                }
-                val outFile = File(dir, "sxd_qq_qr_${System.currentTimeMillis()}.png")
-                FileOutputStream(outFile).use { fos ->
-                    crisp.compress(Bitmap.CompressFormat.PNG, 100, fos)
-                }
-                FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
-            } catch (e: Throwable) {
-                null
-            } finally {
-                crisp.recycle()
-            }
+            val shareUri = writeShareableQrUri(crisp)
+            crisp.recycle()
 
             runOnUiThread {
                 if (shareUri == null) {
-                    val msg = "生成分享图片失败，请改用「保存到本地相册」"
+                    val msg = "生成分享图片失败，请改用「仅保存到本地相册」"
                     showNativeToast(msg)
                     pushQrActionResultToWeb(false, "share", msg)
                     return@runOnUiThread
                 }
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/png"
-                    putExtra(Intent.EXTRA_STREAM, shareUri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooser = Intent.createChooser(sendIntent, "分享二维码到 QQ（可发给「我的电脑」长按识别）")
+                val chooser = Intent.createChooser(
+                    buildImageSendIntent(shareUri, null),
+                    "分享二维码到 QQ（可发给「我的电脑」长按识别）",
+                )
                 if (runCatching { startActivity(chooser) }.isSuccess) {
                     pushQrActionResultToWeb(true, "share", "已调起系统分享，发给 QQ 后聊天内长按即可识别")
                 } else {
-                    val msg = "未找到可分享的应用，请使用「保存到本地相册」"
+                    val msg = "未找到可分享的应用，请使用「仅保存到本地相册」"
                     showNativeToast(msg)
                     pushQrActionResultToWeb(false, "share", msg)
                 }
@@ -724,17 +720,17 @@ class MainActivity : AppCompatActivity() {
             if (qrMenuDialog?.isShowing == true) return@runOnUiThread
 
             val items = arrayOf(
-                "保存到相册并打开 QQ 扫一扫（推荐）",
-                "识别二维码并直接跳转 QQ 授权",
-                "仅保存二维码到本地相册",
-                "分享二维码给 QQ / 其他应用",
+                "直接发给 QQ 识别（推荐 · 发给我的电脑长按扫码）",
+                "保存到相册并打开 QQ（+ → 扫一扫 → 相册第 1 张）",
+                "仅保存高清二维码到本地相册",
+                "系统分享（适配分身 QQ / TIM / 其他应用）",
             )
             qrMenuDialog = AlertDialog.Builder(this)
-                .setTitle(title.ifBlank { "识别二维码" })
+                .setTitle(title.ifBlank { "二维码操作" })
                 .setItems(items) { _, which ->
                     when (which) {
-                        0 -> handleSaveQrAndOpenQQ(dataUrl)
-                        1 -> handleRecognizeAndOpenQQ(dataUrl)
+                        0 -> handleSendQrToQQ(dataUrl)
+                        1 -> handleSaveQrAndOpenQQ(dataUrl)
                         2 -> handleSaveQrOnly(dataUrl)
                         3 -> handleShareQrImage(dataUrl)
                     }
@@ -854,9 +850,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun sendQrToQQ(dataUrl: String) {
+            if (dataUrl.isBlank()) return
+            handleSendQrToQQ(dataUrl)
+        }
+
+        @JavascriptInterface
         fun recognizeQrAndOpenQQ(dataUrl: String) {
             if (dataUrl.isBlank()) return
-            handleRecognizeAndOpenQQ(dataUrl)
+            handleSendQrToQQ(dataUrl)
         }
 
         @JavascriptInterface
