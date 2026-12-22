@@ -158,7 +158,7 @@ type SchedulerConfig struct {
 	MasterPractice       MasterPracticeConfig        `yaml:"master_practice"`
 	PhantomGemLottery    PhantomGemLotteryConfig     `yaml:"phantom_gem_lottery"`
 	ShuilingInvitation   ShuilingInvitationConfig    `yaml:"shuiling_invitation"`
-	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in"`
+	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in,omitempty"`
 	ThreeWorld           ThreeWorldConfig            `yaml:"three_world"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }

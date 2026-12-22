@@ -364,13 +364,9 @@ scheduler:
     fallback_when_full: true        # 3 档全满房时顺延尝试其他已解锁高产区
     manual_towns: []                # 仅 manual 模式生效，例如 [131, 141, 142]
 
-  anniversary_sign_in:
-    auto_start: false
-    scrap_item_id: 0
-    tier1_item_id: 0
-    tier2_item_id: 0
-    tier3_item_id: 0
-    tier4_item_id: 0
+  # 说明: 周年签到 (Mod 603) 4 档选奖与开启直接保存在游戏服，平时无需在 YAML 配置，
+  # 只需保持 activities.anniversary_sign_in: true 即可每日自动免费签到并领累签；
+  # 仅在新活动需要“无人值守自动锁奖”时，才需按需配置 anniversary_sign_in (auto_start + tier1~4_item_id)。
 
   # 说明: 喜从天降、五福临门无策略参数，仅使用免费次数，不消耗元宝。
 

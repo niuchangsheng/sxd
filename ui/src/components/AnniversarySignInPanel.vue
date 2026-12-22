@@ -197,7 +197,7 @@ function fillYamlFromCurrentSelection() {
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="text-[13px] font-semibold" style="color: var(--text-primary)">
-          周年签到实时选奖与开启（Mod 603）
+          游戏服实时选奖与开启（Mod 603 · 直接保存于游戏服）
         </span>
         <span
           v-if="snap"
@@ -513,7 +513,7 @@ function fillYamlFromCurrentSelection() {
       >
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-[12px] font-semibold" style="color: var(--text-primary)">
-            YAML 自动预配策略（{{ scopeLabel }}）
+            高级：新活动无人值守自动开启模板（{{ scopeLabel }} · 非必填）
           </span>
           <span
             class="text-[10.5px] px-1.5 py-0.5 rounded border"
@@ -531,7 +531,7 @@ function fillYamlFromCurrentSelection() {
 
       <div v-if="showYamlBox" class="p-3 border-t flex flex-col gap-2.5" style="border-color: var(--border)">
         <p class="text-[11.5px]" style="color: var(--text-muted)">
-          用于多区服/小号按 YAML 自动选奖并开启；<strong>默认 <code>auto_start: false</code> 防误锁</strong>，只有显式勾选开启且 4 档 ID 均命中服务端奖池时才会自动锁定开启。
+          上方点选的 4 档奖励与开启状态<strong>直接保存在游戏服务器中</strong>，已开启期间无需在 YAML 维护。下方模板仅用于多小号在新一届活动尚未开启时按预设 ID 自动锁定开启；<strong>默认 <code>auto_start: false</code> 防误锁，一般留空即可</strong>。
         </p>
 
         <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
