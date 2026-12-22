@@ -205,6 +205,35 @@ type ShopCatalogProvider interface {
 	SearchShopItems(query string) ([]ShopItemInfo, error)
 }
 
+// TreasureHouseAwardMeta 天帝宝库自选大奖字典条目（供前端展示名称与分档选择）。
+type TreasureHouseAwardMeta struct {
+	ID          int    `json:"id"`
+	ItemID      int    `json:"item_id"`
+	Name        string `json:"name"`
+	ItemNum     int    `json:"item_num"`
+	Quality     int    `json:"quality"` // 1=一档珍品, 2=二档上品, 3=三档凡品
+	AwardType   int    `json:"award_type"`
+	Sort        int    `json:"sort"`
+	Description string `json:"description,omitempty"`
+}
+
+// MasterPracticeJobMeta 宗师修行可选职业元数据。
+type MasterPracticeJobMeta struct {
+	JobID int32  `json:"job_id"`
+	Name  string `json:"name"`
+}
+
+// RoutineStrategyCatalog 第一梯队核心玩法可视化配置所需的静态字典目录。
+type RoutineStrategyCatalog struct {
+	TreasureHouseAwards []TreasureHouseAwardMeta `json:"treasure_house_awards"`
+	MasterPracticeJobs  []MasterPracticeJobMeta  `json:"master_practice_jobs"`
+}
+
+// StrategyCatalogProvider 玩法策略静态字典查询接口。
+type StrategyCatalogProvider interface {
+	GetStrategyCatalog() (RoutineStrategyCatalog, error)
+}
+
 // SanitizedAccount 脱敏后的账号视图（永不暴露明文密码与完整 Cookie）。
 type SanitizedAccount struct {
 	Index       int      `json:"index"`
@@ -282,6 +311,7 @@ type Server struct {
 	routineProvider  RoutineProvider
 	routineTrigger   RoutineTrigger
 	shopCatalog      ShopCatalogProvider
+	strategyCatalog  StrategyCatalogProvider
 	configController ConfigController
 	xindongLogin     XindongLoginController
 	bagController    BagController
@@ -408,6 +438,13 @@ func (s *Server) SetShopCatalog(p ShopCatalogProvider) {
 	s.shopCatalog = p
 }
 
+// SetStrategyCatalog 动态注入核心玩法策略字典提供器（天帝宝库奖池、宗师修行职业等）。
+func (s *Server) SetStrategyCatalog(p StrategyCatalogProvider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.strategyCatalog = p
+}
+
 // SetConfigController 动态注入配置与心动 Cookie 控制器。
 func (s *Server) SetConfigController(c ConfigController) {
 	s.mu.Lock()
@@ -480,6 +517,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/{id}/trigger", s.handleRoutineTriggerV1)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/routines/preset", s.handleRoutinePresetV1)
 	mux.HandleFunc("GET /api/v1/dict/shop-items", s.handleShopItems)
+	mux.HandleFunc("GET /api/v1/dict/strategy-catalog", s.handleStrategyCatalog)
 	mux.HandleFunc("GET /api/v1/config", s.handleConfigGet)
 	mux.HandleFunc("PUT /api/v1/config", s.handleConfigPut)
 	mux.HandleFunc("POST /api/v1/config/validate", s.handleConfigValidate)
@@ -961,6 +999,32 @@ func (s *Server) handleShopItems(w http.ResponseWriter, r *http.Request) {
 		items = []ShopItemInfo{}
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleStrategyCatalog(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	sc := s.strategyCatalog
+	s.mu.RUnlock()
+
+	if sc == nil {
+		writeJSON(w, http.StatusOK, RoutineStrategyCatalog{
+			TreasureHouseAwards: []TreasureHouseAwardMeta{},
+			MasterPracticeJobs:  []MasterPracticeJobMeta{},
+		})
+		return
+	}
+	cat, err := sc.GetStrategyCatalog()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if cat.TreasureHouseAwards == nil {
+		cat.TreasureHouseAwards = []TreasureHouseAwardMeta{}
+	}
+	if cat.MasterPracticeJobs == nil {
+		cat.MasterPracticeJobs = []MasterPracticeJobMeta{}
+	}
+	writeJSON(w, http.StatusOK, cat)
 }
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {

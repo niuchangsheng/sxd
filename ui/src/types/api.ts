@@ -634,3 +634,24 @@ export interface ThreeWorldActionResult {
   message: string
   snapshot?: ThreeWorldSnapshot
 }
+
+export interface TreasureHouseAwardMeta {
+  id: number
+  item_id: number
+  name: string
+  item_num: number
+  quality: number // 1=一档珍品, 2=二档上品, 3=三档凡品
+  award_type: number
+  sort: number
+  description?: string
+}
+
+export interface MasterPracticeJobMeta {
+  job_id: number
+  name: string
+}
+
+export interface RoutineStrategyCatalog {
+  treasure_house_awards: TreasureHouseAwardMeta[]
+  master_practice_jobs: MasterPracticeJobMeta[]
+}

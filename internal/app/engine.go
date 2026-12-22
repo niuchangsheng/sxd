@@ -261,6 +261,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	webServer.SetBagController(NewBagController(sessionMgr, dictRepo))
 	webServer.SetRoleInspector(NewRoleDetailControllerWithCache(sessionMgr, dictRepo, paths.RuntimeFile(roleInspectorCacheFileName(nodeName)), DefaultRoleInspectorCacheTTL))
 	webServer.SetShopCatalog(NewShopCatalog(dictRepo))
+	webServer.SetStrategyCatalog(NewStrategyCatalog(dictRepo))
 
 	cfgCtrl := NewConfigController(cfg, cfgPath, nodeName, ticketCache, xdAuth, sessionMgr)
 	webServer.SetConfigController(cfgCtrl)

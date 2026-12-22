@@ -1,5 +1,21 @@
 import { parseDocument } from 'yaml'
 
+/** 具备详情抽屉内嵌可视化策略配置面板的玩法 ID 集合（单一真值） */
+export const INLINE_CONFIG_ROUTINE_IDS = new Set<string>([
+  'shop',
+  'dungeon',
+  'dungeon_sweep',
+  'shuiling_invitation',
+  'anniversary_sign_in',
+  'three_world',
+  'phantom_gem_lottery',
+  'spirit_pool',
+  'treasure_house',
+  'master_practice',
+  'six_realms',
+  'pilgrimage',
+])
+
 export interface DungeonQuestConfigView {
   enabled: boolean
   autoReplenishStamina: boolean
@@ -366,5 +382,553 @@ export function applyThreeWorldConfig(
   doc.setIn([...basePath, 'prefer_element'], cfg.preferElement || '')
   doc.setIn([...basePath, 'fallback_when_full'], Boolean(cfg.fallbackWhenFull))
   doc.setIn([...basePath, 'manual_towns'], cleanTowns)
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// ── 第一梯队 6 大核心玩法策略 YAML 解析/写入 ────────────────────────────
+
+function asPositiveIntList(v: unknown, maxLen = 64): number[] | null {
+  if (!Array.isArray(v)) return null
+  const out: number[] = []
+  const seen = new Set<number>()
+  for (const item of v) {
+    const n = asInt(item)
+    if (n !== null && n > 0 && !seen.has(n)) {
+      seen.add(n)
+      out.push(n)
+      if (out.length >= maxLen) break
+    }
+  }
+  return out
+}
+
+// 1. 多宝山普通寻宝 (scheduler.phantom_gem_lottery)
+export type PhantomMountainName = '沧溟' | '玄晖' | '翠青' | '灵玉'
+
+export interface PhantomGemLotteryYamlConfig {
+  mountain: PhantomMountainName
+  inherited: boolean
+}
+
+function normalizeMountain(v: unknown): PhantomMountainName | null {
+  if (typeof v === 'number') {
+    if (v === 1) return '沧溟'
+    if (v === 2) return '玄晖'
+    if (v === 3) return '翠青'
+    if (v === 4) return '灵玉'
+    return null
+  }
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (!s) return null
+  if (s === '1' || s === '沧溟' || s === 'cangming' || s === 'cang_ming') return '沧溟'
+  if (s === '2' || s === '玄晖' || s === 'xuanhui' || s === 'xuan_hui') return '玄晖'
+  if (s === '3' || s === '翠青' || s === 'cuiqing' || s === 'cui_qing') return '翠青'
+  if (s === '4' || s === '灵玉' || s === 'lingyu' || s === 'ling_yu') return '灵玉'
+  return null
+}
+
+export function extractPhantomGemLotteryConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): PhantomGemLotteryYamlConfig {
+  const fallback: PhantomGemLotteryYamlConfig = {
+    mountain: '灵玉',
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.phantom_gem_lottery)
+    const baseMountain = normalizeMountain(g.mountain) ?? '灵玉'
+    if (!scopeServerId) return { mountain: baseMountain, inherited: false }
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovPgl = asObj(ov.phantom_gem_lottery)
+    const ovMountain = normalizeMountain(ovPgl.mountain)
+    return {
+      mountain: ovMountain ?? baseMountain,
+      inherited: ovMountain === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyPhantomGemLotteryConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<PhantomGemLotteryYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'phantom_gem_lottery']
+    : ['scheduler', 'phantom_gem_lottery']
+  doc.setIn([...basePath, 'mountain'], normalizeMountain(cfg.mountain) ?? '灵玉')
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 2. 粗铁淬炼池 (scheduler.spirit_pool)
+export type SpiritPoolTarget = 'xuantie' | 'lingcai'
+
+export interface SpiritPoolYamlConfig {
+  refineTarget: SpiritPoolTarget
+  inherited: boolean
+}
+
+function normalizeSpiritPoolTarget(v: unknown): SpiritPoolTarget | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (!s) return null
+  if (s === 'xuantie' || s === 'xuan_tie' || s === '玄铁' || s === 'iron') return 'xuantie'
+  if (s === 'lingcai' || s === 'ling_cai' || s === '灵材') return 'lingcai'
+  return null
+}
+
+export function extractSpiritPoolConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): SpiritPoolYamlConfig {
+  const fallback: SpiritPoolYamlConfig = {
+    refineTarget: 'xuantie',
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.spirit_pool)
+    const baseTarget = normalizeSpiritPoolTarget(g.refine_target) ?? 'xuantie'
+    if (!scopeServerId) return { refineTarget: baseTarget, inherited: false }
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovSp = asObj(ov.spirit_pool)
+    const ovTarget = normalizeSpiritPoolTarget(ovSp.refine_target)
+    return {
+      refineTarget: ovTarget ?? baseTarget,
+      inherited: ovTarget === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applySpiritPoolConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<SpiritPoolYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'spirit_pool']
+    : ['scheduler', 'spirit_pool']
+  doc.setIn([...basePath, 'refine_target'], cfg.refineTarget === 'lingcai' ? 'lingcai' : 'xuantie')
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 3. 天帝宝库自选 (scheduler.treasure_house)
+export type TreasureSelectionMode = 'auto' | 'rarity' | 'explicit'
+
+export interface TreasureHouseYamlConfig {
+  selectionMode: TreasureSelectionMode
+  preferAwards: number[]
+  tier1ItemId: number
+  tier2ItemId: number
+  tier3ItemId: number
+  maxDrawTimes: number
+  inherited: boolean
+}
+
+function normalizeTreasureMode(v: unknown): TreasureSelectionMode | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (s === 'auto' || s === 'rarity' || s === 'explicit') return s
+  return null
+}
+
+function extractTreasureTiers(obj: Record<string, unknown>): {
+  t1: number | null
+  t2: number | null
+  t3: number | null
+} {
+  // 对齐 Go ResolveSelections 优先级：awards > award_ids > tier1~3_item_id
+  if (Array.isArray(obj.awards) && obj.awards.length >= 3) {
+    const a0 = asObj(obj.awards[0])
+    const a1 = asObj(obj.awards[1])
+    const a2 = asObj(obj.awards[2])
+    const t1 = asInt(a0.item_id)
+    const t2 = asInt(a1.item_id)
+    const t3 = asInt(a2.item_id)
+    if ((t1 ?? 0) > 0 || (t2 ?? 0) > 0 || (t3 ?? 0) > 0) {
+      return { t1: t1 && t1 > 0 ? t1 : null, t2: t2 && t2 > 0 ? t2 : null, t3: t3 && t3 > 0 ? t3 : null }
+    }
+  }
+  if (Array.isArray(obj.award_ids) && obj.award_ids.length >= 3) {
+    const t1 = asInt(obj.award_ids[0])
+    const t2 = asInt(obj.award_ids[1])
+    const t3 = asInt(obj.award_ids[2])
+    if ((t1 ?? 0) > 0 || (t2 ?? 0) > 0 || (t3 ?? 0) > 0) {
+      return { t1: t1 && t1 > 0 ? t1 : null, t2: t2 && t2 > 0 ? t2 : null, t3: t3 && t3 > 0 ? t3 : null }
+    }
+  }
+  const t1 = asInt(obj.tier1_item_id)
+  const t2 = asInt(obj.tier2_item_id)
+  const t3 = asInt(obj.tier3_item_id)
+  return {
+    t1: t1 && t1 > 0 ? t1 : null,
+    t2: t2 && t2 > 0 ? t2 : null,
+    t3: t3 && t3 > 0 ? t3 : null,
+  }
+}
+
+export function extractTreasureHouseConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): TreasureHouseYamlConfig {
+  const fallback: TreasureHouseYamlConfig = {
+    selectionMode: 'rarity',
+    preferAwards: [],
+    tier1ItemId: 50,
+    tier2ItemId: 25,
+    tier3ItemId: 42,
+    maxDrawTimes: 10,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.treasure_house)
+    const gTiers = extractTreasureTiers(g)
+
+    const base: TreasureHouseYamlConfig = {
+      selectionMode: normalizeTreasureMode(g.selection_mode) ?? 'rarity',
+      preferAwards: asPositiveIntList(g.prefer_awards, 30) ?? [],
+      tier1ItemId: gTiers.t1 ?? 50,
+      tier2ItemId: gTiers.t2 ?? 25,
+      tier3ItemId: gTiers.t3 ?? 42,
+      maxDrawTimes: Math.max(1, asInt(g.max_draw_times) ?? 10),
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovTh = asObj(ov.treasure_house)
+    const ovTiers = extractTreasureTiers(ovTh)
+    const hasOverride =
+      normalizeTreasureMode(ovTh.selection_mode) !== null ||
+      asPositiveIntList(ovTh.prefer_awards, 30) !== null ||
+      ovTiers.t1 !== null ||
+      ovTiers.t2 !== null ||
+      ovTiers.t3 !== null ||
+      asInt(ovTh.max_draw_times) !== null
+
+    return {
+      selectionMode: normalizeTreasureMode(ovTh.selection_mode) ?? base.selectionMode,
+      preferAwards: asPositiveIntList(ovTh.prefer_awards, 30) ?? [...base.preferAwards],
+      tier1ItemId: ovTiers.t1 ?? base.tier1ItemId,
+      tier2ItemId: ovTiers.t2 ?? base.tier2ItemId,
+      tier3ItemId: ovTiers.t3 ?? base.tier3ItemId,
+      maxDrawTimes: Math.max(1, asInt(ovTh.max_draw_times) ?? base.maxDrawTimes),
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyTreasureHouseConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<TreasureHouseYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'treasure_house']
+    : ['scheduler', 'treasure_house']
+
+  const cleanPrefer = asPositiveIntList(cfg.preferAwards, 30) ?? []
+  const t1 = Math.max(1, Math.floor(Number(cfg.tier1ItemId) || 50))
+  const t2 = Math.max(1, Math.floor(Number(cfg.tier2ItemId) || 25))
+  const t3 = Math.max(1, Math.floor(Number(cfg.tier3ItemId) || 42))
+  const maxDraw = Math.min(50, Math.max(1, Math.floor(Number(cfg.maxDrawTimes) || 10)))
+
+  doc.setIn([...basePath, 'selection_mode'], normalizeTreasureMode(cfg.selectionMode) ?? 'rarity')
+  doc.setIn([...basePath, 'prefer_awards'], cleanPrefer)
+  doc.setIn([...basePath, 'tier1_item_id'], t1)
+  doc.setIn([...basePath, 'tier2_item_id'], t2)
+  doc.setIn([...basePath, 'tier3_item_id'], t3)
+  doc.setIn([...basePath, 'max_draw_times'], maxDraw)
+  // 清理旧写法 award_ids / awards，防止 Go ResolveSelections 按高优先级覆盖新保存的三档值
+  doc.deleteIn([...basePath, 'award_ids'])
+  doc.deleteIn([...basePath, 'awards'])
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 4. 宗师修行试炼 (scheduler.master_practice)
+export interface MasterPracticeYamlConfig {
+  practiceOrder: number[]
+  maxStarsPerJob: number
+  maxChallengesPerDay: number
+  maxRetriesPerStar: number
+  autoNormalizeDeploy: boolean
+  allowSwitchStunt: boolean
+  allowStepUp: boolean
+  switchJobOnFailure: boolean
+  inherited: boolean
+}
+
+export function extractMasterPracticeConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): MasterPracticeYamlConfig {
+  const fallback: MasterPracticeYamlConfig = {
+    practiceOrder: [],
+    maxStarsPerJob: 30,
+    maxChallengesPerDay: 3,
+    maxRetriesPerStar: 2,
+    autoNormalizeDeploy: true,
+    allowSwitchStunt: true,
+    allowStepUp: true,
+    switchJobOnFailure: true,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.master_practice)
+
+    const base: MasterPracticeYamlConfig = {
+      practiceOrder: asPositiveIntList(g.practice_order, 12) ?? [],
+      maxStarsPerJob: Math.max(1, asInt(g.max_stars_per_job) ?? 30),
+      maxChallengesPerDay: Math.max(1, asInt(g.max_challenges_per_day) ?? 3),
+      maxRetriesPerStar: Math.max(0, asInt(g.max_retries_per_star) ?? 2),
+      autoNormalizeDeploy: asBool(g.auto_normalize_deploy) ?? true,
+      allowSwitchStunt: asBool(g.allow_switch_stunt) ?? true,
+      allowStepUp: asBool(g.allow_step_up) ?? true,
+      switchJobOnFailure: asBool(g.switch_job_on_failure) ?? true,
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovMp = asObj(ov.master_practice)
+    const hasOverride =
+      asPositiveIntList(ovMp.practice_order, 12) !== null ||
+      asInt(ovMp.max_stars_per_job) !== null ||
+      asInt(ovMp.max_challenges_per_day) !== null ||
+      asInt(ovMp.max_retries_per_star) !== null ||
+      asBool(ovMp.auto_normalize_deploy) !== null ||
+      asBool(ovMp.allow_switch_stunt) !== null ||
+      asBool(ovMp.allow_step_up) !== null ||
+      asBool(ovMp.switch_job_on_failure) !== null
+
+    return {
+      practiceOrder: asPositiveIntList(ovMp.practice_order, 12) ?? [...base.practiceOrder],
+      maxStarsPerJob: Math.max(1, asInt(ovMp.max_stars_per_job) ?? base.maxStarsPerJob),
+      maxChallengesPerDay: Math.max(1, asInt(ovMp.max_challenges_per_day) ?? base.maxChallengesPerDay),
+      maxRetriesPerStar: Math.max(0, asInt(ovMp.max_retries_per_star) ?? base.maxRetriesPerStar),
+      autoNormalizeDeploy: asBool(ovMp.auto_normalize_deploy) ?? base.autoNormalizeDeploy,
+      allowSwitchStunt: asBool(ovMp.allow_switch_stunt) ?? base.allowSwitchStunt,
+      allowStepUp: asBool(ovMp.allow_step_up) ?? base.allowStepUp,
+      switchJobOnFailure: asBool(ovMp.switch_job_on_failure) ?? base.switchJobOnFailure,
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyMasterPracticeConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<MasterPracticeYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'master_practice']
+    : ['scheduler', 'master_practice']
+
+  const cleanOrder = asPositiveIntList(cfg.practiceOrder, 12) ?? []
+  doc.setIn([...basePath, 'practice_order'], cleanOrder)
+  doc.setIn([...basePath, 'max_stars_per_job'], Math.min(99, Math.max(1, Math.floor(Number(cfg.maxStarsPerJob) || 30))))
+  doc.setIn([...basePath, 'max_challenges_per_day'], Math.min(10, Math.max(1, Math.floor(Number(cfg.maxChallengesPerDay) || 3))))
+  doc.setIn([...basePath, 'max_retries_per_star'], Math.min(10, Math.max(0, Math.floor(Number(cfg.maxRetriesPerStar) ?? 2))))
+  doc.setIn([...basePath, 'auto_normalize_deploy'], Boolean(cfg.autoNormalizeDeploy))
+  doc.setIn([...basePath, 'allow_switch_stunt'], Boolean(cfg.allowSwitchStunt))
+  doc.setIn([...basePath, 'allow_step_up'], Boolean(cfg.allowStepUp))
+  doc.setIn([...basePath, 'switch_job_on_failure'], Boolean(cfg.switchJobOnFailure))
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 5. 六道轮回挑战 (scheduler.six_realms)
+export interface SixRealmsYamlConfig {
+  autoReset: boolean
+  autoSellBlue: boolean
+  autoSellPurple: boolean
+  maxFloorRetries: number
+  inherited: boolean
+}
+
+export function extractSixRealmsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): SixRealmsYamlConfig {
+  const fallback: SixRealmsYamlConfig = {
+    autoReset: true,
+    autoSellBlue: true,
+    autoSellPurple: false,
+    maxFloorRetries: 3,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.six_realms)
+
+    const base: SixRealmsYamlConfig = {
+      autoReset: asBool(g.auto_reset) ?? true,
+      autoSellBlue: asBool(g.auto_sell_blue) ?? true,
+      autoSellPurple: asBool(g.auto_sell_purple) ?? false,
+      maxFloorRetries: Math.max(1, asInt(g.max_floor_retries) ?? 3),
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovSr = asObj(ov.six_realms)
+    const hasOverride =
+      asBool(ovSr.auto_reset) !== null ||
+      asBool(ovSr.auto_sell_blue) !== null ||
+      asBool(ovSr.auto_sell_purple) !== null ||
+      asInt(ovSr.max_floor_retries) !== null
+
+    return {
+      autoReset: asBool(ovSr.auto_reset) ?? base.autoReset,
+      autoSellBlue: asBool(ovSr.auto_sell_blue) ?? base.autoSellBlue,
+      autoSellPurple: asBool(ovSr.auto_sell_purple) ?? base.autoSellPurple,
+      maxFloorRetries: Math.max(1, asInt(ovSr.max_floor_retries) ?? base.maxFloorRetries),
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applySixRealmsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<SixRealmsYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'six_realms']
+    : ['scheduler', 'six_realms']
+
+  doc.setIn([...basePath, 'auto_reset'], Boolean(cfg.autoReset))
+  doc.setIn([...basePath, 'auto_sell_blue'], Boolean(cfg.autoSellBlue))
+  doc.setIn([...basePath, 'auto_sell_purple'], Boolean(cfg.autoSellPurple))
+  // 保持 >= 1，确保 Go bootstrap 检测到非零配置并应用显式 false 开关
+  doc.setIn([...basePath, 'max_floor_retries'], Math.min(10, Math.max(1, Math.floor(Number(cfg.maxFloorRetries) || 3))))
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 6. 西天取经护送 (scheduler.pilgrimage)
+export type PilgrimageSaintAreaMode = 'auto' | 'force' | 'allow_fallback'
+
+export interface PilgrimageYamlConfig {
+  autoRob: boolean
+  maxRobAttempts: number
+  maxProbeTargets: number
+  saintAreaMode: PilgrimageSaintAreaMode
+  inherited: boolean
+}
+
+function forceSaintAreaToMode(v: boolean | null): PilgrimageSaintAreaMode | null {
+  if (v === null) return null
+  return v ? 'force' : 'allow_fallback'
+}
+
+export function extractPilgrimageConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): PilgrimageYamlConfig {
+  const fallback: PilgrimageYamlConfig = {
+    autoRob: true,
+    maxRobAttempts: 5,
+    maxProbeTargets: 8,
+    saintAreaMode: 'auto',
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.pilgrimage)
+
+    const base: PilgrimageYamlConfig = {
+      autoRob: asBool(g.auto_rob) ?? true,
+      maxRobAttempts: Math.min(5, Math.max(1, asInt(g.max_rob_attempts) ?? 5)),
+      maxProbeTargets: Math.min(50, Math.max(1, asInt(g.max_probe_targets) ?? 8)),
+      saintAreaMode: forceSaintAreaToMode(asBool(g.force_saint_area)) ?? 'auto',
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovPil = asObj(ov.pilgrimage)
+    const hasOverride =
+      asBool(ovPil.auto_rob) !== null ||
+      asInt(ovPil.max_rob_attempts) !== null ||
+      asInt(ovPil.max_probe_targets) !== null ||
+      asBool(ovPil.force_saint_area) !== null
+
+    return {
+      autoRob: asBool(ovPil.auto_rob) ?? base.autoRob,
+      maxRobAttempts: Math.min(5, Math.max(1, asInt(ovPil.max_rob_attempts) ?? base.maxRobAttempts)),
+      maxProbeTargets: Math.min(50, Math.max(1, asInt(ovPil.max_probe_targets) ?? base.maxProbeTargets)),
+      saintAreaMode: forceSaintAreaToMode(asBool(ovPil.force_saint_area)) ?? base.saintAreaMode,
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyPilgrimageConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<PilgrimageYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'pilgrimage']
+    : ['scheduler', 'pilgrimage']
+
+  doc.setIn([...basePath, 'auto_rob'], Boolean(cfg.autoRob))
+  doc.setIn([...basePath, 'max_rob_attempts'], Math.min(5, Math.max(1, Math.floor(Number(cfg.maxRobAttempts) || 5))))
+  doc.setIn([...basePath, 'max_probe_targets'], Math.min(50, Math.max(1, Math.floor(Number(cfg.maxProbeTargets) || 8))))
+  if (cfg.saintAreaMode === 'force') {
+    doc.setIn([...basePath, 'force_saint_area'], true)
+  } else if (cfg.saintAreaMode === 'allow_fallback') {
+    doc.setIn([...basePath, 'force_saint_area'], false)
+  } else {
+    doc.deleteIn([...basePath, 'force_saint_area'])
+  }
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

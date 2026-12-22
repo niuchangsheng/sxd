@@ -12,6 +12,7 @@ import type {
   RoleInfo,
   RoleResourcesSnapshot,
   RoutineStatus,
+  RoutineStrategyCatalog,
   SanitizedConfig,
   ServerEvent,
   ShopItemInfo,
@@ -356,6 +357,10 @@ export class NodeApiClient {
   searchShopItems(query = ''): Promise<ShopItemInfo[]> {
     const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''
     return this.request<ShopItemInfo[]>(`/api/v1/dict/shop-items${qs}`)
+  }
+
+  getRoutineStrategyCatalog(): Promise<RoutineStrategyCatalog> {
+    return this.request<RoutineStrategyCatalog>('/api/v1/dict/strategy-catalog')
   }
 
   getConfig(): Promise<SanitizedConfig> {

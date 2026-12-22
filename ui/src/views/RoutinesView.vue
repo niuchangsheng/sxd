@@ -17,6 +17,7 @@ import {
   ROUTINE_CADENCES,
   ROUTINE_CATEGORIES,
 } from '@/lib/routineTaxonomy'
+import { INLINE_CONFIG_ROUTINE_IDS } from '@/lib/routineYaml'
 import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type {
@@ -1144,6 +1145,14 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
                   style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
                 >
                   {{ item.progress.items.length }} 项明细
+                </span>
+
+                <span
+                  v-if="INLINE_CONFIG_ROUTINE_IDS.has(item.id)"
+                  class="text-[10.5px] font-medium px-1.5 py-0.5 rounded border"
+                  style="background: var(--bg-subtle); border-color: var(--border-strong); color: var(--text-secondary)"
+                >
+                  可配策略
                 </span>
               </div>
 

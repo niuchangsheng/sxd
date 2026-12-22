@@ -4,6 +4,7 @@ import AnniversarySignInPanel from '@/components/AnniversarySignInPanel.vue'
 import Icon from '@/components/Icon.vue'
 import ShuilingGiftConfig, { type ShuilingLiveItemInfo } from '@/components/ShuilingGiftConfig.vue'
 import ThreeWorldPanel from '@/components/ThreeWorldPanel.vue'
+import Tier1RoutineConfig, { type Tier1RoutineId } from '@/components/Tier1RoutineConfig.vue'
 import {
   getCadenceMeta,
   getCategoryMeta,
@@ -19,16 +20,35 @@ import {
   progressItemStyle,
 } from '@/lib/routineStatus'
 import {
+  INLINE_CONFIG_ROUTINE_IDS,
   applyAnniversarySignInConfig,
   applyDungeonQuestConfig,
   applyDungeonSweepConfig,
+  applyMasterPracticeConfig,
+  applyPhantomGemLotteryConfig,
+  applyPilgrimageConfig,
+  applySixRealmsConfig,
+  applySpiritPoolConfig,
   applyThreeWorldConfig,
+  applyTreasureHouseConfig,
   extractAnniversarySignInConfig,
   extractDungeonQuestConfig,
   extractDungeonSweepConfig,
+  extractMasterPracticeConfig,
+  extractPhantomGemLotteryConfig,
+  extractPilgrimageConfig,
+  extractSixRealmsConfig,
+  extractSpiritPoolConfig,
   extractThreeWorldConfig,
+  extractTreasureHouseConfig,
   type AnniversarySignInYamlConfig,
+  type MasterPracticeYamlConfig,
+  type PhantomGemLotteryYamlConfig,
+  type PilgrimageYamlConfig,
+  type SixRealmsYamlConfig,
+  type SpiritPoolYamlConfig,
   type ThreeWorldYamlConfig,
+  type TreasureHouseYamlConfig,
 } from '@/lib/routineYaml'
 import {
   ALL_ALLOWED_CURRENCIES,
@@ -41,7 +61,7 @@ import {
 } from '@/lib/shopYaml'
 import { activeNodeId, getClientForNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
-import type { NavTab, RoleInfo, RoleRoutineStatus, RoutineStatus } from '@/types/api'
+import type { NavTab, RoleInfo, RoleRoutineStatus, RoutineStatus, RoutineStrategyCatalog } from '@/types/api'
 
 const props = defineProps<{
   routine: RoutineStatus | null
@@ -122,16 +142,66 @@ const twYamlCfg = ref<ThreeWorldYamlConfig>({
   inherited: false,
 })
 
+// 第一梯队 6 大核心玩法专属 YAML 策略字段
+const pglCfg = ref<PhantomGemLotteryYamlConfig>({ mountain: '灵玉', inherited: false })
+const spCfg = ref<SpiritPoolYamlConfig>({ refineTarget: 'xuantie', inherited: false })
+const thCfg = ref<TreasureHouseYamlConfig>({
+  selectionMode: 'rarity',
+  preferAwards: [],
+  tier1ItemId: 50,
+  tier2ItemId: 25,
+  tier3ItemId: 42,
+  maxDrawTimes: 10,
+  inherited: false,
+})
+const mpCfg = ref<MasterPracticeYamlConfig>({
+  practiceOrder: [],
+  maxStarsPerJob: 30,
+  maxChallengesPerDay: 3,
+  maxRetriesPerStar: 2,
+  autoNormalizeDeploy: true,
+  allowSwitchStunt: true,
+  allowStepUp: true,
+  switchJobOnFailure: true,
+  inherited: false,
+})
+const srCfg = ref<SixRealmsYamlConfig>({
+  autoReset: true,
+  autoSellBlue: true,
+  autoSellPurple: false,
+  maxFloorRetries: 3,
+  inherited: false,
+})
+const pilCfg = ref<PilgrimageYamlConfig>({
+  autoRob: true,
+  maxRobAttempts: 5,
+  maxProbeTargets: 8,
+  saintAreaMode: 'auto',
+  inherited: false,
+})
+
+// 天帝宝库奖池 + 宗师修行职业静态目录缓存（按节点缓存）
+const strategyCatalog = ref<RoutineStrategyCatalog | null>(null)
+const strategyCatalogNodeId = ref('')
+const strategyCatalogLoading = ref(false)
+
+const TIER1_IDS = new Set<Tier1RoutineId>([
+  'phantom_gem_lottery',
+  'spirit_pool',
+  'treasure_house',
+  'master_practice',
+  'six_realms',
+  'pilgrimage',
+])
+
+const activeTier1Id = computed<Tier1RoutineId | null>(() => {
+  const id = props.routine?.id as Tier1RoutineId | undefined
+  return id && TIER1_IDS.has(id) ? id : null
+})
+
 const hasInlineConfig = computed(() => {
   const id = props.routine?.id
-  return (
-    id === 'shop' ||
-    id === 'dungeon' ||
-    id === 'dungeon_sweep' ||
-    id === 'shuiling_invitation' ||
-    id === 'anniversary_sign_in' ||
-    id === 'three_world'
-  )
+  return Boolean(id && INLINE_CONFIG_ROUTINE_IDS.has(id))
 })
 
 function roleDisplayName(roleId: string): string {
@@ -301,6 +371,33 @@ function syncFieldsFromYaml() {
     annivYamlCfg.value = extractAnniversarySignInConfig(rawYaml.value, sid)
   } else if (id === 'three_world') {
     twYamlCfg.value = extractThreeWorldConfig(rawYaml.value, sid)
+  } else if (id === 'phantom_gem_lottery') {
+    pglCfg.value = extractPhantomGemLotteryConfig(rawYaml.value, sid)
+  } else if (id === 'spirit_pool') {
+    spCfg.value = extractSpiritPoolConfig(rawYaml.value, sid)
+  } else if (id === 'treasure_house') {
+    thCfg.value = extractTreasureHouseConfig(rawYaml.value, sid)
+  } else if (id === 'master_practice') {
+    mpCfg.value = extractMasterPracticeConfig(rawYaml.value, sid)
+  } else if (id === 'six_realms') {
+    srCfg.value = extractSixRealmsConfig(rawYaml.value, sid)
+  } else if (id === 'pilgrimage') {
+    pilCfg.value = extractPilgrimageConfig(rawYaml.value, sid)
+  }
+}
+
+async function ensureStrategyCatalog() {
+  const id = props.routine?.id
+  if (id !== 'treasure_house' && id !== 'master_practice') return
+  if (strategyCatalog.value && strategyCatalogNodeId.value === activeNodeId.value) return
+  strategyCatalogLoading.value = true
+  try {
+    strategyCatalog.value = await getClientForNode(activeNodeId.value).getRoutineStrategyCatalog()
+    strategyCatalogNodeId.value = activeNodeId.value
+  } catch {
+    // 静态字典拉取失败时保留空目录，表单自动回退至数字输入/默认职业表
+  } finally {
+    strategyCatalogLoading.value = false
   }
 }
 
@@ -318,6 +415,7 @@ async function loadConfigForDrawer() {
     rawYaml.value = cfg.raw_yaml || ''
     configLoaded.value = true
     syncFieldsFromYaml()
+    void ensureStrategyCatalog()
   } catch (err) {
     configError.value = err instanceof Error ? err.message : '加载节点配置失败'
   } finally {
@@ -356,6 +454,18 @@ async function saveInlineConfig() {
       nextYaml = applyAnniversarySignInConfig(rawYaml.value, sid, annivYamlCfg.value)
     } else if (props.routine.id === 'three_world') {
       nextYaml = applyThreeWorldConfig(rawYaml.value, sid, twYamlCfg.value)
+    } else if (props.routine.id === 'phantom_gem_lottery') {
+      nextYaml = applyPhantomGemLotteryConfig(rawYaml.value, sid, pglCfg.value)
+    } else if (props.routine.id === 'spirit_pool') {
+      nextYaml = applySpiritPoolConfig(rawYaml.value, sid, spCfg.value)
+    } else if (props.routine.id === 'treasure_house') {
+      nextYaml = applyTreasureHouseConfig(rawYaml.value, sid, thCfg.value)
+    } else if (props.routine.id === 'master_practice') {
+      nextYaml = applyMasterPracticeConfig(rawYaml.value, sid, mpCfg.value)
+    } else if (props.routine.id === 'six_realms') {
+      nextYaml = applySixRealmsConfig(rawYaml.value, sid, srCfg.value)
+    } else if (props.routine.id === 'pilgrimage') {
+      nextYaml = applyPilgrimageConfig(rawYaml.value, sid, pilCfg.value)
     }
     const client = getClientForNode(activeNodeId.value)
     const val = await client.validateConfig(nextYaml)
@@ -947,6 +1057,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   :saving-yaml="configSaving"
                   @save-yaml="saveInlineConfig"
                   @refresh="emit('refresh')"
+                />
+              </template>
+
+              <!-- 7. 第一梯队 6 大核心玩法专属可视化配置 -->
+              <template v-else-if="activeTier1Id">
+                <Tier1RoutineConfig
+                  :routine-id="activeTier1Id"
+                  :scope-label="activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认'"
+                  :saving="configSaving"
+                  :catalog="strategyCatalog"
+                  :catalog-loading="strategyCatalogLoading"
+                  v-model:phantom-config="pglCfg"
+                  v-model:spirit-pool-config="spCfg"
+                  v-model:treasure-config="thCfg"
+                  v-model:master-practice-config="mpCfg"
+                  v-model:six-realms-config="srCfg"
+                  v-model:pilgrimage-config="pilCfg"
+                  @save="saveInlineConfig"
                 />
               </template>
             </div>

@@ -1,0 +1,891 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import Icon from '@/components/Icon.vue'
+import type {
+  MasterPracticeYamlConfig,
+  PhantomGemLotteryYamlConfig,
+  PhantomMountainName,
+  PilgrimageSaintAreaMode,
+  PilgrimageYamlConfig,
+  SixRealmsYamlConfig,
+  SpiritPoolTarget,
+  SpiritPoolYamlConfig,
+  TreasureHouseYamlConfig,
+  TreasureSelectionMode,
+} from '@/lib/routineYaml'
+import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
+
+export type Tier1RoutineId =
+  | 'phantom_gem_lottery'
+  | 'spirit_pool'
+  | 'treasure_house'
+  | 'master_practice'
+  | 'six_realms'
+  | 'pilgrimage'
+
+const props = defineProps<{
+  routineId: Tier1RoutineId
+  scopeLabel: string
+  saving: boolean
+  catalog: RoutineStrategyCatalog | null
+  catalogLoading: boolean
+  phantomConfig: PhantomGemLotteryYamlConfig
+  spiritPoolConfig: SpiritPoolYamlConfig
+  treasureConfig: TreasureHouseYamlConfig
+  masterPracticeConfig: MasterPracticeYamlConfig
+  sixRealmsConfig: SixRealmsYamlConfig
+  pilgrimageConfig: PilgrimageYamlConfig
+}>()
+
+const emit = defineEmits<{
+  'update:phantomConfig': [val: PhantomGemLotteryYamlConfig]
+  'update:spiritPoolConfig': [val: SpiritPoolYamlConfig]
+  'update:treasureConfig': [val: TreasureHouseYamlConfig]
+  'update:masterPracticeConfig': [val: MasterPracticeYamlConfig]
+  'update:sixRealmsConfig': [val: SixRealmsYamlConfig]
+  'update:pilgrimageConfig': [val: PilgrimageYamlConfig]
+  save: []
+}>()
+
+// ── 1. 多宝山四座宝山选项 ──────────────────────────────────────────────
+const MOUNTAINS: Array<{ name: PhantomMountainName; id: number; desc: string }> = [
+  { name: '灵玉', id: 4, desc: '默认推荐 · 灵玉宝石线' },
+  { name: '沧溟', id: 1, desc: '沧溟宝石线' },
+  { name: '玄晖', id: 2, desc: '玄晖宝石线' },
+  { name: '翠青', id: 3, desc: '翠青宝石线' },
+]
+
+// ── 2. 粗铁淬炼池产出选项 ──────────────────────────────────────────────
+const SPIRIT_TARGETS: Array<{ id: SpiritPoolTarget; title: string; desc: string }> = [
+  { id: 'xuantie', title: '淬炼玄铁 (xuantie)', desc: '默认策略 · 仅耗铜钱一键淬炼玄铁' },
+  { id: 'lingcai', title: '提炼灵材 (lingcai)', desc: '仅耗铜钱一键提炼灵材' },
+]
+
+// ── 3. 天帝宝库选项与目录检索 ──────────────────────────────────────────
+const TREASURE_MODES: Array<{ id: TreasureSelectionMode; title: string; desc: string }> = [
+  { id: 'auto', title: '智能需求打分 (auto)', desc: '按账号养成进度自动挑最缺资源' },
+  { id: 'rarity', title: '稀有度价值序 (rarity)', desc: '默认策略 · 按稀有度 + 优先清单选奖' },
+  { id: 'explicit', title: '固定三档指定 (explicit)', desc: '严格按下方选定的一/二/三档大奖' },
+]
+
+const preferSearch = ref('')
+
+const awardsById = computed(() => {
+  const m = new Map<number, TreasureHouseAwardMeta>()
+  for (const a of props.catalog?.treasure_house_awards || []) {
+    m.set(a.id, a)
+  }
+  return m
+})
+
+function awardsForTier(quality: 1 | 2 | 3): TreasureHouseAwardMeta[] {
+  return (props.catalog?.treasure_house_awards || []).filter((a) => a.quality === quality)
+}
+
+function formatAwardLabel(id: number): string {
+  const a = awardsById.value.get(id)
+  if (!a) return `条目 #${id}`
+  const tierTag = a.quality === 1 ? '一档' : a.quality === 2 ? '二档' : '三档'
+  return `${a.name} ×${a.item_num} (#${a.id} · ${tierTag})`
+}
+
+const filteredPreferCandidates = computed(() => {
+  const all = props.catalog?.treasure_house_awards || []
+  const selected = new Set(props.treasureConfig.preferAwards)
+  const q = preferSearch.value.trim().toLowerCase()
+  return all
+    .filter((a) => !selected.has(a.id))
+    .filter((a) => !q || a.name.toLowerCase().includes(q) || String(a.id).includes(q))
+    .slice(0, 18)
+})
+
+function addPreferAward(id: number) {
+  if (props.treasureConfig.preferAwards.includes(id)) return
+  emit('update:treasureConfig', {
+    ...props.treasureConfig,
+    preferAwards: [...props.treasureConfig.preferAwards, id],
+  })
+}
+
+function removePreferAward(id: number) {
+  emit('update:treasureConfig', {
+    ...props.treasureConfig,
+    preferAwards: props.treasureConfig.preferAwards.filter((x) => x !== id),
+  })
+}
+
+function movePreferAward(idx: number, delta: -1 | 1) {
+  const next = [...props.treasureConfig.preferAwards]
+  const target = idx + delta
+  if (target < 0 || target >= next.length) return
+  const tmp = next[idx]
+  next[idx] = next[target]
+  next[target] = tmp
+  emit('update:treasureConfig', {
+    ...props.treasureConfig,
+    preferAwards: next,
+  })
+}
+
+// ── 4. 宗师修行职业目录与排序 ──────────────────────────────────────────
+const DEFAULT_JOBS = [
+  { job_id: 15, name: '天师' },
+  { job_id: 3, name: '飞羽' },
+  { job_id: 2, name: '剑灵' },
+  { job_id: 1, name: '武圣' },
+  { job_id: 5, name: '将星' },
+  { job_id: 6, name: '术士' },
+]
+
+const availableJobs = computed(() => {
+  const jobs = props.catalog?.master_practice_jobs
+  return jobs && jobs.length > 0 ? jobs : DEFAULT_JOBS
+})
+
+function jobLabel(jobId: number): string {
+  const found = availableJobs.value.find((j) => j.job_id === jobId)
+  return found ? `${found.name} (#${jobId})` : `职业 #${jobId}`
+}
+
+const remainingJobs = computed(() => {
+  const chosen = new Set(props.masterPracticeConfig.practiceOrder)
+  return availableJobs.value.filter((j) => !chosen.has(j.job_id))
+})
+
+function addPracticeJob(jobId: number) {
+  if (props.masterPracticeConfig.practiceOrder.includes(jobId)) return
+  emit('update:masterPracticeConfig', {
+    ...props.masterPracticeConfig,
+    practiceOrder: [...props.masterPracticeConfig.practiceOrder, jobId],
+  })
+}
+
+function removePracticeJob(jobId: number) {
+  emit('update:masterPracticeConfig', {
+    ...props.masterPracticeConfig,
+    practiceOrder: props.masterPracticeConfig.practiceOrder.filter((x) => x !== jobId),
+  })
+}
+
+function movePracticeJob(idx: number, delta: -1 | 1) {
+  const next = [...props.masterPracticeConfig.practiceOrder]
+  const target = idx + delta
+  if (target < 0 || target >= next.length) return
+  const tmp = next[idx]
+  next[idx] = next[target]
+  next[target] = tmp
+  emit('update:masterPracticeConfig', {
+    ...props.masterPracticeConfig,
+    practiceOrder: next,
+  })
+}
+
+// ── 6. 西天取经圣域回退选项 ────────────────────────────────────────────
+const SAINT_AREA_MODES: Array<{ id: PilgrimageSaintAreaMode; title: string; desc: string }> = [
+  { id: 'auto', title: '自动判定', desc: '已开圣域走圣域，未开则走仙界/主服' },
+  { id: 'force', title: '固定圣域', desc: '圣域关闭时跳过，绝不回退旧链路' },
+  { id: 'allow_fallback', title: '允许回退', desc: '圣域不可用时总是回退仙界/主服' },
+]
+
+const isInherited = computed(() => {
+  switch (props.routineId) {
+    case 'phantom_gem_lottery':
+      return props.phantomConfig.inherited
+    case 'spirit_pool':
+      return props.spiritPoolConfig.inherited
+    case 'treasure_house':
+      return props.treasureConfig.inherited
+    case 'master_practice':
+      return props.masterPracticeConfig.inherited
+    case 'six_realms':
+      return props.sixRealmsConfig.inherited
+    case 'pilgrimage':
+      return props.pilgrimageConfig.inherited
+  }
+})
+
+const saveButtonLabel = computed(() => {
+  switch (props.routineId) {
+    case 'phantom_gem_lottery':
+      return '校验并保存多宝山配置'
+    case 'spirit_pool':
+      return '校验并保存淬炼池配置'
+    case 'treasure_house':
+      return '校验并保存天帝宝库配置'
+    case 'master_practice':
+      return '校验并保存宗师修行配置'
+    case 'six_realms':
+      return '校验并保存六道轮回配置'
+    case 'pilgrimage':
+      return '校验并保存西天取经配置'
+  }
+})
+</script>
+
+<template>
+  <div class="flex flex-col gap-3">
+    <!-- 生效范围提示 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11.5px]" style="color: var(--text-muted)">
+      <span>
+        当前编辑范围：<strong style="color: var(--text-primary)">{{ scopeLabel }}</strong>
+        <span v-if="isInherited" class="ml-1.5 px-1.5 py-0.5 rounded text-[10.5px]" style="background: var(--bg-subtle); color: var(--text-secondary)">
+          继承全局默认
+        </span>
+      </span>
+      <span class="text-[11px]" style="color: var(--ok)">保存后热重载立即生效 · 严守 0 元宝红线</span>
+    </div>
+
+    <!-- 1. 多宝山普通寻宝 -->
+    <template v-if="routineId === 'phantom_gem_lottery'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        选择每日普通寻宝目标宝山（仅消耗道源，绝不调用高级/元宝寻宝）：
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          v-for="m in MOUNTAINS"
+          :key="m.name"
+          type="button"
+          class="p-2.5 rounded-lg border text-left transition-colors cursor-pointer"
+          :style="
+            phantomConfig.mountain === m.name
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+          "
+          @click="emit('update:phantomConfig', { ...phantomConfig, mountain: m.name })"
+        >
+          <div class="flex items-center justify-between">
+            <span class="text-[13px] font-semibold">{{ m.name }}宝山</span>
+            <span class="text-[10.5px] font-mono-num opacity-70">#{{ m.id }}</span>
+          </div>
+          <div class="text-[11px] mt-0.5 opacity-80">{{ m.desc }}</div>
+        </button>
+      </div>
+    </template>
+
+    <!-- 2. 粗铁淬炼池 -->
+    <template v-else-if="routineId === 'spirit_pool'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        选择一键淬炼产出目标（两种目标均只消耗铜钱，不消耗元宝）：
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          v-for="t in SPIRIT_TARGETS"
+          :key="t.id"
+          type="button"
+          class="p-2.5 rounded-lg border text-left transition-colors cursor-pointer"
+          :style="
+            spiritPoolConfig.refineTarget === t.id
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+          "
+          @click="emit('update:spiritPoolConfig', { ...spiritPoolConfig, refineTarget: t.id })"
+        >
+          <div class="text-[13px] font-semibold">{{ t.title }}</div>
+          <div class="text-[11px] mt-0.5 opacity-80">{{ t.desc }}</div>
+        </button>
+      </div>
+    </template>
+
+    <!-- 3. 天帝宝库自选 -->
+    <template v-else-if="routineId === 'treasure_house'">
+      <div class="flex flex-col gap-2">
+        <div class="text-[12px] font-medium" style="color: var(--text-primary)">选奖策略模式</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            v-for="m in TREASURE_MODES"
+            :key="m.id"
+            type="button"
+            class="p-2 rounded-lg border text-left transition-colors cursor-pointer"
+            :style="
+              treasureConfig.selectionMode === m.id
+                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+            "
+            @click="emit('update:treasureConfig', { ...treasureConfig, selectionMode: m.id })"
+          >
+            <div class="text-[12px] font-semibold">{{ m.title }}</div>
+            <div class="text-[10.5px] mt-0.5 opacity-80">{{ m.desc }}</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 单轮最大抽奖次数 -->
+      <div class="flex items-center justify-between gap-3 py-1">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">单轮最大抽奖次数</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">消耗已有宝库钥匙（范围 1～50，默认 10）</div>
+        </div>
+        <input
+          type="number"
+          min="1"
+          max="50"
+          :value="treasureConfig.maxDrawTimes"
+          class="field-input !w-24 !min-h-[34px] text-right font-mono-num"
+          @input="
+            emit('update:treasureConfig', {
+              ...treasureConfig,
+              maxDrawTimes: Math.min(50, Math.max(1, Number(($event.target as HTMLInputElement).value) || 10)),
+            })
+          "
+        />
+      </div>
+
+      <!-- explicit 模式：三档大奖选择器 -->
+      <div
+        v-if="treasureConfig.selectionMode === 'explicit'"
+        class="p-3 rounded-lg border flex flex-col gap-2.5"
+        style="background: var(--bg-surface); border-color: var(--border)"
+      >
+        <div class="text-[12px] font-semibold" style="color: var(--text-primary)">
+          固定三档自选大奖
+          <span v-if="catalogLoading" class="ml-1.5 text-[11px] font-normal" style="color: var(--text-muted)">(加载奖池字典...)</span>
+        </div>
+
+        <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+          <span>一档 · 珍品大奖</span>
+          <select
+            v-if="awardsForTier(1).length > 0"
+            :value="treasureConfig.tier1ItemId"
+            class="field-input !min-h-[34px] text-[12px]"
+            @change="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier1ItemId: Number(($event.target as HTMLSelectElement).value) || 50,
+              })
+            "
+          >
+            <option
+              v-if="!awardsForTier(1).some((a) => a.id === treasureConfig.tier1ItemId)"
+              :value="treasureConfig.tier1ItemId"
+            >
+              当前条目 #{{ treasureConfig.tier1ItemId }}
+            </option>
+            <option v-for="a in awardsForTier(1)" :key="a.id" :value="a.id">
+              #{{ a.id }} · {{ a.name }} ×{{ a.item_num }}
+            </option>
+          </select>
+          <input
+            v-else
+            type="number"
+            min="1"
+            :value="treasureConfig.tier1ItemId"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier1ItemId: Math.max(1, Number(($event.target as HTMLInputElement).value) || 50),
+              })
+            "
+          />
+        </label>
+
+        <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+          <span>二档 · 上品大奖</span>
+          <select
+            v-if="awardsForTier(2).length > 0"
+            :value="treasureConfig.tier2ItemId"
+            class="field-input !min-h-[34px] text-[12px]"
+            @change="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier2ItemId: Number(($event.target as HTMLSelectElement).value) || 25,
+              })
+            "
+          >
+            <option
+              v-if="!awardsForTier(2).some((a) => a.id === treasureConfig.tier2ItemId)"
+              :value="treasureConfig.tier2ItemId"
+            >
+              当前条目 #{{ treasureConfig.tier2ItemId }}
+            </option>
+            <option v-for="a in awardsForTier(2)" :key="a.id" :value="a.id">
+              #{{ a.id }} · {{ a.name }} ×{{ a.item_num }}
+            </option>
+          </select>
+          <input
+            v-else
+            type="number"
+            min="1"
+            :value="treasureConfig.tier2ItemId"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier2ItemId: Math.max(1, Number(($event.target as HTMLInputElement).value) || 25),
+              })
+            "
+          />
+        </label>
+
+        <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+          <span>三档 · 凡品大奖</span>
+          <select
+            v-if="awardsForTier(3).length > 0"
+            :value="treasureConfig.tier3ItemId"
+            class="field-input !min-h-[34px] text-[12px]"
+            @change="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier3ItemId: Number(($event.target as HTMLSelectElement).value) || 42,
+              })
+            "
+          >
+            <option
+              v-if="!awardsForTier(3).some((a) => a.id === treasureConfig.tier3ItemId)"
+              :value="treasureConfig.tier3ItemId"
+            >
+              当前条目 #{{ treasureConfig.tier3ItemId }}
+            </option>
+            <option v-for="a in awardsForTier(3)" :key="a.id" :value="a.id">
+              #{{ a.id }} · {{ a.name }} ×{{ a.item_num }}
+            </option>
+          </select>
+          <input
+            v-else
+            type="number"
+            min="1"
+            :value="treasureConfig.tier3ItemId"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:treasureConfig', {
+                ...treasureConfig,
+                tier3ItemId: Math.max(1, Number(($event.target as HTMLInputElement).value) || 42),
+              })
+            "
+          />
+        </label>
+      </div>
+
+      <!-- rarity 模式的优先奖励清单 -->
+      <div
+        v-else-if="treasureConfig.selectionMode === 'rarity'"
+        class="p-3 rounded-lg border flex flex-col gap-2"
+        style="background: var(--bg-surface); border-color: var(--border)"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[12px] font-semibold" style="color: var(--text-primary)">
+            优先奖励清单（可选，按顺序命中当前开放候选即选）
+          </div>
+          <span class="text-[11px] font-mono-num" style="color: var(--text-muted)">
+            已选 {{ treasureConfig.preferAwards.length }} 项
+          </span>
+        </div>
+
+        <div v-if="treasureConfig.preferAwards.length > 0" class="flex flex-col gap-1.5">
+          <div
+            v-for="(aid, idx) in treasureConfig.preferAwards"
+            :key="aid"
+            class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[12px]"
+            style="background: var(--bg-elevated); border-color: var(--border)"
+          >
+            <span class="truncate" style="color: var(--text-primary)">
+              <span class="font-mono-num mr-1.5 opacity-60">{{ idx + 1 }}.</span>{{ formatAwardLabel(aid) }}
+            </span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                :disabled="idx === 0"
+                @click="movePreferAward(idx, -1)"
+              >↑</button>
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                :disabled="idx === treasureConfig.preferAwards.length - 1"
+                @click="movePreferAward(idx, 1)"
+              >↓</button>
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                style="color: var(--danger)"
+                @click="removePreferAward(aid)"
+              >✕</button>
+            </div>
+          </div>
+        </div>
+        <div v-else class="text-[11.5px]" style="color: var(--text-muted)">
+          未配置优先清单时，将按内置高价值稀有度顺序自动挑选三档大奖。
+        </div>
+
+        <input
+          v-model="preferSearch"
+          type="text"
+          class="field-input !min-h-[32px] !text-[12px]"
+          placeholder="搜索道具名或条目编号以添加（如 鸿蒙紫气 / 血魂石 / 八卦阵）"
+        />
+        <div v-if="filteredPreferCandidates.length > 0" class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-0.5">
+          <button
+            v-for="cand in filteredPreferCandidates"
+            :key="cand.id"
+            type="button"
+            class="px-2 py-1 rounded-md border text-[11px] cursor-pointer transition-colors"
+            style="background: var(--bg-elevated); border-color: var(--border); color: var(--text-secondary)"
+            @click="addPreferAward(cand.id)"
+          >
+            + {{ cand.name }} ×{{ cand.item_num }} (#{{ cand.id }})
+          </button>
+        </div>
+      </div>
+
+      <div
+        v-else
+        class="px-3 py-2 rounded-lg border text-[11.5px]"
+        style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+      >
+        智能需求打分模式会自动采集账号法阵、龙珠、血脉、藏经阁、圣器、兵法与幻兽养成进度，动态选择三档最缺资源。
+      </div>
+    </template>
+
+    <!-- 4. 宗师修行试炼 -->
+    <template v-else-if="routineId === 'master_practice'">
+      <!-- 职业修行顺序 -->
+      <div class="p-3 rounded-lg border flex flex-col gap-2" style="background: var(--bg-surface); border-color: var(--border)">
+        <div class="flex items-center justify-between gap-2">
+          <div class="text-[12px] font-semibold" style="color: var(--text-primary)">
+            职业修行顺序（practice_order）
+          </div>
+          <span class="text-[11px]" style="color: var(--text-muted)">
+            {{ masterPracticeConfig.practiceOrder.length > 0 ? `已排 ${masterPracticeConfig.practiceOrder.length} 个职业` : '留空 = 仅修主角当前职业' }}
+          </span>
+        </div>
+
+        <div v-if="masterPracticeConfig.practiceOrder.length > 0" class="flex flex-col gap-1.5">
+          <div
+            v-for="(jid, idx) in masterPracticeConfig.practiceOrder"
+            :key="jid"
+            class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border text-[12px]"
+            style="background: var(--bg-elevated); border-color: var(--border)"
+          >
+            <span style="color: var(--text-primary)">
+              <span class="font-mono-num mr-1.5 opacity-60">{{ idx + 1 }}.</span>{{ jobLabel(jid) }}
+            </span>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                :disabled="idx === 0"
+                @click="movePracticeJob(idx, -1)"
+              >↑</button>
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                :disabled="idx === masterPracticeConfig.practiceOrder.length - 1"
+                @click="movePracticeJob(idx, 1)"
+              >↓</button>
+              <button
+                type="button"
+                class="btn-ghost !min-h-[24px] !px-1.5 !text-[11px]"
+                style="color: var(--danger)"
+                @click="removePracticeJob(jid)"
+              >✕</button>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="remainingJobs.length > 0" class="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span class="text-[11px]" style="color: var(--text-muted)">点击追加：</span>
+          <button
+            v-for="j in remainingJobs"
+            :key="j.job_id"
+            type="button"
+            class="px-2 py-1 rounded-md border text-[11.5px] cursor-pointer"
+            style="background: var(--bg-elevated); border-color: var(--border); color: var(--text-secondary)"
+            @click="addPracticeJob(j.job_id)"
+          >
+            + {{ j.name }} (#{{ j.job_id }})
+          </button>
+        </div>
+      </div>
+
+      <!-- 次数与星级数值参数 -->
+      <div class="grid grid-cols-3 gap-2">
+        <label class="flex flex-col gap-1 text-[11px]" style="color: var(--text-secondary)">
+          <span>单职业星数上限</span>
+          <input
+            type="number"
+            min="1"
+            max="99"
+            :value="masterPracticeConfig.maxStarsPerJob"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                maxStarsPerJob: Math.min(99, Math.max(1, Number(($event.target as HTMLInputElement).value) || 30)),
+              })
+            "
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px]" style="color: var(--text-secondary)">
+          <span>每日挑战上限</span>
+          <input
+            type="number"
+            min="1"
+            max="10"
+            :value="masterPracticeConfig.maxChallengesPerDay"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                maxChallengesPerDay: Math.min(10, Math.max(1, Number(($event.target as HTMLInputElement).value) || 3)),
+              })
+            "
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-[11px]" style="color: var(--text-secondary)">
+          <span>单星失败重试</span>
+          <input
+            type="number"
+            min="0"
+            max="10"
+            :value="masterPracticeConfig.maxRetriesPerStar"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                maxRetriesPerStar: Math.min(10, Math.max(0, Number(($event.target as HTMLInputElement).value) || 0)),
+              })
+            "
+          />
+        </label>
+      </div>
+
+      <!-- 4 个策略开关 -->
+      <div class="flex flex-col gap-1.5">
+        <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <div>
+            <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">自动调整为同职业上阵阵容</div>
+            <div class="text-[11px]" style="color: var(--text-muted)">下阵异职业伙伴、自动上阵同职业伙伴满足官方限制</div>
+          </div>
+          <input
+            type="checkbox"
+            :checked="masterPracticeConfig.autoNormalizeDeploy"
+            class="accent-[var(--accent)] w-4 h-4 shrink-0"
+            @change="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                autoNormalizeDeploy: ($event.target as HTMLInputElement).checked,
+              })
+            "
+          />
+        </label>
+        <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <div>
+            <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">允许切换主角神器绝技以切换职业</div>
+            <div class="text-[11px]" style="color: var(--text-muted)">通过官方 Mod 85 切换已激活神器绝技，自动转修其他职业</div>
+          </div>
+          <input
+            type="checkbox"
+            :checked="masterPracticeConfig.allowSwitchStunt"
+            class="accent-[var(--accent)] w-4 h-4 shrink-0"
+            @change="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                allowSwitchStunt: ($event.target as HTMLInputElement).checked,
+              })
+            "
+          />
+        </label>
+        <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <div>
+            <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">挑战成功后自动升阶</div>
+            <div class="text-[11px]" style="color: var(--text-muted)">星级达标自动触发突破升阶（不消耗元宝）</div>
+          </div>
+          <input
+            type="checkbox"
+            :checked="masterPracticeConfig.allowStepUp"
+            class="accent-[var(--accent)] w-4 h-4 shrink-0"
+            @change="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                allowStepUp: ($event.target as HTMLInputElement).checked,
+              })
+            "
+          />
+        </label>
+        <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+          <div>
+            <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">战败打不过时切换下一可修行职业</div>
+            <div class="text-[11px]" style="color: var(--text-muted)">避免卡在当前高星关浪费每日 3 次挑战机会</div>
+          </div>
+          <input
+            type="checkbox"
+            :checked="masterPracticeConfig.switchJobOnFailure"
+            class="accent-[var(--accent)] w-4 h-4 shrink-0"
+            @change="
+              emit('update:masterPracticeConfig', {
+                ...masterPracticeConfig,
+                switchJobOnFailure: ($event.target as HTMLInputElement).checked,
+              })
+            "
+          />
+        </label>
+      </div>
+    </template>
+
+    <!-- 5. 六道轮回挑战 -->
+    <template v-else-if="routineId === 'six_realms'">
+      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">通关后自动免费重置</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">仅使用每日免费重置次数，绝不花元宝重置</div>
+        </div>
+        <input
+          type="checkbox"
+          :checked="sixRealmsConfig.autoReset"
+          class="accent-[var(--accent)] w-4 h-4 shrink-0"
+          @change="
+            emit('update:sixRealmsConfig', {
+              ...sixRealmsConfig,
+              autoReset: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+      </label>
+      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">自动卖出蓝色灵件</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">默认开启，防止封灵背包被蓝件塞满</div>
+        </div>
+        <input
+          type="checkbox"
+          :checked="sixRealmsConfig.autoSellBlue"
+          class="accent-[var(--accent)] w-4 h-4 shrink-0"
+          @change="
+            emit('update:sixRealmsConfig', {
+              ...sixRealmsConfig,
+              autoSellBlue: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+      </label>
+      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">自动卖出紫色灵件</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">默认关闭，如后期已淘汰紫色灵件可开启自动清理</div>
+        </div>
+        <input
+          type="checkbox"
+          :checked="sixRealmsConfig.autoSellPurple"
+          class="accent-[var(--accent)] w-4 h-4 shrink-0"
+          @change="
+            emit('update:sixRealmsConfig', {
+              ...sixRealmsConfig,
+              autoSellPurple: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+      </label>
+      <div class="flex items-center justify-between gap-3 py-1">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">单层战败最大重试次数</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">同一层连续战败达到上限后暂停等待战力提升（1～10，默认 3）</div>
+        </div>
+        <input
+          type="number"
+          min="1"
+          max="10"
+          :value="sixRealmsConfig.maxFloorRetries"
+          class="field-input !w-24 !min-h-[34px] text-right font-mono-num"
+          @input="
+            emit('update:sixRealmsConfig', {
+              ...sixRealmsConfig,
+              maxFloorRetries: Math.min(10, Math.max(1, Number(($event.target as HTMLInputElement).value) || 3)),
+            })
+          "
+        />
+      </div>
+    </template>
+
+    <!-- 6. 西天取经护送 -->
+    <template v-else-if="routineId === 'pilgrimage'">
+      <label class="flex items-center justify-between gap-3 py-1 cursor-pointer">
+        <div>
+          <div class="text-[12.5px] font-medium" style="color: var(--text-primary)">护送巡检后自动免费打劫</div>
+          <div class="text-[11px]" style="color: var(--text-muted)">仅使用每日免费打劫次数，自动筛选等级相近队伍</div>
+        </div>
+        <input
+          type="checkbox"
+          :checked="pilgrimageConfig.autoRob"
+          class="accent-[var(--accent)] w-4 h-4 shrink-0"
+          @change="
+            emit('update:pilgrimageConfig', {
+              ...pilgrimageConfig,
+              autoRob: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+      </label>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+          <span>单轮最多打劫次数 (1～5)</span>
+          <input
+            type="number"
+            min="1"
+            max="5"
+            :disabled="!pilgrimageConfig.autoRob"
+            :value="pilgrimageConfig.maxRobAttempts"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:pilgrimageConfig', {
+                ...pilgrimageConfig,
+                maxRobAttempts: Math.min(5, Math.max(1, Number(($event.target as HTMLInputElement).value) || 5)),
+              })
+            "
+          />
+        </label>
+        <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+          <span>单轮探测队伍上限 (1～50)</span>
+          <input
+            type="number"
+            min="1"
+            max="50"
+            :disabled="!pilgrimageConfig.autoRob"
+            :value="pilgrimageConfig.maxProbeTargets"
+            class="field-input !min-h-[34px] font-mono-num text-[12px]"
+            @input="
+              emit('update:pilgrimageConfig', {
+                ...pilgrimageConfig,
+                maxProbeTargets: Math.min(50, Math.max(1, Number(($event.target as HTMLInputElement).value) || 8)),
+              })
+            "
+          />
+        </label>
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="text-[12px] font-medium" style="color: var(--text-primary)">圣域取经回退策略</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            v-for="m in SAINT_AREA_MODES"
+            :key="m.id"
+            type="button"
+            class="p-2 rounded-lg border text-left transition-colors cursor-pointer"
+            :style="
+              pilgrimageConfig.saintAreaMode === m.id
+                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+            "
+            @click="emit('update:pilgrimageConfig', { ...pilgrimageConfig, saintAreaMode: m.id })"
+          >
+            <div class="text-[12px] font-semibold">{{ m.title }}</div>
+            <div class="text-[10.5px] mt-0.5 opacity-80">{{ m.desc }}</div>
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <!-- 统一保存按钮 -->
+    <div class="flex justify-end pt-1">
+      <button
+        type="button"
+        class="btn-primary !min-h-[34px] !text-[12px]"
+        :disabled="saving"
+        @click="emit('save')"
+      >
+        <Icon name="check" :size="13" />
+        <span>{{ saving ? '保存中...' : saveButtonLabel }}</span>
+      </button>
+    </div>
+  </div>
+</template>

@@ -23,10 +23,11 @@ type roleRoutineState struct {
 	enabled  map[string]bool
 	sched    *scheduler.RoleScheduler
 	factory     *routines.RegistryFactory
-	shopSig     string
+	shopSig        string
 	shuilingSig    string
 	anniversarySig string
 	threeWorldSig  string
+	strategySigs   map[string]string
 }
 
 // RoutineManager 管理按角色隔离的玩法开关、手动单次触发以及可选 YAML 持久化。
@@ -102,6 +103,7 @@ func (rm *RoutineManager) SetInitialConfig(cfg *config.Config) {
 		st.shuilingSig = shuilingConfigSignature(eff)
 		st.anniversarySig = anniversarySignInConfigSignature(eff)
 		st.threeWorldSig = threeWorldConfigSignature(eff)
+		st.strategySigs = tier1StrategySignatures(eff)
 	}
 }
 
@@ -157,11 +159,18 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 		annivChanged := st.anniversarySig == "" || st.anniversarySig != newAnnivSig
 		newThreeWorldSig := threeWorldConfigSignature(eff)
 		threeWorldChanged := st.threeWorldSig == "" || st.threeWorldSig != newThreeWorldSig
+		newStrategySigs := tier1StrategySignatures(eff)
+		strategyChanged := make(map[string]bool, len(newStrategySigs))
+		for id, sig := range newStrategySigs {
+			prev, ok := st.strategySigs[id]
+			strategyChanged[id] = !ok || prev != sig
+		}
 		st.factory = newFactory
 		st.shopSig = newShopSig
 		st.shuilingSig = newShuilingSig
 		st.anniversarySig = newAnnivSig
 		st.threeWorldSig = newThreeWorldSig
+		st.strategySigs = newStrategySigs
 
 		for _, d := range defs {
 			wantEnabled := d.DefaultOn
@@ -174,7 +183,8 @@ func (rm *RoutineManager) ReloadConfig(cfg *config.Config, qaEngine qa.Engine, d
 						resetCooldown := (wantEnabled && d.ID == "shop" && shopChanged) ||
 							(wantEnabled && d.ID == "shuiling_invitation" && shuilingChanged) ||
 							(wantEnabled && d.ID == "anniversary_sign_in" && annivChanged) ||
-							(wantEnabled && d.ID == "three_world" && threeWorldChanged)
+							(wantEnabled && d.ID == "three_world" && threeWorldChanged) ||
+							(wantEnabled && strategyChanged[d.ID])
 						st.sched.ReplaceRoutine(rt, resetCooldown)
 					}
 				}
@@ -233,6 +243,77 @@ func threeWorldConfigSignature(eff config.SchedulerConfig) string {
 		fmt.Fprintf(&b, "%d,", tid)
 	}
 	return b.String()
+}
+
+func boolPtrSig(p *bool) string {
+	if p == nil {
+		return "nil"
+	}
+	if *p {
+		return "1"
+	}
+	return "0"
+}
+
+func tier1StrategySignatures(eff config.SchedulerConfig) map[string]string {
+	// 1. 多宝山普通寻宝
+	pgl := strings.ToLower(strings.TrimSpace(eff.PhantomGemLottery.Mountain))
+
+	// 2. 粗铁淬炼池
+	sp := strings.ToLower(strings.TrimSpace(eff.SpiritPool.RefineTarget))
+
+	// 3. 天帝宝库自选
+	var th strings.Builder
+	th.WriteString(strings.ToLower(strings.TrimSpace(eff.TreasureHouse.SelectionMode)))
+	th.WriteByte('|')
+	fmt.Fprintf(&th, "%d|", eff.TreasureHouse.MaxDrawTimes)
+	for _, id := range eff.TreasureHouse.PreferAwards {
+		fmt.Fprintf(&th, "%d,", id)
+	}
+	th.WriteByte('|')
+	for _, sel := range eff.TreasureHouse.ResolveSelections() {
+		fmt.Fprintf(&th, "%d:%d,", sel.TierID, sel.ItemID)
+	}
+
+	// 4. 宗师修行试炼
+	var mp strings.Builder
+	for _, jid := range eff.MasterPractice.PracticeOrder {
+		fmt.Fprintf(&mp, "%d,", jid)
+	}
+	fmt.Fprintf(&mp, "|%d|%d|%d|%s|%s|%s|%s",
+		eff.MasterPractice.MaxStarsPerJob,
+		eff.MasterPractice.MaxChallengesPerDay,
+		eff.MasterPractice.MaxRetriesPerStar,
+		boolPtrSig(eff.MasterPractice.AutoNormalizeDeploy),
+		boolPtrSig(eff.MasterPractice.AllowSwitchStunt),
+		boolPtrSig(eff.MasterPractice.AllowStepUp),
+		boolPtrSig(eff.MasterPractice.SwitchJobOnFailure),
+	)
+
+	// 5. 六道轮回
+	sr := fmt.Sprintf("%t|%t|%t|%d",
+		eff.SixRealms.AutoReset,
+		eff.SixRealms.AutoSellBlue,
+		eff.SixRealms.AutoSellPurple,
+		eff.SixRealms.MaxFloorRetries,
+	)
+
+	// 6. 西天取经护送
+	pil := fmt.Sprintf("%s|%d|%d|%s",
+		boolPtrSig(eff.Pilgrimage.AutoRob),
+		eff.Pilgrimage.MaxRobAttempts,
+		eff.Pilgrimage.MaxProbeTargets,
+		boolPtrSig(eff.Pilgrimage.ForceSaintArea),
+	)
+
+	return map[string]string{
+		"phantom_gem_lottery": pgl,
+		"spirit_pool":         sp,
+		"treasure_house":      th.String(),
+		"master_practice":     mp.String(),
+		"six_realms":          sr,
+		"pilgrimage":          pil,
+	}
 }
 
 func shuilingConfigSignature(eff config.SchedulerConfig) string {
