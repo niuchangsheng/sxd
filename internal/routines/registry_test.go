@@ -74,8 +74,6 @@ func TestRoutines_DefaultOnPolicy(t *testing.T) {
 	// 避免每次新增玩法都必须手动修改每个账号的运行配置文件。
 	expectedOff := map[string]bool{
 		"children_daily": true,
-		"era_travel":     true,
-		"rune_refine":    true,
 	}
 
 	defs := routines.GetAllDefinitions()
@@ -160,7 +158,6 @@ func TestSubdomains_Instances(t *testing.T) {
 		{dungeon.NewFuShiPveRoutine(), "fushi_pve"},
 		{dungeon.NewBeelzebubTrialsRoutine(dungeon.DefaultBeelzebubTrialsConfig()), "beelzebub_trials"},
 		{dungeon.NewTrainingRoomRoutine(dungeon.DefaultTrainingRoomConfig()), "training_room"},
-		{minigame.NewEraTravelRoutine(), "era_travel"},
 		{minigame.NewLingDaoRoutine(), "lingdao_practice"},
 		{minigame.NewHuanshouRoutine(), "huanshou_invade"},
 		{minigame.NewWuFaRoutine(), "wufa_field"},

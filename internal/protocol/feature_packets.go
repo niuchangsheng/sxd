@@ -79,27 +79,6 @@ func BuildQiMenFormationConfirmPacket(prevAct uint32) *Packet {
 // 9. 锁妖塔
 // --------------------------------------------------------------------------------
 
-// BuildEraTravelGetStatePacket 构造查询山河游历状态封包 (Module 850, Action 4)。
-func BuildEraTravelGetStatePacket(prevAct uint32) *Packet {
-	w := NewWriter()
-	if prevAct == 0 {
-		prevAct = ActionIDTownEnter
-	}
-	w.WriteUint32(prevAct)
-	return NewPacketWithAutoPrevActTail(ActionIDEraTravelGetState, w.Bytes())
-}
-
-// BuildEraTravelRollDicePacket 构造山河游历掷骰移动封包 (Module 850, Action 0)。
-func BuildEraTravelRollDicePacket(step int32, prevAct uint32) *Packet {
-	w := NewWriter()
-	w.WriteInt32(step)
-	if prevAct == 0 {
-		prevAct = ActionIDEraTravelGetState
-	}
-	w.WriteUint32(prevAct)
-	return NewPacketWithAutoPrevActTail(ActionIDEraTravelRollDice, w.Bytes())
-}
-
 // --------------------------------------------------------------------------------
 // 11. 灵道初解
 // --------------------------------------------------------------------------------

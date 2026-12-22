@@ -49,7 +49,6 @@ func TestAutoPrevActBuildersStampAtSendTime(t *testing.T) {
 		{"RefinePoolPanel", func(p uint32) *protocol.Packet { return protocol.BuildRefinePoolPanelPacket(p) }},
 		{"MasterPracticePanel", func(p uint32) *protocol.Packet { return protocol.BuildMasterPracticePanelPacket(p) }},
 		{"QiMenArrayInfo", func(p uint32) *protocol.Packet { return protocol.BuildQiMenArrayInfoPacket(p) }},
-		{"EraTravelRollDice", func(p uint32) *protocol.Packet { return protocol.BuildEraTravelRollDicePacket(6, p) }},
 		{"HuanshouInvadeNode", func(p uint32) *protocol.Packet { return protocol.BuildHuanshouInvadeNodePacket(3, p) }},
 		{"WuFaFieldInfo", func(p uint32) *protocol.Packet { return protocol.BuildWuFaFieldInfoPacket(p) }},
 		{"TreasureHouseInfo", func(p uint32) *protocol.Packet { return protocol.BuildTreasureHouseInfoPacket(p) }},

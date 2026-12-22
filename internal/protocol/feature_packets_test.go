@@ -115,10 +115,6 @@ func TestFeaturePackets_BuildProtocols(t *testing.T) {
 	}
 
 	// 10. 山河游历 (Module 850, Action 0)
-	pTravel := protocol.BuildEraTravelRollDicePacket(1, 0)
-	if pTravel.ActionID != protocol.ActionIDEraTravelRollDice {
-		t.Errorf("期望 ActionID 0x%08X, 实际 0x%08X", protocol.ActionIDEraTravelRollDice, pTravel.ActionID)
-	}
 
 	// 11. 灵道初解 (Module 711, Action 0)
 	pLing := protocol.BuildLingDaoComprehendPacket(0)

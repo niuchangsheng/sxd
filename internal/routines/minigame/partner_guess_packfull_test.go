@@ -54,10 +54,17 @@ func TestPartnerGuessRoutine_StartPackFullWithFreeSlotsCools(t *testing.T) {
 	})
 	defer sess.Close()
 
-	err := NewPartnerGuessRoutine().Execute(context.Background(), sess, nil)
+	var reported scheduler.RoutineProgress
+	ctx := scheduler.WithProgressReporter(context.Background(), func(p scheduler.RoutineProgress) {
+		reported = p
+	})
+	err := NewPartnerGuessRoutine().Execute(ctx, sess, nil)
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
 		t.Fatalf("背包仍有空格时应返回 CooldownError, got %v", err)
+	}
+	if reported.StatusHint != scheduler.StatusNotOpen {
+		t.Fatalf("应上报 not_open 状态避免误报资源受阻, got %q", reported.StatusHint)
 	}
 	if packQueries.Load() != 1 {
 		t.Fatalf("应拉取一次背包快照用于诊断, calls = %d", packQueries.Load())

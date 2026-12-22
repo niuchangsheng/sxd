@@ -486,7 +486,16 @@ func logGuessPartnerPackFull(ctx context.Context, session *client.RoleSession, s
 	return freeSlots
 }
 
+var partnerGuessCSTLoc = time.FixedZone("CST", 8*3600)
+
+func nextPartnerGuessDailyReset(now time.Time) time.Time {
+	cst := now.In(partnerGuessCSTLoc)
+	return time.Date(cst.Year(), cst.Month(), cst.Day()+1, 0, 5, 0, 0, partnerGuessCSTLoc)
+}
+
 // guessPartnerPackFullError 把 369 的 PACK_FULL 映射为具体的调度语义。
+// 反编译确认 Mod 369 挂载于春夏秋冬季节狂欢节活动页签；非活动期间服务端仍对 369/0 返回默认次数 5，
+// 并在 369/1 start_guess 时返回兜底错误码 1(PACK_FULL)。若实时背包仍有空格，按活动未开放沉底至次日 00:05。
 func guessPartnerPackFullError(ctx context.Context, session *client.RoleSession, stage string, remainTimes int32) error {
 	freeSlots := logGuessPartnerPackFull(ctx, session, stage, remainTimes)
 	if freeSlots < 0 {
@@ -494,9 +503,8 @@ func guessPartnerPackFullError(ctx context.Context, session *client.RoleSession,
 		return scheduler.ErrBagFull
 	}
 	if freeSlots > 0 {
-		// 背包仍有空格却返回 PACK_FULL：该码在本服并非严格的背包判据，
-		// 拉长至 6 小时语义冷却，避免整日反复空转。
-		return scheduler.NewCooldown(6*time.Hour, "伙伴猜猜看返回背包已满但背包仍有空格")
+		scheduler.ReportNotOpen(ctx, "季节狂欢节当前未开放（伙伴猜猜看仅在狂欢节活动期开启）")
+		return scheduler.NewCooldownUntil(nextPartnerGuessDailyReset(time.Now()), "伙伴猜猜看活动未开放")
 	}
 	return scheduler.ErrBagFull
 }

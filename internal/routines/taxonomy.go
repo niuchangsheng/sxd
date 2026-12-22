@@ -38,7 +38,7 @@ const (
 
 var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	// ── 1. 日常福利与签到 (welfare) ─────────────────────────────────────
-	"daily_sign_in":      {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"daily_sign_in":      {Category: CategoryWelfare, Cadence: CadenceWindow, WindowHint: "阶段性 45 天签到活动期"},
 	"daily_quest":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"mail_collect":       {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日巡检收件"},
 	"online_gift":        {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "在线倒计时循环领取"},
@@ -74,7 +74,6 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"spirit_pool":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "定时喂养与淬炼收菜"},
 	"refine_pot":         {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "材料满 500 自动炼制"},
 	"gourd_realm":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "灵气与炼丹循环收取"},
-	"rune_refine":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "默认关闭（0 元宝保护）"},
 	"training_room":      {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "练功房定时续位收菜"},
 	"partner_practice":   {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "修炼结算与自动开启"},
 	"three_world":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "五行优先级自动重排与修炼结算"},
@@ -136,7 +135,6 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 
 	// ── 8. 纪元与秘境 (era) ─────────────────────────────────────────────
 	"era_demon_tower":       {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "只推未通关新层"},
-	"era_travel":            {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"era_yanjie":            {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "每日免费推进一关"},
 	"wuliang_jiehai":        {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "纪元归墟按当前关持续推进"},
 	"era_creation":          {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
@@ -167,7 +165,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"lucky_star":         {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"travel_event":       {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"imperial_exam":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "乡试/会试/殿试开放时段"},
-	"partner_guess":      {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"partner_guess":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "季节狂欢节开放期"},
 	"fishing":            {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"scratch_card":       {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"ask_fairy":          {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "每日免费问灵 1 次"},

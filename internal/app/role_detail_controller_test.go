@@ -126,7 +126,7 @@ func TestRoleInspectorCachePersistenceAndTTL(t *testing.T) {
 	dir := t.TempDir()
 	cachePath := dir + "/role_inspector_cache.json"
 
-	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	c1 := NewRoleDetailControllerWithCache(nil, nil, cachePath, 24*time.Hour)
 	c1.cache.nowFunc = func() time.Time { return now }
 

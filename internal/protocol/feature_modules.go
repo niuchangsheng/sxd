@@ -164,12 +164,6 @@ const (
 	// ActionIDDemonTowerBaseInfo 查询锁妖塔赛季开放状态 (Module 705, Action 8 -> 0x02C10008)
 	ActionIDDemonTowerBaseInfo uint32 = 0x02C10008
 
-	// ActionIDEraTravelGetState 查询山河纪元游历状态 (Module 850, Action 4 -> 0x03520004)
-	ActionIDEraTravelGetState uint32 = 0x03520004
-	// ActionIDEraTravelRollDice 山河游历掷骰子移动 (Module 850, Action 0 -> 0x03520000)
-	ActionIDEraTravelRollDice uint32 = 0x03520000
-	// ActionIDEraEventSettle 触发山河画卷奇遇事件 (Module 635, Action 0 -> 0x027B0000)
-	ActionIDEraEventSettle uint32 = 0x027B0000
 
 	// ActionIDLingDaoGetStatus 查询灵道初解任务状态 (Module 658, Action 0 -> 0x02920000)
 	ActionIDLingDaoGetStatus uint32 = 0x02920000

@@ -35,7 +35,7 @@ type RoutineDefinition struct {
 func GetAllDefinitions() []RoutineDefinition {
 	defs := []RoutineDefinition{
 		// 1. Daily 领域 (5)
-		{ID: "daily_sign_in", Name: "每日签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动完成每日签到与各种更新福利礼包领取", DefaultOn: true},
+		{ID: "daily_sign_in", Name: "每日签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "阶段性 45 天签到活动与连签/累签奖励领取 (与周年签到互补)", DefaultOn: true},
 		{ID: "daily_quest", Name: "每日日常小助手", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动完成小助手日常活跃度与常规跑环", DefaultOn: true},
 		{ID: "mail_collect", Name: "邮件一键收取", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键领取系统邮件与好友信件附件", DefaultOn: true},
 		{ID: "online_gift", Name: "在线礼包与终结礼包", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "领取在线时长福利，以及吉星高照/喜从天降/灵脉/拜关公/聚灵等功能终结礼包", DefaultOn: true},
@@ -79,7 +79,6 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "spirit_pool", Name: "异兽与淬炼池", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "异兽自动喂养与灵宝淬炼池提炼", DefaultOn: true},
 		{ID: "refine_pot", Name: "灵霄宝殿炼宝炉", Domain: "farming", Schedule: scheduler.ScheduleCron, Description: "按材料数量 >=500 选择最大数量炼制 (不消耗元宝)", DefaultOn: true},
 		{ID: "gourd_realm", Name: "壶中界炼丹合成", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "壶中界灵气转化、丹药炼制与材料融合", DefaultOn: true},
-		{ID: "rune_refine", Name: "符文炼化八卦炉", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "招财神符批量查询（Mod 16 属元宝换铜钱，零元宝红线下暂不执行，默认关闭）", DefaultOn: false},
 
 		// 3. Social 领域 (5)
 		{ID: "guild_activities", Name: "仙盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙盟铜钱捐献、神兽召唤喂养与魔神挑战", DefaultOn: true},
@@ -136,14 +135,13 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "faction_lucky_star", Name: "帮派吉星高照", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "帮派吉星高照扔骰子与高分奖励获取", DefaultOn: true},
 		{ID: "travel_event", Name: "仙旅奇缘事件抉择", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动拉取仙旅奇缘事件并依据题库收益权重选择最优分支", DefaultOn: true},
 		{ID: "imperial_exam", Name: "金榜题名会试", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "金榜题名乡试会试殿试自动化智能答题", DefaultOn: true},
-		{ID: "partner_guess", Name: "伙伴猜猜看", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "伙伴特征自动比对竞猜", DefaultOn: true},
+		{ID: "partner_guess", Name: "伙伴猜猜看", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "季节狂欢节·伙伴特征自动比对竞猜 (限时活动)", DefaultOn: true},
 		{ID: "fishing", Name: "自动钓鱼命格", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动水域钓鱼与猎命命格吞噬融合", DefaultOn: true},
 		{ID: "scratch_card", Name: "幸运刮刮卡", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "日常免费刮刮卡福利抽取", DefaultOn: true},
 		{ID: "ask_fairy", Name: "每日问灵", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日免费问灵一次，随机奖励优先选元宝，不消耗元宝", DefaultOn: true},
 		{ID: "golden_touch_stone", Name: "点金石", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "点化金石获取经验/幸运值 (不消耗元宝)", DefaultOn: true},
 		{ID: "forbidden_book", Name: "禁地之书", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动探索禁地之书，免费次数用尽后仅用铜钱兑换", DefaultOn: true},
 		{ID: "ice_cave", Name: "一键冰窟探险", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "一键五锤最优路径通关与金币领取", DefaultOn: true},
-		{ID: "era_travel", Name: "山河纪元游历", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山河纪元游历掷骰子与奇遇寻宝", DefaultOn: false},
 		{ID: "lingdao_practice", Name: "灵道初解修炼", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "灵道初解任务领悟与阶段进阶", DefaultOn: true},
 		{ID: "huanshou_invade", Name: "山海幻兽入侵", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山海幻兽入侵副本推图与极速扫荡", DefaultOn: true},
 		{ID: "wufa_field", Name: "悟法领域感悟", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "悟法领域属性加成与秘籍感悟抽卡", DefaultOn: true},
@@ -500,8 +498,6 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return farming.NewSpiritPoolRoutine(f.spiritPoolCfg)
 	case "gourd_realm":
 		return farming.NewGourdRealmRoutine(f.dictRepo)
-	case "rune_refine":
-		return farming.NewRuneRefineRoutine()
 
 	// 3. Social
 	case "guild_activities":
@@ -620,8 +616,6 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return minigame.NewForbiddenBookRoutine()
 	case "ice_cave":
 		return minigame.NewIceCaveRoutine()
-	case "era_travel":
-		return minigame.NewEraTravelRoutine()
 	case "lingdao_practice":
 		return minigame.NewLingDaoRoutine()
 	case "huanshou_invade":

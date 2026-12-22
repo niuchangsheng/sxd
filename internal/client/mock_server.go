@@ -563,11 +563,6 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 		case protocol.ActionIDScratchCardShave:
 			_ = protocol.WritePacket(conn, protocol.BuildScratchCardShaveResultPacket(protocol.ScratchCardResultIngot, 3345))
 
-		case protocol.ActionIDRuneBatchList:
-			_ = protocol.WritePacket(conn, protocol.BuildRuneBatchListResultPacket(protocol.RuneBatchInfo{
-				Field1: 600, Field2: 10, Field3: 98, Field4: 24050000,
-			}))
-
 		case protocol.ActionIDImperialExamStatus:
 			_ = protocol.WritePacket(conn, protocol.BuildImperialExamStatusResultPacket(protocol.ImperialExamStatus{
 				Status: protocol.ImperialExamActivityStart,
