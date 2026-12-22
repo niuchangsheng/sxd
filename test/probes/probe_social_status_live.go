@@ -96,8 +96,7 @@ func main() {
 		rt   scheduler.ActivityRoutine
 	}{
 		{"仙盟日常", social.NewGuildActivitiesRoutine()},
-		{"圣盟日常", social.NewSacredAllianceRoutine()},
-		{"住宅玩法", social.NewHomesteadRoutine()},
+		{"家园奖励", social.NewMarryHomeRoutine()},
 	} {
 		if err := r.rt.Execute(ctx, sess, nil); err != nil {
 			slog.Warn("Routine 执行返回错误", "name", r.name, "err", err)

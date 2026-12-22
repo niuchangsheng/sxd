@@ -46,4 +46,46 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 			t.Errorf("routineTaxonomyMap has orphan entry %q not in GetAllDefinitions()", id)
 		}
 	}
+
+	// 已移除的空壳/重复例程不应再出现
+	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel"} {
+		if seen[removed] {
+			t.Errorf("removed routine %q should not exist in GetAllDefinitions()", removed)
+		}
+	}
+
+	// 关键双维度校准回归断言
+	want := map[string]struct{ cat, cad string }{
+		"anniversary_sign_in": {CategoryWelfare, CadenceWindow},
+		"bag_cleanup":         {CategorySystem, CadencePermanent},
+		"gourd_realm":         {CategoryEvents, CadenceWindow},
+		"cultivation_card":    {CategoryEvents, CadenceDaily},
+		"ice_cave":            {CategoryEvents, CadenceWindow},
+		"wufa_field":          {CategoryGrowth, CadenceDaily},
+		"lingdao_practice":    {CategoryGrowth, CadenceDaily},
+		"xiuzhen_realm_award": {CategoryGrowth, CadenceDaily},
+		"memory_zone":         {CategoryGrowth, CadenceDaily},
+		"forbidden_book":      {CategoryGrowth, CadenceDaily},
+		"fishing":             {CategoryGrowth, CadenceDaily},
+		"master_practice":     {CategoryDungeon, CadenceDaily},
+		"tower_room":          {CategoryDungeon, CadenceWindow},
+		"bailian":             {CategoryDungeon, CadenceWeekly},
+		"wuxing_tiangong":     {CategoryDungeon, CadenceDaily},
+		"huanshou_invade":     {CategoryShanhai, CadenceWindow},
+		"celestial_arena":     {CategoryPVP, CadenceWindow},
+		"cross_server_ladder": {CategoryPVP, CadenceWindow},
+		"endless_expedition":  {CategoryEra, CadencePermanent},
+		"land_contract":       {CategoryEra, CadenceDaily},
+		"soul_hunt":           {CategoryEra, CadenceWindow},
+	}
+	for id, exp := range want {
+		got, ok := routineTaxonomyMap[id]
+		if !ok {
+			t.Errorf("expected routine %q in routineTaxonomyMap", id)
+			continue
+		}
+		if got.Category != exp.cat || got.Cadence != exp.cad {
+			t.Errorf("routine %q taxonomy = (%s, %s), want (%s, %s)", id, got.Category, got.Cadence, exp.cat, exp.cad)
+		}
+	}
 }

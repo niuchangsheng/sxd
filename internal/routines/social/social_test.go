@@ -67,15 +67,6 @@ func TestSocialRoutines_Execute(t *testing.T) {
 		}
 	}
 
-	r2 := NewHomesteadRoutine()
-	// 无响应管道下 210/0 住宅状态查询超时，应返回冷却而非直接报错。
-	if err := r2.Execute(context.Background(), session, nil); err != nil {
-		var cd *scheduler.CooldownError
-		if !errors.As(err, &cd) {
-			t.Fatalf("住宅任务执行失败: %v", err)
-		}
-	}
-
 	r2b := NewMarryHomeRoutine()
 	if r2b.Name() != "marry_home" {
 		t.Fatalf("家园奖励任务名称不匹配: %s", r2b.Name())
@@ -212,39 +203,6 @@ func TestGuildActivitiesRoutine_Execute(t *testing.T) {
 	var cd *scheduler.CooldownError
 	if err != nil && !errors.As(err, &cd) {
 		t.Fatalf("仙盟任务执行失败: %v", err)
-	}
-}
-
-// TestSacredAllianceRoutine_Execute 覆盖圣盟赛季探测路径。
-func TestSacredAllianceRoutine_Execute(t *testing.T) {
-	session := client.NewRoleSession(client.SessionConfig{
-		RoleID: "role_test_alliance", RoleName: "测试圣盟角色", ServerAddr: "mock",
-	})
-	if err := session.Start(context.Background()); err != nil {
-		t.Fatalf("启动测试会话失败: %v", err)
-	}
-	defer session.Close()
-	time.Sleep(100 * time.Millisecond)
-	if err := NewSacredAllianceRoutine().Execute(context.Background(), session, nil); err != nil {
-		t.Fatalf("圣盟任务执行失败: %v", err)
-	}
-}
-
-// TestHomesteadRoutine_Execute 覆盖住宅状态探测路径。
-func TestHomesteadRoutine_Execute(t *testing.T) {
-	session := client.NewRoleSession(client.SessionConfig{
-		RoleID: "role_test_homestead", RoleName: "测试住宅角色", ServerAddr: "mock",
-	})
-	if err := session.Start(context.Background()); err != nil {
-		t.Fatalf("启动测试会话失败: %v", err)
-	}
-	defer session.Close()
-	time.Sleep(100 * time.Millisecond)
-	err := NewHomesteadRoutine().Execute(context.Background(), session, nil)
-	// 默认 mock 不实现 210/18 家具效果领取；无回包时应进入冷却而非报错退出。
-	var cd *scheduler.CooldownError
-	if err != nil && !errors.As(err, &cd) {
-		t.Fatalf("住宅任务执行失败: %v", err)
 	}
 }
 

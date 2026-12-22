@@ -190,8 +190,6 @@ func buildRoutine(name string) scheduler.ActivityRoutine {
 		return social.NewSaUnionWorshipRoutine()
 	case "sa_union_tower":
 		return social.NewSaUnionTowerRoutine()
-	case "homestead":
-		return social.NewHomesteadRoutine()
 	case "marry_home":
 		return social.NewMarryHomeRoutine()
 	case "era_treasure":

@@ -62,7 +62,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "children_daily", Name: "孩子学习与任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "孩子上学与已完成任务奖励领取 (消耗培养金，不消耗元宝)", DefaultOn: false},
 		{ID: "children_practice", Name: "孩子修行炼体", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "本人青年期孩子每日炼体 5 次 (消耗培养金，严禁元宝炼魂)", DefaultOn: true},
 		{ID: "rebirth_land", Name: "轮回净地挂机奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "免费一键领取轮回净地挂机奖励 (不消耗元宝)", DefaultOn: true},
-		{ID: "era_rebirth_attr_gift", Name: "修真境界礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "使用修真境界时间道具 (851/4→851/5, 道具不足跳过)", DefaultOn: true},
+		{ID: "era_rebirth_attr_gift", Name: "轮回净地·时间道具", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "使用纪元轮回净地时间道具加速修真境界属性 (851/4→851/5, 道具不足跳过)", DefaultOn: true},
 		{ID: "xiuzhen_realm_award", Name: "修真境界一键礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "领取修真境界主面板礼包 (552/1→552/5, 已领取等次日重置)", DefaultOn: true},
 		{ID: "cross_keepalive", Name: "跨服辅助常驻保活", Domain: "system", Schedule: scheduler.ScheduleLoop, Description: "常驻登录态仙界跨服辅助连接 (94/0+6/12，不进跨服城镇)，避免主服会话被 5 分钟回收扫描踢掉", DefaultOn: true},
 		{ID: "levitate_perfusion", Name: "飞升伙伴灌注经验", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "飞升页面伙伴灌注经验 (357/1, 已灌注完即停止)", DefaultOn: true},
@@ -76,16 +76,14 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "herb_garden", Name: "药园种植巡检", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "全自动药园播种、施肥、除草与成熟采摘", DefaultOn: true},
 		{ID: "pilgrimage", Name: "西天取经护送", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "自动刷新使者启程护送，并打劫取经路上其他玩家队伍", DefaultOn: true},
 		{ID: "crystal_mine", Name: "仙界矿山开采", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "全自动仙界矿石开采与防抢夺守护", DefaultOn: true},
-		{ID: "spirit_pool", Name: "异兽与淬炼池", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "异兽自动喂养与灵宝淬炼池提炼", DefaultOn: true},
+		{ID: "spirit_pool", Name: "粗铁淬炼池", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "粗铁淬炼池自动一键淬炼与收益收取 (不消耗元宝)", DefaultOn: true},
 		{ID: "refine_pot", Name: "灵霄宝殿炼宝炉", Domain: "farming", Schedule: scheduler.ScheduleCron, Description: "按材料数量 >=500 选择最大数量炼制 (不消耗元宝)", DefaultOn: true},
-		{ID: "gourd_realm", Name: "壶中界炼丹合成", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "壶中界灵气转化、丹药炼制与材料融合", DefaultOn: true},
+		{ID: "gourd_realm", Name: "仙葫芦收益领取", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "仙葫芦活动 (Mod 220) 开放期内逐日领取累积铜钱与经验收益 (不消耗元宝)", DefaultOn: true},
 
 		// 3. Social 领域 (5)
 		{ID: "guild_activities", Name: "仙盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙盟铜钱捐献、神兽召唤喂养与魔神挑战", DefaultOn: true},
-		{ID: "sacred_alliance", Name: "圣盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "圣盟祭祀灵兽、幻魔塔挑战与商店兑换", DefaultOn: true},
-		{ID: "homestead", Name: "住宅与夫妻宝箱", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "住宅家具祝福领取与夫妻宝箱日常互动", DefaultOn: true},
-		{ID: "friendship", Name: "好友结义与送花", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "好友自动送花互动与结义羁绊维护", DefaultOn: true},
-		{ID: "fame_blessing", Name: "仙界尊像膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙界膜拜前三名霸主大神与声望祝福获取", DefaultOn: true},
+		{ID: "friendship", Name: "好友来信领取", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "自动已读并领取已解锁的好友来信附件奖励 (Mod 684, 不消耗元宝)", DefaultOn: true},
+		{ID: "fame_blessing", Name: "拜关公上香", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每日免费白檀香拜关公获取祝福与声望 (Mod 41, 不消耗元宝)", DefaultOn: true},
 		{ID: "void_worship", Name: "仙界虚空膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "大神榜每日免费膜拜 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_world_tower", Name: "全网幻魔塔", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "开放时按塔编号免费挑战 (不买次数)", DefaultOn: true},
 		{ID: "devil_expedition", Name: "魔界远征", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "周五至周日单人远征：双生/魔神/隐仙，材料达上限不触发", DefaultOn: true},
@@ -98,7 +96,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "faction_lucky_wheel", Name: "帮派转盘", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "消耗青龙令自动转动帮派转盘直至次数耗尽", DefaultOn: true},
 		{ID: "collection_booklets", Name: "神仙收藏册", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "领取声望档位奖励并拜访好友获得声望 (不消耗元宝)", DefaultOn: true},
 		{ID: "npc_friendship", Name: "NPC结交", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "结交 NPC、领取任务奖励并赠送铜钱伴手礼 (不消耗元宝)", DefaultOn: true},
-		{ID: "marry_home", Name: "家园奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "领取自家小蛋糕家园奖励 (免费, 非活动时间自动跳过)", DefaultOn: true},
+		{ID: "marry_home", Name: "家园奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "领取跨服家园家具批量效果与自家小蛋糕家园奖励 (Mod 210, 免费, 非活动时间自动跳过)", DefaultOn: true},
 		{ID: "sect_monster", Name: "宗门灵兽喂养", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "经仙盟城镇会话免费喂养宗门灵兽 (type=0, 不消耗元宝)", DefaultOn: true},
 		{ID: "server_chat_room", Name: "全网聊天室发言", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每天在独立聊天服发一次免费表情 (不消耗元宝)", DefaultOn: true},
 
@@ -113,7 +111,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "training_room", Name: "仙界练功房", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "仙界练功房普通/高级场挂机收益维护", DefaultOn: true},
 		{ID: "zodiac_challenge", Name: "生肖挑战与金油", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "十二生肖关卡挑战与金油炼化突破", DefaultOn: true},
 		{ID: "spirit_trial", Name: "精灵试炼扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "精灵副本星级通关挑战与材料扫荡", DefaultOn: true},
-		{ID: "qimen_dunjia", Name: "奇门遁甲法阵", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "奇门遁甲法阵星图注灵与布阵生效", DefaultOn: true},
+		{ID: "qimen_dunjia", Name: "奇门遁甲", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "奇门遁甲一/二试炼挑战与普通修炼突破 (Mod 251/392, 不消耗元宝)", DefaultOn: true},
 		{ID: "beelzebub_trials", Name: "魔王试炼", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍、招募助战镜像、挑战每日魔王试炼并领取道行奖励", DefaultOn: true},
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
@@ -142,7 +140,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "golden_touch_stone", Name: "点金石", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "点化金石获取经验/幸运值 (不消耗元宝)", DefaultOn: true},
 		{ID: "forbidden_book", Name: "禁地之书", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动探索禁地之书，免费次数用尽后仅用铜钱兑换", DefaultOn: true},
 		{ID: "ice_cave", Name: "一键冰窟探险", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "一键五锤最优路径通关与金币领取", DefaultOn: true},
-		{ID: "lingdao_practice", Name: "灵道初解修炼", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "灵道初解任务领悟与阶段进阶", DefaultOn: true},
+		{ID: "lingdao_practice", Name: "悟法领域战令领奖", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "悟法领域战斗通行证 (Mod 711) 一键领取免费战令奖励 (原灵道初解)", DefaultOn: true},
 		{ID: "huanshou_invade", Name: "山海幻兽入侵", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山海幻兽入侵副本推图与极速扫荡", DefaultOn: true},
 		{ID: "wufa_field", Name: "悟法领域感悟", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "悟法领域属性加成与秘籍感悟抽卡", DefaultOn: true},
 		{ID: "master_practice", Name: "宗师修行试炼", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "宗师修行心法挑战与境界突破", DefaultOn: true},
@@ -502,10 +500,6 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 	// 3. Social
 	case "guild_activities":
 		return social.NewGuildActivitiesRoutine()
-	case "sacred_alliance":
-		return social.NewSacredAllianceRoutine()
-	case "homestead":
-		return social.NewHomesteadRoutine()
 	case "friendship":
 		return social.NewFriendshipRoutine()
 	case "sa_union_worship":

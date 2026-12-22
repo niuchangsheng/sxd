@@ -60,7 +60,6 @@ func main() {
 		{"caravan_hijack", pvp.NewCaravanHijackRoutine()},
 		{"faction_blessing", social.NewFactionBlessingRoutine(social.DefaultFactionBlessingConfig())},
 		{"qimen_dunjia", dungeon.NewQiMenRoutine()},
-		{"homestead", social.NewHomesteadRoutine()},
 		{"wufa_field", minigame.NewWuFaRoutine()},
 		{"jieyuan_box", social.NewJieYuanBoxRoutine(social.DefaultJieYuanBoxConfig())},
 	}

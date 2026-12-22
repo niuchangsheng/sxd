@@ -118,26 +118,24 @@ scheduler:
     anniversary_sign_in: true # 周年签到 (Mod 603, 支持前端可视化选定 4 档奖励开启，开启后每日自动免费签到并领累签)
     cross_keepalive: true         # 跨服辅助常驻保活
 
-    # 【农场 farming】药园、取经、矿山、淬炼、壶中界、符文
+    # 【农场 farming】药园、取经、矿山、淬炼、仙葫芦
     herb_garden: true             # 药园播种/施肥/除草/采摘
     pilgrimage: true              # 西天取经护送与打劫
     crystal_mine: true            # 仙界矿山开采与守护
-    spirit_pool: true             # 异兽喂养与淬炼池提炼
+    spirit_pool: true             # 粗铁淬炼池自动一键淬炼与收益收取
     refine_pot: true              # 灵霄宝殿炼宝炉 (材料>=500, 不消耗元宝)
-    gourd_realm: true             # 壶中界灵气转化/炼丹/融合
+    gourd_realm: true             # 仙葫芦收益领取 (Mod 220 活动开放期)
 
-    # 【社交 social】仙盟、圣盟、住宅、好友、帮派
-    guild_activities: true        # 仙盟捐献/神兽/魔神
-    sacred_alliance: true         # 圣盟祭祀/幻魔塔/商店
-    homestead: true               # 住宅家具祝福/夫妻宝箱
-    friendship: true              # 好友送花/结义羁绊
-    fame_blessing: true           # 仙界尊像膜拜
+    # 【社交 social】仙盟、圣盟、家园、好友、帮派
+    guild_activities: true        # 仙盟主页/福利/膜拜
+    friendship: true              # 好友来信附件自动领取 (Mod 684)
+    fame_blessing: true           # 拜关公免费白檀香上香 (Mod 41)
     jieyuan_box: true             # 结缘宝箱批量开启
     faction_blessing: true        # 帮派祭神上香 (免费白檀香)
     faction_lucky_wheel: true     # 帮派转盘 (青龙令)
     collection_booklets: true     # 神仙收藏册声望奖励
     npc_friendship: true          # NPC结交与铜钱伴手礼
-    marry_home: true              # 家园小蛋糕奖励 (免费, 非活动时间跳过)
+    marry_home: true              # 跨服家园家具批量效果 + 小蛋糕家园奖励 (Mod 210, 免费)
     sect_monster: true            # 宗门灵兽免费喂养 (仙盟城镇会话)
     server_chat_room: true        # 全网聊天室每天发一次表情 (独立聊天服, 免费)
 
@@ -152,7 +150,7 @@ scheduler:
     training_room: true           # 仙界练功房挂机收益
     zodiac_challenge: true        # 生肖挑战与金油炼化
     spirit_trial: true            # 精灵试炼扫荡
-    qimen_dunjia: true            # 奇门遁甲法阵注灵
+    qimen_dunjia: true            # 奇门遁甲一/二试炼挑战与普通修炼突破
     beelzebub_trials: true        # 魔王试炼与道行奖励
     tong_tian_tower: true         # 通天塔逐层挑战/突破
     sa_dragon_area: true          # 圣域无尽龙域/龙域战场 (免费一键扫荡 + 逐层挑战，不消耗元宝)
@@ -181,7 +179,7 @@ scheduler:
     golden_touch_stone: true      # 点金石
     forbidden_book: true          # 禁地之书 (免费优先)
     ice_cave: true                # 一键冰窟探险
-    lingdao_practice: true        # 灵道初解修炼
+    lingdao_practice: true        # 悟法领域战令免费领奖 (Mod 711, 原灵道初解)
     huanshou_invade: true         # 山海幻兽入侵
     wufa_field: true              # 悟法领域感悟
     master_practice: true         # 宗师修行 (神器绝技切换职业)
