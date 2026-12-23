@@ -91,7 +91,6 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 .font-mono-num {
@@ -223,6 +222,25 @@ body.app-inactive *::before,
 body.app-inactive *::after {
   animation-play-state: paused !important;
   transition: none !important;
+}
+
+/* 极致省电模式 / 系统低电量模式下，即使在前台也禁用过渡与加载旋转动画以降低 GPU 唤醒 */
+body.app-eco *,
+body.app-eco *::before,
+body.app-eco *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* 视口外列表项跳过布局与绘制，降低玩法调度与实时日志页的前台 CPU/GPU 能耗 */
+.cv-routine-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 66px;
+}
+
+.cv-log-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
 }
 
 .safe-pt {

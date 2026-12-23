@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import RoutineDetailDrawer from '@/components/RoutineDetailDrawer.vue'
 import {
@@ -18,7 +18,15 @@ import {
   ROUTINE_CATEGORIES,
 } from '@/lib/routineTaxonomy'
 import { INLINE_CONFIG_ROUTINE_IDS } from '@/lib/routineYaml'
-import { activeNode, activeNodeId, appForeground, getClientForNode, refreshNode } from '@/stores/nodes'
+import {
+  activeNode,
+  activeNodeId,
+  appForeground,
+  getClientForNode,
+  powerTier,
+  refreshNode,
+  routineEventSeq,
+} from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type {
   NavTab,
@@ -58,7 +66,7 @@ const statusFilter = ref<'all' | RoutineRuntimeStatus>('all')
 const searchText = ref('')
 const persistToggle = ref(true)
 const loading = ref(false)
-const routines = ref<RoutineStatus[]>([])
+const routines = shallowRef<RoutineStatus[]>([])
 const busyMap = reactive<Record<string, boolean>>({})
 const selectedRoutineId = ref<string | null>(null)
 
@@ -68,7 +76,9 @@ const collapsedGroups = reactive<Record<string, boolean>>({
 })
 const inactiveDrawerExpanded = ref(false)
 
-let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+let autoRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let eventRefreshTimer: ReturnType<typeof setTimeout> | null = null
+let lastRoutinesEtag = ''
 
 watch(
   () => props.initialRoleId,
@@ -134,9 +144,20 @@ const activeDrawerRoutine = computed<RoutineStatus | null>(() => {
 
 async function loadRoutines(silent = false) {
   if (activeNode.value.status === 'unauthorized') return
-  if (!silent) loading.value = true
+  if (!silent) {
+    loading.value = true
+    lastRoutinesEtag = ''
+  }
   try {
-    routines.value = await getClientForNode(activeNodeId.value).getRoutines(selectedRoleId.value)
+    const cli = getClientForNode(activeNodeId.value)
+    const res = await cli.getRoutinesConditional(selectedRoleId.value, silent ? lastRoutinesEtag : '')
+    if (res.etag) {
+      lastRoutinesEtag = res.etag
+    }
+    if (res.notModified) {
+      return
+    }
+    routines.value = res.data || []
   } catch (err) {
     if (!silent) {
       pushToast(err instanceof Error ? err.message : '加载玩法列表失败', 'danger')
@@ -146,22 +167,57 @@ async function loadRoutines(silent = false) {
   }
 }
 
+function clearAutoRefreshTimer() {
+  if (autoRefreshTimer) {
+    clearTimeout(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+}
+
+function scheduleNextRoutineRefresh() {
+  clearAutoRefreshTimer()
+  const tier = powerTier.value
+  // 后台与极致省电模式下不启用静默定时拉取（仍支持手动刷新与操作后即时同步）
+  if (tier === 'background' || tier === 'eco') return
+  const delayMs = tier === 'idle' ? 180_000 : 60_000
+  autoRefreshTimer = setTimeout(async () => {
+    autoRefreshTimer = null
+    if (!appForeground.value || (typeof document !== 'undefined' && document.hidden)) return
+    if (selectedRoutineId.value === null) {
+      await loadRoutines(true)
+    }
+    scheduleNextRoutineRefresh()
+  }, delayMs)
+}
+
 watch([activeNodeId, selectedRoleId], () => {
+  lastRoutinesEtag = ''
   void loadRoutines()
 })
 
 watch(selectedRoutineId, (id, prev) => {
-  // 关闭详情抽屉后立即静默同步一次最新状态
+  // 关闭详情抽屉后立即静默同步一次最新状态（携带 ETag，无变化走 304）
   if (id === null && prev !== null) {
     void loadRoutines(true)
   }
 })
 
-watch(appForeground, (visible) => {
-  // 窗口从托盘/后台恢复至前台时静默刷新一次最新进度
-  if (visible && selectedRoutineId.value === null) {
+watch(powerTier, (next, prev) => {
+  scheduleNextRoutineRefresh()
+  if ((prev === 'background' || prev === 'idle') && next === 'active' && selectedRoutineId.value === null) {
     void loadRoutines(true)
   }
+})
+
+watch(routineEventSeq, () => {
+  if (!appForeground.value || selectedRoutineId.value !== null) return
+  if (eventRefreshTimer) return
+  eventRefreshTimer = setTimeout(() => {
+    eventRefreshTimer = null
+    if (appForeground.value && selectedRoutineId.value === null) {
+      void loadRoutines(true)
+    }
+  }, 800)
 })
 
 onMounted(() => {
@@ -172,18 +228,14 @@ onMounted(() => {
     selectedRoleId.value = ''
   }
   void loadRoutines()
-  autoRefreshTimer = setInterval(() => {
-    if (!appForeground.value || (typeof document !== 'undefined' && document.hidden)) return
-    // 打开详情配置抽屉期间暂停自动刷新，避免影响用户手动配置
-    if (selectedRoutineId.value !== null) return
-    void loadRoutines(true)
-  }, 25000)
+  scheduleNextRoutineRefresh()
 })
 
 onBeforeUnmount(() => {
-  if (autoRefreshTimer) {
-    clearInterval(autoRefreshTimer)
-    autoRefreshTimer = null
+  clearAutoRefreshTimer()
+  if (eventRefreshTimer) {
+    clearTimeout(eventRefreshTimer)
+    eventRefreshTimer = null
   }
 })
 
@@ -631,7 +683,7 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
         </div>
         <div class="mt-2 h-1 rounded-full overflow-hidden" style="background: var(--bg-subtle)">
           <div
-            class="h-full rounded-full transition-all"
+            class="h-full rounded-full transition-[width]"
             :style="{
               width: `${cadenceOverview.daily.active > 0 ? Math.round((cadenceOverview.daily.done / cadenceOverview.daily.active) * 100) : 0}%`,
               background: 'var(--ok)',
@@ -1058,7 +1110,7 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
             style="background: var(--border)"
           >
             <span
-              class="block h-full transition-all"
+              class="block h-full transition-[width]"
               :style="{
                 width: `${group.progressPct}%`,
                 background: group.allCompleted ? 'var(--ok)' : 'var(--accent)',
@@ -1067,16 +1119,16 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
           </span>
         </button>
 
-        <!-- 分组内例程列表 -->
+        <!-- 分组内例程列表（折叠时用 v-if 彻底卸载 DOM，显著降低前台布局与内存开销） -->
         <div
-          v-show="!isGroupCollapsed(group.key)"
+          v-if="!isGroupCollapsed(group.key)"
           class="divide-y border-t"
           style="border-color: var(--border)"
         >
           <div
             v-for="item in group.items"
             :key="item.id"
-            class="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-opacity"
+            class="cv-routine-row px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-opacity"
             :class="{ 'opacity-70': getStatusMeta(effectiveRoutineStatus(item)).muted }"
             style="border-color: var(--border)"
           >
@@ -1287,14 +1339,14 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
         </button>
 
         <div
-          v-show="inactiveDrawerExpanded"
+          v-if="inactiveDrawerExpanded"
           class="divide-y border-t"
           style="border-color: var(--border)"
         >
           <div
             v-for="item in inactiveDrawerItems"
             :key="item.id"
-            class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 opacity-80"
+            class="cv-routine-row px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 opacity-80"
             style="border-color: var(--border)"
           >
             <div class="min-w-0 flex-1 cursor-pointer group" @click="selectedRoutineId = item.id">

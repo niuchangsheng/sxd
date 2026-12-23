@@ -248,7 +248,7 @@ function handleSelectNodeCard(nodeId: string) {
             type="button"
             class="btn-primary !min-h-[34px]"
             :disabled="isSyncingAll"
-            @click="void refreshAllNodes()"
+            @click="void refreshAllNodes({ manual: true })"
           >
             <Icon name="refresh" :size="14" :class="{ 'animate-spin': isSyncingAll }" />
             <span>刷新全节点</span>

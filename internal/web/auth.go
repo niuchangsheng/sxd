@@ -81,8 +81,9 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Auth-Token")
-			w.Header().Set("Access-Control-Max-Age", "600")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Auth-Token, If-None-Match")
+			w.Header().Set("Access-Control-Expose-Headers", "ETag")
+			w.Header().Set("Access-Control-Max-Age", "86400")
 		}
 
 		if r.Method == http.MethodOptions {
@@ -95,6 +96,14 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{
 				"error": "unauthorized: valid Bearer token required",
 			})
+			return
+		}
+
+		// 对非 SSE 响应按需开启 gzip 压缩（>= 512B 才压缩，避免大体积 JSON 反复消耗移动/Wi-Fi 电量）
+		if r.URL.Path != "/api/v1/events" && clientAcceptsGzip(r) {
+			gzw := &gzipResponseWriter{ResponseWriter: w}
+			defer gzw.Close()
+			next.ServeHTTP(gzw, r)
 			return
 		}
 

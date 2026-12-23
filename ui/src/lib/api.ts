@@ -6,6 +6,7 @@ import type {
   IngotAuditSummary,
   LogEntry,
   NodeProfile,
+  NodeSnapshotResponse,
   RoleBagSnapshot,
   RoleDetailHistoryRecord,
   RoleDetailSnapshot,
@@ -110,6 +111,15 @@ export class NodeApiClient {
   async getHealth(): Promise<{ data: HealthResponse; latencyMs: number }> {
     const t0 = performance.now()
     const data = await this.request<HealthResponse>('/api/v1/health', {}, 6000)
+    return { data, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }
+  }
+
+  async getSnapshot(
+    includeAudit = false,
+  ): Promise<{ data: NodeSnapshotResponse; latencyMs: number }> {
+    const t0 = performance.now()
+    const qs = includeAudit ? '?include_audit=1' : ''
+    const data = await this.request<NodeSnapshotResponse>(`/api/v1/snapshot${qs}`, {}, 6000)
     return { data, latencyMs: Math.max(1, Math.round(performance.now() - t0)) }
   }
 
@@ -316,6 +326,66 @@ export class NodeApiClient {
   getRoutines(roleID = ''): Promise<RoutineStatus[]> {
     const qs = roleID ? `?role_id=${encodeURIComponent(roleID)}` : ''
     return this.request<RoutineStatus[]>(`/api/v1/routines${qs}`)
+  }
+
+  /**
+   * 条件拉取玩法调度列表（支持 ETag / If-None-Match -> 304 Not Modified）。
+   * 命中 304 时跳过 JSON 解析与响应体传输，显著降低前台 CPU/网络能耗。
+   */
+  async getRoutinesConditional(
+    roleID = '',
+    etag = '',
+  ): Promise<{ notModified: boolean; etag: string; data?: RoutineStatus[] }> {
+    const qs = roleID ? `?role_id=${encodeURIComponent(roleID)}` : ''
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), 10000)
+    const headers = new Headers()
+    if (this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`)
+    }
+    if (etag) {
+      headers.set('If-None-Match', etag)
+    }
+
+    try {
+      const resp = await fetch(buildNodeUrl(this.baseUrl, `/api/v1/routines${qs}`), {
+        headers,
+        signal: controller.signal,
+      })
+      const nextEtag = resp.headers.get('ETag') || ''
+      if (resp.status === 304) {
+        return { notModified: true, etag: nextEtag || etag }
+      }
+      const text = await resp.text()
+      let data: unknown = null
+      if (text) {
+        try {
+          data = JSON.parse(text)
+        } catch {
+          data = text
+        }
+      }
+      if (!resp.ok) {
+        const msg =
+          typeof data === 'object' && data !== null && 'error' in data
+            ? String((data as { error: unknown }).error)
+            : `HTTP ${resp.status}`
+        throw new ApiError(resp.status, msg, data)
+      }
+      return {
+        notModified: false,
+        etag: nextEtag,
+        data: Array.isArray(data) ? (data as RoutineStatus[]) : [],
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new ApiError(0, '请求超时，请检查节点网络连通性')
+      }
+      throw new ApiError(0, err instanceof Error ? err.message : '网络连接失败')
+    } finally {
+      window.clearTimeout(timer)
+    }
   }
 
   toggleRoutine(

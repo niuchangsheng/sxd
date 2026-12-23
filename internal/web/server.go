@@ -491,6 +491,7 @@ func (s *Server) Start(ctx context.Context) error {
 
 	// 3. 挂载新版 /api/v1/* 控制面路由
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	mux.HandleFunc("GET /api/v1/snapshot", s.handleSnapshot)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	mux.HandleFunc("GET /api/v1/roles", s.handleRoles)
 	mux.HandleFunc("POST /api/v1/roles/pause-all", s.handleRolesPauseAll)
@@ -574,55 +575,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return srv.Shutdown(ctx)
 }
 
-func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	nodeName := s.nodeName
-	authReq := s.apiToken != ""
-	rp := s.roleProvider
-	audit := s.ingotAudit
-	started := s.startedAt
-	version := s.version
-	s.mu.RUnlock()
-
-	total, online, paused := 0, 0, 0
-	if rp != nil {
-		roles := rp.ListRoles()
-		total = len(roles)
-		for _, role := range roles {
-			if strings.EqualFold(role.State, "Active") {
-				online++
-			} else if strings.EqualFold(role.State, "Paused") {
-				paused++
-			}
-		}
-	}
-
-	alerts := 0
-	if audit != nil {
-		alerts = audit.AlertCount()
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"status":            "ok",
-		"version":           version,
-		"node_name":         nodeName,
-		"started_at":        started.Format(time.RFC3339),
-		"uptime_sec":        int64(time.Since(started).Seconds()),
-		"time":              time.Now().Format(time.RFC3339),
-		"roles_total":       total,
-		"roles_online":      online,
-		"roles_paused":      paused,
-		"ingot_alert_count": alerts,
-		"auth_required":     authReq,
-	})
-}
-
-func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
-	s.mu.RLock()
-	rp := s.roleProvider
-	audit := s.ingotAudit
-	s.mu.RUnlock()
-
+func (s *Server) buildRolesLocked(rp RoleProvider, audit *IngotAuditLog) []RoleInfo {
 	var roles []RoleInfo
 	if rp != nil {
 		roles = rp.ListRoles()
@@ -637,7 +590,94 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, roles)
+	return roles
+}
+
+func (s *Server) buildHealthPayload(roles []RoleInfo, nodeName, version string, authReq bool, started time.Time, audit *IngotAuditLog) map[string]any {
+	total := len(roles)
+	online, paused := 0, 0
+	for _, role := range roles {
+		if strings.EqualFold(role.State, "Active") {
+			online++
+		} else if strings.EqualFold(role.State, "Paused") {
+			paused++
+		}
+	}
+	alerts := 0
+	if audit != nil {
+		alerts = audit.AlertCount()
+	}
+	return map[string]any{
+		"status":            "ok",
+		"version":           version,
+		"node_name":         nodeName,
+		"started_at":        started.Format(time.RFC3339),
+		"uptime_sec":        int64(time.Since(started).Seconds()),
+		"time":              time.Now().Format(time.RFC3339),
+		"roles_total":       total,
+		"roles_online":      online,
+		"roles_paused":      paused,
+		"ingot_alert_count": alerts,
+		"auth_required":     authReq,
+	}
+}
+
+func (s *Server) buildIngotAuditPayload(audit *IngotAuditLog) IngotAuditSummary {
+	if audit == nil {
+		return IngotAuditSummary{
+			TodayDate:  time.Now().Format("2006-01-02"),
+			TodayDelta: map[string]int64{},
+			Records:    []IngotRecord{},
+		}
+	}
+	return audit.Summary()
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	nodeName := s.nodeName
+	authReq := s.apiToken != ""
+	rp := s.roleProvider
+	audit := s.ingotAudit
+	started := s.startedAt
+	version := s.version
+	s.mu.RUnlock()
+
+	roles := s.buildRolesLocked(rp, nil)
+	writeJSON(w, http.StatusOK, s.buildHealthPayload(roles, nodeName, version, authReq, started, audit))
+}
+
+// handleSnapshot 将 health + roles (+ 可选 ingot_audit) 合并为单次 HTTP 往返，
+// 降低前台轮询期间的网络请求次数与无线电唤醒频次。
+func (s *Server) handleSnapshot(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	nodeName := s.nodeName
+	authReq := s.apiToken != ""
+	rp := s.roleProvider
+	audit := s.ingotAudit
+	started := s.startedAt
+	version := s.version
+	s.mu.RUnlock()
+
+	roles := s.buildRolesLocked(rp, audit)
+	payload := map[string]any{
+		"health": s.buildHealthPayload(roles, nodeName, version, authReq, started, audit),
+		"roles":  roles,
+	}
+	inc := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("include_audit")))
+	if inc == "1" || inc == "true" {
+		payload["ingot_audit"] = s.buildIngotAuditPayload(audit)
+	}
+	writeJSON(w, http.StatusOK, payload)
+}
+
+func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	rp := s.roleProvider
+	audit := s.ingotAudit
+	s.mu.RUnlock()
+
+	writeJSON(w, http.StatusOK, s.buildRolesLocked(rp, audit))
 }
 
 func (s *Server) handleRoleReconnect(w http.ResponseWriter, r *http.Request) {
@@ -760,15 +800,7 @@ func (s *Server) handleIngotAudit(w http.ResponseWriter, r *http.Request) {
 	audit := s.ingotAudit
 	s.mu.RUnlock()
 
-	if audit == nil {
-		writeJSON(w, http.StatusOK, IngotAuditSummary{
-			TodayDate:  time.Now().Format("2006-01-02"),
-			TodayDelta: map[string]int64{},
-			Records:    []IngotRecord{},
-		})
-		return
-	}
-	writeJSON(w, http.StatusOK, audit.Summary())
+	writeJSONWithETag(w, r, s.buildIngotAuditPayload(audit))
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -809,7 +841,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	logsParam := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("logs")))
 	includeLogs := logsParam != "0" && logsParam != "false"
 
-	heartbeat := time.NewTicker(45 * time.Second)
+	heartbeat := time.NewTicker(60 * time.Second)
 	defer heartbeat.Stop()
 
 	ctx := r.Context()
@@ -853,7 +885,7 @@ func (s *Server) handleRoutines(w http.ResponseWriter, r *http.Request) {
 		if routines == nil {
 			routines = []RoutineStatus{}
 		}
-		writeJSON(w, http.StatusOK, routines)
+		writeJSONWithETag(w, r, routines)
 		return
 	}
 

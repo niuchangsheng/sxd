@@ -40,6 +40,11 @@ function applyAndroidInfo(data: AndroidInfo, fromNativeEvent: boolean) {
   const prevRunning = androidInfo.value?.local_engine.running ?? false
   androidInfo.value = data
   onAndroidLocalEngineSync?.(data.local_engine)
+  if (typeof data.power_save_mode === 'boolean' && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('sxd-host-power', { detail: { lowPower: data.power_save_mode } }),
+    )
+  }
 
   if (!fromNativeEvent) return
 

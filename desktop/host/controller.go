@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -327,7 +328,15 @@ func (h *HostController) Handler(staticFS fs.FS) http.Handler {
 	mux.HandleFunc("POST /desktop/api/autostart", h.handleAutostart)
 	mux.HandleFunc("POST /desktop/api/open-data-dir", h.handleOpenDataDir)
 	if staticFS != nil {
-		mux.Handle("/", http.FileServer(http.FS(staticFS)))
+		fileServer := http.FileServer(http.FS(staticFS))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html") {
+				w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			}
+			fileServer.ServeHTTP(w, r)
+		})
 	}
 	return mux
 }

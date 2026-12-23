@@ -18,7 +18,9 @@ const roleFilter = ref(props.initialRoleId || '')
 const levelFilter = ref<'ALL' | 'INFO' | 'WARN' | 'ERROR'>('ALL')
 const keyword = ref('')
 const autoScroll = ref(true)
+const visibleLimit = ref(300)
 const logContainer = ref<HTMLElement | null>(null)
+let scrollScheduled = false
 
 const quickKeywords = ['元宝', '商店', '药园', '宗师', '断线', '重连', 'Cookie']
 
@@ -62,12 +64,28 @@ const filteredLogs = computed(() => {
   })
 })
 
+const visibleLogs = computed(() => {
+  const all = filteredLogs.value
+  if (all.length <= visibleLimit.value) return all
+  return all.slice(all.length - visibleLimit.value)
+})
+
+const hiddenOlderCount = computed(() => Math.max(0, filteredLogs.value.length - visibleLogs.value.length))
+
+watch([roleFilter, levelFilter, keyword], () => {
+  visibleLimit.value = 300
+})
+
 watch(
-  () => filteredLogs.value.length,
+  () => [filteredLogs.value.length, filteredLogs.value[filteredLogs.value.length - 1]?._seq],
   async () => {
-    if (!autoScroll.value || !logContainer.value) return
+    if (!autoScroll.value || !logContainer.value || scrollScheduled) return
+    scrollScheduled = true
     await nextTick()
-    logContainer.value.scrollTop = logContainer.value.scrollHeight
+    scrollScheduled = false
+    if (autoScroll.value && logContainer.value) {
+      logContainer.value.scrollTop = logContainer.value.scrollHeight
+    }
   },
 )
 
@@ -202,9 +220,24 @@ function exportLogs() {
       </div>
       <div v-else class="flex flex-col gap-0.5">
         <div
-          v-for="(entry, idx) in filteredLogs"
-          :key="`${entry.timestamp || entry.time}-${idx}`"
-          class="px-2 py-1 rounded flex flex-wrap sm:flex-nowrap items-baseline gap-x-2 gap-y-0.5 hover:bg-[var(--bg-elevated)]"
+          v-if="hiddenOlderCount > 0"
+          class="px-2 py-1.5 mb-1 rounded border flex items-center justify-between gap-2 text-[11.5px]"
+          style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+        >
+          <span>为降低前台渲染能耗，当前仅渲染最新 {{ visibleLogs.length }} 条（已折叠更早 {{ hiddenOlderCount }} 条）</span>
+          <button
+            type="button"
+            class="font-medium underline cursor-pointer shrink-0"
+            style="color: var(--accent)"
+            @click="visibleLimit += 300"
+          >
+            展开 +300 条
+          </button>
+        </div>
+        <div
+          v-for="(entry, idx) in visibleLogs"
+          :key="entry._seq ?? `${entry.timestamp || entry.time}-${idx}`"
+          class="cv-log-row px-2 py-1 rounded flex flex-wrap sm:flex-nowrap items-baseline gap-x-2 gap-y-0.5 hover:bg-[var(--bg-elevated)]"
           :style="
             entry.level === 'ERROR'
               ? { background: 'var(--danger-soft)' }

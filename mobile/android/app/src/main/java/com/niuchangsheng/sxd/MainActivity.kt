@@ -26,6 +26,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -112,6 +113,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            pushHostPowerToWeb()
+            pushAndroidStateToWeb()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +137,8 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
+            // 关闭边缘拉伸光晕绘制，减少前台滑动时的额外 GPU 着色开销
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         rootContainer.addView(webView)
         setContentView(rootContainer)
@@ -161,6 +171,10 @@ class MainActivity : AppCompatActivity() {
             allowFileAccess = false
             allowContentAccess = false
             cacheMode = WebSettings.LOAD_DEFAULT
+            setGeolocationEnabled(false)
+            builtInZoomControls = false
+            setNeedInitialFocus(false)
+            mediaPlaybackRequiresUserGesture = true
         }
 
         webView.addJavascriptInterface(SxdAndroidBridge(), "sxdAndroid")
@@ -220,6 +234,12 @@ class MainActivity : AppCompatActivity() {
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this,
+            powerSaveReceiver,
+            IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         if (::webView.isInitialized && webPaused) {
             webView.resumeTimers()
             webView.onResume()
@@ -236,11 +256,20 @@ class MainActivity : AppCompatActivity() {
             webPaused = false
         }
         pushHostVisibilityToWeb(true)
+        pushHostFocusToWeb(true)
+        pushHostPowerToWeb()
         pushAndroidStateToWeb()
+    }
+
+    override fun onPause() {
+        // 分屏 / 系统弹窗遮挡时立即通知前端进入失焦空闲降频档
+        pushHostFocusToWeb(false)
+        super.onPause()
     }
 
     override fun onStop() {
         runCatching { unregisterReceiver(engineStateReceiver) }
+        runCatching { unregisterReceiver(powerSaveReceiver) }
         if (::webView.isInitialized && !isChangingConfigurations) {
             webPaused = true
             // 先让 JS 执行断开 SSE / 清理轮询与动画的回调，再冻结 WebView 定时器，避免切后台耗电
@@ -269,6 +298,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun pushHostFocusToWeb(focused: Boolean) {
+        if (!::webView.isInitialized) return
+        val flag = if (focused) "true" else "false"
+        val js = "window.dispatchEvent(new CustomEvent('sxd-host-focus',{detail:{focused:$flag}}));"
+        webView.post {
+            runCatching { webView.evaluateJavascript(js, null) }
+        }
+    }
+
+    private fun pushHostPowerToWeb() {
+        if (!::webView.isInitialized) return
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val lowPower = pm?.isPowerSaveMode == true
+        val flag = if (lowPower) "true" else "false"
+        val js = "window.dispatchEvent(new CustomEvent('sxd-host-power',{detail:{lowPower:$flag}}));"
+        webView.post {
+            runCatching { webView.evaluateJavascript(js, null) }
+        }
+    }
+
     override fun onDestroy() {
         runCatching { qrMenuDialog?.dismiss() }
         qrMenuDialog = null
@@ -290,6 +339,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildAndroidInfoJson(): String {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val ignoringBattery = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        val powerSaveMode = pm?.isPowerSaveMode == true
         val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 this,
@@ -317,6 +367,7 @@ class MainActivity : AppCompatActivity() {
             put("sdk_int", Build.VERSION.SDK_INT)
             put("ignoring_battery_optimizations", ignoringBattery)
             put("notification_permission_granted", notifGranted)
+            put("power_save_mode", powerSaveMode)
             put("qr_scan_supported", true)
             put("qr_image_actions_supported", true)
             put("local_engine", engineJson)

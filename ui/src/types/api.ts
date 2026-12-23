@@ -215,7 +215,17 @@ export interface LogEntry {
   role_id?: string
   message: string
   attrs?: Record<string, string>
+  /** 客户端分配的单调递增稳定渲染键，避免日志滑动窗口截断时整表 DOM 重排 */
+  _seq?: number
 }
+
+export interface NodeSnapshotResponse {
+  health: HealthResponse
+  roles: RoleInfo[]
+  ingot_audit?: IngotAuditSummary
+}
+
+export type PowerMode = 'balanced' | 'eco' | 'realtime'
 
 export interface IngotRecord {
   time: string
@@ -309,6 +319,7 @@ export interface AndroidInfo {
   sdk_int: number
   ignoring_battery_optimizations: boolean
   notification_permission_granted: boolean
+  power_save_mode?: boolean
   qr_scan_supported?: boolean
   qr_image_actions_supported?: boolean
   local_engine: LocalEngineStatus

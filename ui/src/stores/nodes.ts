@@ -1,15 +1,18 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, markRaw, reactive, ref, shallowRef } from 'vue'
 import { ApiError, NodeApiClient, normalizeBaseUrl } from '@/lib/api'
 import { pushToast } from '@/stores/toast'
 import { bindDesktopNodeHooks, initDesktopHost } from '@/stores/desktop'
 import { bindAndroidNodeHooks, initAndroidHost } from '@/stores/android'
 import type {
+  HealthResponse,
+  IngotAuditSummary,
   IngotRecord,
   LocalEngineStatus,
   LogEntry,
   NavTab,
   NodeProfile,
   NodeRuntimeState,
+  PowerMode,
   RoleInfo,
   ServerEvent,
 } from '@/types/api'
@@ -27,6 +30,14 @@ export function isEphemeralLocalNode(nodeId: string): boolean {
 export interface ConsolePrefs {
   sseEnabled: boolean
   pollIntervalSec: number
+  powerMode: PowerMode
+  prefsVersion?: number
+}
+
+const CURRENT_PREFS_VERSION = 2
+
+function isPowerMode(v: unknown): v is PowerMode {
+  return v === 'balanced' || v === 'eco' || v === 'realtime'
 }
 
 function loadPrefs(): ConsolePrefs {
@@ -34,18 +45,39 @@ function loadPrefs(): ConsolePrefs {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY)
     if (raw) {
       const p = JSON.parse(raw) as Partial<ConsolePrefs>
-      return {
-        sseEnabled: p.sseEnabled !== false,
-        pollIntervalSec:
-          typeof p.pollIntervalSec === 'number' && p.pollIntervalSec >= 5
-            ? p.pollIntervalSec
-            : 30,
+      const ver = typeof p.prefsVersion === 'number' ? p.prefsVersion : 1
+      let poll =
+        typeof p.pollIntervalSec === 'number' && p.pollIntervalSec >= 5
+          ? p.pollIntervalSec
+          : 30
+      // 从旧版默认 15s 自动平滑迁移至 30s 省电基线（保留用户自行设定的其它档位）
+      if (ver < CURRENT_PREFS_VERSION && poll === 15) {
+        poll = 30
       }
+      const resolved: ConsolePrefs = {
+        sseEnabled: p.sseEnabled !== false,
+        pollIntervalSec: poll,
+        powerMode: isPowerMode(p.powerMode) ? p.powerMode : 'balanced',
+        prefsVersion: CURRENT_PREFS_VERSION,
+      }
+      if (ver < CURRENT_PREFS_VERSION) {
+        try {
+          localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(resolved))
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      return resolved
     }
   } catch {
     // fallback
   }
-  return { sseEnabled: true, pollIntervalSec: 30 }
+  return {
+    sseEnabled: true,
+    pollIntervalSec: 30,
+    powerMode: 'balanced',
+    prefsVersion: CURRENT_PREFS_VERSION,
+  }
 }
 
 function loadNodes(): NodeProfile[] {
@@ -77,23 +109,63 @@ export const nodeOrder = ref<string[]>([])
 export const activeNodeId = ref<string>(
   localStorage.getItem(ACTIVE_NODE_KEY) || 'current-origin',
 )
-export const liveLogs = ref<LogEntry[]>([])
+export const liveLogs = shallowRef<LogEntry[]>([])
 export const logsPaused = ref(false)
 export const isSyncingAll = ref(false)
 export const appForeground = ref(typeof document === 'undefined' ? true : !document.hidden)
+export const appFocused = ref(typeof document === 'undefined' ? true : document.hasFocus())
+export const appIdle = ref(false)
+export const systemLowPower = ref(false)
+export const routineEventSeq = ref(0)
+
+export type PowerTier = 'background' | 'eco' | 'idle' | 'active'
+
+export const powerTier = computed<PowerTier>(() => {
+  if (!appForeground.value) return 'background'
+  if (prefs.powerMode === 'eco' || systemLowPower.value) return 'eco'
+  if (prefs.powerMode === 'balanced' && (!appFocused.value || appIdle.value)) return 'idle'
+  return 'active'
+})
+
+export const effectivePollIntervalSec = computed<number>(() => {
+  const tier = powerTier.value
+  if (tier === 'background') return 0
+  if (tier === 'eco') {
+    const activeBase = Math.max(prefs.pollIntervalSec, 60)
+    return !appFocused.value || appIdle.value ? Math.max(activeBase * 2, 180) : activeBase
+  }
+  if (tier === 'idle') {
+    return Math.min(180, Math.max(prefs.pollIntervalSec * 3, 90))
+  }
+  return prefs.pollIntervalSec
+})
+
+const FOREGROUND_IDLE_MS = 60_000
+const LOG_BATCH_FLUSH_MS = 300
 
 let pollTimer: number | null = null
+let idleTimer: number | null = null
+let logFlushTimer: number | null = null
 let closeActiveSse: (() => void) | null = null
 let sseReconnectTimer: number | null = null
 let activeTab: NavTab = 'dashboard'
 let docVisible = typeof document === 'undefined' ? true : !document.hidden
 let hostVisible = true
+let hostFocused = true
+let windowFocused = typeof document === 'undefined' ? true : document.hasFocus()
 let visibilityListenersBound = false
 let lastForegroundSyncAt = 0
+let lastUserActivityAt = Date.now()
 let loadingLogsNodeId: string | null = null
+let nextLogSeq = 1
+let pendingLogBatch: LogEntry[] = []
 const lastAuditFetchAt = new Map<string, number>()
 const nodeRefreshTimers = new Map<string, number>()
 const nodeRefreshPendingAudit = new Map<string, boolean>()
+const snapshotUnsupportedNodes = new Set<string>()
+const lastRolesSignature = new Map<string, string>()
+const lastAuditSignature = new Map<string, string>()
+const lastHealthSignature = new Map<string, string>()
 
 function createRuntime(profile: NodeProfile): NodeRuntimeState {
   return {
@@ -110,7 +182,9 @@ function createRuntime(profile: NodeProfile): NodeRuntimeState {
 }
 
 export function savePrefs() {
+  prefs.prefsVersion = CURRENT_PREFS_VERSION
   localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs))
+  syncBodyPowerClasses()
   restartPolling()
   connectActiveNodeSse()
 }
@@ -253,9 +327,24 @@ export const aggregatedIngotStatus = computed(() => {
 
 function stopPolling() {
   if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
+    window.clearTimeout(pollTimer)
     pollTimer = null
   }
+}
+
+function clearIdleTimer() {
+  if (idleTimer !== null) {
+    window.clearTimeout(idleTimer)
+    idleTimer = null
+  }
+}
+
+function clearLogFlushTimer() {
+  if (logFlushTimer !== null) {
+    window.clearTimeout(logFlushTimer)
+    logFlushTimer = null
+  }
+  pendingLogBatch = []
 }
 
 function clearScheduledNodeRefreshes() {
@@ -280,25 +369,86 @@ function disconnectActiveNodeSse() {
   }
 }
 
-function syncBodyInactiveClass(foreground: boolean) {
+function syncBodyPowerClasses() {
   if (typeof document !== 'undefined' && document.body) {
-    document.body.classList.toggle('app-inactive', !foreground)
+    document.body.classList.toggle('app-inactive', !appForeground.value)
+    document.body.classList.toggle('app-eco', powerTier.value === 'eco')
+  }
+}
+
+function armIdleTimer() {
+  clearIdleTimer()
+  if (!appForeground.value) return
+  idleTimer = window.setTimeout(() => {
+    idleTimer = null
+    if (!appForeground.value) return
+    const prevTier = powerTier.value
+    appIdle.value = true
+    if (powerTier.value !== prevTier) {
+      syncBodyPowerClasses()
+      restartPolling()
+    }
+  }, FOREGROUND_IDLE_MS)
+}
+
+function onUserActivity() {
+  const now = Date.now()
+  if (!appIdle.value && now - lastUserActivityAt < 10_000) {
+    return
+  }
+  lastUserActivityAt = now
+  const prevTier = powerTier.value
+  appIdle.value = false
+  armIdleTimer()
+  if (powerTier.value !== prevTier) {
+    syncBodyPowerClasses()
+    restartPolling()
+    if (appForeground.value && Date.now() - lastForegroundSyncAt > 15_000) {
+      void refreshAllNodes()
+    }
+  }
+}
+
+function applyFocusState() {
+  const nextFocused = windowFocused && hostFocused
+  if (nextFocused === appFocused.value) return
+  const prevTier = powerTier.value
+  appFocused.value = nextFocused
+  if (nextFocused) {
+    lastUserActivityAt = Date.now()
+    appIdle.value = false
+    armIdleTimer()
+  }
+  if (powerTier.value !== prevTier) {
+    syncBodyPowerClasses()
+    restartPolling()
+    if (nextFocused && appForeground.value && Date.now() - lastForegroundSyncAt > 15_000) {
+      void refreshAllNodes()
+    }
   }
 }
 
 function applyForegroundState() {
   const next = docVisible && hostVisible
-  syncBodyInactiveClass(next)
-  if (next === appForeground.value) return
+  if (next === appForeground.value) {
+    syncBodyPowerClasses()
+    return
+  }
   appForeground.value = next
+  syncBodyPowerClasses()
 
   if (!next) {
     stopPolling()
+    clearIdleTimer()
+    clearLogFlushTimer()
     clearScheduledNodeRefreshes()
     disconnectActiveNodeSse()
     return
   }
 
+  lastUserActivityAt = Date.now()
+  appIdle.value = false
+  armIdleTimer()
   restartPolling()
   connectActiveNodeSse()
   if (Date.now() - lastForegroundSyncAt > 5000) {
@@ -324,6 +474,16 @@ function onPageShow() {
   applyForegroundState()
 }
 
+function onWindowFocus() {
+  windowFocused = true
+  applyFocusState()
+}
+
+function onWindowBlur() {
+  windowFocused = false
+  applyFocusState()
+}
+
 function onHostVisibilityChange(ev: Event) {
   const detail = (ev as CustomEvent<{ visible?: boolean }>).detail
   if (typeof detail?.visible === 'boolean') {
@@ -332,29 +492,67 @@ function onHostVisibilityChange(ev: Event) {
   }
 }
 
+function onHostFocusChange(ev: Event) {
+  const detail = (ev as CustomEvent<{ focused?: boolean }>).detail
+  if (typeof detail?.focused === 'boolean') {
+    hostFocused = detail.focused
+    applyFocusState()
+  }
+}
+
+function onHostPowerChange(ev: Event) {
+  const detail = (ev as CustomEvent<{ lowPower?: boolean }>).detail
+  if (typeof detail?.lowPower === 'boolean' && detail.lowPower !== systemLowPower.value) {
+    systemLowPower.value = detail.lowPower
+    syncBodyPowerClasses()
+    restartPolling()
+    connectActiveNodeSse()
+  }
+}
+
 function bindVisibilityListeners() {
   if (visibilityListenersBound || typeof window === 'undefined') return
   visibilityListenersBound = true
   docVisible = typeof document === 'undefined' ? true : !document.hidden
+  windowFocused = typeof document === 'undefined' ? true : document.hasFocus()
   appForeground.value = docVisible && hostVisible
-  syncBodyInactiveClass(appForeground.value)
+  appFocused.value = windowFocused && hostFocused
+  syncBodyPowerClasses()
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onDocumentVisibilityChange)
   }
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('focus', onWindowFocus)
+  window.addEventListener('blur', onWindowBlur)
   window.addEventListener('sxd-host-visibility', onHostVisibilityChange)
+  window.addEventListener('sxd-host-focus', onHostFocusChange)
+  window.addEventListener('sxd-host-power', onHostPowerChange)
+  window.addEventListener('pointerdown', onUserActivity, { passive: true })
+  window.addEventListener('keydown', onUserActivity, { passive: true })
+  window.addEventListener('touchstart', onUserActivity, { passive: true })
+  window.addEventListener('wheel', onUserActivity, { passive: true })
+  armIdleTimer()
 }
 
 function unbindVisibilityListeners() {
   if (!visibilityListenersBound || typeof window === 'undefined') return
   visibilityListenersBound = false
+  clearIdleTimer()
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
   }
   window.removeEventListener('pagehide', onPageHide)
   window.removeEventListener('pageshow', onPageShow)
+  window.removeEventListener('focus', onWindowFocus)
+  window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('sxd-host-visibility', onHostVisibilityChange)
+  window.removeEventListener('sxd-host-focus', onHostFocusChange)
+  window.removeEventListener('sxd-host-power', onHostPowerChange)
+  window.removeEventListener('pointerdown', onUserActivity)
+  window.removeEventListener('keydown', onUserActivity)
+  window.removeEventListener('touchstart', onUserActivity)
+  window.removeEventListener('wheel', onUserActivity)
 }
 
 export function setActiveConsoleTab(tab: NavTab) {
@@ -533,6 +731,47 @@ export function removeNode(nodeId: string) {
   }
 }
 
+function bucketDurationSec(sec: number | undefined): number {
+  if (!sec || sec < 0) return -1
+  if (sec < 60) return Math.floor(sec / 15)
+  return 100 + Math.floor(sec / 60)
+}
+
+function computeHealthSignature(h: HealthResponse): string {
+  return `${h.status}|${h.version}|${h.node_name}|${h.roles_total}|${h.roles_online}|${h.roles_paused ?? 0}|${h.ingot_alert_count}|${h.auth_required}|${Math.floor((h.uptime_sec || 0) / 60)}`
+}
+
+function computeRolesSignature(roles: RoleInfo[]): string {
+  return roles
+    .map((r) => {
+      const a = r.assets
+      const h = r.health
+      const rh = r.routine_health
+        ? r.routine_health
+            .map((x) => `${x.routine_id}:${x.silent_drops}:${x.quarantined_until || ''}`)
+            .join(',')
+        : ''
+      return [
+        r.role_id,
+        r.character_name || r.role_name,
+        r.state,
+        a
+          ? `${a.level}:${a.vip}:${a.ingots}:${a.ingot_delta_today}:${a.coins}:${a.stamina}:${a.max_stamina}:${a.extra_stamina ?? 0}:${a.health ?? 0}:${a.max_health ?? 0}:${a.experience}:${a.town_name || a.town_map_id || a.town_id}:${a.bag_capacity ?? 0}`
+          : '-',
+        h
+          ? `${h.conn_generation}:${bucketDurationSec(h.conn_age_sec)}:${bucketDurationSec(h.last_rx_age_sec)}:${h.passive_disconnects}:${h.quarantined_routines}:${h.last_disconnect_reason || ''}`
+          : '-',
+        rh,
+      ].join('#')
+    })
+    .join('|')
+}
+
+function computeAuditSignature(audit: IngotAuditSummary): string {
+  const firstRec = audit.records?.[0]
+  return `${audit.alert_count}|${audit.today_date}|${JSON.stringify(audit.today_delta || {})}|${audit.records?.length || 0}|${firstRec ? `${firstRec.time}:${firstRec.delta}:${firstRec.after}` : ''}`
+}
+
 export async function refreshNode(
   nodeId: string,
   opts?: { includeAudit?: boolean },
@@ -541,34 +780,81 @@ export async function refreshNode(
   if (!st) return
   const client = new NodeApiClient(st.profile)
 
+  const now = Date.now()
+  const lastAudit = lastAuditFetchAt.get(nodeId) || 0
+  const wantAuditUpfront =
+    Boolean(opts?.includeAudit) ||
+    !st.ingotAudit ||
+    (activeTab === 'dashboard' && now - lastAudit > 90_000)
+
   try {
-    const [{ data: health, latencyMs }, roles] = await Promise.all([
-      client.getHealth(),
-      client.getRoles(),
-    ])
-    st.health = health
-    st.roles = roles
-    st.latencyMs = latencyMs
-    st.status = 'online'
-    st.lastError = ''
+    let health: HealthResponse
+    let roles: RoleInfo[]
+    let latencyMs: number
+    let ingotAudit: IngotAuditSummary | undefined
+
+    if (!snapshotUnsupportedNodes.has(nodeId)) {
+      try {
+        const snap = await client.getSnapshot(wantAuditUpfront)
+        health = snap.data.health
+        roles = snap.data.roles || []
+        latencyMs = snap.latencyMs
+        ingotAudit = snap.data.ingot_audit
+      } catch (snapErr) {
+        if (snapErr instanceof ApiError && snapErr.status === 404) {
+          snapshotUnsupportedNodes.add(nodeId)
+          const [hRes, rRes] = await Promise.all([client.getHealth(), client.getRoles()])
+          health = hRes.data
+          latencyMs = hRes.latencyMs
+          roles = rRes
+        } else {
+          throw snapErr
+        }
+      }
+    } else {
+      const [hRes, rRes] = await Promise.all([client.getHealth(), client.getRoles()])
+      health = hRes.data
+      latencyMs = hRes.latencyMs
+      roles = rRes
+    }
+
+    const prevAlertCount = st.ingotAudit?.alert_count ?? -1
+    const alertCountChanged = health.ingot_alert_count !== prevAlertCount
+    if (!ingotAudit && (wantAuditUpfront || alertCountChanged)) {
+      ingotAudit = await client.getIngotAudit()
+    }
+
+    // 仅在界面可见字段实际变化时替换浅层引用，避免每轮静默轮询触发无效 DOM 重排与 GPU 合成
+    const hSig = computeHealthSignature(health)
+    if (!st.health || lastHealthSignature.get(nodeId) !== hSig) {
+      lastHealthSignature.set(nodeId, hSig)
+      st.health = markRaw(health)
+    }
+
+    const rSig = computeRolesSignature(roles)
+    if (lastRolesSignature.get(nodeId) !== rSig) {
+      lastRolesSignature.set(nodeId, rSig)
+      st.roles = markRaw(roles)
+    }
+
+    if (ingotAudit) {
+      const aSig = computeAuditSignature(ingotAudit)
+      if (!st.ingotAudit || lastAuditSignature.get(nodeId) !== aSig) {
+        lastAuditSignature.set(nodeId, aSig)
+        st.ingotAudit = markRaw(ingotAudit)
+      }
+      lastAuditFetchAt.set(nodeId, Date.now())
+    }
+
+    // 仅延迟变动明显（>= 15ms）或首次在线时更新 latencyMs，减少无意义的数字跳动重绘
+    if (st.latencyMs === null || Math.abs(st.latencyMs - latencyMs) >= 15) {
+      st.latencyMs = latencyMs
+    }
+    if (st.status !== 'online') st.status = 'online'
+    if (st.lastError !== '') st.lastError = ''
     st.lastSyncAt = Date.now()
     if (st.profile.builtin && health.node_name && st.profile.label === '当前节点') {
       st.profile.label = health.node_name
-    }
-
-    // 仅在首次加载、0 元宝告警数变化、显式请求（如 ingot_alert/ingot_change），或总览页超过 90s 时拉取审计明细，减少 1/3 轮询请求
-    const now = Date.now()
-    const lastAudit = lastAuditFetchAt.get(nodeId) || 0
-    const prevAlertCount = st.ingotAudit?.alert_count ?? -1
-    const needAudit =
-      Boolean(opts?.includeAudit) ||
-      !st.ingotAudit ||
-      health.ingot_alert_count !== prevAlertCount ||
-      (activeTab === 'dashboard' && now - lastAudit > 90_000)
-
-    if (needAudit) {
-      st.ingotAudit = await client.getIngotAudit()
-      lastAuditFetchAt.set(nodeId, Date.now())
     }
   } catch (err) {
     st.latencyMs = null
@@ -582,14 +868,34 @@ export async function refreshNode(
   }
 }
 
-export async function refreshAllNodes(): Promise<void> {
-  isSyncingAll.value = true
+export async function refreshAllNodes(opts?: { manual?: boolean }): Promise<void> {
+  const showSpinner = Boolean(opts?.manual)
+  if (showSpinner) {
+    isSyncingAll.value = true
+  }
   lastForegroundSyncAt = Date.now()
   try {
-    await Promise.all(nodeOrder.value.map((id) => refreshNode(id)))
+    await Promise.all(
+      nodeOrder.value.map((id) => refreshNode(id, { includeAudit: showSpinner })),
+    )
   } finally {
-    isSyncingAll.value = false
+    if (showSpinner) {
+      isSyncingAll.value = false
+    }
   }
+}
+
+function tagLogEntries(entries: LogEntry[]): LogEntry[] {
+  return entries.map((e) => markRaw({ ...e, _seq: nextLogSeq++ }))
+}
+
+function flushPendingLogs() {
+  logFlushTimer = null
+  if (pendingLogBatch.length === 0) return
+  const batch = pendingLogBatch
+  pendingLogBatch = []
+  const merged = liveLogs.value.concat(batch)
+  liveLogs.value = merged.length > 1000 ? merged.slice(merged.length - 1000) : merged
 }
 
 export async function loadInitialLogs(nodeId = activeNodeId.value): Promise<void> {
@@ -600,7 +906,8 @@ export async function loadInitialLogs(nodeId = activeNodeId.value): Promise<void
   try {
     const entries = await getClientForNode(nodeId).getLogs({ limit: 350 })
     if (nodeId === activeNodeId.value) {
-      liveLogs.value = entries
+      clearLogFlushTimer()
+      liveLogs.value = tagLogEntries(entries)
     }
   } catch {
     // ignore transient error
@@ -611,13 +918,20 @@ export async function loadInitialLogs(nodeId = activeNodeId.value): Promise<void
   }
 }
 
-function restartPolling() {
+function scheduleNextPoll() {
   stopPolling()
-  if (!appForeground.value) return
-  pollTimer = window.setInterval(() => {
+  const sec = effectivePollIntervalSec.value
+  if (sec <= 0 || !appForeground.value) return
+  pollTimer = window.setTimeout(async () => {
+    pollTimer = null
     if (!appForeground.value) return
-    void refreshAllNodes()
-  }, prefs.pollIntervalSec * 1000)
+    await refreshAllNodes()
+    scheduleNextPoll()
+  }, sec * 1000)
+}
+
+function restartPolling() {
+  scheduleNextPoll()
 }
 
 function scheduleNodeRefresh(nodeId: string, includeAudit = false) {
@@ -640,6 +954,11 @@ export function connectActiveNodeSse() {
   disconnectActiveNodeSse()
 
   if (!appForeground.value) {
+    return
+  }
+
+  // 极致省电模式 / 系统低电量模式下，仅在主动查看「实时日志」页签时建立长连接 SSE，避免常驻无线电唤醒
+  if (powerTier.value === 'eco' && activeTab !== 'logs') {
     return
   }
 
@@ -672,10 +991,10 @@ export function connectActiveNodeSse() {
 function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
   if (ev.type === 'log' && ev.data) {
     if (!logsPaused.value) {
-      const entry = ev.data as LogEntry
-      liveLogs.value.push(entry)
-      if (liveLogs.value.length > 1000) {
-        liveLogs.value.splice(0, liveLogs.value.length - 1000)
+      const entry = markRaw({ ...(ev.data as LogEntry), _seq: nextLogSeq++ })
+      pendingLogBatch.push(entry)
+      if (logFlushTimer === null) {
+        logFlushTimer = window.setTimeout(flushPendingLogs, LOG_BATCH_FLUSH_MS)
       }
     }
     return
@@ -698,11 +1017,20 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
   }
 
   if (
-    ev.type === 'role_reconnect' ||
+    ev.type === 'routine_update' ||
+    ev.type === 'routine_triggered' ||
     ev.type === 'role_paused' ||
     ev.type === 'role_resumed' ||
+    ev.type === 'config_saved'
+  ) {
+    routineEventSeq.value++
+    scheduleNodeRefresh(nodeId, false)
+    return
+  }
+
+  if (
+    ev.type === 'role_reconnect' ||
     ev.type === 'cookie_updated' ||
-    ev.type === 'routine_update' ||
     ev.type === 'bag_updated' ||
     ev.type === 'role_refreshed'
   ) {
@@ -713,6 +1041,7 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
 export function disposeNodeStore() {
   unbindVisibilityListeners()
   stopPolling()
+  clearLogFlushTimer()
   clearScheduledNodeRefreshes()
   disconnectActiveNodeSse()
 }

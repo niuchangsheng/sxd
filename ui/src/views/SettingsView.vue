@@ -6,14 +6,17 @@ import { parseNodeQrPayload } from '@/lib/nodeQr'
 import {
   activeNodeId,
   addOrUpdateNode,
+  effectivePollIntervalSec,
   importNodesFromQr,
   isEphemeralLocalNode,
   orderedNodes,
+  powerTier,
   prefs,
   refreshNode,
   removeNode,
   savePrefs,
   selectActiveNode,
+  systemLowPower,
 } from '@/stores/nodes'
 import {
   desktopBusy,
@@ -38,6 +41,21 @@ import {
 } from '@/stores/android'
 import { themePref, type ThemePreference } from '@/stores/theme'
 import { pushToast } from '@/stores/toast'
+import type { PowerMode } from '@/types/api'
+
+const powerTierLabel = computed(() => {
+  if (powerTier.value === 'eco') {
+    return systemLowPower.value ? '系统省电已介入' : '极致省电中'
+  }
+  if (powerTier.value === 'idle') return '前台空闲降频中'
+  if (powerTier.value === 'background') return '后台休眠中'
+  return '前台活跃'
+})
+
+function setPowerMode(mode: PowerMode) {
+  prefs.powerMode = mode
+  savePrefs()
+}
 
 const editingId = ref<string | null>(null)
 const form = reactive({
@@ -649,6 +667,47 @@ function handleDeleteNode(id: string, label: string) {
               {{ t.label }}
             </button>
           </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5 pt-2 border-t" style="border-color: var(--border)">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[12px]" style="color: var(--text-secondary)">前台省电策略</span>
+            <span
+              class="font-mono-num text-[11px] px-2 py-0.5 rounded-full border"
+              style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+            >
+              {{ powerTierLabel }} · 当前 {{ effectivePollIntervalSec }}s
+            </span>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button
+              v-for="m in [
+                { id: 'balanced', label: '均衡省电（推荐）' },
+                { id: 'eco', label: '极致省电' },
+                { id: 'realtime', label: '高频实时' },
+              ]"
+              :key="m.id"
+              type="button"
+              class="min-h-[34px] px-3 rounded-lg border text-[12px] font-medium cursor-pointer"
+              :style="
+                prefs.powerMode === m.id
+                  ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                  : { background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
+              "
+              @click="setPowerMode(m.id as PowerMode)"
+            >
+              {{ m.label }}
+            </button>
+          </div>
+          <p class="text-[11.5px]" style="color: var(--text-muted)">
+            {{
+              prefs.powerMode === 'eco'
+                ? '极致省电：轮询 ≥60s（空闲 180s），仅打开日志页才连 SSE，并禁用过渡与加载动画。'
+                : prefs.powerMode === 'realtime'
+                  ? '高频实时：前台不自动空闲降频，按下方周期持续同步。'
+                  : '均衡省电：单次聚合快照 + ETag 304 零流量刷新；失焦或 60 秒无操作自动降频 3 倍，0 元宝告警仍实时推送。'
+            }}
+          </p>
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-2 border-t" style="border-color: var(--border)">
