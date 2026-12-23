@@ -72,6 +72,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"bailian":             {CategoryDungeon, CadenceWeekly},
 		"wuxing_tiangong":     {CategoryDungeon, CadenceDaily},
 		"huanshou_invade":     {CategoryShanhai, CadenceWindow},
+		"sky_palace_break":    {CategoryShanhai, CadenceLoop},
 		"celestial_arena":     {CategoryPVP, CadenceWindow},
 		"cross_server_ladder": {CategoryPVP, CadenceWindow},
 		"endless_expedition":  {CategoryEra, CadencePermanent},

@@ -70,6 +70,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "tactics_water", Name: "兵法圣水购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "铜钱购买湛蓝圣水完成兵法活跃度 (不消耗元宝)", DefaultOn: true},
 		{ID: "partner_link_box", Name: "缘魂宝箱购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "道缘/铜钱购买缘魂宝箱完成活跃度 (不消耗元宝)", DefaultOn: true},
 		{ID: "xiudan", Name: "服用修为丹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通天道场服用背包内修为丹完成活跃度 (不购买、不消耗元宝)", DefaultOn: true},
+		{ID: "sky_palace_break", Name: "通天道场突破", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "通天道场修为满自动突破境界，失败按服务端冷却自动重试，不自动渡劫、不消耗元宝 (Mod 646)", DefaultOn: true},
 		{ID: "memory_zone", Name: "回忆之境", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费回忆一次，优先魔神专区选择第一个未拥有伙伴 (Module 526, 不消耗元宝)", DefaultOn: true},
 
 		// 2. Farming 领域 (6)
@@ -466,6 +467,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewPartnerLinkBoxRoutine(daily.PartnerLinkBoxConfig{CoinOnly: f.coinOnly})
 	case "xiudan":
 		return daily.NewXiuDanRoutine()
+	case "sky_palace_break":
+		return daily.NewSkyPalaceBreakRoutine()
 	case "memory_zone":
 		return daily.NewMemoryZoneRoutine()
 	case "shuiling_invitation":

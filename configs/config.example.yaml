@@ -112,6 +112,7 @@ scheduler:
     tactics_water: true           # 兵法圣水购买 (铜钱，不消耗元宝)
     partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
     xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
+    sky_palace_break: true        # 通天道场突破境界 (Mod 646, 修为满消耗鸿蒙紫气自动突破，失败按冷却重试，不渡劫、不耗元宝)
     memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
     shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
     festival_messenger: true # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)

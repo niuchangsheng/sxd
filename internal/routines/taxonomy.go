@@ -131,6 +131,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	// ── 7. 山海界与通天 (shanhai) ───────────────────────────────────────
 	"tong_tian_tower":     {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "战力达标逐层突破"},
 	"xiudan":              {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "通天道场每日服用修为丹"},
+	"sky_palace_break":    {Category: CategoryShanhai, Cadence: CadenceLoop, WindowHint: "修为满自动突破，失败按冷却重试（不渡劫）"},
 	"huanshou_invade":     {Category: CategoryShanhai, Cadence: CadenceWindow, WindowHint: "山海幻兽入侵活动开放期"},
 	"eudemons":            {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "山海幻兽经脉材料足够自动激活"},
 	"phantom_gem_lottery": {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
