@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon, { type IconName } from '@/components/Icon.vue'
 import {
   activeNode,
@@ -9,6 +9,7 @@ import {
   initNodeStore,
   orderedNodes,
   selectActiveNode,
+  setActiveConsoleTab,
   setNodeToken,
 } from '@/stores/nodes'
 import { initTheme, resolvedTheme, toggleQuickTheme } from '@/stores/theme'
@@ -53,6 +54,14 @@ function submitQuickToken() {
   setNodeToken(activeNodeId.value, quickTokenInput.value)
   quickTokenInput.value = ''
 }
+
+watch(
+  currentTab,
+  (tab) => {
+    setActiveConsoleTab(tab)
+  },
+  { immediate: true },
+)
 
 onMounted(() => {
   initTheme()

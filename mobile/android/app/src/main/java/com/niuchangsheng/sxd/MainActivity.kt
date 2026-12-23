@@ -209,6 +209,8 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl("http://appassets.androidplatform.net/assets/ui/index.html")
     }
 
+    private var webPaused = false
+
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter(SxdEngineService.ACTION_STATE_CHANGED)
@@ -218,16 +220,53 @@ class MainActivity : AppCompatActivity() {
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        if (::webView.isInitialized && webPaused) {
+            webView.resumeTimers()
+            webView.onResume()
+            webPaused = false
+            pushHostVisibilityToWeb(true)
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (::webView.isInitialized && webPaused) {
+            webView.resumeTimers()
+            webView.onResume()
+            webPaused = false
+        }
+        pushHostVisibilityToWeb(true)
         pushAndroidStateToWeb()
     }
 
     override fun onStop() {
         runCatching { unregisterReceiver(engineStateReceiver) }
+        if (::webView.isInitialized && !isChangingConfigurations) {
+            webPaused = true
+            // 先让 JS 执行断开 SSE / 清理轮询与动画的回调，再冻结 WebView 定时器，避免切后台耗电
+            val pauseJs = "window.dispatchEvent(new CustomEvent('sxd-host-visibility',{detail:{visible:false}}));"
+            runCatching {
+                webView.evaluateJavascript(pauseJs) {
+                    if (webPaused) {
+                        webView.onPause()
+                        webView.pauseTimers()
+                    }
+                }
+            }.onFailure {
+                webView.onPause()
+                webView.pauseTimers()
+            }
+        }
         super.onStop()
+    }
+
+    private fun pushHostVisibilityToWeb(visible: Boolean) {
+        if (!::webView.isInitialized) return
+        val flag = if (visible) "true" else "false"
+        val js = "window.dispatchEvent(new CustomEvent('sxd-host-visibility',{detail:{visible:$flag}}));"
+        webView.post {
+            runCatching { webView.evaluateJavascript(js, null) }
+        }
     }
 
     override fun onDestroy() {

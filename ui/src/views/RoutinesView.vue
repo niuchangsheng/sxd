@@ -18,7 +18,7 @@ import {
   ROUTINE_CATEGORIES,
 } from '@/lib/routineTaxonomy'
 import { INLINE_CONFIG_ROUTINE_IDS } from '@/lib/routineYaml'
-import { activeNode, activeNodeId, getClientForNode, refreshNode } from '@/stores/nodes'
+import { activeNode, activeNodeId, appForeground, getClientForNode, refreshNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type {
   NavTab,
@@ -157,6 +157,13 @@ watch(selectedRoutineId, (id, prev) => {
   }
 })
 
+watch(appForeground, (visible) => {
+  // 窗口从托盘/后台恢复至前台时静默刷新一次最新进度
+  if (visible && selectedRoutineId.value === null) {
+    void loadRoutines(true)
+  }
+})
+
 onMounted(() => {
   if (
     selectedRoleId.value &&
@@ -166,11 +173,11 @@ onMounted(() => {
   }
   void loadRoutines()
   autoRefreshTimer = setInterval(() => {
-    if (typeof document !== 'undefined' && document.hidden) return
+    if (!appForeground.value || (typeof document !== 'undefined' && document.hidden)) return
     // 打开详情配置抽屉期间暂停自动刷新，避免影响用户手动配置
     if (selectedRoutineId.value !== null) return
     void loadRoutines(true)
-  }, 12000)
+  }, 25000)
 })
 
 onBeforeUnmount(() => {
@@ -648,7 +655,6 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
           <span class="text-[12px] font-medium" style="color: var(--text-secondary)">循环收菜</span>
           <span
             class="w-2 h-2 rounded-full"
-            :class="{ 'animate-pulse': cadenceOverview.loop.running > 0 }"
             style="background: var(--info)"
           />
         </div>
@@ -879,7 +885,6 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
           <span
             v-if="opt.id !== 'all'"
             class="w-1.5 h-1.5 rounded-full"
-            :class="{ 'animate-pulse': opt.id === 'running' }"
             :style="{ background: getStatusMeta(opt.id).dot }"
           />
           <span>{{ opt.label }}</span>
@@ -1013,7 +1018,7 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
               class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border"
               style="background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok)"
             >
-              <span class="w-1.5 h-1.5 rounded-full animate-pulse" style="background: var(--ok)" />
+              <span class="w-1.5 h-1.5 rounded-full" style="background: var(--ok)" />
               <span>{{ group.runningCount }} 执行中</span>
             </span>
             <span
@@ -1125,7 +1130,6 @@ async function handlePreset(preset: 'recommended' | 'all' | 'none') {
                 >
                   <span
                     class="w-1.5 h-1.5 rounded-full"
-                    :class="{ 'animate-pulse': effectiveRoutineStatus(item) === 'running' }"
                     :style="{ background: getStatusMeta(effectiveRoutineStatus(item)).dot }"
                   />
                   <span>{{ formatStatusBadgeText(item) }}</span>

@@ -654,7 +654,7 @@ function handleDeleteNode(id: string, label: string) {
         <div class="flex items-center justify-between gap-3 pt-2 border-t" style="border-color: var(--border)">
           <div>
             <div class="text-[13px] font-medium" style="color: var(--text-primary)">SSE 实时事件流</div>
-            <div class="text-[12px]" style="color: var(--text-muted)">实时推送日志流与 0 元宝红线即时告警</div>
+            <div class="text-[12px]" style="color: var(--text-muted)">实时推送 0 元宝红线告警与状态变更（仅在日志页推送日志流，隐藏至后台自动断开省电）</div>
           </div>
           <input v-model="prefs.sseEnabled" type="checkbox" class="w-4 h-4 accent-[var(--accent)]" @change="savePrefs()" />
         </div>
@@ -662,7 +662,7 @@ function handleDeleteNode(id: string, label: string) {
         <div class="flex items-center justify-between gap-3 pt-2 border-t" style="border-color: var(--border)">
           <div>
             <div class="text-[13px] font-medium" style="color: var(--text-primary)">多节点轮询周期</div>
-            <div class="text-[12px]" style="color: var(--text-muted)">同步角色资产与健康度指标的时间间隔</div>
+            <div class="text-[12px]" style="color: var(--text-muted)">同步角色资产与健康度指标的时间间隔（窗口隐藏/退到后台时自动暂停）</div>
           </div>
           <select v-model.number="prefs.pollIntervalSec" class="field-input !w-28" @change="savePrefs()">
             <option :value="5">5 秒</option>
@@ -670,6 +670,7 @@ function handleDeleteNode(id: string, label: string) {
             <option :value="15">15 秒</option>
             <option :value="30">30 秒</option>
             <option :value="60">60 秒</option>
+            <option :value="120">120 秒</option>
           </select>
         </div>
       </div>

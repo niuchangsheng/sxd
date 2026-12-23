@@ -7,6 +7,7 @@ import type {
   IngotRecord,
   LocalEngineStatus,
   LogEntry,
+  NavTab,
   NodeProfile,
   NodeRuntimeState,
   RoleInfo,
@@ -38,13 +39,13 @@ function loadPrefs(): ConsolePrefs {
         pollIntervalSec:
           typeof p.pollIntervalSec === 'number' && p.pollIntervalSec >= 5
             ? p.pollIntervalSec
-            : 15,
+            : 30,
       }
     }
   } catch {
     // fallback
   }
-  return { sseEnabled: true, pollIntervalSec: 15 }
+  return { sseEnabled: true, pollIntervalSec: 30 }
 }
 
 function loadNodes(): NodeProfile[] {
@@ -79,10 +80,20 @@ export const activeNodeId = ref<string>(
 export const liveLogs = ref<LogEntry[]>([])
 export const logsPaused = ref(false)
 export const isSyncingAll = ref(false)
+export const appForeground = ref(typeof document === 'undefined' ? true : !document.hidden)
 
 let pollTimer: number | null = null
 let closeActiveSse: (() => void) | null = null
 let sseReconnectTimer: number | null = null
+let activeTab: NavTab = 'dashboard'
+let docVisible = typeof document === 'undefined' ? true : !document.hidden
+let hostVisible = true
+let visibilityListenersBound = false
+let lastForegroundSyncAt = 0
+let loadingLogsNodeId: string | null = null
+const lastAuditFetchAt = new Map<string, number>()
+const nodeRefreshTimers = new Map<string, number>()
+const nodeRefreshPendingAudit = new Map<string, boolean>()
 
 function createRuntime(profile: NodeProfile): NodeRuntimeState {
   return {
@@ -240,7 +251,138 @@ export const aggregatedIngotStatus = computed(() => {
   }
 })
 
+function stopPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+function clearScheduledNodeRefreshes() {
+  for (const timer of nodeRefreshTimers.values()) {
+    window.clearTimeout(timer)
+  }
+  nodeRefreshTimers.clear()
+  nodeRefreshPendingAudit.clear()
+}
+
+function disconnectActiveNodeSse() {
+  if (closeActiveSse) {
+    closeActiveSse()
+    closeActiveSse = null
+  }
+  if (sseReconnectTimer !== null) {
+    window.clearTimeout(sseReconnectTimer)
+    sseReconnectTimer = null
+  }
+  for (const st of orderedNodes.value) {
+    st.sseConnected = false
+  }
+}
+
+function syncBodyInactiveClass(foreground: boolean) {
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('app-inactive', !foreground)
+  }
+}
+
+function applyForegroundState() {
+  const next = docVisible && hostVisible
+  syncBodyInactiveClass(next)
+  if (next === appForeground.value) return
+  appForeground.value = next
+
+  if (!next) {
+    stopPolling()
+    clearScheduledNodeRefreshes()
+    disconnectActiveNodeSse()
+    return
+  }
+
+  restartPolling()
+  connectActiveNodeSse()
+  if (Date.now() - lastForegroundSyncAt > 5000) {
+    void refreshAllNodes()
+    if (activeTab === 'logs' && !logsPaused.value) {
+      void loadInitialLogs(activeNodeId.value)
+    }
+  }
+}
+
+function onDocumentVisibilityChange() {
+  docVisible = typeof document === 'undefined' ? true : !document.hidden
+  applyForegroundState()
+}
+
+function onPageHide() {
+  docVisible = false
+  applyForegroundState()
+}
+
+function onPageShow() {
+  docVisible = typeof document === 'undefined' ? true : !document.hidden
+  applyForegroundState()
+}
+
+function onHostVisibilityChange(ev: Event) {
+  const detail = (ev as CustomEvent<{ visible?: boolean }>).detail
+  if (typeof detail?.visible === 'boolean') {
+    hostVisible = detail.visible
+    applyForegroundState()
+  }
+}
+
+function bindVisibilityListeners() {
+  if (visibilityListenersBound || typeof window === 'undefined') return
+  visibilityListenersBound = true
+  docVisible = typeof document === 'undefined' ? true : !document.hidden
+  appForeground.value = docVisible && hostVisible
+  syncBodyInactiveClass(appForeground.value)
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onDocumentVisibilityChange)
+  }
+  window.addEventListener('pagehide', onPageHide)
+  window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('sxd-host-visibility', onHostVisibilityChange)
+}
+
+function unbindVisibilityListeners() {
+  if (!visibilityListenersBound || typeof window === 'undefined') return
+  visibilityListenersBound = false
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onDocumentVisibilityChange)
+  }
+  window.removeEventListener('pagehide', onPageHide)
+  window.removeEventListener('pageshow', onPageShow)
+  window.removeEventListener('sxd-host-visibility', onHostVisibilityChange)
+}
+
+export function setActiveConsoleTab(tab: NavTab) {
+  const prev = activeTab
+  activeTab = tab
+  const wantLogs = tab === 'logs'
+  const hadLogs = prev === 'logs'
+
+  if (wantLogs !== hadLogs && appForeground.value) {
+    if (prefs.sseEnabled) {
+      connectActiveNodeSse()
+    }
+    if (wantLogs && !logsPaused.value) {
+      void loadInitialLogs(activeNodeId.value)
+    }
+  }
+
+  if (tab === 'dashboard' && prev !== 'dashboard' && appForeground.value) {
+    const now = Date.now()
+    const targetId = activeNodeId.value
+    if (targetId && nodeStates[targetId] && now - (lastAuditFetchAt.get(targetId) || 0) > 90_000) {
+      void refreshNode(targetId, { includeAudit: true })
+    }
+  }
+}
+
 export function initNodeStore() {
+  bindVisibilityListeners()
   const profiles = loadNodes()
   nodeOrder.value = []
   for (const p of profiles) {
@@ -261,12 +403,16 @@ export function initNodeStore() {
 
   const isAndroid = initAndroidHost()
   if (isAndroid) {
-    void refreshAllNodes()
-    connectActiveNodeSse()
-  } else {
-    void initDesktopHost().then(() => {
+    if (appForeground.value) {
       void refreshAllNodes()
       connectActiveNodeSse()
+    }
+  } else {
+    void initDesktopHost().then(() => {
+      if (appForeground.value) {
+        void refreshAllNodes()
+        connectActiveNodeSse()
+      }
     })
   }
   restartPolling()
@@ -277,8 +423,10 @@ export function selectActiveNode(nodeId: string) {
   activeNodeId.value = nodeId
   localStorage.setItem(ACTIVE_NODE_KEY, nodeId)
   liveLogs.value = []
-  void refreshNode(nodeId)
-  void loadInitialLogs(nodeId)
+  void refreshNode(nodeId, { includeAudit: activeTab === 'dashboard' })
+  if (activeTab === 'logs') {
+    void loadInitialLogs(nodeId)
+  }
   connectActiveNodeSse()
 }
 
@@ -385,26 +533,42 @@ export function removeNode(nodeId: string) {
   }
 }
 
-export async function refreshNode(nodeId: string): Promise<void> {
+export async function refreshNode(
+  nodeId: string,
+  opts?: { includeAudit?: boolean },
+): Promise<void> {
   const st = nodeStates[nodeId]
   if (!st) return
   const client = new NodeApiClient(st.profile)
 
   try {
-    const [{ data: health, latencyMs }, roles, ingotAudit] = await Promise.all([
+    const [{ data: health, latencyMs }, roles] = await Promise.all([
       client.getHealth(),
       client.getRoles(),
-      client.getIngotAudit(),
     ])
     st.health = health
     st.roles = roles
-    st.ingotAudit = ingotAudit
     st.latencyMs = latencyMs
     st.status = 'online'
     st.lastError = ''
     st.lastSyncAt = Date.now()
     if (st.profile.builtin && health.node_name && st.profile.label === '当前节点') {
       st.profile.label = health.node_name
+    }
+
+    // 仅在首次加载、0 元宝告警数变化、显式请求（如 ingot_alert/ingot_change），或总览页超过 90s 时拉取审计明细，减少 1/3 轮询请求
+    const now = Date.now()
+    const lastAudit = lastAuditFetchAt.get(nodeId) || 0
+    const prevAlertCount = st.ingotAudit?.alert_count ?? -1
+    const needAudit =
+      Boolean(opts?.includeAudit) ||
+      !st.ingotAudit ||
+      health.ingot_alert_count !== prevAlertCount ||
+      (activeTab === 'dashboard' && now - lastAudit > 90_000)
+
+    if (needAudit) {
+      st.ingotAudit = await client.getIngotAudit()
+      lastAuditFetchAt.set(nodeId, Date.now())
     }
   } catch (err) {
     st.latencyMs = null
@@ -420,6 +584,7 @@ export async function refreshNode(nodeId: string): Promise<void> {
 
 export async function refreshAllNodes(): Promise<void> {
   isSyncingAll.value = true
+  lastForegroundSyncAt = Date.now()
   try {
     await Promise.all(nodeOrder.value.map((id) => refreshNode(id)))
   } finally {
@@ -430,6 +595,8 @@ export async function refreshAllNodes(): Promise<void> {
 export async function loadInitialLogs(nodeId = activeNodeId.value): Promise<void> {
   const st = nodeStates[nodeId]
   if (!st || st.status === 'unauthorized') return
+  if (loadingLogsNodeId === nodeId) return
+  loadingLogsNodeId = nodeId
   try {
     const entries = await getClientForNode(nodeId).getLogs({ limit: 350 })
     if (nodeId === activeNodeId.value) {
@@ -437,31 +604,43 @@ export async function loadInitialLogs(nodeId = activeNodeId.value): Promise<void
     }
   } catch {
     // ignore transient error
+  } finally {
+    if (loadingLogsNodeId === nodeId) {
+      loadingLogsNodeId = null
+    }
   }
 }
 
 function restartPolling() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
+  stopPolling()
+  if (!appForeground.value) return
   pollTimer = window.setInterval(() => {
+    if (!appForeground.value) return
     void refreshAllNodes()
   }, prefs.pollIntervalSec * 1000)
 }
 
-export function connectActiveNodeSse() {
-  if (closeActiveSse) {
-    closeActiveSse()
-    closeActiveSse = null
+function scheduleNodeRefresh(nodeId: string, includeAudit = false) {
+  if (!appForeground.value) return
+  if (includeAudit) {
+    nodeRefreshPendingAudit.set(nodeId, true)
   }
-  if (sseReconnectTimer !== null) {
-    window.clearTimeout(sseReconnectTimer)
-    sseReconnectTimer = null
-  }
+  if (nodeRefreshTimers.has(nodeId)) return
+  const timer = window.setTimeout(() => {
+    nodeRefreshTimers.delete(nodeId)
+    const wantAudit = Boolean(nodeRefreshPendingAudit.get(nodeId))
+    nodeRefreshPendingAudit.delete(nodeId)
+    if (!appForeground.value) return
+    void refreshNode(nodeId, { includeAudit: wantAudit })
+  }, 1500)
+  nodeRefreshTimers.set(nodeId, timer)
+}
 
-  for (const st of orderedNodes.value) {
-    st.sseConnected = false
+export function connectActiveNodeSse() {
+  disconnectActiveNodeSse()
+
+  if (!appForeground.value) {
+    return
   }
 
   const targetId = activeNodeId.value
@@ -472,6 +651,7 @@ export function connectActiveNodeSse() {
 
   const client = new NodeApiClient(st.profile)
   closeActiveSse = client.openEventStream({
+    includeLogs: activeTab === 'logs',
     onOpen: () => {
       if (nodeStates[targetId]) {
         nodeStates[targetId].sseConnected = true
@@ -508,12 +688,16 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
       'danger',
       8000,
     )
-    void refreshNode(nodeId)
+    void refreshNode(nodeId, { includeAudit: true })
+    return
+  }
+
+  if (ev.type === 'ingot_change') {
+    scheduleNodeRefresh(nodeId, true)
     return
   }
 
   if (
-    ev.type === 'ingot_change' ||
     ev.type === 'role_reconnect' ||
     ev.type === 'role_paused' ||
     ev.type === 'role_resumed' ||
@@ -522,17 +706,13 @@ function handleActiveNodeEvent(nodeId: string, ev: ServerEvent) {
     ev.type === 'bag_updated' ||
     ev.type === 'role_refreshed'
   ) {
-    void refreshNode(nodeId)
+    scheduleNodeRefresh(nodeId, false)
   }
 }
 
 export function disposeNodeStore() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
-  if (closeActiveSse) {
-    closeActiveSse()
-    closeActiveSse = null
-  }
+  unbindVisibilityListeners()
+  stopPolling()
+  clearScheduledNodeRefreshes()
+  disconnectActiveNodeSse()
 }

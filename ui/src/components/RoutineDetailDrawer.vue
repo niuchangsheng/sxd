@@ -630,7 +630,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
               >
                 <span
                   class="w-1.5 h-1.5 rounded-full"
-                  :class="{ 'animate-pulse': currentStatus === 'running' }"
                   :style="{ background: currentStatusMeta.dot }"
                 />
                 <span>{{ currentBadgeText }}</span>

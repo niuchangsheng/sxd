@@ -217,6 +217,14 @@ body {
   }
 }
 
+/* 窗口隐藏、最小化或切至后台时暂停全部 CSS 动画与过渡，避免 WebView GPU 合成器持续唤醒耗电 */
+body.app-inactive *,
+body.app-inactive *::before,
+body.app-inactive *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
 .safe-pt {
   padding-top: env(safe-area-inset-top, 0px);
 }

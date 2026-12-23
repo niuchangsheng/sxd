@@ -49,10 +49,24 @@ func main() {
 
 	var quitting atomic.Bool
 	var mainWindow *application.WebviewWindow
+	var windowVisible atomic.Bool
+	windowVisible.Store(true)
+	notifyWebVisibility := func(visible bool) {
+		prev := windowVisible.Swap(visible)
+		if prev == visible || mainWindow == nil {
+			return
+		}
+		if visible {
+			mainWindow.ExecJS(`window.dispatchEvent(new CustomEvent('sxd-host-visibility',{detail:{visible:true}}))`)
+		} else {
+			mainWindow.ExecJS(`window.dispatchEvent(new CustomEvent('sxd-host-visibility',{detail:{visible:false}}))`)
+		}
+	}
 	showMainWindow := func() {
 		if mainWindow != nil {
 			mainWindow.Show()
 			mainWindow.Focus()
+			notifyWebVisibility(true)
 		}
 	}
 
@@ -95,23 +109,55 @@ func main() {
 		URL:       "/",
 	})
 
-	// 关闭主窗口时隐藏至系统托盘，避免意外中断本机挂机或断开 SSE 监控
+	// 关闭主窗口时隐藏至系统托盘，并通知前端暂停轮询/SSE/动画以降低待机能耗
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
 		if quitting.Load() {
 			return
 		}
 		e.Cancel()
+		notifyWebVisibility(false)
 		mainWindow.Hide()
 	})
+	mainWindow.OnWindowEvent(events.Common.WindowHide, func(_ *application.WindowEvent) {
+		notifyWebVisibility(false)
+	})
+	mainWindow.OnWindowEvent(events.Common.WindowMinimise, func(_ *application.WindowEvent) {
+		notifyWebVisibility(false)
+	})
+	mainWindow.OnWindowEvent(events.Common.WindowShow, func(_ *application.WindowEvent) {
+		notifyWebVisibility(true)
+	})
+	mainWindow.OnWindowEvent(events.Common.WindowUnMinimise, func(_ *application.WindowEvent) {
+		notifyWebVisibility(true)
+	})
+	mainWindow.OnWindowEvent(events.Common.WindowFocus, func(_ *application.WindowEvent) {
+		if mainWindow != nil && mainWindow.IsVisible() {
+			notifyWebVisibility(true)
+		}
+	})
 
-	// macOS 点击 Dock 图标重新唤起主窗口
+	// macOS 点击 Dock 图标重新唤起主窗口 / Cmd+H 隐藏与恢复应用时同步省电状态
 	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
 		showMainWindow()
 	})
+	app.Event.OnApplicationEvent(events.Mac.ApplicationDidHide, func(_ *application.ApplicationEvent) {
+		notifyWebVisibility(false)
+	})
+	app.Event.OnApplicationEvent(events.Mac.ApplicationDidUnhide, func(_ *application.ApplicationEvent) {
+		if mainWindow != nil && mainWindow.IsVisible() {
+			notifyWebVisibility(true)
+		}
+	})
 
-	// 系统休眠唤醒或网络切换时通知本机引擎主动刷新半开 TCP 连接
+	// 系统休眠前暂停前端活跃连接；唤醒后恢复前端并通知本机引擎主动刷新半开 TCP 连接
+	app.Event.OnApplicationEvent(events.Common.SystemWillSleep, func(_ *application.ApplicationEvent) {
+		notifyWebVisibility(false)
+	})
 	app.Event.OnApplicationEvent(events.Common.SystemDidWake, func(_ *application.ApplicationEvent) {
 		ctrl.NotifyNetworkChanged()
+		if mainWindow != nil && mainWindow.IsVisible() {
+			notifyWebVisibility(true)
+		}
 	})
 	app.Event.OnApplicationEvent(events.Common.NetworkChanged, func(_ *application.ApplicationEvent) {
 		ctrl.NotifyNetworkChanged()

@@ -50,6 +50,8 @@ class SxdEngineService : Service() {
     private val lastNetworkNotifyMs = AtomicLong(0L)
     @Volatile
     private var hasSeenInitialNetwork = false
+    @Volatile
+    private var lastNetworkFingerprint: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -127,21 +129,48 @@ class SxdEngineService : Service() {
         connectivityManager = cm
         hasSeenInitialNetwork = false
 
+        fun networkFingerprint(network: Network, caps: NetworkCapabilities?): String {
+            val transport = when {
+                caps == null -> "unknown"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                else -> "other"
+            }
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                "${network.networkHandle}:$transport"
+            } else {
+                "$network:$transport"
+            }
+        }
+
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val resolvedCaps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                val handleKey = networkFingerprint(network, resolvedCaps)
                 if (!hasSeenInitialNetwork) {
                     hasSeenInitialNetwork = true
+                    lastNetworkFingerprint = handleKey
                     return
                 }
-                triggerNetworkChangedDebounced()
+                if (handleKey != lastNetworkFingerprint) {
+                    lastNetworkFingerprint = handleKey
+                    triggerNetworkChangedDebounced()
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return
+                val handleKey = networkFingerprint(network, caps)
                 if (!hasSeenInitialNetwork) {
                     hasSeenInitialNetwork = true
+                    lastNetworkFingerprint = handleKey
                     return
                 }
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                // 仅在网络句柄或传输类型真实变化时重连，忽略信号强度/速率抖动避免频繁唤醒省电
+                if (handleKey != lastNetworkFingerprint) {
+                    lastNetworkFingerprint = handleKey
                     triggerNetworkChangedDebounced()
                 }
             }

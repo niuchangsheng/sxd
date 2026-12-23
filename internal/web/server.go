@@ -804,7 +804,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	_, _ = fmt.Fprintf(w, "event: hello\ndata: %s\n\n", hello)
 	flusher.Flush()
 
-	heartbeat := time.NewTicker(25 * time.Second)
+	// 省电优化：非日志页签客户端可传 ?logs=0，服务端跳过逐条 log 帧推送，
+	// 但仍实时推送 ingot_alert / routine_update / role_paused / config_saved 等控制面状态事件。
+	logsParam := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("logs")))
+	includeLogs := logsParam != "0" && logsParam != "false"
+
+	heartbeat := time.NewTicker(45 * time.Second)
 	defer heartbeat.Stop()
 
 	ctx := r.Context()
@@ -818,6 +823,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case ev, open := <-ch:
 			if !open {
 				return
+			}
+			if !includeLogs && ev.Type == "log" {
+				continue
 			}
 			payload, err := json.Marshal(ev)
 			if err != nil {

@@ -452,11 +452,15 @@ export class NodeApiClient {
   }
 
   openEventStream(handlers: {
+    includeLogs?: boolean
     onOpen?: () => void
     onError?: () => void
     onEvent: (ev: ServerEvent) => void
   }): () => void {
-    const qs = this.token ? `?token=${encodeURIComponent(this.token)}` : ''
+    const sp = new URLSearchParams()
+    if (this.token) sp.set('token', this.token)
+    if (handlers.includeLogs === false) sp.set('logs', '0')
+    const qs = sp.toString() ? `?${sp.toString()}` : ''
     const url = buildNodeUrl(this.baseUrl, `/api/v1/events${qs}`)
     const es = new EventSource(url)
 
