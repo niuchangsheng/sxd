@@ -180,7 +180,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"devil_expedition":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
 	"endless_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
 	"fortune_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},
-	"mystic_hunt":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "仙幽猎境定时入口开放"},
+	"mystic_hunt":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "开放时段自动进入并按最优葫芦捕获魂灵"},
 
 	// ── 11. 系统维护与保活 (system，置底) ───────────────────────────────
 	"cross_keepalive": {Category: CategorySystem, Cadence: CadencePermanent, WindowHint: "常驻跨服保活（每 20s 巡检）"},
