@@ -105,13 +105,6 @@ func (p mysticGourdPlan) totalCount() int32 {
 	return p.U4 + p.U8 + p.U12 + p.U30
 }
 
-func ceilDiv32(a, b int32) int32 {
-	if a <= 0 {
-		return 0
-	}
-	return (a + b - 1) / b
-}
-
 func min32(a, b int32) int32 {
 	if a < b {
 		return a
@@ -119,48 +112,45 @@ func min32(a, b int32) int32 {
 	return b
 }
 
-// planMysticGourds 计算捕获目标剩余捕获度 need 的最优最小覆盖葫芦组合。
+// planMysticGourds 计算捕获目标剩余捕获度 need 的最优「零浪费精确匹配」葫芦组合。
 //
 // 规则：
-//  1. 必须满足 4*u4 + 8*u8 + 12*u12 + 30*u30 >= need，否则返回 false（绝不冒险浪费葫芦）；
-//  2. 必须是最小覆盖（移除任意一枚已选葫芦后总捕获度 < need），杜绝多余投掷；
-//  3. 优先级：最小化高阶葫芦稀有度代价（炼魄=10 / 幽冥=20 / 黄泉=60，锻魂=0）
-//     -> 最小化溢出 -> 最大化锻魂宝葫消耗 -> 最小化总投掷枚数。
+//  1. 必须严格满足 4*u4 + 8*u8 + 12*u12 + 30*u30 == need（零溢出、绝不浪费捕获度），否则返回 false 不触发捕获；
+//  2. 优先级：最小化高阶葫芦稀有度代价（锻魂=0 / 炼魄=10 / 幽冥=20 / 黄泉=60）
+//     -> 最大化锻魂宝葫消耗（每日 0 点补 2 个、上限 4 个） -> 最小化总投掷枚数。
 func planMysticGourds(need int32, inv mysticGourdInventory) (mysticGourdPlan, bool) {
 	if need <= 0 || inv.totalPower() < need {
 		return mysticGourdPlan{}, false
 	}
-	max4 := min32(inv.DuanHun, ceilDiv32(need, 4))
-	max8 := min32(inv.LianPo, ceilDiv32(need, 8))
-	max12 := min32(inv.YouMing, ceilDiv32(need, 12))
-	max30 := min32(inv.HuangQuan, ceilDiv32(need, 30))
+	max4 := min32(inv.DuanHun, need/4)
+	max8 := min32(inv.LianPo, need/8)
+	max12 := min32(inv.YouMing, need/12)
+	max30 := min32(inv.HuangQuan, need/30)
 
 	var best mysticGourdPlan
 	found := false
 
 	for u30 := int32(0); u30 <= max30; u30++ {
 		s30 := u30 * 30
+		if s30 > need {
+			break
+		}
 		for u12 := int32(0); u12 <= max12; u12++ {
 			s12 := s30 + u12*12
+			if s12 > need {
+				break
+			}
 			for u8 := int32(0); u8 <= max8; u8++ {
 				s8 := s12 + u8*8
-				rem := need - s8
-				var u4 int32
-				if rem > 0 {
-					u4 = ceilDiv32(rem, 4)
-					if u4 > max4 {
-						continue
-					}
+				if s8 > need {
+					break
 				}
-				sum := s8 + u4*4
-				if sum < need {
+				rem := need - s8
+				if rem%4 != 0 {
 					continue
 				}
-				// 最小覆盖检查：移除任意一枚所用葫芦均应使总捕获度 < need
-				if (u4 > 0 && sum-4 >= need) ||
-					(u8 > 0 && sum-8 >= need) ||
-					(u12 > 0 && sum-12 >= need) ||
-					(u30 > 0 && sum-30 >= need) {
+				u4 := rem / 4
+				if u4 > max4 {
 					continue
 				}
 				cand := mysticGourdPlan{
@@ -168,8 +158,8 @@ func planMysticGourds(need int32, inv mysticGourdInventory) (mysticGourdPlan, bo
 					U8:       u8,
 					U12:      u12,
 					U30:      u30,
-					Sum:      sum,
-					Overflow: sum - need,
+					Sum:      need,
+					Overflow: 0,
 					HighCost: u8*10 + u12*20 + u30*60,
 				}
 				if !found || betterMysticPlan(cand, best) {
@@ -450,7 +440,7 @@ func NewMysticHuntRoutine() scheduler.ActivityRoutine {
 				panel = nextPanel
 			}
 
-			// 4. 上报结构化执行进度
+			// 4. 暂离猎境（遵循官方 onZanLiClose 语义：绝不发送 762/3 exit_hunt，保留当前猎境状态供当日多次重入）并上报进度
 			inv := mysticInventoryFromCalabashes(panel.Calabashes)
 			remCandidates := evaluateMysticCandidates(panel.Souls, inv)
 			items := buildMysticProgressItems(capturedNames, throwsUsed, remCandidates, inv)
@@ -470,10 +460,10 @@ func NewMysticHuntRoutine() scheduler.ActivityRoutine {
 			case len(capturedNames) > 0 && len(remCandidates) == 0:
 				summary = fmt.Sprintf("已捕获 %d 只（%s），场景魂灵已清空", len(capturedNames), strings.Join(capturedNames, "、"))
 			case len(capturedNames) > 0:
-				summary = fmt.Sprintf("已捕获 %d 只（%s），余 %d 只捕获度不足暂不触发 · 余葫：%s",
+				summary = fmt.Sprintf("已捕获 %d 只（%s），余 %d 只无零浪费组合已暂离 · 余葫：%s",
 					len(capturedNames), strings.Join(capturedNames, "、"), len(remCandidates), inv.summary())
 			default:
-				summary = fmt.Sprintf("余 %d 只魂灵均超出当前葫芦总捕获度，未触发捕获 · %s", len(remCandidates), inv.summary())
+				summary = fmt.Sprintf("余 %d 只魂灵均无零浪费精确葫芦组合，已暂离未触发捕获 · %s", len(remCandidates), inv.summary())
 			}
 			slog.Info("仙幽猎境本轮捕获汇总",
 				"role_id", session.RoleID(),
@@ -539,12 +529,17 @@ func buildMysticProgressItems(
 		if c.Soul.IsXiYou == 1 {
 			tags += " 稀有"
 		}
+		skipDetail := fmt.Sprintf("捕获度 %d/%d（还差 %d，无零浪费精确葫芦组合，暂离不捕获）",
+			c.Soul.Fitness, c.TargetFit, c.RemainFit)
+		if inv.totalPower() < c.RemainFit {
+			skipDetail = fmt.Sprintf("捕获度 %d/%d（还差 %d，当前葫芦总捕获度 %d 不足，暂离不捕获）",
+				c.Soul.Fitness, c.TargetFit, c.RemainFit, inv.totalPower())
+		}
 		items = append(items, scheduler.ProgressItem{
 			Key:    fmt.Sprintf("soul_%d", c.Soul.HuntSoulID),
 			Label:  fmt.Sprintf("%s (%s)", c.Meta.Name, tags),
 			Status: "skipped",
-			Detail: fmt.Sprintf("捕获度 %d/%d（还差 %d，当前葫芦总捕获度 %d 不足）",
-				c.Soul.Fitness, c.TargetFit, c.RemainFit, inv.totalPower()),
+			Detail: skipDetail,
 		})
 	}
 	return items
