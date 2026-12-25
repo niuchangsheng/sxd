@@ -77,15 +77,148 @@ func BuildBaiLianOneKeyPacket(two bool) *Packet {
 }
 
 // BaiLianInfo 表示百炼乾坤面板的可读字段。
+//
+// 对齐官方 BaiLianQianKunData.parseBaiLianQianKunInfo:
+// [level, first_award_flag, status, one_key_status, completed_player_count, decrement_percent, history_max_level]。
 type BaiLianInfo struct {
-	// Result 320 首字节状态；272 无独立结果码，保留面板首字节。
+	// Result 320 首字节状态 (SUCCESS=6 / FUNCTION_UNOPEN=7)；272 无独立结果码。
 	Result uint8
-	// Level 当前关卡。
+	// Level 当前待挑战关卡 (1..100)。
 	Level int32
-	// Fields 其余状态字段（按协议顺序）。
+	// FirstAwardFlag 首通奖励领取标记 (HAS_GET=0 / UNGET=1)。
+	FirstAwardFlag uint8
+	// Status 通关状态 (COMPLETED=2 / UNCOMPLETED=3)。
+	Status uint8
+	// OneKeyStatus 一键扫荡状态 (ACTIVATE=4 / NONACTIVATED=5)。
+	OneKeyStatus uint8
+	// CompletedPlayerCount 本服全通人数。
+	CompletedPlayerCount int32
+	// DecrementPercent 怪物属性衰减万分比 (/10 为百分比)。
+	DecrementPercent int16
+	// HistoryMaxLevel 历史最高通关层数 (0..100)。
+	HistoryMaxLevel int16
+	// Fields 兼容保留：按协议顺序保存后 6 个字段。
 	Fields []int32
-	// Aux1 面板最后一个 Int 前的第一个 Short 字段（语义未确认，仅用于日志）。
+	// Aux1 兼容保留：DecrementPercent 原始值。
 	Aux1 int32
+}
+
+// IsUnopen 判断该阶百炼乾坤是否未开放。
+func (b *BaiLianInfo) IsUnopen(two bool) bool {
+	if b == nil {
+		return true
+	}
+	if two {
+		if b.Result == BaiLianTwoFuncUnopen {
+			return true
+		}
+		if b.Level <= 0 && b.Status == 0 && b.OneKeyStatus == 0 {
+			return true
+		}
+	}
+	return b.Level <= 0 && b.Status == 0 && b.OneKeyStatus == 0
+}
+
+// IsCompleted 判断本周 100 层是否已全部通关。
+func (b *BaiLianInfo) IsCompleted(two bool) bool {
+	if b == nil {
+		return false
+	}
+	if two {
+		return b.Status == BaiLianTwoCompleted
+	}
+	return b.Status == BaiLianOneCompleted
+}
+
+// CanOneKey 判断当前是否已激活一键扫荡。
+func (b *BaiLianInfo) CanOneKey(two bool) bool {
+	if b == nil {
+		return false
+	}
+	if two {
+		return b.OneKeyStatus == BaiLianTwoActivate
+	}
+	return b.OneKeyStatus == BaiLianOneActivate
+}
+
+// IsBaiLianOneKeyOK 判断一键扫荡结果码是否表示成功提交。
+func IsBaiLianOneKeyOK(two bool, code uint8) bool {
+	if two {
+		return code == BaiLianTwoSuccess || code == BaiLianTwoWin || code == BaiLianTwoPass || code == BaiLianTwoFighting
+	}
+	return code == BaiLianOneSuccess || code == BaiLianOneWin || code == BaiLianOnePass || code == BaiLianOneFighting
+}
+
+// IsBaiLianChallengeWin 判断单次逐层挑战结果码是否表示胜利通关。
+func IsBaiLianChallengeWin(two bool, code uint8) bool {
+	if two {
+		return code == BaiLianTwoWin || code == BaiLianTwoSuccess || code == BaiLianTwoPass
+	}
+	return code == BaiLianOneWin || code == BaiLianOneSuccess || code == BaiLianOnePass
+}
+
+// IsBaiLianChallengeLose 判断单次逐层挑战结果码是否表示战败。
+func IsBaiLianChallengeLose(two bool, code uint8) bool {
+	if two {
+		return code == BaiLianTwoLose
+	}
+	return code == BaiLianOneLose
+}
+
+// IsBaiLianChallengeCD 判断单次逐层挑战结果码是否处于冷却中。
+func IsBaiLianChallengeCD(two bool, code uint8) bool {
+	if two {
+		return code == BaiLianTwoTimeCD
+	}
+	return code == BaiLianOneTimeCD
+}
+
+// BaiLianResultText 返回百炼乾坤结果码的可读说明。
+func BaiLianResultText(two bool, code uint8) string {
+	if two {
+		switch code {
+		case BaiLianTwoSuccess:
+			return "成功"
+		case BaiLianTwoFuncUnopen:
+			return "功能未开放"
+		case BaiLianTwoWin:
+			return "挑战胜利"
+		case BaiLianTwoLose:
+			return "挑战战败"
+		case BaiLianTwoTimeCD:
+			return "冷却中"
+		case BaiLianTwoFailed:
+			return "不可挑战/失败"
+		case BaiLianTwoFighting:
+			return "战斗进行中"
+		case BaiLianTwoLock:
+			return "未解锁"
+		case BaiLianTwoPass:
+			return "已通关"
+		default:
+			return fmt.Sprintf("未知状态(%d)", code)
+		}
+	}
+	switch code {
+	case BaiLianOneSuccess:
+		return "成功"
+	case BaiLianOneWin:
+		return "挑战胜利"
+	case BaiLianOneLose:
+		return "挑战战败"
+	case BaiLianOneTimeCD:
+		return "冷却中"
+	case BaiLianOneFailed:
+		return "不可挑战/失败"
+	case BaiLianOneFighting:
+		return "战斗进行中"
+	case BaiLianOneLock:
+		return "未解锁"
+	case BaiLianOnePass:
+		return "已通关"
+	default:
+		return fmt.Sprintf("未知状态(%d)", code)
+	}
 }
 
 // ParseBaiLianInfo 解析百炼乾坤面板。two=true 时按 320 布局（首字节为状态）。
@@ -98,6 +231,9 @@ func ParseBaiLianInfo(payload []byte, two bool) (*BaiLianInfo, error) {
 			return nil, fmt.Errorf("百炼乾坤二状态读取失败: %w", err)
 		}
 		info.Result = res
+		if res == BaiLianTwoFuncUnopen && r.Remaining() == 0 {
+			return info, nil
+		}
 		level, err := r.ReadInt8()
 		if err != nil {
 			return nil, fmt.Errorf("百炼乾坤二关卡读取失败: %w", err)
@@ -110,27 +246,41 @@ func ParseBaiLianInfo(payload []byte, two bool) (*BaiLianInfo, error) {
 		}
 		info.Level = int32(level)
 	}
-	for i := 0; i < 3; i++ {
-		v, err := r.ReadUint8()
-		if err != nil {
-			return nil, fmt.Errorf("百炼乾坤状态字段[%d]读取失败: %w", i, err)
-		}
-		info.Fields = append(info.Fields, int32(v))
+	firstAward, err := r.ReadUint8()
+	if err != nil {
+		return nil, fmt.Errorf("百炼乾坤状态字段[0]读取失败: %w", err)
 	}
-	score, err := r.ReadInt32()
+	status, err := r.ReadUint8()
+	if err != nil {
+		return nil, fmt.Errorf("百炼乾坤状态字段[1]读取失败: %w", err)
+	}
+	oneKeyStatus, err := r.ReadUint8()
+	if err != nil {
+		return nil, fmt.Errorf("百炼乾坤状态字段[2]读取失败: %w", err)
+	}
+	info.FirstAwardFlag = firstAward
+	info.Status = status
+	info.OneKeyStatus = oneKeyStatus
+	info.Fields = append(info.Fields, int32(firstAward), int32(status), int32(oneKeyStatus))
+
+	completedCount, err := r.ReadInt32()
 	if err != nil {
 		return nil, fmt.Errorf("百炼乾坤积分读取失败: %w", err)
 	}
-	info.Fields = append(info.Fields, score)
-	short1, err := r.ReadInt16()
+	info.CompletedPlayerCount = completedCount
+	info.Fields = append(info.Fields, completedCount)
+
+	decPct, err := r.ReadInt16()
 	if err != nil {
 		return nil, fmt.Errorf("百炼乾坤字段读取失败: %w", err)
 	}
-	short2, err := r.ReadInt16()
+	histMax, err := r.ReadInt16()
 	if err != nil {
 		return nil, fmt.Errorf("百炼乾坤次数读取失败: %w", err)
 	}
-	info.Fields = append(info.Fields, int32(short1), int32(short2))
-	info.Aux1 = int32(short1)
+	info.DecrementPercent = decPct
+	info.HistoryMaxLevel = histMax
+	info.Fields = append(info.Fields, int32(decPct), int32(histMax))
+	info.Aux1 = int32(decPct)
 	return info, nil
 }

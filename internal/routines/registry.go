@@ -169,7 +169,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "partner_link", Name: "灵结", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动激活灵结 (仅消耗伙伴灵契，不消耗元宝)", DefaultOn: true},
 		{ID: "star_picture", Name: "法力星图占星", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日消耗免费次数占星 (free 用尽即停止，不消耗元宝)", DefaultOn: true},
 		{ID: "era_yanjie", Name: "纪元湮劫战斗", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "纪元湮劫每日推进一关战斗 (免费, 不加体力/元宝)", DefaultOn: true},
-		{ID: "bailian", Name: "百炼乾坤一/二", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "百炼乾坤一 (272) 与二 (320) 一键挑战 (不消耗元宝)", DefaultOn: true},
+		{ID: "bailian", Name: "百炼乾坤一/二", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "百炼乾坤一 (272) 与二 (320)：可扫荡时一键扫荡，不可扫荡或未满百层时逐层挑战推进 (不消耗元宝)", DefaultOn: true},
 		{ID: "era_creation", Name: "纪元造化秘境", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "先探索再挑战事件并领取战斗奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "endless_expedition", Name: "无尽洞天", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前层挑战，层数推进后继续；不买通行证/奖励", DefaultOn: true},
 		{ID: "era_lunhui_album", Name: "轮回图录奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "纪元秘藏轮回图录 5 个页签的未领取任务奖励", DefaultOn: true},
