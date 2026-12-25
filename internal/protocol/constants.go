@@ -140,6 +140,8 @@ const (
 	ActionIDStarPictureInfo uint32 = 0x01E50000
 	// ActionIDStarPictureDivination 法力星图免费占星 (Module 485, Action 1 -> 0x01E50001)
 	ActionIDStarPictureDivination uint32 = 0x01E50001
+	// ActionIDStarPictureGainAward 领取法力星图占星奖励 (Module 485, Action 5 -> 0x01E50005)
+	ActionIDStarPictureGainAward uint32 = 0x01E50005
 
 	// ActionIDArenaOpenPanel 打开本服竞技场面板 (Module 28, Action 0 -> 0x001C0000)
 	ActionIDArenaOpenPanel uint32 = 0x001C0000

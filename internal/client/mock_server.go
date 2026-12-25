@@ -1715,6 +1715,15 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 			}
 			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDStarPictureDivination, []byte{code}))
 
+		case protocol.ActionIDStarPictureGainAward:
+			// 领取占星奖励: 返回 1 件中法力石。
+			w := protocol.NewWriter()
+			w.WriteUint8(protocol.StarPictureResultSuccess)
+			w.WriteUint16(1)
+			w.WriteInt32(6908)
+			w.WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDStarPictureGainAward, w.Bytes()))
+
 		case protocol.ActionIDEraYanjiePanel:
 			// 纪元湮劫主面板: 已通关关卡 0, 纪元等级 1。
 			_ = protocol.WritePacket(conn, protocol.BuildEraYanjiePanelResultPacket(protocol.EraYanjiePanel{

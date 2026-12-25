@@ -124,8 +124,8 @@ func TestImmortalFantasyRoutine_Execute(t *testing.T) {
 			t.Fatalf("法力星图执行失败: %v", err)
 		}
 		// Mock 提供 2 次免费占星，执行后最后动作必须是占星结算。
-		if got := session.LastActionID(); got != protocol.ActionIDStarPictureDivination {
-			t.Errorf("期望最后动作 0x%08X, 实际 0x%08X", protocol.ActionIDStarPictureDivination, got)
+		if got := session.LastActionID(); got != protocol.ActionIDStarPictureGainAward {
+			t.Errorf("期望最后动作 0x%08X, 实际 0x%08X", protocol.ActionIDStarPictureGainAward, got)
 		}
 	})
 

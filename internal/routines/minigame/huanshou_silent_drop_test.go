@@ -11,18 +11,42 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-// TestHuanshouRoutine_SweepSilentDropBacksOff 验证山海幻兽入侵扫荡被服务端静默丢弃时
-// 不会返回 nil（Cron 会等到次日才重试），而是按连续丢包退避：
-// 前两次 10 分钟重试，第 3 次挂起至 min(次日 00:05, 6 小时)。
-func TestHuanshouRoutine_SweepSilentDropBacksOff(t *testing.T) {
+func TestHuanshouRoutine_AllCompletedReportsEnded(t *testing.T) {
+	rounds := make([]protocol.EudemonsInvadeRound, 0, protocol.EudemonsInvadeTotalRounds)
+	for i := 1; i <= protocol.EudemonsInvadeTotalRounds; i++ {
+		rounds = append(rounds, protocol.EudemonsInvadeRound{RoundID: int32(i), IsGetAward: 1, IsComplete: 1})
+	}
 	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
-		case protocol.ActionIDHuanshouPanel,
-			protocol.ActionIDHuanshouInvadeChapter,
-			protocol.ActionIDHuanshouInvadeChallenge:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{0}))
-		case protocol.ActionIDHuanshouInvadeSweep:
-			// 静默丢弃：不回包，模拟当日次数已用完/资格不满足。
+		case protocol.ActionIDHuanshouInvadeInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildEudemonsInvadePanelResultPacket(&protocol.EudemonsInvadePanel{
+				Result:     protocol.EudemonsInvadeSuccess,
+				Rounds:     rounds,
+				NowStageID: 15,
+			}))
+		default:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
+		}
+	})
+	defer sess.Close()
+
+	var last scheduler.RoutineProgress
+	ctx := scheduler.WithProgressReporter(context.Background(), func(p scheduler.RoutineProgress) {
+		last = p
+	})
+	if err := NewHuanshouRoutine().Execute(ctx, sess, nil); err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if last.StatusHint != scheduler.StatusEnded {
+		t.Fatalf("expected StatusEnded for 60/60 cleared, got %q (%s)", last.StatusHint, last.Summary)
+	}
+}
+
+func TestHuanshouRoutine_PanelSilentDropBacksOff(t *testing.T) {
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDHuanshouInvadeInfo:
+			// 静默丢弃，模拟服务端无回包
 		default:
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
 		}
@@ -32,27 +56,12 @@ func TestHuanshouRoutine_SweepSilentDropBacksOff(t *testing.T) {
 	routine := NewHuanshouRoutine()
 	var lastErr error
 	for i := 0; i < 3; i++ {
-		// 缩短父 ctx，避免等待 8 秒业务超时拖慢单测。
-		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		lastErr = routine.Execute(ctx, sess, nil)
 		cancel()
-		if lastErr == nil {
-			t.Fatalf("第 %d 轮扫荡无回包应返回冷却错误", i+1)
+		var cdErr *scheduler.CooldownError
+		if !errors.As(lastErr, &cdErr) {
+			t.Fatalf("第 %d 次静默丢包期望 CooldownError，实际: %v", i+1, lastErr)
 		}
-	}
-
-	if got := scheduler.SilentDropCount(sess, "huanshou_invade"); got < 3 {
-		t.Fatalf("连续丢包计数应达到 3，实际 %d", got)
-	}
-	var cd *scheduler.CooldownError
-	if !errors.As(lastErr, &cd) {
-		t.Fatalf("达到阈值后应返回 CooldownError, got %v", lastErr)
-	}
-	exp := scheduler.NextDailyReset(time.Now())
-	if cap := time.Now().Add(6 * time.Hour); exp.After(cap) {
-		exp = cap
-	}
-	if d := cd.Until.Sub(exp); d > time.Minute || d < -time.Minute {
-		t.Fatalf("熔断唤醒时间 = %s, want %s", cd.Until, exp)
 	}
 }

@@ -677,8 +677,15 @@ func NewLingDaoRoutine() scheduler.ActivityRoutine {
 	)
 }
 
-// NewHuanshouRoutine 构造山海幻兽入侵挑战与扫荡任务 (Feature 12: 山海幻兽)。
+// NewHuanshouRoutine 构造山海幻兽入侵进度巡检任务 (Mod_EudemonsInvade_Base, Module 696)。
+//
+// 官方 696 为 3 章 (少清门/玉清门/上清门) × 5 关 × 4 轮 = 60 轮永久通关玩法：
+//   - 先检查 FunctionIDEudemons (256) 功能开放门控；
+//   - 直接发空载荷 696/0 panel_info 查询全部 60 轮通关与领奖状态；
+//   - 全部 60/60 轮通关领奖完毕时上报 StatusEnded（永久终结，不再重复轮询）；
+//   - 未全通时上报精确进度（已通关 X/60 轮），绝不发送旧版错误的 701/0 或伪造扫荡包。
 func NewHuanshouRoutine() scheduler.ActivityRoutine {
+	const callTimeout = 8 * time.Second
 	return scheduler.NewBaseRoutine(
 		"huanshou_invade",
 		"minigame",
@@ -690,114 +697,74 @@ func NewHuanshouRoutine() scheduler.ActivityRoutine {
 				return client.ErrNotConnected
 			}
 			if jitter != nil {
-				_ = jitter.Wait(ctx)
+				if err := jitter.Wait(ctx); err != nil {
+					return err
+				}
 			}
-			slog.Info("正在执行益智任务: 山海幻兽入侵推图与扫荡", "role_id", session.RoleID())
+			slog.Info("正在执行山海任务: 山海幻兽入侵进度巡检", "role_id", session.RoleID())
 
-			// 0. 先通过官方功能开放列表判定门槛，未开放时不再发送会被静默丢弃的业务请求。
+			// 0. 官方功能开放门控 (FunctionIDEudemons=256)
 			open, fErr := session.IsFunctionOpen(ctx, protocol.FunctionIDEudemons)
 			if fErr != nil {
+				if abortErr, ok := kit.IsAbortErr(fErr); ok {
+					return abortErr
+				}
 				slog.Info("山海幻兽功能开放状态查询失败，稍后重试", "role_id", session.RoleID(), "err", fErr)
 				return scheduler.NewCooldown(30*time.Minute, "山海幻兽功能状态无回包")
 			}
 			if !open {
-				slog.Info("山海幻兽功能未开放，稍后重试", "role_id", session.RoleID(), "function_id", protocol.FunctionIDEudemons)
-				return scheduler.NewCooldown(2*time.Hour, "山海幻兽功能未开放")
+				slog.Info("山海幻兽功能未开放，跳过", "role_id", session.RoleID(), "function_id", protocol.FunctionIDEudemons)
+				scheduler.ReportNotOpen(ctx, "山海幻兽功能尚未开放")
+				return scheduler.NewCooldown(6*time.Hour, "山海幻兽功能未开放")
 			}
 
-			// 1. 查询幻兽面板 (Mod 701, Act 0)
-			panelPkt := protocol.BuildHuanshouPanelPacket(protocol.ActionIDTownEnter)
-			pCtx, pCancel := context.WithTimeout(ctx, 8*time.Second)
-			panelResp, pErr := session.Call(pCtx, panelPkt, protocol.ActionIDHuanshouPanel)
-			pCancel()
-			if pErr != nil || panelResp == nil || len(panelResp.Payload) == 0 {
-				// 功能已开放但入侵子活动未到开启时段时，服务端同样不回包。
-				// 按“活动未开放”每 30 分钟复查，开启后自动继续推图/扫荡。
-				slog.Info("山海幻兽入侵活动未开放，稍后由定时唤醒复查", "role_id", session.RoleID())
-				return scheduler.NewCooldown(30*time.Minute, "山海幻兽入侵活动未开放")
-			}
-
-			// 2. 选定入侵章节并挑战 (Mod 696, Act 1 & 2)
-			chapPkt := protocol.NewPacket(protocol.ActionIDHuanshouInvadeChapter, protocol.NewWriter().WriteUint32(protocol.ActionIDHuanshouPanel).Bytes())
-			cCtx, cCancel := context.WithTimeout(ctx, 8*time.Second)
-			chapResp, chapErr := session.Call(cCtx, chapPkt, protocol.ActionIDHuanshouInvadeChapter)
-			cCancel()
-			if chapErr != nil || chapResp == nil {
-				if abortErr, ok := kit.IsAbortErr(chapErr); ok {
-					return abortErr
+			// 1. 查询官方 696/0 panel_info（空载荷，不带 PrevAct）
+			caller := kit.NewCaller(ctx, session, callTimeout)
+			resp, err := caller.Call(protocol.BuildEudemonsInvadePanelPacket(), protocol.ActionIDHuanshouInvadeInfo)
+			if err != nil {
+				if abort := caller.AbortErr(); abort != nil {
+					return abort
 				}
-				slog.Info("山海幻兽入侵章节请求无回包，按连续丢包退避",
-					"role_id", session.RoleID(), "err", chapErr)
+				slog.Info("山海幻兽入侵面板无回包，按连续丢包退避", "role_id", session.RoleID(), "err", err)
 				return scheduler.HandleSilentDropCtx(ctx, session, "huanshou_invade", 3,
-					10*time.Minute, "山海幻兽入侵章节无回包")
+					10*time.Minute, "山海幻兽入侵面板无回包")
 			}
-
-			chalPkt := protocol.BuildHuanshouInvadeChallengePacket(protocol.ActionIDHuanshouInvadeChapter)
-			chCtx, chCancel := context.WithTimeout(ctx, 8*time.Second)
-			chalResp, chalErr := session.Call(chCtx, chalPkt, protocol.ActionIDHuanshouInvadeChallenge)
-			chCancel()
-			if chalErr != nil || chalResp == nil {
-				if abortErr, ok := kit.IsAbortErr(chalErr); ok {
-					return abortErr
-				}
-				slog.Info("山海幻兽入侵挑战请求无回包，按连续丢包退避",
-					"role_id", session.RoleID(), "err", chalErr)
-				return scheduler.HandleSilentDropCtx(ctx, session, "huanshou_invade", 3,
-					10*time.Minute, "山海幻兽入侵挑战无回包")
+			panel, pErr := protocol.ParseEudemonsInvadePanel(resp.Payload)
+			if pErr != nil {
+				slog.Warn("解析山海幻兽入侵面板失败", "role_id", session.RoleID(), "err", pErr)
+				return scheduler.NewCooldown(30*time.Minute, "山海幻兽入侵面板解析失败")
 			}
-
-			// 3. 极速秒完成扫荡 (Mod 696, Act 3)
-			sweepPkt := protocol.BuildHuanshouInvadeSweepPacket(protocol.ActionIDHuanshouInvadeChallenge)
-			swCtx, swCancel := context.WithTimeout(ctx, 8*time.Second)
-			sweepResp, sweepErr := session.Call(swCtx, sweepPkt, protocol.ActionIDHuanshouInvadeSweep)
-			swCancel()
-			if sweepErr != nil || sweepResp == nil {
-				if abortErr, ok := kit.IsAbortErr(sweepErr); ok {
-					return abortErr
-				}
-				// 扫荡是每日限次玩法，服务端对「当日次数已用完/资格不满足」会静默
-				// 丢弃请求。不能返回 nil（Cron 会等到次日才重试），也不能每 10 分钟
-				// 无限空转：按连续丢包退避，第 3 次起挂起至 min(次日 00:05, 6h)。
-				slog.Info("山海幻兽入侵扫荡请求无回包，按连续丢包退避",
-					"role_id", session.RoleID(), "err", sweepErr)
-				return scheduler.HandleSilentDropCtx(ctx, session, "huanshou_invade", 3,
-					10*time.Minute, "山海幻兽入侵扫荡无回包")
-			}
-			// 扫荡回包成功说明整条链路已经打通，清零章节/挑战/扫荡的连续丢包计数。
 			scheduler.ResetSilentDropsCtx(ctx, session, "huanshou_invade")
 
-			// 4. 逐关扫荡入侵节点 (Mod 696, Act 4: 节点 1~8 依据抓包实采流)
-			prevAct := protocol.ActionIDHuanshouInvadeSweep
-			var clearedNodes int
-			var nodeDrop int
-			for nodeID := int32(1); nodeID <= 8; nodeID++ {
-				nodePkt := protocol.BuildHuanshouInvadeNodePacket(nodeID, prevAct)
-				nCtx, nCancel := context.WithTimeout(ctx, 8*time.Second)
-				nResp, nErr := session.Call(nCtx, nodePkt, protocol.ActionIDHuanshouInvadeSettle)
-				nCancel()
-				if nErr != nil || nResp == nil {
-					if abortErr, ok := kit.IsAbortErr(nErr); ok {
-						return abortErr
-					}
-					nodeDrop++
-					break
-				}
-				clearedNodes++
-				prevAct = protocol.ActionIDHuanshouInvadeSettle
-				if !kit.Sleep(ctx, 30*time.Millisecond) {
-					break
-				}
+			if panel.Result == protocol.EudemonsInvadeFuncNoOpen {
+				slog.Info("山海幻兽入侵尚未开放", "role_id", session.RoleID())
+				scheduler.ReportNotOpen(ctx, "山海幻兽入侵功能尚未开放")
+				return scheduler.NewCooldown(6*time.Hour, "山海幻兽入侵未开放")
 			}
 
-			slog.Info("山海幻兽入侵扫荡轮次结束",
+			completed, awarded := panel.CompletedCount()
+			total := len(panel.Rounds)
+			if total == 0 {
+				total = protocol.EudemonsInvadeTotalRounds
+			}
+			slog.Info("山海幻兽入侵面板状态",
 				"role_id", session.RoleID(),
-				"cleared_nodes", clearedNodes,
-				"node_drops", nodeDrop,
-				"panel_reply_len", len(panelResp.Payload),
-				"chapter_reply_len", len(chapResp.Payload),
-				"challenge_reply_len", len(chalResp.Payload),
-				"sweep_reply_len", len(sweepResp.Payload),
+				"result", panel.Result,
+				"completed_rounds", completed,
+				"awarded_rounds", awarded,
+				"total_rounds", total,
+				"now_stage_id", panel.NowStageID,
 			)
+
+			if panel.AllCompleted() {
+				summary := fmt.Sprintf("山海幻兽入侵已全部通关 (%d/%d 轮，奖励已全领)", completed, total)
+				slog.Info(summary, "role_id", session.RoleID())
+				scheduler.ReportEnded(ctx, summary)
+				return nil
+			}
+
+			summary := fmt.Sprintf("已通关 %d/%d 轮（已领奖 %d 轮，当前关卡 #%d）", completed, total, awarded, panel.NowStageID)
+			scheduler.ReportCompleted(ctx, summary)
 			return nil
 		},
 	)
