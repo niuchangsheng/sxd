@@ -343,6 +343,7 @@ export interface BagItemInfo {
   description?: string
   category: 'gift' | 'equipment' | 'scroll' | 'consumable' | 'material' | 'other' | string
   is_gift_pack: boolean
+  one_key_openable?: boolean
   sellable: boolean
 }
 
@@ -365,6 +366,22 @@ export interface BagActionResult {
   item_id: number
   item_name: string
   result_code: number
+  message: string
+  bag?: RoleBagSnapshot
+}
+
+export interface BagBatchOpenReward {
+  item_id: number
+  name: string
+  quantity: number
+}
+
+export interface BagBatchOpenResult {
+  ok: boolean
+  result_code: number
+  opened_count: number
+  opened_gifts?: string[]
+  rewards?: BagBatchOpenReward[]
   message: string
   bag?: RoleBagSnapshot
 }

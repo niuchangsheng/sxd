@@ -34,9 +34,10 @@ type BagItemInfo struct {
 	Price        int    `json:"price"`
 	Ingot        int    `json:"ingot"`
 	Description  string `json:"description,omitempty"`
-	Category     string `json:"category"` // gift | equipment | scroll | consumable | material | other
-	IsGiftPack   bool   `json:"is_gift_pack"`
-	Sellable     bool   `json:"sellable"`
+	Category       string `json:"category"` // gift | equipment | scroll | consumable | material | other
+	IsGiftPack     bool   `json:"is_gift_pack"`
+	OneKeyOpenable bool   `json:"one_key_openable,omitempty"`
+	Sellable       bool   `json:"sellable"`
 }
 
 // RoleBagSnapshot 表示单角色的完整背包与随身仓库快照。
@@ -64,10 +65,29 @@ type BagActionResult struct {
 	Bag        *RoleBagSnapshot `json:"bag,omitempty"`
 }
 
+// BagBatchOpenReward 表示“一键打开礼包”获得的单项聚合道具奖励。
+type BagBatchOpenReward struct {
+	ItemID   int32  `json:"item_id"`
+	Name     string `json:"name"`
+	Quantity int32  `json:"quantity"`
+}
+
+// BagBatchOpenResult 表示调用游戏内一键打开礼包 (Mod 2/170) 的结果与最新背包快照。
+type BagBatchOpenResult struct {
+	OK          bool                 `json:"ok"`
+	ResultCode  uint8                `json:"result_code"`
+	OpenedCount int                  `json:"opened_count"`
+	OpenedGifts []string             `json:"opened_gifts,omitempty"`
+	Rewards     []BagBatchOpenReward `json:"rewards,omitempty"`
+	Message     string               `json:"message"`
+	Bag         *RoleBagSnapshot     `json:"bag,omitempty"`
+}
+
 // BagController 定义角色背包查询、礼包打开、道具售卖与属性主动刷新的控制面接口。
 type BagController interface {
 	GetRoleBag(ctx context.Context, roleID string) (*RoleBagSnapshot, error)
 	UseRoleGiftItem(ctx context.Context, roleID string, gridID, itemID, playerItemID int32) (*BagActionResult, error)
+	BatchOpenGifts(ctx context.Context, roleID string) (*BagBatchOpenResult, error)
 	SellRoleBagItem(ctx context.Context, roleID string, gridID, itemID, playerItemID int32) (*BagActionResult, error)
 	RefreshRoleAttributes(ctx context.Context, roleID string) error
 }
@@ -128,6 +148,31 @@ func (s *Server) handleRoleBagUse(w http.ResponseWriter, r *http.Request) {
 			"action":    res.Action,
 			"item_id":   res.ItemID,
 			"item_name": res.ItemName,
+		})
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleRoleBagOpenAllGifts(w http.ResponseWriter, r *http.Request) {
+	ctrl := s.getBagController()
+	if ctrl == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "bag controller unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	res, err := ctrl.BatchOpenGifts(r.Context(), roleID)
+	if err != nil {
+		var bagSnap *BagActionResult
+		if res != nil && res.Bag != nil {
+			bagSnap = &BagActionResult{Bag: res.Bag}
+		}
+		writeBagError(w, err, bagSnap)
+		return
+	}
+	if s.eventBroker != nil && res != nil && res.OK && res.OpenedCount > 0 {
+		s.eventBroker.Publish("bag_updated", roleID, map[string]any{
+			"action":       "batch_open_gifts",
+			"opened_count": res.OpenedCount,
 		})
 	}
 	writeJSON(w, http.StatusOK, res)

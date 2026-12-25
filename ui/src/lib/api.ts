@@ -2,6 +2,7 @@ import type {
   AnniversaryActionResult,
   AnniversarySignInSnapshot,
   BagActionResult,
+  BagBatchOpenResult,
   HealthResponse,
   IngotAuditSummary,
   LogEntry,
@@ -306,6 +307,16 @@ export class NodeApiClient {
         body: JSON.stringify(payload),
       },
       15000,
+    )
+  }
+
+  batchOpenRoleGifts(roleID: string): Promise<BagBatchOpenResult> {
+    return this.request<BagBatchOpenResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/bag/open-all-gifts`,
+      {
+        method: 'POST',
+      },
+      20000,
     )
   }
 

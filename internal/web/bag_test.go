@@ -40,6 +40,23 @@ func (s *stubBagController) UseRoleGiftItem(_ context.Context, _ string, gridID,
 	}, nil
 }
 
+func (s *stubBagController) BatchOpenGifts(_ context.Context, roleID string) (*BagBatchOpenResult, error) {
+	if roleID == "missing" {
+		return nil, ErrBagRoleNotFound
+	}
+	return &BagBatchOpenResult{
+		OK:          true,
+		ResultCode:  162,
+		OpenedCount: 2,
+		OpenedGifts: []string{"活动礼包", "随机礼包"},
+		Rewards: []BagBatchOpenReward{
+			{ItemID: 1747, Name: "铜钱", Quantity: 50000},
+		},
+		Message: "一键打开 2 个礼包，获得 1 种道具",
+		Bag:     s.bag,
+	}, nil
+}
+
 func (s *stubBagController) SellRoleBagItem(_ context.Context, _ string, gridID, itemID, _ int32) (*BagActionResult, error) {
 	if s.sellErr != nil {
 		return &BagActionResult{Bag: s.bag}, s.sellErr
@@ -80,6 +97,7 @@ func TestBagEndpoints_StatusCodesAndPayloads(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/bag", srv.handleRoleBagGet)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/use", srv.handleRoleBagUse)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/open-all-gifts", srv.handleRoleBagOpenAllGifts)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/sell", srv.handleRoleBagSell)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/refresh", srv.handleRoleRefresh)
 
@@ -134,5 +152,42 @@ func TestBagEndpoints_StatusCodesAndPayloads(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/roles/s0-test/refresh", nil))
 	if rec.Code != http.StatusOK || stub.refreshed != "s0-test" {
 		t.Fatalf("POST refresh expected 200 & role s0-test, got %d (%q)", rec.Code, stub.refreshed)
+	}
+}
+
+func TestBagOpenAllGiftsEndpoint(t *testing.T) {
+	snap := &RoleBagSnapshot{
+		RoleID:       "s0-test",
+		PackCapacity: 60,
+		PackUsed:     1,
+		PackFree:     59,
+		PackItems: []BagItemInfo{
+			{GridID: 1, ItemID: 4291, Name: "活动礼包", Quantity: 2, IsGiftPack: true, OneKeyOpenable: true, Category: "gift"},
+		},
+	}
+	stub := &stubBagController{bag: snap}
+	srv := NewServer("127.0.0.1", 0, nil, nil, "test")
+	srv.SetBagController(stub)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/open-all-gifts", srv.handleRoleBagOpenAllGifts)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/roles/s0-test/bag/open-all-gifts", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST open-all-gifts expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var res BagBatchOpenResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode response failed: %v", err)
+	}
+	if !res.OK || res.ResultCode != 162 || res.OpenedCount != 2 || len(res.Rewards) != 1 {
+		t.Fatalf("unexpected open-all-gifts result: %+v", res)
+	}
+
+	rec404 := httptest.NewRecorder()
+	mux.ServeHTTP(rec404, httptest.NewRequest(http.MethodPost, "/api/v1/roles/missing/bag/open-all-gifts", nil))
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("POST open-all-gifts missing role expected 404, got %d", rec404.Code)
 	}
 }

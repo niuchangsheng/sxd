@@ -5,7 +5,7 @@ import { ApiError } from '@/lib/api'
 import { formatCoins, formatDelta, formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
 import { getClientForNode, refreshNode, type AggregatedRole } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
-import type { BagItemInfo, RoleBagSnapshot } from '@/types/api'
+import type { BagBatchOpenResult, BagItemInfo, RoleBagSnapshot } from '@/types/api'
 
 const props = defineProps<{
   role: AggregatedRole | null
@@ -24,6 +24,8 @@ const filterMode = ref<'all' | 'gift' | 'sellable'>('all')
 const searchText = ref('')
 const selectedKey = ref<string | null>(null)
 const busyKey = ref<string | null>(null)
+const batchOpening = ref(false)
+const lastBatchResult = ref<BagBatchOpenResult | null>(null)
 const confirmSellKey = ref<string | null>(null)
 
 function itemKey(it: BagItemInfo): string {
@@ -44,6 +46,10 @@ const currentRawItems = computed<BagItemInfo[]>(() => {
 
 const giftCount = computed(() =>
   (bag.value?.pack_items || []).filter((it) => it.is_gift_pack).length,
+)
+
+const oneKeyGiftCount = computed(() =>
+  (bag.value?.pack_items || []).filter((it) => it.one_key_openable).length,
 )
 
 const filteredItems = computed<BagItemInfo[]>(() => {
@@ -196,6 +202,32 @@ async function handleUseGift(it: BagItemInfo) {
   }
 }
 
+async function handleBatchOpenGifts() {
+  if (!props.role || batchOpening.value || busyKey.value || oneKeyGiftCount.value === 0) return
+  batchOpening.value = true
+  confirmSellKey.value = null
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    const res = await client.batchOpenRoleGifts(props.role.role_id)
+    if (res.bag) {
+      bag.value = res.bag
+    }
+    if (res.ok && res.opened_count > 0) {
+      lastBatchResult.value = res
+      selectedKey.value = null
+    }
+    pushToast(res.message || (res.ok ? '一键打开礼包完成' : '一键打开礼包失败'), res.ok ? 'ok' : 'danger')
+    void refreshNode(props.role.nodeId)
+  } catch (err) {
+    if (err instanceof ApiError && err.payload && typeof err.payload === 'object' && 'bag' in err.payload) {
+      bag.value = (err.payload as { bag: RoleBagSnapshot }).bag
+    }
+    pushToast(err instanceof Error ? err.message : '一键打开礼包失败', 'danger')
+  } finally {
+    batchOpening.value = false
+  }
+}
+
 async function handleSellItem(it: BagItemInfo) {
   if (!props.role || busyKey.value) return
   const key = itemKey(it)
@@ -238,6 +270,7 @@ watch(
     bag.value = null
     loadError.value = ''
     selectedKey.value = null
+    lastBatchResult.value = null
     confirmSellKey.value = null
     bagTab.value = 'pack'
     filterMode.value = 'all'
@@ -474,6 +507,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
 
               <div class="flex flex-wrap items-center gap-1.5">
                 <button
+                  v-if="bagTab === 'pack'"
+                  type="button"
+                  class="px-2.5 py-1 rounded-md border text-[12px] font-medium inline-flex items-center gap-1.5 transition-opacity"
+                  :class="oneKeyGiftCount > 0 && !batchOpening ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'"
+                  :disabled="oneKeyGiftCount === 0 || batchOpening || !!busyKey || loading"
+                  :style="
+                    oneKeyGiftCount > 0
+                      ? { background: 'var(--accent)', borderColor: 'var(--accent)', color: '#fff' }
+                      : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-muted)' }
+                  "
+                  title="对应游戏内「一键打开礼包」，自动开启活动礼包、随机礼包及官方白名单礼包（不含自选礼包）"
+                  @click="void handleBatchOpenGifts()"
+                >
+                  <Icon name="gift" :size="13" />
+                  <span>{{ batchOpening ? '正在开启...' : `一键打开礼包 (${oneKeyGiftCount})` }}</span>
+                </button>
+                <button
                   v-for="f in [
                     { id: 'all', label: '全部' },
                     { id: 'gift', label: `可开礼包 (${giftCount})` },
@@ -512,6 +562,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
               <span class="text-[11px]" style="color: var(--text-muted)">
                 双击「礼包」直接打开 · 单击查看详情或售卖
               </span>
+            </div>
+
+            <!-- 一键开礼包结果摘要 -->
+            <div
+              v-if="lastBatchResult && lastBatchResult.ok && lastBatchResult.opened_count > 0"
+              class="p-2.5 rounded-lg border text-[12px] flex flex-col gap-1.5"
+              style="background: var(--ok-soft); border-color: var(--ok-border); color: var(--text-primary)"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-medium" style="color: var(--ok)">
+                  已一键打开 {{ lastBatchResult.opened_count }} 个礼包
+                </span>
+                <button
+                  type="button"
+                  class="text-[11px] cursor-pointer hover:underline"
+                  style="color: var(--text-muted)"
+                  @click="lastBatchResult = null"
+                >
+                  收起
+                </button>
+              </div>
+              <div v-if="lastBatchResult.rewards && lastBatchResult.rewards.length > 0" class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="rw in lastBatchResult.rewards"
+                  :key="rw.item_id"
+                  class="px-2 py-0.5 rounded text-[11px] border"
+                  style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+                >
+                  {{ rw.name }} ×{{ rw.quantity }}
+                </span>
+              </div>
             </div>
 
             <!-- 错误提示 -->

@@ -163,6 +163,7 @@ func (c *BagController) enrichItems(records []protocol.ItemRecord, inMainPack bo
 				info.Ingot = dItem.Ingot
 				info.Description = strings.TrimSpace(dItem.Description)
 				info.IsGiftPack = IsGiftPackItem(dItem)
+				info.OneKeyOpenable = inMainPack && dItem.Ingot == 0 && protocol.IsOneKeyOpenGift(rec.ItemID, dItem.TypeID)
 				info.Category = classifyBagCategory(dItem, info.IsGiftPack)
 				info.Sellable = inMainPack && dItem.Price > 0
 			}
@@ -314,6 +315,158 @@ func (c *BagController) UseRoleGiftItem(ctx context.Context, roleID string, grid
 		ResultCode: code,
 		Message:    msg,
 		Bag:        refreshed,
+	}, nil
+}
+
+func (c *BagController) lookupItemName(itemID int32) string {
+	if c.dictRepo != nil {
+		if dItem, err := c.dictRepo.GetItem(int(itemID)); err == nil && dItem != nil && dItem.Name != "" {
+			return dItem.Name
+		}
+	}
+	return fmt.Sprintf("道具 #%d", itemID)
+}
+
+// BatchOpenGifts 严格对齐官方客户端 RoleMsgView.getGiftGridIds 筛选规则与顺序，
+// 调用 Mod 2 Act 170 (player_batch_grid_item) 一键打开主背包中所有可自动开启的活动/随机/白名单礼包。
+// 0 元宝红线：自动排除自选礼包、元宝道具、装备与非一键类礼包。
+func (c *BagController) BatchOpenGifts(ctx context.Context, roleID string) (*web.BagBatchOpenResult, error) {
+	sess, err := c.lookupActiveSession(roleID)
+	if err != nil {
+		return nil, err
+	}
+
+	currentSnap, err := c.fetchBagSnapshot(ctx, sess, roleID)
+	if err != nil {
+		return nil, err
+	}
+
+	// 按官方客户端 getGiftGridIds 顺序分 3 桶：10009 (活动礼包) -> 10011 (随机礼包) -> 21 个显式白名单 ID
+	var bucket1, bucket2, bucket3 []int32
+	for _, it := range currentSnap.PackItems {
+		if !it.OneKeyOpenable || it.Ingot > 0 || it.GridID <= 0 {
+			continue
+		}
+		switch protocol.OneKeyGiftBucket(it.ItemID, it.TypeID) {
+		case 1:
+			bucket1 = append(bucket1, it.GridID)
+		case 2:
+			bucket2 = append(bucket2, it.GridID)
+		case 3:
+			bucket3 = append(bucket3, it.GridID)
+		}
+	}
+	gridIDs := make([]int32, 0, len(bucket1)+len(bucket2)+len(bucket3))
+	gridIDs = append(gridIDs, bucket1...)
+	gridIDs = append(gridIDs, bucket2...)
+	gridIDs = append(gridIDs, bucket3...)
+
+	if len(gridIDs) == 0 {
+		return &web.BagBatchOpenResult{
+			OK:      true,
+			Message: "背包内暂无可一键打开的活动/随机礼包",
+			Bag:     currentSnap,
+		}, nil
+	}
+
+	pkt, err := protocol.BuildBatchOpenGiftPacket(gridIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, bagCallTimeout)
+	defer cancel()
+	resp, err := sess.Call(callCtx, pkt, protocol.ActionIDItemBatchGridItem)
+	if err != nil {
+		return nil, fmt.Errorf("发送一键打开礼包请求失败: %w", err)
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("一键打开礼包返回空响应")
+	}
+	parsed, err := protocol.ParseBatchOpenGiftResponse(resp.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("解析一键打开礼包回包失败: %w", err)
+	}
+
+	ok := parsed.OK()
+	openedGifts := make([]string, 0, len(parsed.OpenedGiftItemIDs))
+	for _, gid := range parsed.OpenedGiftItemIDs {
+		openedGifts = append(openedGifts, c.lookupItemName(gid))
+	}
+
+	// 按 item_id 聚合奖励数量（保留首次出现顺序），便于前端紧凑展示
+	rewardIdx := make(map[int32]int, len(parsed.Rewards))
+	rewards := make([]web.BagBatchOpenReward, 0, len(parsed.Rewards))
+	for _, rw := range parsed.Rewards {
+		if rw.ItemID <= 0 || rw.ItemNum <= 0 {
+			continue
+		}
+		if idx, exists := rewardIdx[rw.ItemID]; exists {
+			rewards[idx].Quantity += rw.ItemNum
+		} else {
+			rewardIdx[rw.ItemID] = len(rewards)
+			rewards = append(rewards, web.BagBatchOpenReward{
+				ItemID:   rw.ItemID,
+				Name:     c.lookupItemName(rw.ItemID),
+				Quantity: rw.ItemNum,
+			})
+		}
+	}
+
+	openedCount := len(openedGifts)
+	if ok && openedCount == 0 {
+		openedCount = len(gridIDs)
+	}
+
+	if ok {
+		slog.Info("背包一键打开礼包成功",
+			"role_id", roleID,
+			"requested_grids", len(gridIDs),
+			"opened_count", openedCount,
+			"reward_kinds", len(rewards),
+			"result_code", parsed.Result,
+		)
+		time.Sleep(bagPostActionDelay)
+	} else {
+		slog.Warn("背包一键打开礼包被服务端拒绝",
+			"role_id", roleID,
+			"requested_grids", len(gridIDs),
+			"result_code", parsed.Result,
+		)
+	}
+
+	refreshed, _ := c.fetchBagSnapshot(ctx, sess, roleID)
+	if refreshed == nil {
+		refreshed = currentSnap
+	}
+
+	var msg string
+	if ok {
+		if len(rewards) > 0 {
+			parts := make([]string, 0, min(len(rewards), 4))
+			for i := 0; i < len(rewards) && i < 4; i++ {
+				parts = append(parts, fmt.Sprintf("%s×%d", rewards[i].Name, rewards[i].Quantity))
+			}
+			suffix := ""
+			if len(rewards) > 4 {
+				suffix = fmt.Sprintf(" 等 %d 种", len(rewards))
+			}
+			msg = fmt.Sprintf("一键打开 %d 个礼包，获得：%s%s", openedCount, strings.Join(parts, "、"), suffix)
+		} else {
+			msg = fmt.Sprintf("已一键打开 %d 个礼包", openedCount)
+		}
+	} else {
+		msg = fmt.Sprintf("一键打开礼包失败 (result_code=%d，可能背包空间不足或礼包已变动)", parsed.Result)
+	}
+
+	return &web.BagBatchOpenResult{
+		OK:          ok,
+		ResultCode:  parsed.Result,
+		OpenedCount: openedCount,
+		OpenedGifts: openedGifts,
+		Rewards:     rewards,
+		Message:     msg,
+		Bag:         refreshed,
 	}, nil
 }
 

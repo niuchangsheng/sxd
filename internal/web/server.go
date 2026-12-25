@@ -505,6 +505,7 @@ func (s *Server) Start(ctx context.Context) error {
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/refresh", s.handleRoleRefresh)
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/bag", s.handleRoleBagGet)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/use", s.handleRoleBagUse)
+	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/open-all-gifts", s.handleRoleBagOpenAllGifts)
 	mux.HandleFunc("POST /api/v1/roles/{roleID}/bag/sell", s.handleRoleBagSell)
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/detail", s.handleRoleDetailGet)
 	mux.HandleFunc("GET /api/v1/roles/{roleID}/detail/snapshots", s.handleRoleDetailSnapshotsList)
