@@ -210,7 +210,11 @@ scheduler:
     mystic_hunt: true
     phantom_gem_merge: true       # 幻兽宝石安全自动合成（仅闲置同类宝石，硬顶 5 阶 100% 成功，0 元宝 0 铜钱）
     treasure_free_claims: true    # 神兵祝福免费档 + 先天至宝灵根积分免费奖（严禁元宝购买）
-    war_signup_awards: true       # 圣盟战/仙盟战/天下第一帮派战/跨服仙界战免费报名 + 山海遗迹每日领奖              # 仙幽猎境入口开放时免费进入
+    war_signup_awards: true       # 圣盟战/仙盟战/天下第一帮派战/跨服仙界战免费报名 + 山海遗迹每日领奖
+    league_daily: true            # 神仙联赛与纪元联赛每日免费领奖与报名 (0 元宝)
+    era_super_sport: true         # 纪元竞技场前3名点赞 + 每日免费挑战 (不买次数、0 元宝)
+    dragon_challenge: true        # 天衍龙阵挑战每日免费一键扫荡 (不买次数、0 元宝)
+    resource_claims_extra: true   # 功法里程碑+好友点赞 / 天书密卷 / 伙伴雇佣 / 仙弈道争免费领奖 (0 元宝)              # 仙幽猎境入口开放时免费进入
     soul_hunt: true                # 灵域猎妖: 按当前关卡免费挑战
     get_peach: true                # 摘仙桃: 摘取已召唤仙桃 + 铜钱/免费次数召唤 (不消耗元宝)
     pet_animal: true               # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)

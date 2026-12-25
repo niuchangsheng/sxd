@@ -72,6 +72,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "xiudan", Name: "服用修为丹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通天道场服用背包内修为丹完成活跃度 (不购买、不消耗元宝)", DefaultOn: true},
 		{ID: "sky_palace_break", Name: "通天道场突破", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "通天道场修为满自动突破境界，失败按服务端冷却自动重试，不自动渡劫、不消耗元宝 (Mod 646)", DefaultOn: true},
 		{ID: "treasure_free_claims", Name: "神兵祝福与先天至宝领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取神兵祝福已达标免费档 (Mod 131/13, 严禁元宝购买) 与先天至宝灵根积分免费奖 (Mod 585/4)", DefaultOn: true},
+		{ID: "resource_claims_extra", Name: "功法/天书/雇佣/道争领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日自动领取功法领地里程碑+好友免费点赞(Mod 657)、天书密卷等级奖(Mod 596)、伙伴雇佣收益(Mod 329)及仙弈道争周/等级/境界/指引奖励(Mod 893, 0 元宝)", DefaultOn: true},
 		{ID: "memory_zone", Name: "回忆之境", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费回忆一次，优先魔神专区选择第一个未拥有伙伴 (Module 526, 不消耗元宝)", DefaultOn: true},
 
 		// 2. Farming 领域 (6)
@@ -117,6 +118,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "beelzebub_trials", Name: "魔王试炼", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍、招募助战镜像、挑战每日魔王试炼并领取道行奖励", DefaultOn: true},
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
+		{ID: "dragon_challenge", Name: "龙阵挑战每日扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "天衍龙阵挑战副本 (Mod 389) 自动消耗每日免费次数对已通关最高阶关卡一键扫荡 (严禁元宝买次数)", DefaultOn: true},
 		{ID: "nine_regions", Name: "九空无界挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍/选择助战并挑战九空无界关卡 (不消耗元宝)", DefaultOn: true},
 
 		// 5. PVP 领域 (6)
@@ -130,6 +132,8 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "cross_server_ladder", Name: "跨服天梯排位", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "跨服天梯自动匹配竞技与段位宝箱领用", DefaultOn: true},
 		{ID: "abyss_clash", Name: "界渊之战", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "界渊之战三个Boss共5次挑战 (Module 818, 不消耗元宝)", DefaultOn: true},
 		{ID: "war_signup_awards", Name: "跨服与仙盟战免费报名领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "自动巡检圣盟战(开启自动报名)/仙盟战/天下第一帮派战(报名+领奖)/跨服仙界战免费报名及山海遗迹每日免费领奖 (0 元宝)", DefaultOn: true},
+		{ID: "league_daily", Name: "神仙与纪元联赛每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 与纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "era_super_sport", Name: "纪元竞技场免费挑战与点赞", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "纪元竞技场 (Mod 876) 自动给前3名免费点赞领奖并打完每日免费挑战次数 (严禁购买次数、0 元宝)", DefaultOn: true},
 
 		// 6. Minigame 领域 (7)
 		{ID: "lucky_star", Name: "吉星高照", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "个人吉星高照摇骰子、免费逆天改运与奖励领取", DefaultOn: true},
@@ -474,6 +478,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewSkyPalaceBreakRoutine()
 	case "treasure_free_claims":
 		return daily.NewTreasureFreeClaimsRoutine()
+	case "resource_claims_extra":
+		return daily.NewResourceClaimsExtraRoutine()
 	case "memory_zone":
 		return daily.NewMemoryZoneRoutine()
 	case "shuiling_invitation":
@@ -572,6 +578,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewTongTianTowerRoutine()
 	case "sa_dragon_area":
 		return dungeon.NewSaDragonAreaRoutine()
+	case "dragon_challenge":
+		return dungeon.NewDragonChallengeRoutine()
 	case "nine_regions":
 		return dungeon.NewNineRegionsRoutine()
 
@@ -596,6 +604,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return pvp.NewAbyssClashRoutine()
 	case "war_signup_awards":
 		return pvp.NewWarSignupAwardsRoutine()
+	case "league_daily":
+		return pvp.NewLeagueDailyRoutine()
+	case "era_super_sport":
+		return pvp.NewEraSuperSportRoutine()
 
 	// 6. Minigame
 	case "lucky_star":
