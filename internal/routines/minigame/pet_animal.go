@@ -31,6 +31,8 @@ const (
 	// 2026-11-20 实机：连续快速培养约 2 次后服务端即静默丢弃（剩 18/12 次
 	// 未用完）。按人工点击节奏留出间隔可显著降低被限流的概率。
 	petAnimalFeedInterval = 600 * time.Millisecond
+	// maxPetAnimalUpgrades 单轮最多连续进化/升阶次数安全阀。
+	maxPetAnimalUpgrades = 3
 )
 
 // petAnimalPriority 叶公好龙调度优先级：高优日常阶段，排在孩子日常之前尽早执行。
@@ -141,6 +143,69 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 				return nil
 			}
 
+			curLv := info.Lv
+			curStar := info.Star
+			curExp := info.Exp
+			upgrades := 0
+
+			// tryUpgrade 尝试点击免费「进化/升阶」(up_pet_animal, 0x00300003)。
+			// 返回 (upgraded, abortErr)。仅当服务端返回的龙阶真实提升时视为成功。
+			tryUpgrade := func() (bool, error) {
+				if curLv >= 10 || upgrades >= maxPetAnimalUpgrades {
+					return false, nil
+				}
+				upResp, upCallErr := caller.CallResync(
+					protocol.BuildPetAnimalUpPacket(session.LastActionID()),
+					protocol.ActionIDPetAnimalUp)
+				if abortErr, ok := kit.IsAbortErr(upCallErr); ok {
+					return false, abortErr
+				}
+				if upResp == nil {
+					if _, fErr := session.CheckFunctionOpen(ctx, protocol.FunctionIDPetAnimal); fErr == nil {
+						upResp, upCallErr = caller.CallResync(
+							protocol.BuildPetAnimalUpPacket(session.LastActionID()),
+							protocol.ActionIDPetAnimalUp)
+						if abortErr, ok := kit.IsAbortErr(upCallErr); ok {
+							return false, abortErr
+						}
+					} else if abortErr, ok := kit.IsAbortErr(fErr); ok {
+						return false, abortErr
+					}
+				}
+				if upResp == nil {
+					upResp = caller.TryCall(protocol.BuildPetAnimalUpPacketBare(), protocol.ActionIDPetAnimalUp)
+					if abortErr := caller.AbortErr(); abortErr != nil {
+						return false, abortErr
+					}
+				}
+				if upResp == nil {
+					slog.Info("叶公好龙进化无回包，跳过进化",
+						"role_id", session.RoleID(), "lv", curLv, "star", curStar)
+					return false, nil
+				}
+				upRes, pErr := protocol.ParsePetAnimalUpResult(upResp.Payload)
+				if pErr != nil {
+					slog.Warn("解析叶公好龙进化回包失败", "role_id", session.RoleID(), "err", pErr)
+					return false, nil
+				}
+				if upRes.Lv <= curLv {
+					slog.Info("叶公好龙进化未提升阶位，停止继续尝试进化",
+						"role_id", session.RoleID(),
+						"before_lv", curLv, "after_lv", upRes.Lv,
+						"after_star", upRes.Star, "after_exp", upRes.Exp)
+					return false, nil
+				}
+				beforeLv, beforeStar := curLv, curStar
+				curLv, curStar, curExp = upRes.Lv, upRes.Star, upRes.Exp
+				upgrades++
+				slog.Info("叶公好龙进化成功",
+					"role_id", session.RoleID(),
+					"before_lv", beforeLv, "before_star", beforeStar,
+					"after_lv", curLv, "after_star", curStar, "after_exp", curExp,
+					"upgrades", upgrades)
+				return true, nil
+			}
+
 			// 暴击培养可能不消耗每日次数，且回包次数有时滞后；以“次数归零/
 			// 服务端失败码”为停止条件，仅对连续不递减做异常熔断。
 			attemptLimit := maxPetAnimalFeeds
@@ -203,6 +268,7 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 					}
 					feeds++
 					remaining = res.FeedNum
+					curLv, curStar, curExp = res.Lv, res.Star, res.Exp
 					if res.Hit > 0 {
 						// 暴击培养（小暴击/大暴击）不消耗每日次数：FeedNum 不变是
 						// 正常业务语义，不能当作「次数未递减」去发面板复核或熔断。
@@ -251,8 +317,22 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 						)
 					}
 				case protocol.PetAnimalResultTooMuchExp:
-					slog.Info("叶公好龙经验已满，需先升阶；本轮停止培养", "role_id", session.RoleID())
-					return nil
+					slog.Info("叶公好龙经验已满，尝试自动点击进化升阶",
+						"role_id", session.RoleID(), "lv", curLv, "star", curStar, "exp", curExp)
+					upgraded, upAbort := tryUpgrade()
+					if upAbort != nil {
+						return upAbort
+					}
+					if !upgraded {
+						slog.Info("叶公好龙未能完成进化升阶，本轮停止培养",
+							"role_id", session.RoleID(), "lv", curLv, "star", curStar)
+						return nil
+					}
+					staleFeeds = 0
+					if curLv >= 10 && curStar >= 10 {
+						slog.Info("叶公好龙进化后已达满级，结束本轮", "role_id", session.RoleID())
+						return nil
+					}
 				case protocol.PetAnimalResultNoEnoughCoin:
 					slog.Info("叶公好龙普通培养铜钱不足，结束本轮", "role_id", session.RoleID())
 					return nil
@@ -270,8 +350,15 @@ func NewPetAnimalRoutine() scheduler.ActivityRoutine {
 				case <-time.After(petAnimalFeedInterval):
 				}
 			}
+			// 若最后一次培养恰好把 10 星经验喂满且尚未满阶，补试一次免费进化。
+			if feeds > 0 && remaining == 0 && curLv < 10 && curStar >= 10 && upgrades < maxPetAnimalUpgrades {
+				if _, upAbort := tryUpgrade(); upAbort != nil {
+					return upAbort
+				}
+			}
 			slog.Info("叶公好龙普通培养巡检完成", "role_id", session.RoleID(),
-				"feeds", feeds, "feed_num_left", remaining)
+				"lv", curLv, "star", curStar, "exp", curExp,
+				"feeds", feeds, "upgrades", upgrades, "feed_num_left", remaining)
 			return nil
 		},
 	)

@@ -88,3 +88,27 @@ func TestPetAnimalBuilders(t *testing.T) {
 		t.Fatalf("培养方式必须为铜钱普通培养: %d", feed.Payload[0])
 	}
 }
+
+func TestPetAnimalUpResult_RoundTrip(t *testing.T) {
+	want := PetAnimalUpResult{Lv: 7, Star: 1, Exp: 0}
+	got, err := ParsePetAnimalUpResult(BuildPetAnimalUpResultPacket(want).Payload)
+	if err != nil {
+		t.Fatalf("parse up result: %v", err)
+	}
+	if *got != want {
+		t.Fatalf("进化回包不幂等: want=%+v got=%+v", want, *got)
+	}
+
+	upPkt := BuildPetAnimalUpPacket(ActionIDPetAnimalFeed)
+	if upPkt.ActionID != ActionIDPetAnimalUp || !upPkt.HasPrevAct {
+		t.Fatalf("进化封包类型不符: %+v", upPkt)
+	}
+	if gotHex := hex.EncodeToString(upPkt.Payload); gotHex != "00300002" {
+		t.Fatalf("进化封包载荷不符: %s", gotHex)
+	}
+
+	bare := BuildPetAnimalUpPacketBare()
+	if bare.ActionID != ActionIDPetAnimalUp || bare.HasPrevAct || len(bare.Payload) != 0 {
+		t.Fatalf("裸进化封包异常: %+v", bare)
+	}
+}

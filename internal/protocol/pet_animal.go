@@ -71,6 +71,19 @@ type PetAnimalInfo struct {
 	FeedNum int32
 }
 
+// PetAnimalUpResult 表示叶公好龙进化/升阶结果。
+//
+// 线格式 (up_pet_animal, Mod_PetAnimal_Base Action 3):
+// Byte lv, Byte star, Int exp。
+type PetAnimalUpResult struct {
+	// Lv 进化后的龙阶 (1..10)
+	Lv uint8
+	// Star 进化后的星级 (通常重置为 1)
+	Star uint8
+	// Exp 进化后的经验
+	Exp int32
+}
+
 // PetAnimalFeedResult 表示一次普通培养结果。
 //
 // 线格式 (feed_pet_animal):
@@ -135,10 +148,9 @@ func BuildPetAnimalFeedPacket(feedType uint8, prevAct uint32) *Packet {
 	return pkt
 }
 
-// BuildPetAnimalUpPacket 构造叶公好龙升阶封包 (0x00300003)。
+// BuildPetAnimalUpPacket 构造叶公好龙进化/升阶封包 (0x00300003)。
 //
-// 该动作免费，但仅在经验已满时由客户端调用；自动化暂不主动调用，
-// 保留构造器供后续需要时复用。
+// 该动作完全免费（不消耗铜钱与元宝），在 10 星经验已满（TOO_MUCH_EXP）时由客户端调用。
 func BuildPetAnimalUpPacket(prevAct uint32) *Packet {
 	w := NewWriter()
 	if prevAct == 0 {
@@ -148,6 +160,11 @@ func BuildPetAnimalUpPacket(prevAct uint32) *Packet {
 	pkt := NewPacket(ActionIDPetAnimalUp, w.Bytes())
 	pkt.HasPrevAct = true
 	return pkt
+}
+
+// BuildPetAnimalUpPacketBare 构造不带 PrevAct 的叶公好龙进化/升阶封包。
+func BuildPetAnimalUpPacketBare() *Packet {
+	return NewPacket(ActionIDPetAnimalUp, nil)
 }
 
 // ParsePetAnimalInfoResult 解析叶公好龙面板回包。
@@ -258,4 +275,32 @@ func BuildPetAnimalFeedResultPacket(res PetAnimalFeedResult) *Packet {
 		w.WriteUint8(res.Hit)
 	}
 	return NewPacket(ActionIDPetAnimalFeed, w.Bytes())
+}
+
+// ParsePetAnimalUpResult 解析叶公好龙进化/升阶回包。
+//
+// 官方 PetAnimalData.up_pet_animal: [Byte lv, Byte star, Int exp]。
+func ParsePetAnimalUpResult(payload []byte) (*PetAnimalUpResult, error) {
+	r := NewReader(payload)
+	res := &PetAnimalUpResult{}
+	var err error
+	if res.Lv, err = r.ReadUint8(); err != nil {
+		return nil, fmt.Errorf("%w: 叶公好龙进化后 lv 读取失败: %v", ErrInvalidPayload, err)
+	}
+	if res.Star, err = r.ReadUint8(); err != nil {
+		return nil, fmt.Errorf("%w: 叶公好龙进化后 star 读取失败: %v", ErrInvalidPayload, err)
+	}
+	if res.Exp, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("%w: 叶公好龙进化后 exp 读取失败: %v", ErrInvalidPayload, err)
+	}
+	return res, nil
+}
+
+// BuildPetAnimalUpResultPacket 构造叶公好龙进化/升阶回包，供离线 Mock 与单测使用。
+func BuildPetAnimalUpResultPacket(res PetAnimalUpResult) *Packet {
+	w := NewWriter()
+	w.WriteUint8(res.Lv)
+	w.WriteUint8(res.Star)
+	w.WriteInt32(res.Exp)
+	return NewPacket(ActionIDPetAnimalUp, w.Bytes())
 }

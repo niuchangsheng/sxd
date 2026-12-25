@@ -292,3 +292,85 @@ func TestPetAnimalRoutine_CritDoesNotConsumeOrStaleBreak(t *testing.T) {
 		t.Fatalf("暴击与正常递减都不应触发额外面板查询, info calls = %d", got)
 	}
 }
+
+// TestPetAnimalRoutine_AutoUpgradeOnTooMuchExpAndContinueFeeding 验证遇到
+// TOO_MUCH_EXP（经验已满，需先升阶）时自动发送 up_pet_animal 进化，并继续
+// 消耗当日剩余铜钱培养次数。
+func TestPetAnimalRoutine_AutoUpgradeOnTooMuchExpAndContinueFeeding(t *testing.T) {
+	var feedCalls, upCalls atomic.Int32
+	var evolved atomic.Bool
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPetAnimalInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalInfoResultPacket(protocol.PetAnimalInfo{
+				Lv: 6, Star: 10, Exp: 3052480, FeedNum: 2,
+			}))
+		case protocol.ActionIDPetAnimalFeed:
+			feedCalls.Add(1)
+			if !evolved.Load() {
+				_ = protocol.WritePacket(conn, protocol.BuildPetAnimalFeedResultPacket(protocol.PetAnimalFeedResult{
+					Result: protocol.PetAnimalResultTooMuchExp,
+				}))
+				return
+			}
+			left := int32(2) - (feedCalls.Load() - 1)
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalFeedResultPacket(protocol.PetAnimalFeedResult{
+				Result: protocol.PetAnimalResultSuccess, Lv: 7, Star: 1,
+				Exp: int32(feedCalls.Load()-1) * 5000, ExpAdd: 5000,
+				FeedType: protocol.PetAnimalFeedTypeCoin, FeedNum: left, Hit: 0,
+			}))
+		case protocol.ActionIDPetAnimalUp:
+			upCalls.Add(1)
+			evolved.Store(true)
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalUpResultPacket(protocol.PetAnimalUpResult{
+				Lv: 7, Star: 1, Exp: 0,
+			}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewPetAnimalRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("pet animal auto upgrade: %v", err)
+	}
+	if got := upCalls.Load(); got != 1 {
+		t.Fatalf("应触发 1 次免费进化 up_pet_animal, 实际 %d 次", got)
+	}
+	if got := feedCalls.Load(); got != 3 {
+		t.Fatalf("应包含 1 次 TOO_MUCH_EXP + 进化后 2 次正常培养, 实际 %d 次", got)
+	}
+}
+
+// TestPetAnimalRoutine_UpgradeNoProgressStopsCleanly 验证服务端进化回包未提升
+// 阶位时安全退出，避免死循环。
+func TestPetAnimalRoutine_UpgradeNoProgressStopsCleanly(t *testing.T) {
+	var feedCalls, upCalls atomic.Int32
+	sess := newMinigameMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPetAnimalInfo:
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalInfoResultPacket(protocol.PetAnimalInfo{
+				Lv: 6, Star: 10, Exp: 3052480, FeedNum: 2,
+			}))
+		case protocol.ActionIDPetAnimalFeed:
+			feedCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalFeedResultPacket(protocol.PetAnimalFeedResult{
+				Result: protocol.PetAnimalResultTooMuchExp,
+			}))
+		case protocol.ActionIDPetAnimalUp:
+			upCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.BuildPetAnimalUpResultPacket(protocol.PetAnimalUpResult{
+				Lv: 6, Star: 10, Exp: 3052480,
+			}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewPetAnimalRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("pet animal no-progress upgrade: %v", err)
+	}
+	if got := upCalls.Load(); got != 1 {
+		t.Fatalf("进化无进展时应只尝试 1 次即退出, 实际 %d 次", got)
+	}
+	if got := feedCalls.Load(); got != 1 {
+		t.Fatalf("进化失败后不应继续培养, 实际 %d 次", got)
+	}
+}

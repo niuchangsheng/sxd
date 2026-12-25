@@ -187,7 +187,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "st_pet_all_star", Name: "宠物全明星PVE悬赏", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙界跨服宠物全明星 PVE (Mod 289) 自动领取已完成悬赏奖并派最高品质空闲宠物做悬赏 (0 元宝)", DefaultOn: true},
 		{ID: "soul_hunt", Name: "灵域猎妖", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前关卡免费挑战，次数不足或战斗中即停止", DefaultOn: true},
 		{ID: "get_peach", Name: "摘仙桃", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "摘取已召唤仙桃并用免费/铜钱次数召唤 (不消耗元宝)", DefaultOn: true},
-		{ID: "pet_animal", Name: "叶公好龙普通培养", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日叶公好龙铜钱普通培养 (不使用元宝培养)", DefaultOn: true},
+		{ID: "pet_animal", Name: "叶公好龙普通培养", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日叶公好龙铜钱普通培养 + 满经验自动进化升阶 (不使用元宝培养)", DefaultOn: true},
 	}
 	for i := range defs {
 		tax := LookupTaxonomy(defs[i].ID, defs[i].Domain)
