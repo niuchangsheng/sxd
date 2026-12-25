@@ -14,6 +14,7 @@ export const INLINE_CONFIG_ROUTINE_IDS = new Set<string>([
   'master_practice',
   'six_realms',
   'pilgrimage',
+  'weekend_practice',
 ])
 
 export interface DungeonQuestConfigView {
@@ -930,5 +931,78 @@ export function applyPilgrimageConfig(
   } else {
     doc.deleteIn([...basePath, 'force_saint_area'])
   }
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+export interface WeekendPracticeYamlConfig {
+  partnerNames: string[]
+  autoFallback: boolean
+  inherited: boolean
+}
+
+function asStringList(v: unknown): string[] | null {
+  if (!Array.isArray(v)) return null
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of v) {
+    const s = String(item ?? '').trim()
+    if (!s || seen.has(s)) continue
+    seen.add(s)
+    out.push(s)
+  }
+  return out
+}
+
+export function extractWeekendPracticeConfig(
+  rawYaml: string,
+  scopeServerId = '',
+): WeekendPracticeYamlConfig {
+  const fallback: WeekendPracticeYamlConfig = {
+    partnerNames: [],
+    autoFallback: true,
+    inherited: Boolean(scopeServerId),
+  }
+  try {
+    const doc = parseDocument(rawYaml || '{}')
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.weekend_practice)
+    const base: WeekendPracticeYamlConfig = {
+      partnerNames: asStringList(g.partner_names) ?? [],
+      autoFallback: asBool(g.auto_fallback) ?? true,
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovWp = asObj(ov.weekend_practice)
+    const hasOverride =
+      asStringList(ovWp.partner_names) !== null ||
+      asBool(ovWp.auto_fallback) !== null
+
+    return {
+      partnerNames: asStringList(ovWp.partner_names) ?? base.partnerNames,
+      autoFallback: asBool(ovWp.auto_fallback) ?? base.autoFallback,
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyWeekendPracticeConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<WeekendPracticeYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'weekend_practice']
+    : ['scheduler', 'weekend_practice']
+
+  const cleaned = asStringList(cfg.partnerNames) ?? []
+  doc.setIn([...basePath, 'partner_names'], cleaned)
+  doc.setIn([...basePath, 'auto_fallback'], Boolean(cfg.autoFallback))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

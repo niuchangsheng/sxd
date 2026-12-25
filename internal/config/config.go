@@ -160,6 +160,7 @@ type SchedulerConfig struct {
 	ShuilingInvitation   ShuilingInvitationConfig    `yaml:"shuiling_invitation"`
 	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in,omitempty"`
 	ThreeWorld           ThreeWorldConfig            `yaml:"three_world"`
+	WeekendPractice      WeekendPracticeConfig       `yaml:"weekend_practice"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -455,6 +456,24 @@ const (
 	ThreeWorldModeManual      = "manual"       // 按 manual_towns 固定 3 档同步
 	ThreeWorldModeOff         = "off"          // 不修改游戏内已保存的自动修炼优先级
 )
+
+// WeekendPracticeConfig 周末修炼自动挂机选伙伴策略配置 (scheduler.weekend_practice, Mod 409)。
+type WeekendPracticeConfig struct {
+	// PartnerNames 优先挂机的伙伴名称列表（按配置顺序，支持精确或子串匹配，如 ["仙水灵", "圣宇文拓"]）。
+	PartnerNames []string `yaml:"partner_names,omitempty"`
+	// PartnerRoleIDs 优先挂机的伙伴 ID 列表（兼容 player_role_id 与 game role_id，优先级高于 PartnerNames）。
+	PartnerRoleIDs []int32 `yaml:"partner_role_ids,omitempty"`
+	// AutoFallback 当指定伙伴不在空闲列表或已满级时，是否自动兜底选择等级最低的未满级空闲伙伴（默认 true）。
+	AutoFallback *bool `yaml:"auto_fallback,omitempty"`
+}
+
+// EffectiveAutoFallback 返回周末修炼是否开启兜底自动选未满级空闲伙伴（默认 true）。
+func (c WeekendPracticeConfig) EffectiveAutoFallback() bool {
+	if c.AutoFallback == nil {
+		return true
+	}
+	return *c.AutoFallback
+}
 
 // ThreeWorldConfig 三界修炼 / 人界自动修炼策略配置 (scheduler.three_world, Mod 529/531)。
 // 严守 0 元宝红线（绝不调用 531/15 元宝加速）。

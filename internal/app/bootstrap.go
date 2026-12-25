@@ -319,6 +319,7 @@ func NewRegistryFactory(
 	annivCfg.Tier4ItemID = sc.AnniversarySignIn.Tier4ItemID
 	factory.SetAnniversarySignInConfig(annivCfg)
 	factory.SetThreeWorldConfig(sc.ThreeWorld)
+	factory.SetWeekendPracticeConfig(sc.WeekendPractice)
 
 	return factory
 }

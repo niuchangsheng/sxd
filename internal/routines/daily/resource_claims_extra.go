@@ -68,6 +68,11 @@ func NewResourceClaimsExtraRoutine() scheduler.ActivityRoutine {
 				notes = append(notes, note)
 			}
 
+			// 7. 通用成就一键领奖 (Mod 649, 0 元宝)
+			if note := claimCommonAchievements(ctx, session, roleID); note != "" {
+				notes = append(notes, note)
+			}
+
 			if len(notes) > 0 {
 				scheduler.ReportCompleted(ctx, "已领取："+strings.Join(notes, "；"))
 			} else {
@@ -252,6 +257,35 @@ func claimHumanWorldBossGifts(ctx context.Context, s *client.RoleSession, roleID
 	}
 	if claimed > 0 {
 		return fmt.Sprintf("人间界Boss礼包×%d", claimed)
+	}
+	return ""
+}
+
+func claimCommonAchievements(ctx context.Context, s *client.RoleSession, roleID string) string {
+	claimed := 0
+	for group := int32(1); group <= 5; group++ {
+		resp, err := callExtra(ctx, s, protocol.BuildCommonAchievementInfoPacket(group), protocol.ActionIDCommonAchievementInfo)
+		if err != nil || resp == nil {
+			continue
+		}
+		entries, pErr := protocol.ParseCommonAchievementInfo(resp.Payload)
+		if pErr != nil || len(entries) == 0 {
+			continue
+		}
+		for _, e := range entries {
+			if e.ID <= 0 || e.State != 1 {
+				continue
+			}
+			gResp, gErr := callExtra(ctx, s, protocol.BuildCommonAchievementGainPacket(e.ID), protocol.ActionIDCommonAchievementGain)
+			if gErr == nil && gResp != nil && len(gResp.Payload) >= 1 && gResp.Payload[0] == protocol.CommonAchievementSuccess {
+				claimed++
+				slog.Info("通用成就免费奖励领取成功", "role_id", roleID, "group", group, "achievement_id", e.ID)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if claimed > 0 {
+		return fmt.Sprintf("通用成就×%d", claimed)
 	}
 	return ""
 }

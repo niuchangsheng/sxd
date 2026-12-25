@@ -31,6 +31,7 @@ import {
   applySpiritPoolConfig,
   applyThreeWorldConfig,
   applyTreasureHouseConfig,
+  applyWeekendPracticeConfig,
   extractAnniversarySignInConfig,
   extractDungeonQuestConfig,
   extractDungeonSweepConfig,
@@ -41,6 +42,7 @@ import {
   extractSpiritPoolConfig,
   extractThreeWorldConfig,
   extractTreasureHouseConfig,
+  extractWeekendPracticeConfig,
   type AnniversarySignInYamlConfig,
   type MasterPracticeYamlConfig,
   type PhantomGemLotteryYamlConfig,
@@ -49,6 +51,7 @@ import {
   type SpiritPoolYamlConfig,
   type ThreeWorldYamlConfig,
   type TreasureHouseYamlConfig,
+  type WeekendPracticeYamlConfig,
 } from '@/lib/routineYaml'
 import {
   ALL_ALLOWED_CURRENCIES,
@@ -61,7 +64,7 @@ import {
 } from '@/lib/shopYaml'
 import { activeNodeId, getClientForNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
-import type { NavTab, RoleInfo, RoleRoutineStatus, RoutineStatus, RoutineStrategyCatalog } from '@/types/api'
+import type { NavTab, RoleInfo, RolePartnerSummary, RoleRoutineStatus, RoutineStatus, RoutineStrategyCatalog } from '@/types/api'
 
 const props = defineProps<{
   routine: RoutineStatus | null
@@ -179,6 +182,82 @@ const pilCfg = ref<PilgrimageYamlConfig>({
   saintAreaMode: 'auto',
   inherited: false,
 })
+
+// weekend_practice (周末修炼) 专属配置：指定优先修炼伙伴顺序 + 兜底开关
+const wpCfg = ref<WeekendPracticeYamlConfig>({
+  partnerNames: [],
+  autoFallback: true,
+  inherited: false,
+})
+const wpPartnerInput = ref('')
+const wpRosterLoading = ref(false)
+const wpRosterError = ref('')
+const wpRosterRoleId = ref('')
+const wpRoster = ref<RolePartnerSummary[]>([])
+
+async function loadWeekendPracticeRoster(forceRefresh = false) {
+  const targetRoleId = focusedRoleId.value || props.roles[0]?.role_id || ''
+  if (!targetRoleId) {
+    wpRoster.value = []
+    wpRosterRoleId.value = ''
+    return
+  }
+  if (!forceRefresh && wpRosterRoleId.value === targetRoleId && wpRoster.value.length > 0) {
+    return
+  }
+  wpRosterLoading.value = true
+  wpRosterError.value = ''
+  try {
+    const detail = await getClientForNode(activeNodeId.value).getRoleDetail(
+      targetRoleId,
+      undefined,
+      forceRefresh,
+    )
+    const partners = (detail.partners || [])
+      .filter((p) => !p.is_main && Boolean(p.name?.trim()))
+      .slice()
+      .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    wpRoster.value = partners
+    wpRosterRoleId.value = targetRoleId
+  } catch (err) {
+    wpRosterError.value = err instanceof Error ? err.message : '拉取伙伴列表失败'
+  } finally {
+    wpRosterLoading.value = false
+  }
+}
+
+function wpPartnerLevel(name: string): number | null {
+  const found = wpRoster.value.find((p) => p.name === name)
+  return found ? found.level : null
+}
+
+function toggleWpPartner(name: string) {
+  const clean = name.trim()
+  if (!clean) return
+  const idx = wpCfg.value.partnerNames.indexOf(clean)
+  if (idx >= 0) {
+    wpCfg.value.partnerNames.splice(idx, 1)
+  } else {
+    wpCfg.value.partnerNames.push(clean)
+  }
+}
+
+function addWpCustomPartner() {
+  const clean = wpPartnerInput.value.trim()
+  if (!clean) return
+  if (!wpCfg.value.partnerNames.includes(clean)) {
+    wpCfg.value.partnerNames.push(clean)
+  }
+  wpPartnerInput.value = ''
+}
+
+function moveWpPartner(index: number, delta: number) {
+  const target = index + delta
+  const list = wpCfg.value.partnerNames
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) return
+  const [item] = list.splice(index, 1)
+  list.splice(target, 0, item)
+}
 
 // 天帝宝库奖池 + 宗师修行职业静态目录缓存（按节点缓存）
 const strategyCatalog = ref<RoutineStrategyCatalog | null>(null)
@@ -383,6 +462,9 @@ function syncFieldsFromYaml() {
     srCfg.value = extractSixRealmsConfig(rawYaml.value, sid)
   } else if (id === 'pilgrimage') {
     pilCfg.value = extractPilgrimageConfig(rawYaml.value, sid)
+  } else if (id === 'weekend_practice') {
+    wpCfg.value = extractWeekendPracticeConfig(rawYaml.value, sid)
+    void loadWeekendPracticeRoster()
   }
 }
 
@@ -404,6 +486,12 @@ async function ensureStrategyCatalog() {
 watch(activeScopeServerId, (newSid, oldSid) => {
   if (configLoaded.value && newSid !== oldSid) {
     syncFieldsFromYaml()
+  }
+})
+
+watch(focusedRoleId, (newRoleId, oldRoleId) => {
+  if (props.routine?.id === 'weekend_practice' && newRoleId !== oldRoleId) {
+    void loadWeekendPracticeRoster()
   }
 })
 
@@ -466,6 +554,8 @@ async function saveInlineConfig() {
       nextYaml = applySixRealmsConfig(rawYaml.value, sid, srCfg.value)
     } else if (props.routine.id === 'pilgrimage') {
       nextYaml = applyPilgrimageConfig(rawYaml.value, sid, pilCfg.value)
+    } else if (props.routine.id === 'weekend_practice') {
+      nextYaml = applyWeekendPracticeConfig(rawYaml.value, sid, wpCfg.value)
     }
     const client = getClientForNode(activeNodeId.value)
     const val = await client.validateConfig(nextYaml)
@@ -1075,6 +1165,181 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   v-model:pilgrimage-config="pilCfg"
                   @save="saveInlineConfig"
                 />
+              </template>
+
+              <!-- 8. 周末修炼伙伴自选配置 -->
+              <template v-else-if="routine.id === 'weekend_practice'">
+                <div class="space-y-3 text-[12px]">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                      <span class="font-medium" style="color: var(--text-primary)">
+                        优先修炼伙伴顺序
+                      </span>
+                      <span
+                        class="rounded px-1.5 py-0.5 text-[11px]"
+                        style="background: var(--bg-subtle); color: var(--text-secondary)"
+                      >
+                        {{ activeScopeServerId ? `区服 ${activeScopeServerId}` : '全局默认' }}
+                        {{ wpCfg.inherited ? ' · 继承全局' : '' }}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn-secondary !min-h-[26px] !px-2 !text-[11px]"
+                      :disabled="wpRosterLoading"
+                      @click="loadWeekendPracticeRoster(true)"
+                    >
+                      {{ wpRosterLoading ? '刷新中...' : '刷新伙伴名单' }}
+                    </button>
+                  </div>
+
+                  <!-- 已选优先队列 -->
+                  <div
+                    class="rounded-lg border p-2.5 space-y-1.5"
+                    style="border-color: var(--border); background: var(--bg-subtle)"
+                  >
+                    <div
+                      v-if="wpCfg.partnerNames.length === 0"
+                      class="text-[11px] py-1"
+                      style="color: var(--text-secondary)"
+                    >
+                      暂未指定优先伙伴，将按等级从低到高自动选择可修炼伙伴。点击下方伙伴即可加入队列。
+                    </div>
+                    <div
+                      v-for="(pname, idx) in wpCfg.partnerNames"
+                      :key="pname"
+                      class="flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5"
+                      style="border-color: var(--border); background: var(--bg-surface)"
+                    >
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span
+                          class="inline-flex h-5 min-w-[24px] items-center justify-center rounded px-1 text-[11px] font-semibold"
+                          style="background: var(--accent-soft); color: var(--accent)"
+                        >
+                          #{{ idx + 1 }}
+                        </span>
+                        <span class="truncate font-medium" style="color: var(--text-primary)">
+                          {{ pname }}
+                        </span>
+                        <span
+                          v-if="wpPartnerLevel(pname) !== null"
+                          class="text-[11px]"
+                          style="color: var(--text-secondary)"
+                        >
+                          Lv.{{ wpPartnerLevel(pname) }}
+                        </span>
+                      </div>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          class="btn-secondary !min-h-[24px] !px-1.5 !text-[11px]"
+                          :disabled="idx === 0"
+                          title="上移优先级"
+                          @click="moveWpPartner(idx, -1)"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary !min-h-[24px] !px-1.5 !text-[11px]"
+                          :disabled="idx === wpCfg.partnerNames.length - 1"
+                          title="下移优先级"
+                          @click="moveWpPartner(idx, 1)"
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary !min-h-[24px] !px-1.5 !text-[11px]"
+                          title="移出列表"
+                          @click="toggleWpPartner(pname)"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 角色伙伴快速点选 -->
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between text-[11px]" style="color: var(--text-secondary)">
+                      <span>
+                        当前伙伴列表
+                        <template v-if="wpRosterRoleId">（{{ roleDisplayName(wpRosterRoleId) }}）</template>
+                      </span>
+                      <span v-if="wpRoster.length > 0">共 {{ wpRoster.length }} 名，点击勾选/取消</span>
+                    </div>
+                    <div v-if="wpRosterError" class="text-[11px]" style="color: var(--danger)">
+                      {{ wpRosterError }}（仍可在下方手动输入伙伴名称）
+                    </div>
+                    <div v-else-if="wpRosterLoading && wpRoster.length === 0" class="text-[11px]" style="color: var(--text-secondary)">
+                      正在加载角色伙伴列表...
+                    </div>
+                    <div v-else-if="wpRoster.length > 0" class="flex flex-wrap gap-1.5 max-h-[168px] overflow-y-auto pr-1">
+                      <button
+                        v-for="p in wpRoster"
+                        :key="p.player_role_id"
+                        type="button"
+                        class="rounded-md border px-2 py-1 text-[11px] transition-colors flex items-center gap-1"
+                        :style="
+                          wpCfg.partnerNames.includes(p.name)
+                            ? 'border-color: var(--accent); background: var(--accent-soft); color: var(--accent)'
+                            : 'border-color: var(--border); background: var(--bg-surface); color: var(--text-primary)'
+                        "
+                        @click="toggleWpPartner(p.name)"
+                      >
+                        <span v-if="wpCfg.partnerNames.includes(p.name)">✓</span>
+                        <span>{{ p.name }}</span>
+                        <span class="opacity-70">Lv.{{ p.level }}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- 手动补充伙伴名称 -->
+                  <div class="flex items-center gap-2">
+                    <input
+                      v-model="wpPartnerInput"
+                      type="text"
+                      class="input flex-1 !min-h-[32px] !text-[12px]"
+                      placeholder="手动输入伙伴名称（如：飞卫、仙姑、十九妹）"
+                      @keydown.enter.prevent="addWpCustomPartner"
+                    />
+                    <button
+                      type="button"
+                      class="btn-secondary !min-h-[32px] !px-3 !text-[12px]"
+                      :disabled="!wpPartnerInput.trim()"
+                      @click="addWpCustomPartner"
+                    >
+                      添加
+                    </button>
+                  </div>
+
+                  <!-- 兜底开关 -->
+                  <label class="flex items-start gap-2 cursor-pointer select-none pt-0.5">
+                    <input
+                      v-model="wpCfg.autoFallback"
+                      type="checkbox"
+                      class="mt-0.5 accent-[var(--accent)]"
+                    />
+                    <span style="color: var(--text-secondary)">
+                      当优先名单均在修炼、不可选或为空时，自动按等级从低到高兜底选择其他伙伴（不浪费空闲修炼位）
+                    </span>
+                  </label>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span class="text-[11px]" style="color: var(--text-secondary)">
+                      收经验固定走普通领取（0 元宝，不消耗元宝加倍或解锁房间）
+                    </span>
+                    <button
+                      type="button"
+                      class="btn-primary !min-h-[34px] !text-[12px]"
+                      :disabled="configSaving"
+                      @click="saveInlineConfig"
+                    >
+                      {{ configSaving ? '保存中...' : '校验并保存修炼配置' }}
+                    </button>
+                  </div>
+                </div>
               </template>
             </div>
 

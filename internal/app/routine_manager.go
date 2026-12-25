@@ -306,6 +306,19 @@ func tier1StrategySignatures(eff config.SchedulerConfig) map[string]string {
 		boolPtrSig(eff.Pilgrimage.ForceSaintArea),
 	)
 
+	// 7. 周末修炼自选伙伴
+	var wp strings.Builder
+	wp.WriteString(boolPtrSig(eff.WeekendPractice.AutoFallback))
+	wp.WriteByte('|')
+	for _, id := range eff.WeekendPractice.PartnerRoleIDs {
+		fmt.Fprintf(&wp, "%d,", id)
+	}
+	wp.WriteByte('|')
+	for _, nm := range eff.WeekendPractice.PartnerNames {
+		wp.WriteString(strings.TrimSpace(nm))
+		wp.WriteByte(',')
+	}
+
 	return map[string]string{
 		"phantom_gem_lottery": pgl,
 		"spirit_pool":         sp,
@@ -313,6 +326,7 @@ func tier1StrategySignatures(eff config.SchedulerConfig) map[string]string {
 		"master_practice":     mp.String(),
 		"six_realms":          sr,
 		"pilgrimage":          pil,
+		"weekend_practice":    wp.String(),
 	}
 }
 

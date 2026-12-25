@@ -218,7 +218,12 @@ scheduler:
     partner_expedition: true      # 伙伴出征自动收菜、领积分箱与派遣闲置伙伴挂机 (0 元宝)
     sect_bless_land: true         # 宗门福地神树免费等级领奖 (0 元宝)
     st_ruins: true                # 仙界废墟免费探索、玉盘合成与上交领奖 (0 元宝)
-    sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)              # 仙幽猎境入口开放时免费进入
+    sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)
+    weekend_practice: true        # 周末修炼自动挂机收经验，支持自选伙伴 (硬编码 NORMAL 0 元宝)
+    my_soul_book: true            # 仙幽魂灵图鉴自动领取首捕与阶段收集奖 (0 元宝)
+    season_emperor_field: true    # 纪元仙帝秘境挂机收菜、申请修炼与榜首赐福 (0 元宝)
+    uproar_heaven: true           # 大闹天宫免费推关与宫殿领奖 (0 元宝)
+    st_pet_all_star: true         # 宠物全明星 PVE 悬赏领奖与自动派遣 (0 元宝)              # 仙幽猎境入口开放时免费进入
     soul_hunt: true                # 灵域猎妖: 按当前关卡免费挑战
     get_peach: true                # 摘仙桃: 摘取已召唤仙桃 + 铜钱/免费次数召唤 (不消耗元宝)
     pet_animal: true               # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)

@@ -48,6 +48,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
+		{ID: "weekend_practice", Name: "周末修炼自动挂机", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "周末修炼 (Mod 409) 支持自选挂机伙伴优先级，自动免费开练与免费收经验 (硬编码 NORMAL 档、0 元宝、不解锁付费房)", DefaultOn: true},
 		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 12 座可访问商店 (道缘/VIP、限购商城、云游、琳琅阁、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "shuiling_invitation", Name: "水灵邀约赠礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "水灵邀约 (Mod 676) 按配置顺序赠送指定非元宝道具提升水灵好感度（支持多道具顺延与保留线控制，达目标好感自动停手，永不消耗元宝）", DefaultOn: true},
 		{ID: "festival_messenger", Name: "节日商店领礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "节日使者/节日商店 (Mod 266) 节日期间自动免费领取节日神秘大礼包与已达标惊喜礼包（永不购买元宝折扣商品）", DefaultOn: true},
@@ -121,6 +122,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
 		{ID: "dragon_challenge", Name: "龙阵挑战每日扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "天衍龙阵挑战副本 (Mod 389) 自动消耗每日免费次数对已通关最高阶关卡一键扫荡 (严禁元宝买次数)", DefaultOn: true},
+		{ID: "uproar_heaven", Name: "大闹天宫推关领奖", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "大闹天宫 (Mod 78) 自动免费推进未通关宫殿并领取已通关宫殿奖励 (0 元宝)", DefaultOn: true},
 		{ID: "nine_regions", Name: "九空无界挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍/选择助战并挑战九空无界关卡 (不消耗元宝)", DefaultOn: true},
 
 		// 5. PVP 领域 (6)
@@ -137,6 +139,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "league_daily", Name: "神仙与纪元联赛每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 与纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
 		{ID: "era_super_sport", Name: "纪元竞技场免费挑战与点赞", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "纪元竞技场 (Mod 876) 自动给前3名免费点赞领奖并打完每日免费挑战次数 (严禁购买次数、0 元宝)", DefaultOn: true},
 		{ID: "sa_trials_claims", Name: "圣域秘境探宝领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "圣域秘境探宝 (Mod 511) 自动免费开启已解锁宝箱并领取阶段奖 (严禁元宝重置)", DefaultOn: true},
+		{ID: "season_emperor_field", Name: "纪元仙帝秘境挂机", Domain: "pvp", Schedule: scheduler.ScheduleLoop, Description: "纪元仙帝秘境 (Mod 824) 自动收取挂机收益、申请最高级开放秘境修炼与榜首免费赐福 (0 元宝)", DefaultOn: true},
 
 		// 6. Minigame 领域 (7)
 		{ID: "lucky_star", Name: "吉星高照", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "个人吉星高照摇骰子、免费逆天改运与奖励领取", DefaultOn: true},
@@ -180,6 +183,8 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "cultivation_card", Name: "神仙卡牌收藏集", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "觅寻仙踪任务、铜钱卡包商城与叩寻仙踪开包 (不消耗元宝)", DefaultOn: true},
 		{ID: "era_treasure", Name: "纪元秘藏与轮回图录", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "领取纪元秘藏/轮回图录免费奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "mystic_hunt", Name: "仙幽猎境", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日进入仙幽猎境并按未拥有>高星、优先消耗锻魂宝葫自动捕获魂灵，严格零浪费精确匹配且暂离不退场 (Module 762, 0 元宝)", DefaultOn: true},
+		{ID: "my_soul_book", Name: "仙幽魂灵图鉴领奖", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙幽魂灵图鉴 (Mod 790) 自动领取首次捕获魂灵奖励与阶段累计收集奖励，与仙幽猎境闭环联动 (0 元宝)", DefaultOn: true},
+		{ID: "st_pet_all_star", Name: "宠物全明星PVE悬赏", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙界跨服宠物全明星 PVE (Mod 289) 自动领取已完成悬赏奖并派最高品质空闲宠物做悬赏 (0 元宝)", DefaultOn: true},
 		{ID: "soul_hunt", Name: "灵域猎妖", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前关卡免费挑战，次数不足或战斗中即停止", DefaultOn: true},
 		{ID: "get_peach", Name: "摘仙桃", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "摘取已召唤仙桃并用免费/铜钱次数召唤 (不消耗元宝)", DefaultOn: true},
 		{ID: "pet_animal", Name: "叶公好龙普通培养", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日叶公好龙铜钱普通培养 (不使用元宝培养)", DefaultOn: true},
@@ -216,6 +221,7 @@ type RegistryFactory struct {
 	shuilingCfg          daily.ShuilingInvitationConfig
 	anniversarySignInCfg daily.AnniversarySignInConfig
 	threeWorldCfg        config.ThreeWorldConfig
+	weekendPracticeCfg   config.WeekendPracticeConfig
 	coinOnly             bool
 }
 
@@ -346,6 +352,11 @@ func (f *RegistryFactory) SetThreeWorldConfig(cfg config.ThreeWorldConfig) {
 	f.threeWorldCfg = cfg
 }
 
+// SetWeekendPracticeConfig 设置周末修炼自选伙伴配置。
+func (f *RegistryFactory) SetWeekendPracticeConfig(cfg config.WeekendPracticeConfig) {
+	f.weekendPracticeCfg = cfg
+}
+
 // SetShopConfig 设置通用商店自动购买配置。
 func (f *RegistryFactory) SetShopConfig(cfg daily.ShopConfig) {
 	if cfg.DictRepo == nil {
@@ -426,6 +437,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewCourtyardPetRoutine()
 	case "weekend_event":
 		return daily.NewWeekendEventRoutine()
+	case "weekend_practice":
+		return daily.NewWeekendPracticeRoutine(f.weekendPracticeCfg, f.dictRepo)
 	case "partner_practice":
 		return daily.NewPartnerPracticeRoutine()
 	case "expedition":
@@ -588,6 +601,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewSaDragonAreaRoutine()
 	case "dragon_challenge":
 		return dungeon.NewDragonChallengeRoutine()
+	case "uproar_heaven":
+		return dungeon.NewUproarHeavenRoutine()
 	case "nine_regions":
 		return dungeon.NewNineRegionsRoutine()
 
@@ -618,6 +633,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return pvp.NewEraSuperSportRoutine()
 	case "sa_trials_claims":
 		return pvp.NewSaTrialsClaimsRoutine()
+	case "season_emperor_field":
+		return pvp.NewSeasonEmperorFieldRoutine()
 
 	// 6. Minigame
 	case "lucky_star":
@@ -714,6 +731,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return social.NewSoulHuntRoutine()
 	case "mystic_hunt":
 		return minigame.NewMysticHuntRoutine()
+	case "my_soul_book":
+		return minigame.NewMySoulBookRoutine()
+	case "st_pet_all_star":
+		return minigame.NewStPetAllStarRoutine()
 	case "get_peach":
 		return minigame.NewGetPeachRoutine()
 	case "pet_animal":
