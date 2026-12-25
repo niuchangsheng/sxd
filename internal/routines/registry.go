@@ -82,6 +82,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "spirit_pool", Name: "粗铁淬炼池", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "粗铁淬炼池自动一键淬炼与收益收取 (不消耗元宝)", DefaultOn: true},
 		{ID: "refine_pot", Name: "灵霄宝殿炼宝炉", Domain: "farming", Schedule: scheduler.ScheduleCron, Description: "按材料数量 >=500 选择最大数量炼制 (不消耗元宝)", DefaultOn: true},
 		{ID: "gourd_realm", Name: "仙葫芦收益领取", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "仙葫芦活动 (Mod 220) 开放期内逐日领取累积铜钱与经验收益 (不消耗元宝)", DefaultOn: true},
+		{ID: "partner_expedition", Name: "伙伴出征挂机", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "伙伴出征 (Mod 462) 自动领取到期出征奖、累计积分宝箱，并自动派遣闲置伙伴挂机产出鸿蒙紫气/黄玉牌/境界点/星魂/兽魂碎片 (0 元宝)", DefaultOn: true},
 
 		// 3. Social 领域 (5)
 		{ID: "guild_activities", Name: "仙盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙盟铜钱捐献、神兽召唤喂养与魔神挑战", DefaultOn: true},
@@ -101,6 +102,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "npc_friendship", Name: "NPC结交", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "结交 NPC、领取任务奖励并赠送铜钱伴手礼 (不消耗元宝)", DefaultOn: true},
 		{ID: "marry_home", Name: "家园奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "领取跨服家园家具批量效果与自家小蛋糕家园奖励 (Mod 210, 免费, 非活动时间自动跳过)", DefaultOn: true},
 		{ID: "sect_monster", Name: "宗门灵兽喂养", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "经仙盟城镇会话免费喂养宗门灵兽 (type=0, 不消耗元宝)", DefaultOn: true},
+		{ID: "sect_bless_land", Name: "宗门福地免费领奖", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "经仙盟城镇会话查询宗门福地 (Mod 870) 并自动领取已达标神树免费等级奖励 (0 元宝)", DefaultOn: true},
 		{ID: "server_chat_room", Name: "全网聊天室发言", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每天在独立聊天服发一次免费表情 (不消耗元宝)", DefaultOn: true},
 
 		// 4. Dungeon 领域
@@ -134,6 +136,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "war_signup_awards", Name: "跨服与仙盟战免费报名领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "自动巡检圣盟战(开启自动报名)/仙盟战/天下第一帮派战(报名+领奖)/跨服仙界战免费报名及山海遗迹每日免费领奖 (0 元宝)", DefaultOn: true},
 		{ID: "league_daily", Name: "神仙与纪元联赛每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 与纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
 		{ID: "era_super_sport", Name: "纪元竞技场免费挑战与点赞", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "纪元竞技场 (Mod 876) 自动给前3名免费点赞领奖并打完每日免费挑战次数 (严禁购买次数、0 元宝)", DefaultOn: true},
+		{ID: "sa_trials_claims", Name: "圣域秘境探宝领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "圣域秘境探宝 (Mod 511) 自动免费开启已解锁宝箱并领取阶段奖 (严禁元宝重置)", DefaultOn: true},
 
 		// 6. Minigame 领域 (7)
 		{ID: "lucky_star", Name: "吉星高照", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "个人吉星高照摇骰子、免费逆天改运与奖励领取", DefaultOn: true},
@@ -158,6 +161,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "duobao_mountain", Name: "神秘宝藏挖掘", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日使用免费次数挖掘神秘宝藏 (Module 740, 不消耗元宝)", DefaultOn: true},
 		{ID: "phantom_gem_lottery", Name: "多宝山普通寻宝", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山海幻兽·多宝山普通寻宝，支持沧溟/玄晖/翠青/灵玉(默认灵玉)，仅消耗道源", DefaultOn: true},
 		{ID: "phantom_gem_merge", Name: "幻兽宝石安全自动合成", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仅合并背包中未镶嵌的同类低阶幻兽宝石，严格封顶 5 阶 (100% 必成功、0 铜钱、0 元宝、绝不碰已镶嵌宝石)", DefaultOn: true},
+		{ID: "st_ruins", Name: "仙界废墟探索与合成", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙界跨服仙界废墟 (Mod 189) 每日免费探索找碎片、合成玉盘并上交领奖 (纯 0 元宝)", DefaultOn: true},
 		{ID: "eudemons", Name: "幻兽经脉", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动激活幻兽经脉并维护幻兽面板 (不消耗元宝)", DefaultOn: true},
 		{ID: "partner_link", Name: "灵结", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动激活灵结 (仅消耗伙伴灵契，不消耗元宝)", DefaultOn: true},
 		{ID: "star_picture", Name: "法力星图占星", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日消耗免费次数占星 (free 用尽即停止，不消耗元宝)", DefaultOn: true},
@@ -510,6 +514,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return farming.NewSpiritPoolRoutine(f.spiritPoolCfg)
 	case "gourd_realm":
 		return farming.NewGourdRealmRoutine(f.dictRepo)
+	case "partner_expedition":
+		return farming.NewPartnerExpeditionRoutine()
 
 	// 3. Social
 	case "guild_activities":
@@ -546,6 +552,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return social.NewMarryHomeRoutine()
 	case "sect_monster":
 		return social.NewSectMonsterRoutine()
+	case "sect_bless_land":
+		return social.NewSectBlessLandRoutine()
 	case "server_chat_room":
 		return social.NewServerChatRoomRoutine(f.chatRoomCfg)
 
@@ -608,6 +616,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return pvp.NewLeagueDailyRoutine()
 	case "era_super_sport":
 		return pvp.NewEraSuperSportRoutine()
+	case "sa_trials_claims":
+		return pvp.NewSaTrialsClaimsRoutine()
 
 	// 6. Minigame
 	case "lucky_star":
@@ -664,6 +674,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return minigame.NewPhantomGemLotteryRoutine(cfg)
 	case "phantom_gem_merge":
 		return minigame.NewPhantomGemMergeRoutine()
+	case "st_ruins":
+		return minigame.NewStRuinsRoutine()
 	case "eudemons":
 		return minigame.NewEudemonsRoutine()
 	case "partner_link":

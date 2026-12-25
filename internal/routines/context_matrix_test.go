@@ -21,6 +21,8 @@ var crossSessionRoutines = map[string]bool{
 	"abyss_clash":         true,
 	"marry_home":          true,
 	"st_union_ritual":     true,
+	"war_signup_awards":   true,
+	"st_ruins":            true,
 }
 
 // TestRoutineContextBudgetMatrix 在带「上下文预算」模型的 Mock 服务端上逐个

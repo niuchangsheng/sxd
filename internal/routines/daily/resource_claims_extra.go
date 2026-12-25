@@ -58,6 +58,16 @@ func NewResourceClaimsExtraRoutine() scheduler.ActivityRoutine {
 				notes = append(notes, note)
 			}
 
+			// 5. 炼丹炉收取已炼成丹药 (Mod 647, 不消耗元宝)
+			if note := claimAlchemyStoveFree(ctx, session, roleID); note != "" {
+				notes = append(notes, note)
+			}
+
+			// 6. 人间界 Boss 礼包免费领取 (Mod 530, 0 元宝)
+			if note := claimHumanWorldBossGifts(ctx, session, roleID); note != "" {
+				notes = append(notes, note)
+			}
+
 			if len(notes) > 0 {
 				scheduler.ReportCompleted(ctx, "已领取："+strings.Join(notes, "；"))
 			} else {
@@ -200,4 +210,48 @@ func claimDaoZhengFree(ctx context.Context, s *client.RoleSession, roleID string
 		}
 	}
 	return strings.Join(parts, "、")
+}
+
+func claimAlchemyStoveFree(ctx context.Context, s *client.RoleSession, roleID string) string {
+	resp, err := callExtra(ctx, s, protocol.BuildAlchemyStovePanelPacket(), protocol.ActionIDAlchemyStovePanel)
+	if err != nil || resp == nil {
+		return ""
+	}
+	hdr, err := protocol.ParseAlchemyStoveHeader(resp.Payload)
+	if err != nil || hdr.ResultCount <= 0 {
+		return ""
+	}
+	gResp, gErr := callExtra(ctx, s, protocol.BuildAlchemyStoveGainAwardPacket(), protocol.ActionIDAlchemyStoveGainAward)
+	if gErr == nil && gResp != nil && len(gResp.Payload) >= 1 && gResp.Payload[0] == protocol.AlchemyStoveSuccess {
+		slog.Info("炼丹炉收取已炼成丹药成功", "role_id", roleID, "result_count", hdr.ResultCount)
+		return fmt.Sprintf("炼丹炉收丹×%d", hdr.ResultCount)
+	}
+	return ""
+}
+
+func claimHumanWorldBossGifts(ctx context.Context, s *client.RoleSession, roleID string) string {
+	resp, err := callExtra(ctx, s, protocol.BuildHumanWorldBossGiftInfoPacket(), protocol.ActionIDHumanWorldBossGiftInfo)
+	if err != nil || resp == nil {
+		return ""
+	}
+	gifts, err := protocol.ParseHumanWorldBossGiftInfo(resp.Payload)
+	if err != nil || len(gifts) == 0 {
+		return ""
+	}
+	claimed := 0
+	for _, g := range gifts {
+		if g.BossID <= 0 || g.GiftID <= 0 || g.State != 1 {
+			continue
+		}
+		cResp, cErr := callExtra(ctx, s, protocol.BuildHumanWorldBossGiftClaimPacket(g.BossID, g.GiftID), protocol.ActionIDHumanWorldBossGiftClaim)
+		if cErr == nil && cResp != nil && len(cResp.Payload) >= 1 && cResp.Payload[0] == protocol.HumanWorldBossSuccess {
+			claimed++
+			slog.Info("人间界Boss礼包领取成功", "role_id", roleID, "boss_id", g.BossID, "gift_id", g.GiftID)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if claimed > 0 {
+		return fmt.Sprintf("人间界Boss礼包×%d", claimed)
+	}
+	return ""
 }

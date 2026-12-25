@@ -214,7 +214,11 @@ scheduler:
     league_daily: true            # 神仙联赛与纪元联赛每日免费领奖与报名 (0 元宝)
     era_super_sport: true         # 纪元竞技场前3名点赞 + 每日免费挑战 (不买次数、0 元宝)
     dragon_challenge: true        # 天衍龙阵挑战每日免费一键扫荡 (不买次数、0 元宝)
-    resource_claims_extra: true   # 功法里程碑+好友点赞 / 天书密卷 / 伙伴雇佣 / 仙弈道争免费领奖 (0 元宝)              # 仙幽猎境入口开放时免费进入
+    resource_claims_extra: true   # 功法/天书/雇佣/仙弈道争/炼丹炉/人间界Boss礼包免费领奖 (0 元宝)
+    partner_expedition: true      # 伙伴出征自动收菜、领积分箱与派遣闲置伙伴挂机 (0 元宝)
+    sect_bless_land: true         # 宗门福地神树免费等级领奖 (0 元宝)
+    st_ruins: true                # 仙界废墟免费探索、玉盘合成与上交领奖 (0 元宝)
+    sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)              # 仙幽猎境入口开放时免费进入
     soul_hunt: true                # 灵域猎妖: 按当前关卡免费挑战
     get_peach: true                # 摘仙桃: 摘取已召唤仙桃 + 铜钱/免费次数召唤 (不消耗元宝)
     pet_animal: true               # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)
