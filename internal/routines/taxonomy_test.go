@@ -77,7 +77,16 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"cross_server_ladder": {CategoryPVP, CadenceWindow},
 		"endless_expedition":  {CategoryEra, CadencePermanent},
 		"land_contract":       {CategoryEra, CadenceDaily},
-		"soul_hunt":           {CategoryEra, CadenceWindow},
+		"soul_hunt":            {CategoryEra, CadenceWindow},
+		"treasure_free_claims": {CategoryGrowth, CadenceDaily},
+		"weekend_practice":     {CategoryHomestead, CadenceWindow},
+		"st_ruins":             {CategoryEra, CadenceDaily},
+		"sa_trials_claims":     {CategoryEra, CadenceDaily},
+		"era_super_sport":      {CategoryEra, CadenceDaily},
+		"season_emperor_field": {CategoryEra, CadenceLoop},
+		"my_soul_book":         {CategoryEvents, CadenceDaily},
+		"uproar_heaven":        {CategoryDungeon, CadenceDaily},
+		"st_pet_all_star":      {CategoryHomestead, CadenceDaily},
 	}
 	for id, exp := range want {
 		got, ok := routineTaxonomyMap[id]

@@ -71,162 +71,172 @@ scheduler:
     ticket_max_interval_seconds: 5
 
   # ── 玩法开关 ────────────────────────────────────────────────
-  # 按六大领域分组；true=启用，false=停用。未列出的玩法按默认开关执行。
+  # 按神仙道 10 大游戏功能大区 + 系统维护分组；true=启用，false=停用。未列出的玩法按默认开关执行。
   routines:
-    # 【日常 daily】签到、日常、邮件、福利、打坐
+    # 【1. 日常福利与签到】签到、小助手、邮件、在线/终结礼包、VIP俸禄与零散免费领奖
     daily_sign_in: true           # 每日签到与更新福利礼包
+    anniversary_sign_in: true     # 周年签到 (Mod 603, 支持前端可视化选定 4 档奖励开启，开启后每日自动免费签到并领累签)
     daily_quest: true             # 小助手日常活跃度与常规跑环
     mail_collect: true            # 邮件/好友信件附件一键领取
     online_gift: true             # 在线礼包 + 功能终结礼包
-    nimbus_gather: true           # 每日灵脉采集 (木葫芦 30 次免费)
     vip_welfare: true             # VIP每日免费礼包与官职俸禄
-    god_bless: true               # 跨服天神赐福
-    courtyard_pet: true           # 宠物灵符召唤 (仅 call(NORMAL), 不消耗元宝)
-    weekend_event: true           # 周末狂欢礼 + 水果机 (仅免费次数, 不消耗元宝)
-    shop: true                    # 商店自动购买 (全 11 座商店统一遍历, 按清单与 11 种非元宝货币独立组合, 永不消耗元宝)
-    void_worship: true            # 仙界虚空/大神榜膜拜 (每日免费一次)
-    sa_union_worship: true        # 圣盟膜拜面板 (仅铜钱/免费档, 不使用元宝档)
-    sa_union_tower: true          # 圣盟幻魔塔每周免费挑战 10 次 (0 元宝)
-    wangu_shenxu: true            # 万古神墟膜拜 (膜拜免费; 奖励归被膜拜榜一)
-    sa_world_tower: true          # 全网幻魔塔 (免费挑战, 不买次数)
-    tower_room: true              # 全服伏魔塔房间 (创建→解除封印→进入战斗, 不耗元宝)
-    devil_expedition: true        # 魔界远征单人挑战 (双生/魔神/隐仙, 材料达上限不触发, 不买宝箱)
-    device_bind_reward: true      # 手机绑定首绑/月度奖励
-    town_practice: true           # 城镇打坐离线经验结算
-    partner_practice: true        # 幻境修炼开始/结算 (免费)
-    expedition: true              # 仙界远征任务派遣 (免费)
-    fairyland_dispatch: true      # 宠物仙域游历 (免费)
-    three_world: true             # 三界/人界修炼 (免费)
-    destiny_sword: true           # 飞剑剑意淬炼
     daily_gifts: true             # 每日俸禄/灵石/PC微端礼包
-    saint_practice: true          # 圣域免费修炼房
-    dragonball_offer: true        # 神龙普通上供 (铜钱)
-    fate_hunt: true               # 免费猎命 + 命宫碎片兑换
-    children_daily: false         # 孩子功能: 按用户要求关闭
-    children_practice: true       # 孩子修行每日炼体 5 次 (仅培养金，0 元宝)
-    rebirth_land: true             # 轮回净地免费挂机奖励 (不消耗元宝)
-    era_rebirth_attr_gift: true    # 修真境界礼包时间道具 (851/4→851/5)
-    xiuzhen_realm_award: true     # 修真境界一键礼包
-    levitate_perfusion: true       # 飞升页面伙伴灌注经验 (357/1, 不耗元宝)
+    god_bless: true               # 跨服天神赐福
+    device_bind_reward: true      # 手机绑定首绑/月度奖励
     activity_report: true         # 每日活跃度汇总 (只读)
-    tactics_water: true           # 兵法圣水购买 (铜钱，不消耗元宝)
-    partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
-    xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
-    sky_palace_break: true        # 通天道场突破境界 (Mod 646, 修为满消耗鸿蒙紫气自动突破，失败按冷却重试，不渡劫、不耗元宝)
-    memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
-    shuiling_invitation: true # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
-    festival_messenger: true # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
-    anniversary_sign_in: true # 周年签到 (Mod 603, 支持前端可视化选定 4 档奖励开启，开启后每日自动免费签到并领累签)
-    cross_keepalive: true         # 跨服辅助常驻保活
+    resource_claims_extra: true   # 功法/天书/雇佣/仙弈道争/炼丹炉/人间界Boss礼包免费领奖 (0 元宝)
 
-    # 【农场 farming】药园、取经、矿山、淬炼、仙葫芦
+    # 【2. 商店与资源采买】12 座统一商店按清单与货币策略自动采买 (0 元宝)
+    shop: true                    # 商店自动购买 (全 11 座商店统一遍历, 按清单与 11 种非元宝货币独立组合, 永不消耗元宝)
+
+    # 【3. 主线与经典副本】推图、扫荡、六道、爬塔、生肖、宗师、百炼、龙阵与大闹天宫
+    dungeon: true                 # 剧情推图 + 精英副本扫荡
+    dungeon_sweep: true           # 精英副本扫荡 (仅消耗自然体力，不消耗元宝)
+    six_realms: true              # 六道轮回爬塔与灵件处理
+    demon_tower: true             # 伏魔锁妖塔挑战
+    tower_room: true              # 全服伏魔塔房间 (创建→解除封印→进入战斗, 不耗元宝)
+    sa_world_tower: true          # 全网幻魔塔 (免费挑战, 不买次数)
+    zodiac_challenge: true        # 生肖挑战与金油炼化
+    spirit_trial: true            # 精灵试炼扫荡
+    qimen_dunjia: true            # 奇门遁甲一/二试炼挑战与普通修炼突破
+    beelzebub_trials: true        # 魔王试炼与道行奖励
+    fushi_pve: true               # 符灵秘境主线/支线自动逐波通关 (零体力, 零元宝)
+    sa_dragon_area: true          # 圣域无尽龙域/龙域战场 (免费一键扫荡 + 逐层挑战，不消耗元宝)
+    nine_regions: true            # 九空无界: 自动建队/助战并挑战当前关卡 (不消耗元宝)
+    master_practice: true         # 宗师修行 (神器绝技切换职业)
+    bailian: true                 # 百炼乾坤一/二一键挑战 (免费)
+    wuxing_tiangong: true         # 五行天宫 一键挑战，失败即结束本轮
+    dragon_challenge: true        # 天衍龙阵挑战每日免费一键扫荡 (不买次数、0 元宝)
+    uproar_heaven: true           # 大闹天宫免费推关与宫殿领奖 (0 元宝)
+
+    # 【4. 家园与资源挂机】药园、取经、矿山、淬炼、修炼房/周末修炼、出征、宠物与孩子
     herb_garden: true             # 药园播种/施肥/除草/采摘
     pilgrimage: true              # 西天取经护送与打劫
     crystal_mine: true            # 仙界矿山开采与守护
     spirit_pool: true             # 粗铁淬炼池自动一键淬炼与收益收取
     refine_pot: true              # 灵霄宝殿炼宝炉 (材料>=500, 不消耗元宝)
-    gourd_realm: true             # 仙葫芦收益领取 (Mod 220 活动开放期)
+    training_room: true           # 仙界练功房挂机收益
+    partner_practice: true        # 幻境修炼开始/结算 (免费)
+    three_world: true             # 三界/人界修炼 (免费)
+    saint_practice: true          # 圣域免费修炼房
+    expedition: true              # 仙界远征任务派遣 (免费)
+    fairyland_dispatch: true      # 宠物仙域游历 (免费)
+    courtyard_pet: true           # 宠物灵符召唤 (仅 call(NORMAL), 不消耗元宝)
+    marry_home: true              # 跨服家园家具批量效果 + 小蛋糕家园奖励 (Mod 210, 免费)
+    children_daily: false         # 孩子功能: 按用户要求关闭
+    children_practice: true       # 孩子修行每日炼体 5 次 (仅培养金，0 元宝)
+    partner_expedition: true      # 伙伴出征自动收菜、领积分箱与派遣闲置伙伴挂机 (0 元宝)
+    weekend_practice: true        # 周末修炼自动挂机收经验，支持自选伙伴 (硬编码 NORMAL 0 元宝)
+    st_pet_all_star: true         # 宠物全明星 PVE 悬赏领奖与自动派遣 (0 元宝)
 
-    # 【社交 social】仙盟、圣盟、家园、好友、帮派
+    # 【5. 角色与伙伴养成】打坐、灵脉、飞剑、神龙、猎命、钓鱼、灵结、神兵、悟法与水灵
+    town_practice: true           # 城镇打坐离线经验结算
+    nimbus_gather: true           # 每日灵脉采集 (木葫芦 30 次免费)
+    destiny_sword: true           # 飞剑剑意淬炼
+    dragonball_offer: true        # 神龙普通上供 (铜钱)
+    fate_hunt: true               # 免费猎命 + 命宫碎片兑换
+    fishing: true                 # 自动钓鱼与命格融合
+    levitate_perfusion: true      # 飞升页面伙伴灌注经验 (357/1, 不耗元宝)
+    partner_link: true            # 灵结激活
+    partner_link_box: true        # 缘魂宝箱购买 (道缘/铜钱，不消耗元宝)
+    tactics_water: true           # 兵法圣水购买 (铜钱，不消耗元宝)
+    star_picture: true            # 法力星图: 仅 has_divination=0 且 free>0 时占星一次, 不循环不买次数
+    faxiang_trial: true           # 法相造物佛手领奖+道缘炼化 / 守护魔兽免费挑战 (不消耗元宝)
+    get_peach: true               # 摘仙桃: 摘取已召唤仙桃 + 铜钱/免费次数召唤 (不消耗元宝)
+    pet_animal: true              # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)
+    find_beast: true              # 寻找异兽免费次数
+    shuiling_invitation: true     # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
+    treasure_free_claims: true    # 神兵祝福免费档 + 先天至宝灵根积分免费奖（严禁元宝购买）
+    wufa_field: true              # 悟法领域感悟
+    lingdao_practice: true        # 悟法领域战令免费领奖 (Mod 711, 原灵道初解)
+    xiuzhen_realm_award: true     # 修真境界一键礼包
+    memory_zone: true             # 回忆之境 (每日免费一次，优先魔神专区第一个未拥有伙伴，不消耗元宝)
+    forbidden_book: true          # 禁地之书 (免费优先)
+
+    # 【6. 仙盟与社交】仙盟/圣盟/帮派活动、宗门福地、好友、NPC 结交与膜拜
     guild_activities: true        # 仙盟主页/福利/膜拜
-    friendship: true              # 好友来信附件自动领取 (Mod 684)
-    fame_blessing: true           # 拜关公免费白檀香上香 (Mod 41)
-    jieyuan_box: true             # 结缘宝箱批量开启
+    st_union_ritual: true         # 仙盟上香(铜钱档)+魔神挑战(不买券)
+    sa_union_worship: true        # 圣盟膜拜面板 (仅铜钱/免费档, 不使用元宝档)
+    sa_union_tower: true          # 圣盟幻魔塔每周免费挑战 10 次 (0 元宝)
+    sect_monster: true            # 宗门灵兽免费喂养 (仙盟城镇会话)
     faction_blessing: true        # 帮派祭神上香 (免费白檀香)
     faction_lucky_wheel: true     # 帮派转盘 (青龙令)
-    collection_booklets: true     # 神仙收藏册声望奖励
+    faction_lucky_star: true      # 帮派吉星高照
+    friendship: true              # 好友来信附件自动领取 (Mod 684)
     npc_friendship: true          # NPC结交与铜钱伴手礼
-    marry_home: true              # 跨服家园家具批量效果 + 小蛋糕家园奖励 (Mod 210, 免费)
-    sect_monster: true            # 宗门灵兽免费喂养 (仙盟城镇会话)
+    collection_booklets: true     # 神仙收藏册声望奖励
+    jieyuan_box: true             # 结缘宝箱批量开启
+    fame_blessing: true           # 拜关公免费白檀香上香 (Mod 41)
+    void_worship: true            # 仙界虚空/大神榜膜拜 (每日免费一次)
+    wangu_shenxu: true            # 万古神墟膜拜 (膜拜免费; 奖励归被膜拜榜一)
     server_chat_room: true        # 全网聊天室每天发一次表情 (独立聊天服, 免费)
+    sect_bless_land: true         # 宗门福地神树免费等级领奖 (0 元宝)
 
-    # 【副本 dungeon】推图、扫荡、爬塔、练功房、试炼
-    dungeon: true                 # 剧情推图 + 精英副本扫荡
-    dungeon_sweep: true           # 精英副本扫荡 (仅消耗自然体力，不消耗元宝)
-    bag_cleanup: true             # 背包清理 (仅出售装备制作卷，保护丹药卷与元宝道具)
-    six_realms: true              # 六道轮回爬塔与灵件处理
-    demon_tower: true             # 伏魔锁妖塔挑战
-    era_demon_tower: true         # 纪元锁妖塔自动首通爬塔 (不买挑战券, 不耗元宝)
-    fushi_pve: true               # 符灵秘境主线/支线自动逐波通关 (零体力, 零元宝)
-    training_room: true           # 仙界练功房挂机收益
-    zodiac_challenge: true        # 生肖挑战与金油炼化
-    spirit_trial: true            # 精灵试炼扫荡
-    qimen_dunjia: true            # 奇门遁甲一/二试炼挑战与普通修炼突破
-    beelzebub_trials: true        # 魔王试炼与道行奖励
+    # 【7. 山海界与通天】通天塔、通天道场、山海幻兽、多宝山与幻兽宝石安全合成
     tong_tian_tower: true         # 通天塔逐层挑战/突破
-    sa_dragon_area: true          # 圣域无尽龙域/龙域战场 (免费一键扫荡 + 逐层挑战，不消耗元宝)
-    nine_regions: true            # 九空无界: 自动建队/助战并挑战当前关卡 (不消耗元宝)
+    xiudan: true                  # 服用修为丹 (背包已有道具，不消耗元宝)
+    sky_palace_break: true        # 通天道场突破境界 (Mod 646, 修为满消耗鸿蒙紫气自动突破，失败按冷却重试，不渡劫、不耗元宝)
+    phantom_gem_merge: true       # 幻兽宝石安全自动合成（仅闲置同类宝石，硬顶 5 阶 100% 成功，0 元宝 0 铜钱）
+    huanshou_invade: true         # 山海幻兽入侵
+    eudemons: true                # 幻兽经脉激活
+    phantom_gem_lottery: true     # 山海幻兽·多宝山普通寻宝 (消耗道源，默认灵玉宝山，不消耗元宝)
+    duobao_mountain: true         # 神秘宝藏免费挖掘 (Mod 740)
 
-    # 【竞技 pvp】竞技场、阵营、Boss、天梯
+    # 【8. 纪元与秘境】山河纪元全系列、纪元竞技/仙帝秘境、无尽洞天、灵契、仙界废墟与圣域探宝
+    era_demon_tower: true         # 纪元锁妖塔自动首通爬塔 (不买挑战券, 不耗元宝)
+    era_yanjie: true              # 纪元湮劫每日一关战斗 (免费)
+    wuliang_jiehai: true          # 无量劫海(归墟)逐关挑战 (不消耗元宝)
+    era_creation: true            # 纪元造化秘境探索+挑战 (免费)
+    era_treasure: true            # 纪元秘藏/轮回图录奖励 (免费)
+    era_lunhui_album: true        # 纪元秘藏·轮回图录任务奖励领取
+    rebirth_land: true            # 轮回净地免费挂机奖励 (不消耗元宝)
+    era_rebirth_attr_gift: true   # 修真境界礼包时间道具 (851/4→851/5)
+    endless_expedition: true      # 无尽洞天按层挑战 (不买通行证/奖励)
+    land_contract: true           # 灵契之地每日 5 次挑战 (不买次数)
+    soul_hunt: true               # 灵域猎妖: 按当前关卡免费挑战
+    era_super_sport: true         # 纪元竞技场前3名点赞 + 每日免费挑战 (不买次数、0 元宝)
+    season_emperor_field: true    # 纪元仙帝秘境挂机收菜、申请修炼与榜首赐福 (0 元宝)
+    st_ruins: true                # 仙界废墟免费探索、玉盘合成与上交领奖 (0 元宝)
+    sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)
+
+    # 【9. 竞技与跨服战】本服/仙界/圣域竞技、跨服天梯、神魔大战、仙盟/跨服战报名、联赛与世界BOSS
     arena: true                   # 本服竞技场
     celestial_arena: true         # 仙界竞技场
     holy_arena: true              # 圣域竞技场 (免费席位)
     sa_super_sport: true          # 圣域竞技场 (免费挑战)
-    abyss_clash: true             # 界渊之战 (免费挑战)
+    cross_server_ladder: true     # 跨服天梯排位
     gods_and_demons: true         # 神魔大战阵营参战
     caravan_hijack: true          # 阵营劫镖拦截
     world_boss: true              # 世界Boss准点参战
-    cross_server_ladder: true     # 跨服天梯排位
+    abyss_clash: true             # 界渊之战 (免费挑战)
+    war_signup_awards: true       # 圣盟战/仙盟战/天下第一帮派战/跨服仙界战免费报名 + 山海遗迹每日领奖
+    league_daily: true            # 神仙联赛与纪元联赛每日免费领奖与报名 (0 元宝)
 
-    # 【小游戏 minigame】摇奖、答题、钓鱼、免费福利
+    # 【10. 限时活动与趣味】吉星高照、仙旅、金榜、卡牌、天帝宝库、仙幽猎境/图鉴与节日狂欢
     lucky_star: true              # 个人吉星高照 (免费改运)
-    faction_lucky_star: true      # 帮派吉星高照
     travel_event: true            # 仙旅奇缘事件抉择
     imperial_exam: true           # 金榜题名智能答题
     partner_guess: true           # 伙伴猜猜看
-    fishing: true                 # 自动钓鱼与命格融合
     scratch_card: true            # 幸运刮刮卡免费次数
     ask_fairy: true               # 每日问灵 (优先元宝)
     golden_touch_stone: true      # 点金石
-    forbidden_book: true          # 禁地之书 (免费优先)
-    ice_cave: true                # 一键冰窟探险
-    lingdao_practice: true        # 悟法领域战令免费领奖 (Mod 711, 原灵道初解)
-    huanshou_invade: true         # 山海幻兽入侵
-    wufa_field: true              # 悟法领域感悟
-    master_practice: true         # 宗师修行 (神器绝技切换职业)
-    treasure_house: true          # 天帝宝库自选大奖
     find_immortal: true           # 喜从天降 (免费龙鱼令)
     five_blessings: true          # 五福临门免费祈福
-    find_beast: true              # 寻找异兽免费次数
-    duobao_mountain: true         # 神秘宝藏免费挖掘 (Mod 740)
-    phantom_gem_lottery: true     # 山海幻兽·多宝山普通寻宝 (消耗道源，默认灵玉宝山，不消耗元宝)
-    eudemons: true                # 幻兽经脉激活
-    partner_link: true            # 灵结激活
-    star_picture: true            # 法力星图: 仅 has_divination=0 且 free>0 时占星一次, 不循环不买次数
-    bailian: true                 # 百炼乾坤一/二一键挑战 (免费)
-    era_creation: true            # 纪元造化秘境探索+挑战 (免费)
-    endless_expedition: true      # 无尽洞天按层挑战 (不买通行证/奖励)
-    era_lunhui_album: true        # 纪元秘藏·轮回图录任务奖励领取
-    st_union_ritual: true         # 仙盟上香(铜钱档)+魔神挑战(不买券)
-    land_contract: true           # 灵契之地每日 5 次挑战 (不买次数)
-    wuliang_jiehai: true          # 无量劫海(归墟)逐关挑战 (不消耗元宝)
-    endless_box: true             # 无尽宝箱 (仅宝箱狂欢周触发, 不买箱子)
+    treasure_house: true          # 天帝宝库自选大奖
     cultivation_card: true        # 神仙卡牌收藏集 (仅铜钱商城, 不消耗元宝)
-    faxiang_trial: true           # 法相造物佛手领奖+道缘炼化 / 守护魔兽免费挑战 (不消耗元宝)
-    wuxing_tiangong: true         # 五行天宫 一键挑战，失败即结束本轮
+    ice_cave: true                # 一键冰窟探险
+    gourd_realm: true             # 仙葫芦收益领取 (Mod 220 活动开放期)
+    weekend_event: true           # 周末狂欢礼 + 水果机 (仅免费次数, 不消耗元宝)
+    festival_messenger: true      # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
+    devil_expedition: true        # 魔界远征单人挑战 (双生/魔神/隐仙, 材料达上限不触发, 不买宝箱)
+    endless_box: true             # 无尽宝箱 (仅宝箱狂欢周触发, 不买箱子)
     fortune_box: true             # 奇缘宝藏 (免费开箱)
-    era_yanjie: true               # 纪元湮劫每日一关战斗 (免费)
-    era_treasure: true            # 纪元秘藏/轮回图录奖励 (免费)
-    mystic_hunt: true
-    phantom_gem_merge: true       # 幻兽宝石安全自动合成（仅闲置同类宝石，硬顶 5 阶 100% 成功，0 元宝 0 铜钱）
-    treasure_free_claims: true    # 神兵祝福免费档 + 先天至宝灵根积分免费奖（严禁元宝购买）
-    war_signup_awards: true       # 圣盟战/仙盟战/天下第一帮派战/跨服仙界战免费报名 + 山海遗迹每日领奖
-    league_daily: true            # 神仙联赛与纪元联赛每日免费领奖与报名 (0 元宝)
-    era_super_sport: true         # 纪元竞技场前3名点赞 + 每日免费挑战 (不买次数、0 元宝)
-    dragon_challenge: true        # 天衍龙阵挑战每日免费一键扫荡 (不买次数、0 元宝)
-    resource_claims_extra: true   # 功法/天书/雇佣/仙弈道争/炼丹炉/人间界Boss礼包免费领奖 (0 元宝)
-    partner_expedition: true      # 伙伴出征自动收菜、领积分箱与派遣闲置伙伴挂机 (0 元宝)
-    sect_bless_land: true         # 宗门福地神树免费等级领奖 (0 元宝)
-    st_ruins: true                # 仙界废墟免费探索、玉盘合成与上交领奖 (0 元宝)
-    sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)
-    weekend_practice: true        # 周末修炼自动挂机收经验，支持自选伙伴 (硬编码 NORMAL 0 元宝)
+    mystic_hunt: true             # 仙幽猎境入口开放时免费进入，按最优葫芦零浪费捕获魂灵
     my_soul_book: true            # 仙幽魂灵图鉴自动领取首捕与阶段收集奖 (0 元宝)
-    season_emperor_field: true    # 纪元仙帝秘境挂机收菜、申请修炼与榜首赐福 (0 元宝)
-    uproar_heaven: true           # 大闹天宫免费推关与宫殿领奖 (0 元宝)
-    st_pet_all_star: true         # 宠物全明星 PVE 悬赏领奖与自动派遣 (0 元宝)              # 仙幽猎境入口开放时免费进入
-    soul_hunt: true                # 灵域猎妖: 按当前关卡免费挑战
-    get_peach: true                # 摘仙桃: 摘取已召唤仙桃 + 铜钱/免费次数召唤 (不消耗元宝)
-    pet_animal: true               # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)
+
+    # 【11. 系统维护与保活】跨服辅助连接保活与背包紧缺自动腾格
+    cross_keepalive: true         # 跨服辅助常驻保活
+    bag_cleanup: true             # 背包清理 (仅出售装备制作卷，保护丹药卷与元宝道具)
 
   # ── 副本 / 挑战策略 ─────────────────────────────────────────
   dungeon:

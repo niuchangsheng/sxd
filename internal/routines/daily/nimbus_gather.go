@@ -100,6 +100,10 @@ func NewNimbusGatherRoutine() scheduler.ActivityRoutine {
 			if info.Remain <= 0 {
 				slog.Info("灵脉今日采集次数已用尽，等待次日重置",
 					"role_id", session.RoleID(), "nimbus", info.Nimbus)
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusCompleted,
+					Summary:    fmt.Sprintf("今日木葫芦采集次数已用尽，当前灵气 %d", info.Nimbus),
+				})
 				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()),
 					"灵脉今日采集次数已用尽")
 			}
@@ -112,6 +116,8 @@ func NewNimbusGatherRoutine() scheduler.ActivityRoutine {
 
 			// 3. 逐次采集木葫芦，直到可用次数耗尽或达到本轮上限。
 			gathered := 0
+			totalGain := int32(0)
+			curNimbus := info.Nimbus
 			for i := 0; i < int(info.Remain) && i < maxNimbusGatherPerRound; i++ {
 				if ctx.Err() != nil {
 					return nil
@@ -162,15 +168,23 @@ func NewNimbusGatherRoutine() scheduler.ActivityRoutine {
 				}
 				scheduler.ResetSilentDropsCtx(ctx, session, routineID)
 				gathered++
+				totalGain += res.GetNimbus
+				curNimbus = res.Nimbus
 				slog.Info("灵脉采集成功", "role_id", session.RoleID(),
-					"gathered", gathered, "gain", res.Gain, "remain", res.Remain)
+					"gathered", gathered, "get_nimbus", res.GetNimbus, "nimbus", res.Nimbus,
+					"is_lucky", res.IsLucky, "remain", res.Remain)
 				if res.Remain <= 0 {
 					slog.Info("灵脉今日采集次数已用尽", "role_id", session.RoleID(),
-						"gathered", gathered, "nimbus", info.Nimbus)
+						"gathered", gathered, "total_gain", totalGain, "nimbus", curNimbus)
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusCompleted,
+						Summary:    fmt.Sprintf("今日木葫芦全部采完（本轮 %d 次，+%d 灵气，当前灵气 %d）", gathered, totalGain, curNimbus),
+					})
 					return nil
 				}
 			}
-			slog.Info("灵脉采集本轮完成", "role_id", session.RoleID(), "gathered", gathered)
+			slog.Info("灵脉采集本轮完成", "role_id", session.RoleID(),
+				"gathered", gathered, "total_gain", totalGain, "nimbus", curNimbus)
 			return nil
 		},
 	)

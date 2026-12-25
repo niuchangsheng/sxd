@@ -26,13 +26,18 @@ func nimbusInfoPayload(t *testing.T, remain int16) []byte {
 }
 
 func nimbusGatherPayload(result int32, remain int16) []byte {
+	// 对齐官方 20 字节布局：UByte result, Int32 nimbus(故意 >=256 防止 Int32 错位回归),
+	// Int32 getNimbus, Byte isLucky, Int16 crit, Int16 commonTimes, Int16 ingotTimes, Int16 needIngot, Int16 totalCount。
 	w := protocol.NewWriter()
-	w.WriteInt32(result)
-	w.WriteInt32(0)
-	w.WriteInt32(0)
+	w.WriteUint8(uint8(result))
+	w.WriteInt32(491)
+	w.WriteInt32(2)
+	w.WriteUint8(0)
+	w.WriteInt16(1)
 	w.WriteInt16(remain)
 	w.WriteInt16(5)
-	w.WriteInt32(0)
+	w.WriteInt16(10)
+	w.WriteInt16(2122)
 	return w.Bytes()
 }
 
