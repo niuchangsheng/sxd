@@ -20,12 +20,15 @@ export interface RoleAssets {
   ingots: number
   health?: number
   max_health?: number
+  detail_health?: number
   stamina: number
   max_stamina: number
   extra_stamina?: number
   experience: number
   max_experience: number
   bag_capacity?: number
+  bag_used?: number
+  bag_total?: number
   town_id: number
   town_map_id?: number
   town_name?: string

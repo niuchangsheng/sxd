@@ -19,10 +19,11 @@ type managedSession struct {
 // SessionManager 统一管理所有角色会话的运行时观测、重连与网络切换通知。
 // 实现 web.RoleProvider 与 web.RoleController 接口。
 type SessionManager struct {
-	mu      sync.RWMutex
-	entries  []*managedSession
-	byID     map[string]*managedSession
-	dictRepo dictionary.Repository
+	mu             sync.RWMutex
+	entries        []*managedSession
+	byID           map[string]*managedSession
+	dictRepo       dictionary.Repository
+	detailHealthFn func(roleID string) int64
 }
 
 // NewSessionManager 创建角色会话管理器。
@@ -49,6 +50,13 @@ func (m *SessionManager) Add(sess *client.RoleSession, info web.RoleInfo, autoLo
 func (m *SessionManager) SetDictionary(repo dictionary.Repository) {
 	m.mu.Lock()
 	m.dictRepo = repo
+	m.mu.Unlock()
+}
+
+// SetDetailHealthLookup 注入主角详细属性真实生命值只读查询器（供全局总览展示）。
+func (m *SessionManager) SetDetailHealthLookup(fn func(roleID string) int64) {
+	m.mu.Lock()
+	m.detailHealthFn = fn
 	m.mu.Unlock()
 }
 
@@ -119,6 +127,10 @@ func (m *SessionManager) ListRoles() []web.RoleInfo {
 						townName = ml.GetMapName(ps.TownID)
 					}
 				}
+				var detailHealth int64
+				if m.detailHealthFn != nil {
+					detailHealth = m.detailHealthFn(r.RoleID)
+				}
 				r.Assets = &web.RoleAssets{
 					PlayerID:      ps.PlayerID,
 					Level:         ps.Level,
@@ -127,12 +139,15 @@ func (m *SessionManager) ListRoles() []web.RoleInfo {
 					Ingots:        ps.Ingots,
 					Health:        ps.Health,
 					MaxHealth:     ps.MaxHealth,
+					DetailHealth:  detailHealth,
 					Stamina:       ps.Stamina,
 					MaxStamina:    ps.MaxStamina,
 					ExtraStamina:  ps.ExtraStamina,
 					Experience:    ps.Experience,
 					MaxExperience: ps.MaxExperience,
 					BagCapacity:   ps.BagCapacity,
+					BagUsed:       ps.BagUsed,
+					BagTotal:      ps.BagTotal,
 					TownID:        ps.TownID,
 					TownMapID:     ps.TownMapID,
 					TownName:      townName,

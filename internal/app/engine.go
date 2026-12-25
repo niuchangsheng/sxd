@@ -78,8 +78,8 @@ type Engine struct {
 	dispatcher        *scheduler.Dispatcher
 	routineStateStore *scheduler.DailyStateStore
 	routineMgr        *RoutineManager
-	cfgCtrl    *ConfigController
-	webServer  *web.Server
+	cfgCtrl           *ConfigController
+	webServer         *web.Server
 }
 
 // NewEngine 创建尚未启动的引擎实例。
@@ -259,7 +259,9 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	sessionMgr.SetDictionary(dictRepo)
 	webServer.SetRoleController(sessionMgr)
 	webServer.SetBagController(NewBagController(sessionMgr, dictRepo))
-	webServer.SetRoleInspector(NewRoleDetailControllerWithCache(sessionMgr, dictRepo, paths.RuntimeFile(roleInspectorCacheFileName(nodeName)), DefaultRoleInspectorCacheTTL))
+	detailCtrl := NewRoleDetailControllerWithCache(sessionMgr, dictRepo, paths.RuntimeFile(roleInspectorCacheFileName(nodeName)), DefaultRoleInspectorCacheTTL)
+	sessionMgr.SetDetailHealthLookup(detailCtrl.CachedMainRoleHealth)
+	webServer.SetRoleInspector(detailCtrl)
 	webServer.SetShopCatalog(NewShopCatalog(dictRepo))
 	webServer.SetStrategyCatalog(NewStrategyCatalog(dictRepo))
 

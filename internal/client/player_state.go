@@ -27,6 +27,8 @@ type PlayerState struct {
 	MaxHealth    int64 `json:"max_health"`
 	StateSource  int64 `json:"state_source"`
 	BagCapacity  int   `json:"bag_capacity"`
+	BagUsed      int   `json:"bag_used"`
+	BagTotal     int   `json:"bag_total"`
 	TownID       int   `json:"town_id"`
 	// TownMapID 角色当前所在城镇地图编号 (Mod_Town_Base.enter_town 入参)。
 	TownMapID        int               `json:"town_map_id"`
@@ -306,6 +308,13 @@ func (s *RoleSession) applyPlayerUpdateData(payload []byte) {
 		case protocol.PlayerPropPackEmptyNum2026:
 			if u.Value >= 0 && u.Value <= 100_000 {
 				s.playerState.BagCapacity = int(u.Value)
+				if s.playerState.BagTotal > 0 {
+					used := s.playerState.BagTotal - s.playerState.BagCapacity
+					if used < 0 {
+						used = 0
+					}
+					s.playerState.BagUsed = used
+				}
 			}
 		case protocol.PlayerPropOnlineGiftTime:
 			if u.Value >= 0 {
@@ -383,6 +392,13 @@ func (s *RoleSession) applyLegacyPlayerProp(u protocol.PlayerPropUpdate) {
 	case protocol.PlayerPropPackEmptyNum:
 		if u.Value >= 0 && u.Value <= 100_000 {
 			s.playerState.BagCapacity = int(u.Value)
+			if s.playerState.BagTotal > 0 {
+				used := s.playerState.BagTotal - s.playerState.BagCapacity
+				if used < 0 {
+					used = 0
+				}
+				s.playerState.BagUsed = used
+			}
 		}
 	}
 }

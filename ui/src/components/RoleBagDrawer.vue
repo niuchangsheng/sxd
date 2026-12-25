@@ -399,9 +399,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
                 <div class="text-[11px]" style="color: var(--text-muted)">生命值</div>
                 <div class="mt-0.5 font-mono-num font-medium truncate" style="color: var(--text-primary)">
                   {{
-                    role.assets.max_health
-                      ? `${formatCoins(role.assets.health || 0)} / ${formatCoins(role.assets.max_health)}`
-                      : '—'
+                    role.assets.detail_health
+                      ? formatCoins(role.assets.detail_health)
+                      : role.assets.max_health
+                        ? formatCoins(role.assets.max_health)
+                        : '—'
                   }}
                 </div>
               </div>
@@ -425,10 +427,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
                 <div class="mt-0.5 font-mono-num font-medium" style="color: var(--text-primary)">
                   {{
                     bag
-                      ? `${bag.pack_used}/${bag.pack_capacity} (空 ${bag.pack_free})`
-                      : role.assets.bag_capacity
-                        ? `余 ${role.assets.bag_capacity} 格`
-                        : '加载中...'
+                      ? `${bag.pack_used}/${bag.pack_capacity} (余 ${bag.pack_free})`
+                      : role.assets.bag_total
+                        ? `${role.assets.bag_used ?? Math.max(0, role.assets.bag_total - (role.assets.bag_capacity ?? 0))}/${role.assets.bag_total} (余 ${role.assets.bag_capacity ?? 0})`
+                        : role.assets.bag_capacity !== undefined
+                          ? `余 ${role.assets.bag_capacity} 格`
+                          : '加载中...'
                   }}
                 </div>
               </div>

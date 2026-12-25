@@ -762,6 +762,21 @@ func (s *RoleSession) callInternal(ctx context.Context, req *protocol.Packet, re
 			return nil, ErrConnectionLost
 		}
 		s.governor.noteSuccess(routineID(ctx))
+		if p.ActionID == protocol.ActionIDItemGetPackList {
+			if pack, pErr := protocol.ParsePackItemListResponse(p.Payload); pErr == nil && pack != nil && pack.PackCapacity > 0 {
+				total := int(pack.PackCapacity)
+				used := len(pack.PackItems)
+				free := total - used
+				if free < 0 {
+					free = 0
+				}
+				s.UpdatePlayerState(func(ps *PlayerState) {
+					ps.BagTotal = total
+					ps.BagUsed = used
+					ps.BagCapacity = free
+				})
+			}
+		}
 		return p, nil
 	}
 }

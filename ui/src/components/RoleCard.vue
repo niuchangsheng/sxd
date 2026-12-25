@@ -247,8 +247,18 @@ const ingotDeltaTone = computed(() => {
       >
         <div class="min-w-0">
           <span style="color: var(--text-muted)">生命</span>
-          <div class="font-mono-num font-medium truncate" style="color: var(--text-primary)">
-            {{ role.assets.max_health ? `${formatCoins(role.assets.health || 0)}/${formatCoins(role.assets.max_health)}` : '—' }}
+          <div
+            class="font-mono-num font-medium truncate"
+            style="color: var(--text-primary)"
+            :title="role.assets.detail_health ? role.assets.detail_health.toLocaleString('zh-CN') : role.assets.max_health ? role.assets.max_health.toLocaleString('zh-CN') : ''"
+          >
+            {{
+              role.assets.detail_health
+                ? formatCoins(role.assets.detail_health)
+                : role.assets.max_health
+                  ? formatCoins(role.assets.max_health)
+                  : '—'
+            }}
           </div>
         </div>
         <div class="min-w-0">
@@ -264,9 +274,18 @@ const ingotDeltaTone = computed(() => {
           </div>
         </div>
         <div class="min-w-0">
-          <span style="color: var(--text-muted)">背包空位</span>
-          <div class="font-mono-num font-medium truncate" style="color: var(--text-primary)">
-            {{ role.assets.bag_capacity ? `${role.assets.bag_capacity} 格` : '点击查看' }}
+          <span style="color: var(--text-muted)">背包</span>
+          <div
+            class="font-mono-num font-medium truncate"
+            :style="{ color: role.assets.bag_total && (role.assets.bag_capacity ?? 0) <= 0 ? 'var(--danger)' : 'var(--text-primary)' }"
+          >
+            {{
+              role.assets.bag_total
+                ? `${role.assets.bag_used ?? Math.max(0, role.assets.bag_total - (role.assets.bag_capacity ?? 0))}/${role.assets.bag_total} (${(role.assets.bag_capacity ?? 0) <= 0 ? '已满' : `余${role.assets.bag_capacity}`})`
+                : role.assets.bag_capacity !== undefined
+                  ? `余 ${role.assets.bag_capacity} 格`
+                  : '点击查看'
+            }}
           </div>
         </div>
       </div>

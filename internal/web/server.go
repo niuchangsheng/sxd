@@ -61,12 +61,15 @@ type RoleAssets struct {
 	Ingots          int64  `json:"ingots"`
 	Health          int64  `json:"health,omitempty"`
 	MaxHealth       int64  `json:"max_health,omitempty"`
+	DetailHealth    int64  `json:"detail_health,omitempty"`
 	Stamina         int    `json:"stamina"`
 	MaxStamina      int    `json:"max_stamina"`
 	ExtraStamina    int    `json:"extra_stamina,omitempty"`
 	Experience      int64  `json:"experience"`
 	MaxExperience   int64  `json:"max_experience"`
 	BagCapacity     int    `json:"bag_capacity,omitempty"`
+	BagUsed         int    `json:"bag_used,omitempty"`
+	BagTotal        int    `json:"bag_total,omitempty"`
 	TownID          int    `json:"town_id"`
 	TownMapID       int    `json:"town_map_id,omitempty"`
 	TownName        string `json:"town_name,omitempty"`
@@ -124,8 +127,8 @@ type RoleRoutineStatus struct {
 	RoleID         string               `json:"role_id"`
 	ServerID       string               `json:"server_id"`
 	Enabled        bool                 `json:"enabled"`
-	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
-	Status         string               `json:"status"`           // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
+	State          string               `json:"state"`  // 兼容旧字段: "Active", "Cooling", "Disabled"
+	Status         string               `json:"status"` // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
 	Reason         string               `json:"reason,omitempty"`
 	Running        bool                 `json:"running,omitempty"`
 	LastRunAt      string               `json:"last_run_at,omitempty"`
@@ -147,8 +150,8 @@ type RoutineStatus struct {
 	Schedule       string               `json:"schedule"`
 	Description    string               `json:"description"`
 	Enabled        bool                 `json:"enabled"`
-	State          string               `json:"state"`            // 兼容旧字段: "Active", "Cooling", "Disabled"
-	Status         string               `json:"status"`           // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
+	State          string               `json:"state"`  // 兼容旧字段: "Active", "Cooling", "Disabled"
+	Status         string               `json:"status"` // 标准运行态: running | not_open | ended | completed | waiting_resource | waiting_next | cooling | queued | quarantined | disabled
 	Reason         string               `json:"reason,omitempty"`
 	Running        bool                 `json:"running,omitempty"`
 	LastRunAt      string               `json:"last_run_at,omitempty"`
@@ -179,15 +182,15 @@ type RoutinePersister interface {
 
 // ShopItemInfo 供 UI 商店选择器展示的道缘/VIP 商店商品元数据。
 type ShopItemInfo struct {
-	ID           int32  `json:"id"`
-	ItemID       int32  `json:"item_id"`
-	Name         string `json:"name"`
-	Sign         string `json:"sign,omitempty"`
-	Tab          string `json:"tab"`
-	NeedVIP      int32  `json:"need_vip"`
-	ItemCount    int32  `json:"item_count"`
-	ItemNum      int32  `json:"item_num"`
-	IsMaxLimit   bool   `json:"is_max_limit"`
+	ID                int32  `json:"id"`
+	ItemID            int32  `json:"item_id"`
+	Name              string `json:"name"`
+	Sign              string `json:"sign,omitempty"`
+	Tab               string `json:"tab"`
+	NeedVIP           int32  `json:"need_vip"`
+	ItemCount         int32  `json:"item_count"`
+	ItemNum           int32  `json:"item_num"`
+	IsMaxLimit        bool   `json:"is_max_limit"`
 	CoinPrice         int32  `json:"coin_price"`
 	DaoYuanPrice      int32  `json:"daoyuan_price"`
 	YellowJadePrice   int32  `json:"yellow_jade_price,omitempty"`
@@ -241,8 +244,8 @@ type SanitizedAccount struct {
 	LoginMethod string   `json:"login_method"` // "password" | "qq" | "cookie"
 	Username    string   `json:"username"`
 	HasCookie   bool     `json:"has_cookie"`
-	CookieHint string   `json:"cookie_hint,omitempty"`
-	Roles      []string `json:"roles"`
+	CookieHint  string   `json:"cookie_hint,omitempty"`
+	Roles       []string `json:"roles"`
 }
 
 // SanitizedConfig 脱敏后的节点配置快照。

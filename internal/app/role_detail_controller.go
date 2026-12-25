@@ -691,3 +691,23 @@ func (c *RoleDetailController) buildRoleResourcesSnapshot(
 		SyncedAt:   time.Now().Format(time.RFC3339),
 	}
 }
+
+// CachedMainRoleHealth 从 1 天本地缓存中 O(1) 读取主角详细属性里的真实生命值 (基础属性 attr_id=1)。
+// 未命中或已过期返回 0，不触发任何网络请求。
+func (c *RoleDetailController) CachedMainRoleHealth(roleID string) int64 {
+	if c == nil || c.cache == nil {
+		return 0
+	}
+	snap, ok := c.cache.GetDetail(roleID, 0)
+	if !ok || snap == nil {
+		return 0
+	}
+	for _, cat := range snap.Categories {
+		for _, attr := range cat.Attrs {
+			if attr.AttrID == 1 && attr.TotalVal > 0 {
+				return attr.TotalVal
+			}
+		}
+	}
+	return 0
+}
