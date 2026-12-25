@@ -5,7 +5,13 @@ import { ApiError } from '@/lib/api'
 import { formatCoins, formatDelta, formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
 import { getClientForNode, refreshNode, type AggregatedRole } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
-import type { BagBatchOpenResult, BagItemInfo, RoleBagSnapshot } from '@/types/api'
+import type {
+  BagBatchOpenResult,
+  BagItemInfo,
+  JewelMakeResult,
+  RoleBagSnapshot,
+  RoleJewelSnapshot,
+} from '@/types/api'
 
 const props = defineProps<{
   role: AggregatedRole | null
@@ -19,7 +25,17 @@ const loading = ref(false)
 const refreshingAttrs = ref(false)
 const loadError = ref('')
 const bag = ref<RoleBagSnapshot | null>(null)
-const bagTab = ref<'pack' | 'warehouse'>('pack')
+const bagTab = ref<'pack' | 'warehouse' | 'jewel'>('pack')
+const jewelSnap = ref<RoleJewelSnapshot | null>(null)
+const jewelLoading = ref(false)
+const jewelError = ref('')
+const jewelBusy = ref(false)
+const jewelToLevel = ref(5)
+const jewelIncludeScrap = ref(false)
+const jewelMaxCoins = ref(50000000) // 默认 5000 万铜钱预算保护
+const jewelConfirmCascade = ref(false)
+const jewelSingleConfirmLevel = ref<number | null>(null)
+const lastJewelResult = ref<JewelMakeResult | null>(null)
 const filterMode = ref<'all' | 'gift' | 'sellable'>('all')
 const searchText = ref('')
 const selectedKey = ref<string | null>(null)
@@ -51,6 +67,50 @@ const giftCount = computed(() =>
 const oneKeyGiftCount = computed(() =>
   (bag.value?.pack_items || []).filter((it) => it.one_key_openable).length,
 )
+
+const jewelCascadePreview = computed(() => {
+  const snap = jewelSnap.value
+  if (!snap) return { totalOps: 0, estCoins: 0, steps: [] as { level: number; name: string; count: number }[], hitBudget: false }
+  const coinPer = snap.coin_per_make || 200000
+  const budget = jewelMaxCoins.value > 0 ? Math.min(snap.coins, jewelMaxCoins.value) : snap.coins
+  let remFree = Math.max(0, snap.free_times || 0)
+  let spent = 0
+  let totalOps = 0
+  let hitBudget = false
+  let scrap = snap.jewel_scrap || 0
+  const counts: number[] = new Array(11).fill(0)
+  for (const lv of snap.levels || []) {
+    if (lv.level >= 1 && lv.level <= 10) counts[lv.level] = lv.count
+  }
+  const steps: { level: number; name: string; count: number }[] = []
+  const startLv = jewelIncludeScrap.value ? 1 : 2
+  const names = ['', '一级魔石', '二级魔石', '三级魔石', '四级魔石', '五级魔石', '六级魔石', '七级魔石', '八级魔石', '九级魔石', '十级魔石']
+  for (let lv = startLv; lv <= jewelToLevel.value; lv++) {
+    const avail = lv === 1 ? Math.floor(scrap / 10) : Math.floor(counts[lv - 1] / 3)
+    if (avail <= 0) continue
+    const remCoins = Math.max(0, budget - spent)
+    const maxByCoins = remFree + Math.floor(remCoins / coinPer)
+    if (maxByCoins <= 0) {
+      hitBudget = true
+      break
+    }
+    const doCount = Math.min(avail, maxByCoins)
+    if (doCount < avail) hitBudget = true
+    const usedFree = Math.min(doCount, remFree)
+    remFree -= usedFree
+    spent += (doCount - usedFree) * coinPer
+    totalOps += doCount
+    if (lv === 1) {
+      scrap -= doCount * 10
+      counts[1] += doCount
+    } else {
+      counts[lv - 1] -= doCount * 3
+      counts[lv] += doCount
+    }
+    steps.push({ level: lv, name: names[lv], count: doCount })
+  }
+  return { totalOps, estCoins: spent, steps, hitBudget }
+})
 
 const filteredItems = computed<BagItemInfo[]>(() => {
   const q = searchText.value.trim().toLowerCase()
@@ -228,6 +288,72 @@ async function handleBatchOpenGifts() {
   }
 }
 
+async function loadJewel() {
+  if (!props.role) return
+  jewelLoading.value = true
+  jewelError.value = ''
+  jewelConfirmCascade.value = false
+  jewelSingleConfirmLevel.value = null
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    jewelSnap.value = await client.getRoleJewel(props.role.role_id)
+  } catch (err) {
+    jewelError.value = err instanceof Error ? err.message : '读取魔石背包失败'
+  } finally {
+    jewelLoading.value = false
+  }
+}
+
+async function handleJewelCascadeMake() {
+  if (!props.role || jewelBusy.value || jewelCascadePreview.value.totalOps <= 0) return
+  jewelBusy.value = true
+  jewelConfirmCascade.value = false
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    const res = await client.makeRoleJewel(props.role.role_id, {
+      mode: 'cascade',
+      to_level: jewelToLevel.value,
+      include_scrap: jewelIncludeScrap.value,
+      max_coins: jewelMaxCoins.value,
+    })
+    if (res.snapshot) {
+      jewelSnap.value = res.snapshot
+    }
+    lastJewelResult.value = res
+    pushToast(res.message || '魔石合成完成', res.ok ? 'ok' : 'danger')
+    void refreshNode(props.role.nodeId)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '魔石合成失败', 'danger')
+  } finally {
+    jewelBusy.value = false
+  }
+}
+
+async function handleJewelSingleMake(level: number, count: number) {
+  if (!props.role || jewelBusy.value || count <= 0) return
+  jewelBusy.value = true
+  jewelSingleConfirmLevel.value = null
+  try {
+    const client = getClientForNode(props.role.nodeId)
+    const res = await client.makeRoleJewel(props.role.role_id, {
+      mode: 'single',
+      target_level: level,
+      count,
+      max_coins: jewelMaxCoins.value,
+    })
+    if (res.snapshot) {
+      jewelSnap.value = res.snapshot
+    }
+    lastJewelResult.value = res
+    pushToast(res.message || '魔石合成完成', res.ok ? 'ok' : 'danger')
+    void refreshNode(props.role.nodeId)
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : '魔石合成失败', 'danger')
+  } finally {
+    jewelBusy.value = false
+  }
+}
+
 async function handleSellItem(it: BagItemInfo) {
   if (!props.role || busyKey.value) return
   const key = itemKey(it)
@@ -271,6 +397,11 @@ watch(
     loadError.value = ''
     selectedKey.value = null
     lastBatchResult.value = null
+    jewelSnap.value = null
+    jewelError.value = ''
+    lastJewelResult.value = null
+    jewelConfirmCascade.value = false
+    jewelSingleConfirmLevel.value = null
     confirmSellKey.value = null
     bagTab.value = 'pack'
     filterMode.value = 'all'
@@ -503,9 +634,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
                 >
                   随身仓库 ({{ bag ? bag.warehouse_items.length : '…' }})
                 </button>
+                <button
+                  type="button"
+                  class="px-3 py-1.5 rounded-md text-[12px] font-medium cursor-pointer"
+                  :style="
+                    bagTab === 'jewel'
+                      ? { background: 'var(--bg-surface)', color: 'var(--text-primary)' }
+                      : { color: 'var(--text-secondary)' }
+                  "
+                  @click="bagTab = 'jewel'; selectedKey = null; confirmSellKey = null; if (!jewelSnap) void loadJewel()"
+                >
+                  魔石合成
+                </button>
               </div>
 
-              <div class="flex flex-wrap items-center gap-1.5">
+              <div v-if="bagTab !== 'jewel'" class="flex flex-wrap items-center gap-1.5">
                 <button
                   v-if="bagTab === 'pack'"
                   type="button"
@@ -544,6 +687,199 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
               </div>
             </div>
 
+            <!-- 魔石手动合成面板（Mod 207，耗铜钱、0元宝，手动确认触发） -->
+            <template v-if="bagTab === 'jewel'">
+              <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border" style="background: var(--bg-subtle); border-color: var(--border)">
+                <div class="flex flex-wrap items-center gap-4 text-[12px]">
+                  <span>
+                    持有铜钱：<strong class="num" style="color: var(--text-primary)">{{ jewelSnap ? formatCoins(jewelSnap.coins) : '…' }}</strong>
+                  </span>
+                  <span>
+                    魔石碎片：<strong class="num" style="color: var(--text-primary)">{{ jewelSnap ? formatNumber(jewelSnap.jewel_scrap) : '…' }}</strong>
+                  </span>
+                  <span v-if="jewelSnap && jewelSnap.free_times > 0" class="px-1.5 py-0.5 rounded text-[11px]" style="background: var(--ok-soft); color: var(--ok)">
+                    福神免费次数：{{ jewelSnap.free_times }}
+                  </span>
+                  <span class="text-[11px]" style="color: var(--text-muted)">单次合成 20 万铜钱 · 绝不消耗元宝</span>
+                </div>
+                <button type="button" class="btn-secondary !min-h-[30px] !text-[11px]" :disabled="jewelLoading || jewelBusy" @click="void loadJewel()">
+                  {{ jewelLoading ? '加载中...' : '刷新魔石' }}
+                </button>
+              </div>
+
+              <div v-if="jewelError" class="p-3 rounded-lg border text-[12px]" style="background: var(--danger-soft); border-color: var(--danger-border); color: var(--danger)">
+                {{ jewelError }}
+              </div>
+
+              <div v-else-if="jewelLoading && !jewelSnap" class="py-10 text-center text-[13px]" style="color: var(--text-muted)">
+                正在查询魔石背包与碎片库存...
+              </div>
+
+              <template v-else-if="jewelSnap">
+                <div
+                  v-if="lastJewelResult"
+                  class="p-2.5 rounded-lg border text-[12px] flex items-center justify-between gap-2"
+                  :style="lastJewelResult.ok
+                    ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--text-primary)' }
+                    : { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }"
+                >
+                  <span>{{ lastJewelResult.message }}</span>
+                  <button type="button" class="text-[11px] cursor-pointer hover:underline" style="color: var(--text-muted)" @click="lastJewelResult = null">
+                    收起
+                  </button>
+                </div>
+
+                <!-- 级联合成控制卡片 -->
+                <div class="p-3.5 rounded-lg border flex flex-col gap-3" style="background: var(--bg-surface); border-color: var(--border)">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-[13px] font-semibold" style="color: var(--text-primary)">手动逐级合成（铜钱预算保护）</span>
+                    <label class="inline-flex items-center gap-1.5 text-[12px] cursor-pointer" style="color: var(--text-secondary)">
+                      <input v-model="jewelIncludeScrap" type="checkbox" class="cursor-pointer" @change="jewelConfirmCascade = false" />
+                      含碎片→一级魔石（10碎片=1个）
+                    </label>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-3 text-[12px]">
+                    <div class="flex items-center gap-1.5">
+                      <span style="color: var(--text-muted)">合成至：</span>
+                      <select
+                        v-model.number="jewelToLevel"
+                        class="field-input !w-auto !min-h-[30px] !py-1 !text-[12px]"
+                        @change="jewelConfirmCascade = false"
+                      >
+                        <option v-for="lv in [2,3,4,5,6,7,8,9,10]" :key="lv" :value="lv">{{ lv }} 级魔石</option>
+                      </select>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1">
+                      <span style="color: var(--text-muted)">铜钱上限：</span>
+                      <button
+                        v-for="opt in [
+                          { v: 10000000, l: '1000万' },
+                          { v: 50000000, l: '5000万' },
+                          { v: 100000000, l: '1亿' },
+                          { v: 200000000, l: '2亿' },
+                          { v: 0, l: '不限' },
+                        ]"
+                        :key="opt.v"
+                        type="button"
+                        class="px-2 py-0.5 rounded border text-[11px] cursor-pointer"
+                        :style="jewelMaxCoins === opt.v
+                          ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                          : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }"
+                        @click="jewelMaxCoins = opt.v; jewelConfirmCascade = false"
+                      >
+                        {{ opt.l }}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="p-2.5 rounded-md text-[12px] flex flex-wrap items-center justify-between gap-2" style="background: var(--bg-subtle)">
+                    <div class="flex flex-col gap-0.5">
+                      <template v-if="jewelCascadePreview.totalOps > 0">
+                        <span style="color: var(--text-primary)">
+                          预计执行 <strong>{{ jewelCascadePreview.totalOps }}</strong> 次合成，消耗约
+                          <strong style="color: var(--warn)">{{ formatCoins(jewelCascadePreview.estCoins) }}</strong> 铜钱
+                          <span v-if="jewelCascadePreview.hitBudget" style="color: var(--text-muted)">（受铜钱上限截断）</span>
+                        </span>
+                        <span class="text-[11px]" style="color: var(--text-muted)">
+                          明细：{{ jewelCascadePreview.steps.map((s) => `${s.name}×${s.count}`).join(' → ') }}
+                        </span>
+                      </template>
+                      <span v-else style="color: var(--text-muted)">
+                        当前条件下无可合成魔石（材料不足或铜钱预算不足）
+                      </span>
+                    </div>
+
+                    <div class="flex items-center gap-1.5">
+                      <template v-if="!jewelConfirmCascade">
+                        <button
+                          type="button"
+                          class="px-3 py-1.5 rounded-md text-[12px] font-medium border"
+                          :class="jewelCascadePreview.totalOps > 0 && !jewelBusy ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'"
+                          :disabled="jewelCascadePreview.totalOps <= 0 || jewelBusy"
+                          style="background: var(--accent); border-color: var(--accent); color: #fff"
+                          @click="jewelConfirmCascade = true"
+                        >
+                          {{ jewelBusy ? '合成中...' : '手动执行级联合成' }}
+                        </button>
+                      </template>
+                      <template v-else>
+                        <button
+                          type="button"
+                          class="px-3 py-1.5 rounded-md text-[12px] font-medium border cursor-pointer"
+                          style="background: var(--warn); border-color: var(--warn); color: #fff"
+                          :disabled="jewelBusy"
+                          @click="void handleJewelCascadeMake()"
+                        >
+                          确认花费 {{ formatCoins(jewelCascadePreview.estCoins) }} 合成
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary !min-h-[30px] !text-[12px]"
+                          @click="jewelConfirmCascade = false"
+                        >
+                          取消
+                        </button>
+                      </template>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 1~10 级魔石库存与单级合成列表 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div
+                    v-for="lv in jewelSnap.levels"
+                    :key="lv.level"
+                    class="p-2.5 rounded-lg border flex items-center justify-between gap-2 text-[12px]"
+                    style="background: var(--bg-surface); border-color: var(--border)"
+                  >
+                    <div class="flex flex-col gap-0.5 min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="font-semibold" style="color: var(--text-primary)">{{ lv.name }}</span>
+                        <span class="num px-1.5 py-0.5 rounded text-[11px]" style="background: var(--bg-subtle); color: var(--text-secondary)">
+                          库存 {{ lv.count }}
+                        </span>
+                      </div>
+                      <span class="text-[11px]" style="color: var(--text-muted)">
+                        {{ lv.level === 1 ? '10 碎片 → 1 个' : `3 个 ${lv.level - 1} 级 → 1 个` }} · 当前最多可合 {{ lv.max_single_make }} 个
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <template v-if="jewelSingleConfirmLevel === lv.level">
+                        <button
+                          type="button"
+                          class="px-2 py-1 rounded text-[11px] font-medium cursor-pointer"
+                          style="background: var(--warn); color: #fff"
+                          :disabled="jewelBusy"
+                          @click="void handleJewelSingleMake(lv.level, lv.max_single_make)"
+                        >
+                          确认合{{ lv.max_single_make }}个
+                        </button>
+                        <button
+                          type="button"
+                          class="px-1.5 py-1 rounded text-[11px] cursor-pointer"
+                          style="color: var(--text-muted)"
+                          @click="jewelSingleConfirmLevel = null"
+                        >
+                          取消
+                        </button>
+                      </template>
+                      <button
+                        v-else
+                        type="button"
+                        class="btn-secondary !min-h-[28px] !px-2.5 !text-[11px]"
+                        :disabled="lv.max_single_make <= 0 || jewelBusy"
+                        @click="jewelSingleConfirmLevel = lv.level"
+                      >
+                        合满本级
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </template>
+
+            <template v-else>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="relative flex-1 min-w-[180px]">
                 <Icon
@@ -684,6 +1020,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', handleKeydown))
             >
               当前筛选条件下没有背包物品。
             </div>
+            </template>
           </section>
         </div>
 

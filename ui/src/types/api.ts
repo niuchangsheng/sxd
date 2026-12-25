@@ -386,6 +386,57 @@ export interface BagBatchOpenResult {
   bag?: RoleBagSnapshot
 }
 
+export interface JewelLevelInfo {
+  level: number
+  item_id: number
+  name: string
+  count: number
+  material_id: number
+  material_num: number
+  coin_per_make: number
+  max_single_make: number
+}
+
+export interface RoleJewelSnapshot {
+  role_id: string
+  character_name?: string
+  coins: number
+  jewel_scrap: number
+  free_times: number
+  coin_per_make: number
+  levels: JewelLevelInfo[]
+  synced_at: string
+}
+
+export interface JewelMakeRequest {
+  mode: 'single' | 'cascade'
+  target_level?: number
+  count?: number
+  to_level?: number
+  include_scrap?: boolean
+  max_coins?: number
+}
+
+export interface JewelMakeStepReport {
+  level: number
+  item_id: number
+  name: string
+  count: number
+  est_coins: number
+  result_code: number
+}
+
+export interface JewelMakeResult {
+  ok: boolean
+  mode: string
+  total_made: number
+  est_coins: number
+  steps?: JewelMakeStepReport[]
+  stop_reason?: string
+  message: string
+  snapshot?: RoleJewelSnapshot
+}
+
 export interface RoleStuntInfo {
   id: number
   name: string

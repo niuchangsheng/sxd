@@ -259,6 +259,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	sessionMgr.SetDictionary(dictRepo)
 	webServer.SetRoleController(sessionMgr)
 	webServer.SetBagController(NewBagController(sessionMgr, dictRepo))
+	webServer.SetJewelController(NewJewelController(sessionMgr))
 	detailCtrl := NewRoleDetailControllerWithCache(sessionMgr, dictRepo, paths.RuntimeFile(roleInspectorCacheFileName(nodeName)), DefaultRoleInspectorCacheTTL)
 	sessionMgr.SetDetailHealthLookup(detailCtrl.CachedMainRoleHealth)
 	webServer.SetRoleInspector(detailCtrl)

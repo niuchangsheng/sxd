@@ -131,7 +131,10 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	// ── 7. 山海界与通天 (shanhai) ───────────────────────────────────────
 	"tong_tian_tower":     {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "战力达标逐层突破"},
 	"xiudan":              {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "通天道场每日服用修为丹"},
-	"sky_palace_break":    {Category: CategoryShanhai, Cadence: CadenceLoop, WindowHint: "修为满自动突破，失败按冷却重试（不渡劫）"},
+	"sky_palace_break":     {Category: CategoryShanhai, Cadence: CadenceLoop, WindowHint: "修为满自动突破，失败按冷却重试（不渡劫）"},
+	"phantom_gem_merge":    {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "闲置同类宝石安全升阶，硬顶5阶100%成功"},
+	"treasure_free_claims": {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "神兵祝福免费档 + 先天至宝积分奖"},
+	"war_signup_awards":    {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "圣盟战/仙盟战/天下第一帮/跨服仙界战免费报名与山海遗迹每日领奖"},
 	"huanshou_invade":     {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "3章60轮永久通关进度，全通自动终结"},
 	"eudemons":            {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "山海幻兽经脉材料足够自动激活"},
 	"phantom_gem_lottery": {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},

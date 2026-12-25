@@ -3,6 +3,9 @@ import type {
   AnniversarySignInSnapshot,
   BagActionResult,
   BagBatchOpenResult,
+  JewelMakeRequest,
+  JewelMakeResult,
+  RoleJewelSnapshot,
   HealthResponse,
   IngotAuditSummary,
   LogEntry,
@@ -317,6 +320,21 @@ export class NodeApiClient {
         method: 'POST',
       },
       20000,
+    )
+  }
+
+  getRoleJewel(roleID: string): Promise<RoleJewelSnapshot> {
+    return this.request<RoleJewelSnapshot>(`/api/v1/roles/${encodeURIComponent(roleID)}/jewel`, {}, 15000)
+  }
+
+  makeRoleJewel(roleID: string, payload: JewelMakeRequest): Promise<JewelMakeResult> {
+    return this.request<JewelMakeResult>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/jewel/make`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      30000,
     )
   }
 

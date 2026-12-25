@@ -71,6 +71,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "partner_link_box", Name: "缘魂宝箱购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "道缘/铜钱购买缘魂宝箱完成活跃度 (不消耗元宝)", DefaultOn: true},
 		{ID: "xiudan", Name: "服用修为丹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通天道场服用背包内修为丹完成活跃度 (不购买、不消耗元宝)", DefaultOn: true},
 		{ID: "sky_palace_break", Name: "通天道场突破", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "通天道场修为满自动突破境界，失败按服务端冷却自动重试，不自动渡劫、不消耗元宝 (Mod 646)", DefaultOn: true},
+		{ID: "treasure_free_claims", Name: "神兵祝福与先天至宝领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取神兵祝福已达标免费档 (Mod 131/13, 严禁元宝购买) 与先天至宝灵根积分免费奖 (Mod 585/4)", DefaultOn: true},
 		{ID: "memory_zone", Name: "回忆之境", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费回忆一次，优先魔神专区选择第一个未拥有伙伴 (Module 526, 不消耗元宝)", DefaultOn: true},
 
 		// 2. Farming 领域 (6)
@@ -128,6 +129,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "world_boss", Name: "世界Boss争夺", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "擎天木/赤炎兽Boss定时准点参战与伤害鼓舞", DefaultOn: true},
 		{ID: "cross_server_ladder", Name: "跨服天梯排位", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "跨服天梯自动匹配竞技与段位宝箱领用", DefaultOn: true},
 		{ID: "abyss_clash", Name: "界渊之战", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "界渊之战三个Boss共5次挑战 (Module 818, 不消耗元宝)", DefaultOn: true},
+		{ID: "war_signup_awards", Name: "跨服与仙盟战免费报名领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "自动巡检圣盟战(开启自动报名)/仙盟战/天下第一帮派战(报名+领奖)/跨服仙界战免费报名及山海遗迹每日免费领奖 (0 元宝)", DefaultOn: true},
 
 		// 6. Minigame 领域 (7)
 		{ID: "lucky_star", Name: "吉星高照", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "个人吉星高照摇骰子、免费逆天改运与奖励领取", DefaultOn: true},
@@ -151,6 +153,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "find_beast", Name: "寻找异兽", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日使用免费次数寻找异兽并领取奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "duobao_mountain", Name: "神秘宝藏挖掘", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日使用免费次数挖掘神秘宝藏 (Module 740, 不消耗元宝)", DefaultOn: true},
 		{ID: "phantom_gem_lottery", Name: "多宝山普通寻宝", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山海幻兽·多宝山普通寻宝，支持沧溟/玄晖/翠青/灵玉(默认灵玉)，仅消耗道源", DefaultOn: true},
+		{ID: "phantom_gem_merge", Name: "幻兽宝石安全自动合成", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仅合并背包中未镶嵌的同类低阶幻兽宝石，严格封顶 5 阶 (100% 必成功、0 铜钱、0 元宝、绝不碰已镶嵌宝石)", DefaultOn: true},
 		{ID: "eudemons", Name: "幻兽经脉", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动激活幻兽经脉并维护幻兽面板 (不消耗元宝)", DefaultOn: true},
 		{ID: "partner_link", Name: "灵结", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动激活灵结 (仅消耗伙伴灵契，不消耗元宝)", DefaultOn: true},
 		{ID: "star_picture", Name: "法力星图占星", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日消耗免费次数占星 (free 用尽即停止，不消耗元宝)", DefaultOn: true},
@@ -469,6 +472,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewXiuDanRoutine()
 	case "sky_palace_break":
 		return daily.NewSkyPalaceBreakRoutine()
+	case "treasure_free_claims":
+		return daily.NewTreasureFreeClaimsRoutine()
 	case "memory_zone":
 		return daily.NewMemoryZoneRoutine()
 	case "shuiling_invitation":
@@ -589,6 +594,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return pvp.NewCrossServerLadderRoutine()
 	case "abyss_clash":
 		return pvp.NewAbyssClashRoutine()
+	case "war_signup_awards":
+		return pvp.NewWarSignupAwardsRoutine()
 
 	// 6. Minigame
 	case "lucky_star":
@@ -643,6 +650,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		cfg := f.phantomGemLotteryCfg
 		cfg.CoinOnly = cfg.CoinOnly || f.coinOnly
 		return minigame.NewPhantomGemLotteryRoutine(cfg)
+	case "phantom_gem_merge":
+		return minigame.NewPhantomGemMergeRoutine()
 	case "eudemons":
 		return minigame.NewEudemonsRoutine()
 	case "partner_link":
