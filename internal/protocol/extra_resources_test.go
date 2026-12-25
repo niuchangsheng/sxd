@@ -38,16 +38,16 @@ func TestExtraResourcesProtocolParsers(t *testing.T) {
 		_ = binary.Write(eb, binary.BigEndian, v)
 	}
 	_ = binary.Write(eb, binary.BigEndian, uint16(1)) // 1 opp
-	_ = binary.Write(eb, binary.BigEndian, int32(40))
-	_ = binary.Write(eb, binary.BigEndian, int32(999))
-	_ = binary.Write(eb, binary.BigEndian, int32(12))
+	_ = binary.Write(eb, binary.BigEndian, int32(2))   // opp_id
+	_ = binary.Write(eb, binary.BigEndian, int32(40))  // rank
+	_ = binary.Write(eb, binary.BigEndian, int32(999)) // player_id
 	_ = binary.Write(eb, binary.BigEndian, uint16(2))
 	eb.WriteString("s1")
 	_ = binary.Write(eb, binary.BigEndian, uint16(3))
 	eb.WriteString("bot")
-	_ = binary.Write(eb, binary.BigEndian, int32(1))
-	_ = binary.Write(eb, binary.BigEndian, int32(2))
-	_ = binary.Write(eb, binary.BigEndian, int32(3))
+	_ = binary.Write(eb, binary.BigEndian, int32(1))  // role_id
+	_ = binary.Write(eb, binary.BigEndian, int32(2))  // suit_id
+	_ = binary.Write(eb, binary.BigEndian, int32(12)) // era_level
 	_ = binary.Write(eb, binary.BigEndian, uint16(0)) // deploy list
 	_ = binary.Write(eb, binary.BigEndian, uint16(0)) // report list
 	_ = binary.Write(eb, binary.BigEndian, int32(2))  // attack_fight_num

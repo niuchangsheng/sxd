@@ -128,11 +128,14 @@ func ParseEraSuperSportOpenStatus(payload []byte) (*EraSuperSportOpenStatus, err
 }
 
 type EraSuperSportOpp struct {
+	OppID      int32
 	Rank       int32
 	PlayerID   int32
-	EraLevel   int32
 	ServerName string
 	Nickname   string
+	RoleID     int32
+	SuitID     int32
+	EraLevel   int32
 }
 
 type EraSuperSportPanel struct {
@@ -162,7 +165,7 @@ func ParseEraSuperSportMainPanel(payload []byte) (*EraSuperSportPanel, error) {
 	_ = binary.Read(r, binary.BigEndian, &selfRoleID)
 	_ = binary.Read(r, binary.BigEndian, &selfSuitID)
 
-	// opp_list: [[rank(i32), player_id(i32), era_level(i32), server_name(str), nickname(str), role_id(i32), suit_id(i32), head_id(i32), [[i32]]]]
+	// opp_list: [[opp_id(i32), rank(i32), player_id(i32), server_name(str), nickname(str), role_id(i32), suit_id(i32), era_level(i32), [[i32]]]]
 	var oppN uint16
 	if err := binary.Read(r, binary.BigEndian, &oppN); err != nil {
 		return nil, err
@@ -170,13 +173,13 @@ func ParseEraSuperSportMainPanel(payload []byte) (*EraSuperSportPanel, error) {
 	out.Opps = make([]EraSuperSportOpp, 0, oppN)
 	for i := 0; i < int(oppN); i++ {
 		var o EraSuperSportOpp
+		if err := binary.Read(r, binary.BigEndian, &o.OppID); err != nil {
+			return nil, err
+		}
 		if err := binary.Read(r, binary.BigEndian, &o.Rank); err != nil {
 			return nil, err
 		}
 		if err := binary.Read(r, binary.BigEndian, &o.PlayerID); err != nil {
-			return nil, err
-		}
-		if err := binary.Read(r, binary.BigEndian, &o.EraLevel); err != nil {
 			return nil, err
 		}
 		var err error
@@ -186,12 +189,11 @@ func ParseEraSuperSportMainPanel(payload []byte) (*EraSuperSportPanel, error) {
 		if o.Nickname, err = readPrefixedString(r); err != nil {
 			return nil, err
 		}
-		var s1, s2, s3 int32
-		if err := binary.Read(r, binary.BigEndian, &s1); err != nil {
+		if err := binary.Read(r, binary.BigEndian, &o.RoleID); err != nil {
 			return nil, err
 		}
-		_ = binary.Read(r, binary.BigEndian, &s2)
-		_ = binary.Read(r, binary.BigEndian, &s3)
+		_ = binary.Read(r, binary.BigEndian, &o.SuitID)
+		_ = binary.Read(r, binary.BigEndian, &o.EraLevel)
 		var depN uint16
 		if err := binary.Read(r, binary.BigEndian, &depN); err != nil {
 			return nil, err

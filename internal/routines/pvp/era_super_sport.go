@@ -66,31 +66,37 @@ func NewEraSuperSportRoutine() scheduler.ActivityRoutine {
 				}
 			}
 
-			// 2. 消耗每日免费挑战次数 (绝不买次数)
+			// 2. 仅在战斗开放期 (st.IsFight != 0) 消耗每日免费挑战次数 (绝不买次数)
 			fights := 0
-			for i := 0; i < eraSportMaxFights; i++ {
-				pResp, pErr := callEraSport(ctx, session, protocol.BuildEraSuperSportMainPanelPacket(), protocol.ActionIDEraSuperSportMainPanel)
-				if pErr != nil || pResp == nil {
-					break
-				}
-				panel, parseErr := protocol.ParseEraSuperSportMainPanel(pResp.Payload)
-				if parseErr != nil || panel.RestFightNum <= 0 || len(panel.Opps) == 0 {
-					break
-				}
-				// 优先挑纪元等级最低、排名数字最大的软柿子对手
-				best := panel.Opps[0]
-				for _, opp := range panel.Opps[1:] {
-					if opp.EraLevel < best.EraLevel || (opp.EraLevel == best.EraLevel && opp.Rank > best.Rank) {
-						best = opp
+			if st.IsFight != 0 {
+				for i := 0; i < eraSportMaxFights; i++ {
+					pResp, pErr := callEraSport(ctx, session, protocol.BuildEraSuperSportMainPanelPacket(), protocol.ActionIDEraSuperSportMainPanel)
+					if pErr != nil || pResp == nil {
+						break
 					}
+					panel, parseErr := protocol.ParseEraSuperSportMainPanel(pResp.Payload)
+					if parseErr != nil || panel.RestFightNum <= 0 || len(panel.Opps) == 0 {
+						break
+					}
+					// 优先挑纪元等级最低、排名数字最大的软柿子对手
+					best := panel.Opps[0]
+					for _, opp := range panel.Opps[1:] {
+						if opp.EraLevel < best.EraLevel || (opp.EraLevel == best.EraLevel && opp.Rank > best.Rank) {
+							best = opp
+						}
+					}
+					fResp, fErr := callEraSport(ctx, session, protocol.BuildEraSuperSportFightPacket(best.OppID), protocol.ActionIDEraSuperSportFight)
+					if fErr != nil || fResp == nil || len(fResp.Payload) < 1 {
+						break
+					}
+					if fResp.Payload[0] != protocol.EraSuperSportSuccess {
+						slog.Info("纪元竞技场挑战中止", "role_id", roleID, "opp_id", best.OppID, "target_rank", best.Rank, "target_era_lv", best.EraLevel, "result_code", fResp.Payload[0])
+						break
+					}
+					fights++
+					slog.Info("纪元竞技场免费挑战成功", "role_id", roleID, "opp_id", best.OppID, "target_rank", best.Rank, "target_era_lv", best.EraLevel, "rest_before", panel.RestFightNum)
+					time.Sleep(300 * time.Millisecond)
 				}
-				fResp, fErr := callEraSport(ctx, session, protocol.BuildEraSuperSportFightPacket(best.Rank), protocol.ActionIDEraSuperSportFight)
-				if fErr != nil || fResp == nil {
-					break
-				}
-				fights++
-				slog.Info("纪元竞技场免费挑战完成", "role_id", roleID, "target_rank", best.Rank, "target_era_lv", best.EraLevel, "rest_before", panel.RestFightNum)
-				time.Sleep(250 * time.Millisecond)
 			}
 			if fights > 0 {
 				notes = append(notes, fmt.Sprintf("免费挑战 %d 场", fights))
