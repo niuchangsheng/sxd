@@ -2186,77 +2186,255 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 // 解耦后的纯单角色切片 & 全队共享 / 穿戴分配采集方法
 // ═══════════════════════════════════════════════════════════════════════════
 
-// collectSantWeaponRoleOnly 仅展示当前角色自己的神器、神兵与本角色护甲淬炼件数。
-func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID, artifactLv, artifactStage int32) web.CultivationModuleCard {
-	var metrics []web.CultivationMetric
-	var items []web.CultivationItem
-	anyOK := false
+func lingCaiPillColor(typeSign string) string {
+	switch typeSign {
+	case "fujin":
+		return "gold"
+	case "miyin":
+		return "blue"
+	case "chitong":
+		return "orange"
+	default:
+		return "muted"
+	}
+}
 
-	if artifactLv > 0 || artifactStage > 0 {
-		anyOK = true
-		metrics = append(metrics, web.CultivationMetric{
-			Label: "神器等级", Value: fmt.Sprintf("%d 阶 %d 级", artifactStage, artifactLv), Tone: "accent",
+// collectSantWeaponRoleOnly 展示当前角色的「圣器」完整养成状态：
+//   - 每件圣器的等级（如十阶5级）基础属性、星级（1~6星）百分比加成属性、嵌灵灵材属性；
+//   - 属性加成汇总：6件同星圣器先攻值加成、嵌灵灵材全属性百分比加成（赤铜9/秘银12/浮金15）、36件圣器总等级抵御加成。
+func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID, artifactLv, artifactStage int32) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSantWeaponInfoPacket(sess.LastActionID()), 0x01180000)
+	if !ok {
+		return notOpenCard("sant_weapon", "圣器", "equip", "280/0 圣器系统暂未开放或无回包")
+	}
+	panel, err := protocol.ParseSantWeaponInfoResponse(resp.Payload)
+	if err != nil || panel == nil {
+		return notOpenCard("sant_weapon", "圣器", "equip", "圣器数据解析失败")
+	}
+
+	totalAccountWeapons := len(panel.PackageWeapons)
+	var roleWeapons []protocol.SantWeapon
+	for _, r := range panel.Roles {
+		totalAccountWeapons += len(r.Weapons)
+		if r.PlayerRoleID == playerRoleID {
+			roleWeapons = append([]protocol.SantWeapon(nil), r.Weapons...)
+		}
+	}
+
+	// 按官方部位顺序排列：法冠(1) -> 武器(2) -> 法袍(3) -> 护符(4) -> 战靴(5) -> 魂器(6)
+	sort.Slice(roleWeapons, func(i, j int) bool {
+		mi, oki := protocol.SantWeaponCatalog[roleWeapons[i].ItemID]
+		mj, okj := protocol.SantWeaponCatalog[roleWeapons[j].ItemID]
+		if oki && okj && mi.PartSeq != mj.PartSeq {
+			return mi.PartSeq < mj.PartSeq
+		}
+		return roleWeapons[i].GridID < roleWeapons[j].GridID
+	})
+
+	var totalRoleLv int32
+	var items []web.CultivationItem
+	for idx, w := range roleWeapons {
+		totalRoleLv += w.Level
+		wName := protocol.SantWeaponNames[w.ItemID]
+		partName := ""
+		if meta, ok := protocol.SantWeaponCatalog[w.ItemID]; ok {
+			wName = meta.Name
+			partName = meta.PartName
+		}
+		if wName == "" {
+			wName = fmt.Sprintf("圣器 #%d", idx+1)
+		}
+
+		lvName, baseAttrList := protocol.SantWeaponLevelAttrs(w.ItemID, w.Level, w.StarLevel)
+		addition := protocol.SantWeaponStarAddition(w.StarLevel)
+
+		subtitle := lvName
+		if partName != "" {
+			subtitle = fmt.Sprintf("%s · %s", partName, lvName)
+		}
+		badge := "0 星"
+		if w.StarLevel > 0 {
+			badge = fmt.Sprintf("%d 星 (+%d%%)", w.StarLevel, addition)
+		}
+
+		baseLabel := "基础属性"
+		if w.StarLevel > 0 {
+			baseLabel = fmt.Sprintf("基础与%d星加成", w.StarLevel)
+		}
+		var baseAttrs []string
+		var plainAttrs []string
+		for _, a := range baseAttrList {
+			txt := fmt.Sprintf("%s +%d", a.Name, a.Base)
+			if a.StarBonus > 0 {
+				txt = fmt.Sprintf("%s +%d (+%d)", a.Name, a.Base, a.StarBonus)
+			}
+			baseAttrs = append(baseAttrs, txt)
+			plainAttrs = append(plainAttrs, txt)
+		}
+
+		// 嵌灵灵材明细（按孔位排序）
+		lcs := append([]protocol.SantWeaponLingCai(nil), w.LingCais...)
+		sort.Slice(lcs, func(i, j int) bool { return lcs[i].Position < lcs[j].Position })
+		var lingPills []web.CultivationAttrPill
+		for _, lc := range lcs {
+			if lm, ok := protocol.LingCaiCatalog[lc.LingCaiID]; ok {
+				txt := fmt.Sprintf("%s +%d", lm.AttrName, lm.DisplayVal)
+				lingPills = append(lingPills, web.CultivationAttrPill{
+					Text:       txt,
+					Color:      lingCaiPillColor(lm.TypeSign),
+					ColorLabel: lm.TypeName,
+					IsMax:      lm.TypeSign == "fujin",
+					Hint:       fmt.Sprintf("嵌灵孔 %d · %s（%s灵材）", lc.Position, lm.Name, lm.TypeName),
+				})
+				plainAttrs = append(plainAttrs, lm.TypeName+" "+txt)
+			} else if lc.LingCaiID > 0 {
+				txt := fmt.Sprintf("灵材 #%d", lc.LingCaiID)
+				lingPills = append(lingPills, web.CultivationAttrPill{
+					Text:  txt,
+					Color: "muted",
+					Hint:  fmt.Sprintf("嵌灵孔 %d", lc.Position),
+				})
+				plainAttrs = append(plainAttrs, txt)
+			}
+		}
+		emptyLingHint := ""
+		if len(lingPills) == 0 {
+			emptyLingHint = "未嵌灵"
+		}
+
+		items = append(items, web.CultivationItem{
+			Title:              wName,
+			Subtitle:           subtitle,
+			Badge:              badge,
+			BaseAttrsLabel:     baseLabel,
+			BaseAttrs:          baseAttrs,
+			Attrs:              plainAttrs,
+			AttrPillsLabel:     "嵌灵属性",
+			AttrPills:          lingPills,
+			AttrPillsEmptyHint: emptyLingHint,
+			Quality:            5,
+			Tone:               "warn",
 		})
 	}
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSantWeaponInfoPacket(sess.LastActionID()), 0x01180000); ok {
-		if panel, err := protocol.ParseSantWeaponInfoResponse(resp.Payload); err == nil && panel != nil {
-			anyOK = true
-			for _, r := range panel.Roles {
-				if r.PlayerRoleID == playerRoleID {
-					var totalWLv int32
-					for idx, w := range r.Weapons {
-						totalWLv += w.Level
-						wName := protocol.SantWeaponNames[w.ItemID]
-						if wName == "" {
-							wName = fmt.Sprintf("神兵 #%d", idx+1)
-						}
-						items = append(items, web.CultivationItem{
-							Title:   wName,
-							Badge:   fmt.Sprintf("Lv.%d", w.Level),
-							Detail:  fmt.Sprintf("%d 星 · 灵彩 %d 阶", w.StarLevel, w.LingCai),
-							Quality: 5,
-						})
-					}
-					swVal := "0 件（未铸造）"
-					if len(r.Weapons) > 0 {
-						swVal = fmt.Sprintf("%d 件 · 总 Lv.%d", len(r.Weapons), totalWLv)
-					}
-					metrics = append(metrics, web.CultivationMetric{Label: "圣器/神兵", Value: swVal, Tone: "ok"})
-					break
-				}
-			}
-		}
+
+	// 计算三大官方属性加成
+	starSuite := protocol.EvalSantWeaponStarSuite(roleWeapons)
+	lingSuite := protocol.EvalSantWeaponLingCaiSuite(roleWeapons)
+	antiEffect, antiProb := int32(0), int32(0)
+	if totalAccountWeapons >= 36 && totalRoleLv > 0 {
+		antiEffect, antiProb = protocol.SantWeaponTotalLevelAddon(totalRoleLv)
 	}
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo); ok {
-		if ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload); err == nil && ar != nil {
-			if roleArmorNum := ar.RoleLevels[gameRoleID]; roleArmorNum > 0 {
-				anyOK = true
-				metrics = append(metrics, web.CultivationMetric{
-					Label: "本角色护甲淬炼", Value: fmt.Sprintf("%d 件", roleArmorNum),
-				})
-			}
-		}
+
+	var bonusPills []web.CultivationAttrPill
+	var bonusBadges []string
+	// 1. 6件同星圣器先攻值加成
+	if starSuite.ActiveStar > 0 {
+		bonusBadges = append(bonusBadges, fmt.Sprintf("先攻 +%d", starSuite.ActiveFirstAtk))
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("6件%d星圣器 (6/6)：先攻值 +%d", starSuite.ActiveStar, starSuite.ActiveFirstAtk),
+			Color:      "orange",
+			ColorLabel: "先攻",
+			IsMax:      starSuite.ActiveStar >= 6,
+			Hint:       "星级套装先攻加成（满档：6件6星圣器提供 +5000 先攻）",
+		})
 	}
-	if !anyOK {
-		return notOpenCard("sant_weapon", "神兵与神器", "equip", "神兵与神器暂未开放")
+	if starSuite.NextStar > 0 {
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("下一档 6件%d星圣器 (%d/6)：先攻值 +%d", starSuite.NextStar, starSuite.NextCount, starSuite.NextFirstAtk),
+			Color:      "muted",
+			ColorLabel: "未达",
+		})
 	}
-	badge := fmt.Sprintf("神兵 %d 件", len(items))
-	if artifactStage > 0 {
-		badge = fmt.Sprintf("神器 %d 阶", artifactStage)
+	// 2. 嵌灵灵材全属性百分比加成
+	if lingSuite.ActivePercent > 0 {
+		bonusBadges = append(bonusBadges, fmt.Sprintf("全属性 +%d%%", lingSuite.ActivePercent))
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       lingSuite.ActiveLabel,
+			Color:      "gold",
+			ColorLabel: "全属性",
+			IsMax:      lingSuite.ActivePercent >= 5,
+			Hint:       fmt.Sprintf("当前嵌灵：浮金 %d · 秘银 %d · 赤铜 %d（共 %d 颗）", lingSuite.FuJinCount, lingSuite.MiYinCount, lingSuite.ChiTongCount, lingSuite.TotalCount),
+		})
 	}
-	var sumParts []string
-	for _, mt := range metrics {
-		sumParts = append(sumParts, mt.Label+" "+mt.Value)
+	if lingSuite.NextPercent > 0 {
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("下一档 %d件%s (%d/%d)：全属性 +%d%%", lingSuite.NextNeed, lingSuite.NextLabel, lingSuite.NextCount, lingSuite.NextNeed, lingSuite.NextPercent),
+			Color:      "muted",
+			ColorLabel: "未达",
+			Hint:       fmt.Sprintf("当前嵌灵：浮金 %d · 秘银 %d · 赤铜 %d（共 %d 颗）", lingSuite.FuJinCount, lingSuite.MiYinCount, lingSuite.ChiTongCount, lingSuite.TotalCount),
+		})
 	}
+	// 3. 36件圣器总等级抵御加成
+	if totalAccountWeapons >= 36 && (antiEffect > 0 || antiProb > 0) {
+		bonusBadges = append(bonusBadges, fmt.Sprintf("抵御 +%d", antiEffect))
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("36件圣器达成（总Lv.%d）：抵御等级 +%d、抵御概率 +%d", totalRoleLv, antiEffect, antiProb),
+			Color:      "purple",
+			ColorLabel: "抵御",
+			IsMax:      totalRoleLv >= 300,
+			Hint:       fmt.Sprintf("全号圣器共 %d 件（需集齐 36 件激活，按本角色圣器总等级提升）", totalAccountWeapons),
+		})
+	} else {
+		bonusPills = append(bonusPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("集齐36件圣器激活抵御 (%d/36)", totalAccountWeapons),
+			Color:      "muted",
+			ColorLabel: "未达",
+			Hint:       "全号（所有角色已穿戴 + 圣器背包）集齐 36 件圣器后激活抵御等级与抵御概率",
+		})
+	}
+
+	bonusSectionBadge := "未激活"
+	if len(bonusBadges) > 0 {
+		bonusSectionBadge = strings.Join(bonusBadges, " · ")
+	}
+	subSections := []web.CultivationSubSection{
+		{
+			Title:   "属性加成",
+			Badge:   bonusSectionBadge,
+			Summary: fmt.Sprintf("本角色已嵌灵 %d 颗（浮金 %d · 秘银 %d · 赤铜 %d），全号圣器 %d 件", lingSuite.TotalCount, lingSuite.FuJinCount, lingSuite.MiYinCount, lingSuite.ChiTongCount, totalAccountWeapons),
+			Pills:   bonusPills,
+		},
+	}
+
+	firstAtkVal := "未激活"
+	firstAtkTone := "muted"
+	if starSuite.ActiveFirstAtk > 0 {
+		firstAtkVal = fmt.Sprintf("+%d", starSuite.ActiveFirstAtk)
+		firstAtkTone = "warn"
+	}
+	allAttrVal := "未激活"
+	allAttrTone := "muted"
+	if lingSuite.ActivePercent > 0 {
+		allAttrVal = fmt.Sprintf("+%d%%", lingSuite.ActivePercent)
+		allAttrTone = "ok"
+	}
+	metrics := []web.CultivationMetric{
+		{Label: "当前佩戴", Value: fmt.Sprintf("%d 件", len(roleWeapons)), Tone: "warn"},
+		{Label: "圣器总等级", Value: fmt.Sprintf("%d 级", totalRoleLv), Tone: "accent"},
+		{Label: "星级先攻", Value: firstAtkVal, Tone: firstAtkTone},
+		{Label: "嵌灵全属性", Value: allAttrVal, Tone: allAttrTone},
+	}
+	if totalAccountWeapons >= 36 && antiEffect > 0 {
+		metrics = append(metrics, web.CultivationMetric{
+			Label: "36件抵御", Value: fmt.Sprintf("+%d / +%d", antiEffect, antiProb), Tone: "accent",
+		})
+	}
+
+	summary := fmt.Sprintf("佩戴 %d 件圣器（总 %d 级），星级先攻 %s，嵌灵全属性 %s", len(roleWeapons), totalRoleLv, firstAtkVal, allAttrVal)
+	if len(roleWeapons) == 0 {
+		summary = fmt.Sprintf("当前角色尚未佩戴圣器（全号圣器 %d 件，玄铁 %d，炼器精华 %d）", totalAccountWeapons, panel.XuanTie, panel.JingHua)
+	}
+
 	return web.CultivationModuleCard{
-		Key:     "sant_weapon",
-		Name:    "神兵与神器",
-		Group:   "equip",
-		Status:  "ok",
-		Badge:   badge,
-		Summary: strings.Join(sumParts, " · "),
-		Metrics: metrics,
-		Items:   items,
+		Key:         "sant_weapon",
+		Name:        "圣器",
+		Group:       "equip",
+		Status:      "ok",
+		Badge:       fmt.Sprintf("佩戴 %d 件", len(roleWeapons)),
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 
@@ -2630,11 +2808,11 @@ func (c *RoleDetailController) collectArmorRefineTeam(ctx context.Context, sess 
 		}
 	}
 	if !anyOK {
-		return notOpenCard("armor_refine_team", "护甲淬炼与神兵材料", "team_shared", "512/0 护甲淬炼未开放")
+		return notOpenCard("armor_refine_team", "护甲淬炼与圣器材料", "team_shared", "512/0 护甲淬炼未开放")
 	}
 	return web.CultivationModuleCard{
 		Key:     "armor_refine_team",
-		Name:    "护甲淬炼与神兵材料",
+		Name:    "护甲淬炼与圣器材料",
 		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   badge,

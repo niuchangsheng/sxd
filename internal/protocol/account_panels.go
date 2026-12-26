@@ -480,12 +480,23 @@ func ParseElixirSoulRoleInfoResponse(payload []byte) (*ElixirSoulPanel, error) {
 
 // ---- 圣器 (Mod_SantWeapon_Base, Module 280) ----
 
+// SantWeaponLingCai 单件圣器上镶嵌的单颗灵材明细。
+type SantWeaponLingCai struct {
+	Position  uint8
+	LingCaiID int32
+}
+
 // SantWeapon 单件圣器进度。
 type SantWeapon struct {
-	ItemID    int32
-	Level     int32
-	StarLevel int32
-	LingCai   int
+	PlayerSantWeaponID int32
+	ItemID             int32
+	Level              int32
+	PlayerRoleID       int32
+	GridID             int32
+	BreakRate          int32
+	StarLevel          int32
+	LingCai            int                 // 镶嵌灵材数量（向后兼容）
+	LingCais           []SantWeaponLingCai // 镶嵌灵材列表（槽位 + 灵材ID）
 }
 
 // SantWeaponRole 单个角色的圣器配置。
@@ -498,9 +509,10 @@ type SantWeaponRole struct {
 
 // SantWeaponPanel 圣器面板关键进度。
 type SantWeaponPanel struct {
-	Roles   []SantWeaponRole
-	XuanTie int32
-	JingHua int32
+	Roles          []SantWeaponRole
+	PackageWeapons []SantWeapon
+	XuanTie        int32
+	JingHua        int32
 }
 
 // BuildSantWeaponInfoPacket 构造圣器面板查询封包 (Module 280, Action 0)。
@@ -522,7 +534,8 @@ func parseSantWeapons(r *Reader) ([]SantWeapon, error) {
 	}
 	weapons := make([]SantWeapon, 0, count)
 	for i := 0; i < int(count); i++ {
-		if _, err := r.ReadInt32(); err != nil { // player_sant_weapon_id
+		playerWeaponID, err := r.ReadInt32()
+		if err != nil {
 			return nil, err
 		}
 		itemID, err := r.ReadInt32()
@@ -533,7 +546,16 @@ func parseSantWeapons(r *Reader) ([]SantWeapon, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := skipInt32s(r, 3); err != nil { // player_role_id, grid_id, break_rate
+		playerRoleID, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		gridID, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		breakRate, err := r.ReadInt32()
+		if err != nil {
 			return nil, err
 		}
 		star, err := r.ReadInt32()
@@ -544,15 +566,29 @@ func parseSantWeapons(r *Reader) ([]SantWeapon, error) {
 		if err != nil {
 			return nil, err
 		}
+		lingCais := make([]SantWeaponLingCai, 0, lingCount)
 		for j := 0; j < int(lingCount); j++ {
-			if _, err := r.ReadUint8(); err != nil {
+			pos, err := r.ReadUint8()
+			if err != nil {
 				return nil, err
 			}
-			if _, err := r.ReadInt32(); err != nil {
+			lcID, err := r.ReadInt32()
+			if err != nil {
 				return nil, err
 			}
+			lingCais = append(lingCais, SantWeaponLingCai{Position: pos, LingCaiID: lcID})
 		}
-		weapons = append(weapons, SantWeapon{ItemID: itemID, Level: level, StarLevel: star, LingCai: int(lingCount)})
+		weapons = append(weapons, SantWeapon{
+			PlayerSantWeaponID: playerWeaponID,
+			ItemID:             itemID,
+			Level:              level,
+			PlayerRoleID:       playerRoleID,
+			GridID:             gridID,
+			BreakRate:          breakRate,
+			StarLevel:          star,
+			LingCai:            int(lingCount),
+			LingCais:           lingCais,
+		})
 	}
 	return weapons, nil
 }
@@ -589,9 +625,11 @@ func ParseSantWeaponInfoResponse(payload []byte) (*SantWeaponPanel, error) {
 			PlayerRoleID: playerRoleID, RoleID: roleID, Level: level, Weapons: weapons,
 		})
 	}
-	if _, err := parseSantWeapons(r); err != nil { // package list
+	pkgWeapons, err := parseSantWeapons(r)
+	if err != nil {
 		return nil, err
 	}
+	panel.PackageWeapons = pkgWeapons
 	if _, err := r.ReadUint8(); err != nil { // unlock_part
 		return nil, err
 	}

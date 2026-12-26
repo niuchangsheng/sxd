@@ -674,7 +674,7 @@ watch(
                     :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
                     class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
                     :style="attrPillStyle(pill.color)"
-                    :title="pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined"
+                    :title="pill.hint || (pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
                   >
                     <span
                       v-if="pill.color && pill.color !== 'muted'"
