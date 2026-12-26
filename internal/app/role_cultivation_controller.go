@@ -179,8 +179,8 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	// ═══════════════════════════════════════════════════════════════
 	// 二、内修与灵宝 (inner · 100% 纯单角色): 五行之灵、血脉、金丹、法宝/御宝、命格、渡劫、丹药
 	// ═══════════════════════════════════════════════════════════════
-	modules = append(modules, c.collectFiveElementsRoleOnly(ctx, sess, targetPRID))
-	modules = append(modules, c.collectBloodlineRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
+	modules = append(modules, c.collectFiveElementsRoleOnly(ctx, sess, targetPRID, targetGameRoleID, isMain))
+	modules = append(modules, c.collectBloodlineRoleOnly(ctx, sess, targetPRID, targetGameRoleID, isMain))
 	modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
 	modules = append(modules, c.collectMagicWeaponRoleOnly(ctx, sess, targetPRID))
 	modules = append(modules, c.collectFateList(ctx, sess, targetPRID))
@@ -260,7 +260,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		// A. 全队共享养成 (team_shared): 账号级生效，不随切换伙伴改变
 		c.collectDragonBallAndPet(ctx, sess, ps.PlayerID),
 		c.collectResearchAndMagicArray(ctx, sess, ps.PlayerID),
-		c.collectFiveElementsDiskTeam(ctx, sess),
+		c.collectFiveElementsDiskTeam(ctx, sess, charName, partners),
 		c.collectArmorRefineTeam(ctx, sess),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
@@ -2438,53 +2438,313 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 	}
 }
 
-// collectFiveElementsRoleOnly 仅展示当前角色自己的五行之灵等级与 5 颗灵石（全队五行盘已拆至全队系统）。
-func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
-	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFiveElementsPacket(playerRoleID), protocol.ActionIDRoleFiveElements)
-	if !ok {
-		return notOpenCard("five_elements", "五行之灵", "inner", "168/1 五行之灵未开放")
-	}
-	fe, err := protocol.ParseRoleFiveElementsResponse(resp.Payload)
-	if err != nil || fe == nil {
-		return notOpenCard("five_elements", "五行之灵", "inner", "五行之灵数据解析失败")
-	}
-	var items []web.CultivationItem
-	for _, eq := range fe.Equips {
-		name, propID, qual := c.fiveElementMeta(eq.ItemID)
-		slotNum := int(eq.Pos)
-		if slotNum > 100 {
-			slotNum -= 100
-		}
-		sub := fmt.Sprintf("槽位 %d", slotNum)
-		if propID > 0 {
-			sub = protocol.FiveElementName(propID) + "系 · " + sub
-		}
-		items = append(items, web.CultivationItem{
-			Title:    name,
-			Subtitle: sub,
-			Badge:    protocol.FiveElementName(propID) + "灵",
-			Detail:   fmt.Sprintf("已装备五行灵石（部位 #%d）", slotNum),
-			Quality:  qual,
-		})
-	}
-	return web.CultivationModuleCard{
-		Key:     "five_elements",
-		Name:    "五行之灵",
-		Group:   "inner",
-		Status:  "ok",
-		Badge:   fmt.Sprintf("Lv.%d", fe.NowLevel),
-		Summary: fmt.Sprintf("五行之灵 Lv.%d（经验 %d/%d，已装备 %d 颗灵石）", fe.NowLevel, fe.NowExp, fe.TotalExp, len(fe.Equips)),
-		Metrics: []web.CultivationMetric{
-			{Label: "五行等级", Value: fmt.Sprintf("Lv.%d", fe.NowLevel), Tone: "accent"},
-			{Label: "当前经验", Value: fmt.Sprintf("%d / %d", fe.NowExp, fe.TotalExp)},
-			{Label: "佩戴灵石", Value: fmt.Sprintf("%d 颗", len(fe.Equips)), Tone: "ok"},
-		},
-		Items: items,
+func fiveElemPillColor(propID uint8) string {
+	switch propID {
+	case 1: // 金
+		return "gold"
+	case 2: // 木
+		return "green"
+	case 3: // 水
+		return "blue"
+	case 4: // 火
+		return "red"
+	case 5: // 土
+		return "orange"
+	default:
+		return "purple"
 	}
 }
 
-// collectBloodlineRoleOnly 仅展示当前角色自己佩戴的那一条血脉（全队分配表见全队系统）。
-func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32) web.CultivationModuleCard {
+// collectFiveElementsRoleOnly 展示当前角色的「五行」：
+// 五行仙石等级、五行属性、加成属性、五行技能（不展示当前装备的五行之灵）。
+func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32, isMain bool) web.CultivationModuleCard {
+	var stoneLevel int32
+	var props []protocol.FiveElementProp
+	var nowExp, totalExp int32
+	var stoneID int32
+	gotBase := false
+
+	if isMain {
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFiveElementsPacket(playerRoleID), protocol.ActionIDRoleFiveElements); ok {
+			if fe, err := protocol.ParseRoleFiveElementsResponse(resp.Payload); err == nil && fe != nil {
+				gotBase = true
+				stoneLevel = int32(fe.NowLevel)
+				nowExp = fe.NowExp
+				totalExp = fe.TotalExp
+				props = fe.Props
+			}
+		}
+	} else {
+		// 伙伴查 168/7 get_player_role_five_elements_stone 定位仙石 ID、等级与基础属性
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsRoleStonePacket(), protocol.ActionIDFiveElementsRoleStone); ok {
+			if stones, err := protocol.ParseFiveElementsRoleStoneResponse(resp.Payload); err == nil {
+				gotBase = true
+				for _, st := range stones {
+					if st.PlayerRoleID == playerRoleID {
+						stoneLevel = int32(st.StoneLevel)
+						stoneID = st.PlayerStoneID
+						props = st.Props
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// 可选查询 532/3 five_elements_stone_info 获取当前角色所赋属的元素系别（金/木/水/火/土），
+	// 同时在 168/7 未匹配到伙伴仙石时按 gameRoleID 兜底找回 PlayerStoneID 与 StoneLevel。
+	var elemPropID uint8
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsDiskStoneInfoPacket(), protocol.ActionIDFiveElementsDiskStoneInfo); ok {
+		if sp, err := protocol.ParseFiveElementsDiskStoneInfoResponse(resp.Payload); err == nil && sp != nil {
+			if isMain {
+				elemPropID = sp.MainRolePropertyID
+			} else {
+				for _, st := range sp.Stones {
+					if (stoneID > 0 && st.PlayerStoneID == stoneID) || (gameRoleID > 0 && st.RoleID == gameRoleID) {
+						elemPropID = st.PropertyID
+						if stoneID == 0 && st.PlayerStoneID > 0 {
+							stoneID = st.PlayerStoneID
+						}
+						if stoneLevel == 0 && st.StoneLevel > 0 {
+							stoneLevel = st.StoneLevel
+						}
+						break
+					}
+				}
+			}
+		}
+	}
+
+	// 对齐 FiveElementsPackView.get_role_five_elements：
+	// 伙伴佩戴了五行仙石但 168/7 未带出属性列表时，用 168/1(0, stoneID) 拉取完整五行属性与经验。
+	if !isMain && len(props) == 0 && stoneID > 0 {
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFiveElementsWithStonePacket(0, stoneID), protocol.ActionIDRoleFiveElements); ok {
+			if fe, err := protocol.ParseRoleFiveElementsResponse(resp.Payload); err == nil && fe != nil {
+				gotBase = true
+				if stoneLevel == 0 && fe.NowLevel > 0 {
+					stoneLevel = int32(fe.NowLevel)
+				}
+				nowExp = fe.NowExp
+				totalExp = fe.TotalExp
+				props = fe.Props
+			}
+		}
+	}
+	if !isMain && !gotBase {
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFiveElementsPacket(playerRoleID), protocol.ActionIDRoleFiveElements); ok {
+			if fe, err := protocol.ParseRoleFiveElementsResponse(resp.Payload); err == nil && fe != nil {
+				gotBase = true
+				stoneLevel = int32(fe.NowLevel)
+				nowExp = fe.NowExp
+				totalExp = fe.TotalExp
+				props = fe.Props
+			}
+		}
+	}
+	if !gotBase {
+		return notOpenCard("five_elements", "五行", "inner", "168/1 五行系统未开放")
+	}
+
+	// 1. 五行属性 & 加成属性（来自 property_list 的 value 与 addition_value）
+	var basePropPills []web.CultivationAttrPill
+	var addPropPills []web.CultivationAttrPill
+	sort.Slice(props, func(i, j int) bool { return props[i].Type < props[j].Type })
+	for _, pr := range props {
+		pName := protocol.FiveElementPropName(pr.Type)
+		if pr.Value > 0 {
+			basePropPills = append(basePropPills, web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%s +%d", pName, pr.Value),
+				Color: "blue",
+			})
+		}
+		if pr.Extra > 0 {
+			addPropPills = append(addPropPills, web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%s +%d", pName, pr.Extra),
+				Color: "green",
+			})
+		}
+	}
+
+	// 补充 168/11 已激活的五行属性百分比加成阶位（金/木/水/火/土一阶/二阶）
+	// 官方参数：主角传 0（FiveElementsView），伙伴仙石传 player_stone_id（FiveElementsPackView）。
+	activeAdditions := 0
+	if isMain || stoneID > 0 {
+		addTargetID := int32(0)
+		if !isMain {
+			addTargetID = stoneID
+		}
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsAttrAdditionPacket(addTargetID), protocol.ActionIDFiveElementsAttrAddition); ok {
+			if list, err := protocol.ParseFiveElementsAttrAdditionResponse(resp.Payload); err == nil {
+				sort.Slice(list, func(i, j int) bool { return list[i].AdditionID < list[j].AdditionID })
+				for _, e := range list {
+					if !e.IsActive {
+						continue
+					}
+					activeAdditions++
+					if meta, okM := protocol.FiveElementAttrAdditionCatalog[e.AdditionID]; okM {
+						addPropPills = append(addPropPills, web.CultivationAttrPill{
+							Text:       fmt.Sprintf("%s（%s）", meta.Name, meta.BonusSummary),
+							Color:      fiveElemPillColor(meta.PropertyID),
+							ColorLabel: protocol.FiveElementName(int(meta.PropertyID)),
+							Hint:       fmt.Sprintf("%s · 需求 Lv.%d", meta.Name, meta.NeedLevel),
+						})
+					}
+				}
+			}
+		}
+	}
+
+	// 2. 五行技能：主角查 168/5；伙伴按仙石等级解锁 ElementRoleSkillList
+	var skillPills []web.CultivationAttrPill
+	skillBadge := "未激活"
+	skillMetricVal := "未激活"
+	skillSummary := ""
+	if isMain {
+		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsSkillStatusPacket(), protocol.ActionIDFiveElementsSkillStatus); ok {
+			if sk, err := protocol.ParseFiveElementsSkillStatusResponse(resp.Payload); err == nil && sk != nil {
+				sort.Slice(sk.Skills, func(i, j int) bool { return sk.Skills[i].ArtID < sk.Skills[j].ArtID })
+				usedName := ""
+				activeCnt := 0
+				for _, s := range sk.Skills {
+					meta, okM := protocol.FiveElementArtCatalog[s.ArtID]
+					sName := fmt.Sprintf("五行技#%d", s.ArtID)
+					var pid uint8
+					desc := ""
+					if okM {
+						sName = meta.Name
+						pid = meta.PropertyID
+						desc = meta.Desc
+					}
+					if s.IsUsed {
+						usedName = sName
+						activeCnt++
+						skillPills = append(skillPills, web.CultivationAttrPill{
+							Text:       sName + " · 使用中",
+							Color:      "orange",
+							ColorLabel: protocol.FiveElementName(int(pid)),
+							IsMax:      true,
+							Hint:       desc,
+						})
+					} else if s.IsActive {
+						activeCnt++
+						skillPills = append(skillPills, web.CultivationAttrPill{
+							Text:       sName,
+							Color:      fiveElemPillColor(pid),
+							ColorLabel: protocol.FiveElementName(int(pid)),
+							Hint:       desc,
+						})
+					}
+				}
+				if usedName != "" {
+					skillBadge = "使用：" + usedName
+					skillMetricVal = usedName
+					skillSummary = fmt.Sprintf("当前装备「%s」，共已激活 %d 项主角五行技能", usedName, activeCnt)
+				} else if activeCnt > 0 {
+					skillBadge = fmt.Sprintf("已激活 %d 项", activeCnt)
+					skillMetricVal = skillBadge
+					skillSummary = fmt.Sprintf("已激活 %d 项主角五行技能（当前未装备）", activeCnt)
+				}
+			}
+		}
+	} else {
+		unlocked := 0
+		for _, sk := range protocol.FiveElementPartnerSkills {
+			if int(stoneLevel) >= sk.NeedLevel {
+				unlocked++
+				skillPills = append(skillPills, web.CultivationAttrPill{
+					Text:       fmt.Sprintf("%s（%s）", sk.Name, sk.Desc),
+					Color:      "green",
+					ColorLabel: fmt.Sprintf("Lv.%d", sk.NeedLevel),
+					Hint:       fmt.Sprintf("五行仙石 Lv.%d 解锁：%s", sk.NeedLevel, sk.Desc),
+				})
+			} else {
+				skillPills = append(skillPills, web.CultivationAttrPill{
+					Text:       fmt.Sprintf("%s（需 Lv.%d）", sk.Name, sk.NeedLevel),
+					Color:      "muted",
+					ColorLabel: "未解锁",
+					Hint:       sk.Desc,
+				})
+			}
+		}
+		skillBadge = fmt.Sprintf("%d / %d 已解锁", unlocked, len(protocol.FiveElementPartnerSkills))
+		skillMetricVal = skillBadge
+		skillSummary = fmt.Sprintf("五行仙石 Lv.%d 已解锁 %d/%d 项伙伴五行技能", stoneLevel, unlocked, len(protocol.FiveElementPartnerSkills))
+	}
+
+	var subSections []web.CultivationSubSection
+	if len(basePropPills) > 0 {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "五行属性",
+			Badge: fmt.Sprintf("%d 项", len(basePropPills)),
+			Pills: basePropPills,
+		})
+	}
+	if len(addPropPills) > 0 {
+		addBadge := fmt.Sprintf("%d 项", len(addPropPills))
+		if activeAdditions > 0 {
+			addBadge = fmt.Sprintf("含 %d 阶百分比加成", activeAdditions)
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "加成属性",
+			Badge: addBadge,
+			Pills: addPropPills,
+		})
+	} else {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "加成属性",
+			Badge: "暂无",
+			Pills: []web.CultivationAttrPill{{Text: "当前无额外加成属性", Color: "muted"}},
+		})
+	}
+	if len(skillPills) > 0 {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "五行技能",
+			Badge:   skillBadge,
+			Summary: skillSummary,
+			Pills:   skillPills,
+		})
+	}
+
+	stoneVal := fmt.Sprintf("Lv.%d", stoneLevel)
+	if stoneLevel <= 0 && !isMain {
+		stoneVal = "未佩戴"
+	}
+	metrics := []web.CultivationMetric{
+		{Label: "五行仙石等级", Value: stoneVal, Tone: "accent"},
+	}
+	if elemPropID > 0 {
+		metrics = append(metrics, web.CultivationMetric{
+			Label: "赋属五行", Value: protocol.FiveElementName(int(elemPropID)) + "系", Tone: "warn",
+		})
+	}
+	if isMain && totalExp > 0 {
+		metrics = append(metrics, web.CultivationMetric{
+			Label: "仙石经验", Value: fmt.Sprintf("%d / %d", nowExp, totalExp),
+		})
+	}
+	metrics = append(metrics, web.CultivationMetric{
+		Label: "五行技能", Value: skillMetricVal, Tone: "ok",
+	})
+
+	summary := fmt.Sprintf("五行仙石 %s · 五行属性 %d 项 · 加成属性 %d 项 · 技能 %s", stoneVal, len(basePropPills), len(addPropPills), skillMetricVal)
+	if elemPropID > 0 {
+		summary = fmt.Sprintf("%s系 · %s", protocol.FiveElementName(int(elemPropID)), summary)
+	}
+	return web.CultivationModuleCard{
+		Key:         "five_elements",
+		Name:        "五行",
+		Group:       "inner",
+		Status:      "ok",
+		Badge:       stoneVal,
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+	}
+}
+
+// collectBloodlineRoleOnly 展示当前角色佩戴的「血脉」完整状态：
+// 等级、血脉加成（主角特有）、血脉心魂、血魄、二段变身（等级与属性/技能）、属性合计、资质分配、成长率（一阶/二阶）。
+func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32, isMain bool) web.CultivationModuleCard {
 	var panel *protocol.BloodlineFullPanel
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000); ok {
 		if parsed, err := protocol.ParseBloodlinePanelFull(resp.Payload); err == nil {
@@ -2503,7 +2763,7 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 		}
 	}
 	if panel == nil && roleBloodLv < 0 {
-		return notOpenCard("bloodline", "血脉与血魄", "inner", "116/0 血脉面板未开放或无回包")
+		return notOpenCard("bloodline", "血脉", "inner", "116/0 血脉面板未开放或无回包")
 	}
 
 	var cur *protocol.BloodlineFullEntry
@@ -2517,40 +2777,229 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 		}
 	}
 	if cur != nil {
+		qualName := protocol.BloodlineQualityName(cur.Level)
+		mainBuff := protocol.CalcBloodlineMainRoleBuff(cur.MainRoleLevel)
+		statLines := protocol.CalcBloodlineStats(*cur)
+
+		// 1. 顶部核心指标
+		xinHunVal, xinHunTone := "未激活", "muted"
+		if cur.IsActivity {
+			xinHunVal, xinHunTone = "已激活", "ok"
+		}
+		xuePoVal, xuePoTone := "未升级", "muted"
+		if cur.IsLevelActivity {
+			xuePoVal, xuePoTone = "已升级", "ok"
+		}
+		twoStageVal, twoStageTone := "未激活", "muted"
+		twoStageSkillName := ""
+		twoStageSkillDesc := ""
+		if sk, okS := protocol.BloodlineTwoStageSkillCatalog[cur.TwoStageSkillID]; okS {
+			twoStageSkillName = sk.Name
+			twoStageSkillDesc = sk.Desc
+		} else if cur.TwoStageSkillID > 0 {
+			twoStageSkillName = fmt.Sprintf("技能#%d", cur.TwoStageSkillID)
+		}
+		if tsMeta, okT := protocol.BloodlineTwoStageCatalog[cur.TwoStageLv]; okT {
+			twoStageVal = tsMeta.StageLabel
+			if twoStageSkillName != "" {
+				twoStageVal += " · " + twoStageSkillName
+			}
+			twoStageTone = "warn"
+		}
+
 		metrics := []web.CultivationMetric{
-			{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", cur.Level), Tone: "accent"},
-			{Label: "四圣兽点数", Value: fmt.Sprintf("青龙%d / 白虎%d / 朱雀%d / 玄武%d", cur.QingLongPoint, cur.BaiHuPoint, cur.ZhuQuePoint, cur.XuanWuPoint), Tone: "ok"},
+			{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", cur.Level), Hint: qualName, Tone: "accent"},
+			{Label: "血脉心魂", Value: xinHunVal, Tone: xinHunTone},
+			{Label: "血魄", Value: xuePoVal, Tone: xuePoTone},
+			{Label: "二段变身", Value: twoStageVal, Tone: twoStageTone},
 		}
-		summary := fmt.Sprintf("已佩戴血脉 Lv.%d（青龙 %d · 白虎 %d · 朱雀 %d · 玄武 %d）",
-			cur.Level, cur.QingLongPoint, cur.BaiHuPoint, cur.ZhuQuePoint, cur.XuanWuPoint)
-		if cur.TwoStageLv > 0 {
-			metrics = append(metrics, web.CultivationMetric{Label: "二段血魄", Value: fmt.Sprintf("Lv.%d", cur.TwoStageLv), Tone: "warn"})
-			summary += fmt.Sprintf(" · 血魄 Lv.%d", cur.TwoStageLv)
+		if cur.Potential > 0 {
+			metrics = append(metrics, web.CultivationMetric{
+				Label: "未分配资质", Value: fmt.Sprintf("%d 点", cur.Potential), Tone: "warn",
+			})
 		}
+
+		var subSections []web.CultivationSubSection
+
+		// SubSection A: 血脉加成（主角特有）
+		if isMain {
+			mbLv := cur.MainRoleLevel
+			if mbLv <= 0 {
+				mbLv = cur.Level
+			}
+			mb := protocol.CalcBloodlineMainRoleBuff(mbLv)
+			quadTone := func(pct int) string {
+				if pct >= 30 {
+					return "gold"
+				}
+				if pct > 0 {
+					return "green"
+				}
+				return "muted"
+			}
+			subSections = append(subSections, web.CultivationSubSection{
+				Title:   "血脉加成（主角特有）",
+				Badge:   fmt.Sprintf("主角血脉 Lv.%d", mbLv),
+				Summary: "主角血脉每升 10 级增强全队所有血脉四象属性（满 80 级四象各 +30%）",
+				Pills: []web.CultivationAttrPill{
+					{Text: fmt.Sprintf("青龙属性 +%d%%", mb.QingLongPct), Color: quadTone(mb.QingLongPct), IsMax: mb.QingLongPct >= 30, Hint: "Lv.10 +10%，Lv.50 再 +20%"},
+					{Text: fmt.Sprintf("白虎属性 +%d%%", mb.BaiHuPct), Color: quadTone(mb.BaiHuPct), IsMax: mb.BaiHuPct >= 30, Hint: "Lv.20 +10%，Lv.60 再 +20%"},
+					{Text: fmt.Sprintf("朱雀属性 +%d%%", mb.ZhuQuePct), Color: quadTone(mb.ZhuQuePct), IsMax: mb.ZhuQuePct >= 30, Hint: "Lv.30 +10%，Lv.70 再 +20%"},
+					{Text: fmt.Sprintf("玄武属性 +%d%%", mb.XuanWuPct), Color: quadTone(mb.XuanWuPct), IsMax: mb.XuanWuPct >= 30, Hint: "Lv.40 +10%，Lv.80 再 +20%"},
+				},
+			})
+		}
+
+		// SubSection B: 血脉心魂 & 血魄 & 血灵结晶
+		awakePills := []web.CultivationAttrPill{
+			{
+				Text:  "血脉心魂：" + xinHunVal,
+				Color: func() string { if cur.IsActivity { return "purple" }; return "muted" }(),
+				IsMax: cur.IsActivity,
+			},
+			{
+				Text:  "血魄：" + xuePoVal,
+				Color: func() string { if cur.IsLevelActivity { return "purple" }; return "muted" }(),
+				IsMax: cur.IsLevelActivity,
+			},
+			{
+				Text:  func() string { if cur.ActivateThirdLater { return "血灵结晶：已升级" }; return "血灵结晶：未升级" }(),
+				Color: func() string { if cur.ActivateThirdLater { return "blue" }; return "muted" }(),
+				IsMax: cur.ActivateThirdLater,
+			},
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "心魂与血魄",
+			Badge: fmt.Sprintf("心魂%s · 血魄%s", xinHunVal, xuePoVal),
+			Pills: awakePills,
+		})
+
+		// SubSection C: 二段变身（等级、属性、技能）
+		if tsMeta, okT := protocol.BloodlineTwoStageCatalog[cur.TwoStageLv]; okT {
+			tsPills := []web.CultivationAttrPill{
+				{Text: fmt.Sprintf("血脉属性加成 +%d%%", tsMeta.AttrAddonPct), Color: "orange", IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("二次变身概率 %d%%", tsMeta.TransformProb), Color: "gold", IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("变身伤害加成 +%d%%", tsMeta.HurtBonusPct), Color: "red", IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("变身攻击加成 +%d%%", tsMeta.AttackBonusPct), Color: "purple", IsMax: cur.TwoStageLv >= 5},
+			}
+			if twoStageSkillName != "" {
+				skillTxt := "技能：" + twoStageSkillName
+				if twoStageSkillDesc != "" {
+					skillTxt += "（" + twoStageSkillDesc + "）"
+				}
+				tsPills = append(tsPills, web.CultivationAttrPill{
+					Text:       skillTxt,
+					Color:      "green",
+					ColorLabel: "技能",
+					Hint:       twoStageSkillDesc,
+				})
+			}
+			subSections = append(subSections, web.CultivationSubSection{
+				Title:   "二段变身",
+				Badge:   tsMeta.StageLabel,
+				Summary: fmt.Sprintf("二段变身 %s%s", tsMeta.StageLabel, func() string { if twoStageSkillName != "" { return " · 技能「" + twoStageSkillName + "」" }; return "" }()),
+				Pills:   tsPills,
+			})
+		} else {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "二段变身",
+				Badge: "未激活",
+				Pills: []web.CultivationAttrPill{{Text: "尚未激活二段变身（需血脉 Lv.50 且激活血脉心魂）", Color: "muted"}},
+			})
+		}
+
+		// SubSection D: 属性合计（8项官方计算值：基础 + 主角加成 + 二段变身加成）
+		if len(statLines) > 0 {
+			var statPills []web.CultivationAttrPill
+			for _, st := range statLines {
+				txt := fmt.Sprintf("%s +%d", st.Name, st.Total)
+				hint := fmt.Sprintf("%s：基础 +%d", st.Name, st.Base)
+				if st.Bonus > 0 {
+					txt = fmt.Sprintf("%s +%d (+%d)", st.Name, st.Base, st.Bonus)
+					hint = fmt.Sprintf("%s合计 +%d（基础 +%d + 主角与二段加成 +%d）", st.Name, st.Total, st.Base, st.Bonus)
+				}
+				statPills = append(statPills, web.CultivationAttrPill{
+					Text:  txt,
+					Color: "blue",
+					Hint:  hint,
+				})
+			}
+			subSections = append(subSections, web.CultivationSubSection{
+				Title:   "属性合计",
+				Badge:   fmt.Sprintf("%d 项", len(statPills)),
+				Summary: fmt.Sprintf("括号内为主角血脉加成（%d%%/%d%%/%d%%/%d%%）与二段变身加成合计", mainBuff.QingLongPct, mainBuff.BaiHuPct, mainBuff.ZhuQuePct, mainBuff.XuanWuPct),
+				Pills:   statPills,
+			})
+		}
+
+		// Items: 资质分配 + 成长率（一阶、二阶）清晰分层展示
+		totalPts := cur.QingLongPoint + cur.BaiHuPoint + cur.ZhuQuePoint + cur.XuanWuPoint
+		items := []web.CultivationItem{
+			{
+				Title:          "资质分配",
+				Subtitle:       fmt.Sprintf("已分配 %d 点 · 剩余 %d 点", totalPts, cur.Potential),
+				Badge:          fmt.Sprintf("共 %d 点", totalPts+cur.Potential),
+				BaseAttrsLabel: "四象资质",
+				BaseAttrs: []string{
+					fmt.Sprintf("青龙 %d", cur.QingLongPoint),
+					fmt.Sprintf("白虎 %d", cur.BaiHuPoint),
+					fmt.Sprintf("朱雀 %d", cur.ZhuQuePoint),
+					fmt.Sprintf("玄武 %d", cur.XuanWuPoint),
+				},
+				Tone:    "accent",
+				Quality: 4,
+			},
+			{
+				Title:          "成长率（一阶 / 二阶）",
+				Subtitle:       fmt.Sprintf("总成长率：青龙 %.2f · 白虎 %.2f · 朱雀 %.2f · 玄武 %.2f", float64(cur.QingLongRate+cur.QingLongRate2)/100.0, float64(cur.BaiHuRate+cur.BaiHuRate2)/100.0, float64(cur.ZhuQueRate+cur.ZhuQueRate2)/100.0, float64(cur.XuanWuRate+cur.XuanWuRate2)/100.0),
+				Badge:          "一阶 + 二阶",
+				BaseAttrsLabel: "一阶成长率",
+				BaseAttrs: []string{
+					fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate)/100.0),
+					fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate)/100.0),
+					fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate)/100.0),
+					fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate)/100.0),
+				},
+				AttrPillsLabel: "二阶成长率",
+				AttrPills: []web.CultivationAttrPill{
+					{Text: fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate2)/100.0), Color: "green"},
+					{Text: fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate2)/100.0), Color: "gold"},
+					{Text: fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate2)/100.0), Color: "red"},
+					{Text: fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate2)/100.0), Color: "blue"},
+				},
+				Tone:    "ok",
+				Quality: 5,
+			},
+		}
+
+		summary := fmt.Sprintf("%s Lv.%d · 心魂%s · 血魄%s · 二段变身 %s", qualName, cur.Level, xinHunVal, xuePoVal, twoStageVal)
 		return web.CultivationModuleCard{
-			Key:     "bloodline",
-			Name:    "血脉与血魄",
-			Group:   "inner",
-			Status:  "ok",
-			Badge:   fmt.Sprintf("Lv.%d", cur.Level),
-			Summary: summary,
-			Metrics: metrics,
+			Key:         "bloodline",
+			Name:        "血脉",
+			Group:       "inner",
+			Status:      "ok",
+			Badge:       fmt.Sprintf("%s Lv.%d", qualName, cur.Level),
+			Summary:     summary,
+			Metrics:     metrics,
+			SubSections: subSections,
+			Items:       items,
 		}
 	}
 	if roleBloodLv > 0 {
+		qualName := protocol.BloodlineQualityName(roleBloodLv)
 		return web.CultivationModuleCard{
 			Key:     "bloodline",
-			Name:    "血脉与血魄",
+			Name:    "血脉",
 			Group:   "inner",
 			Status:  "ok",
-			Badge:   fmt.Sprintf("Lv.%d", roleBloodLv),
-			Summary: fmt.Sprintf("当前角色血脉等级 Lv.%d", roleBloodLv),
-			Metrics: []web.CultivationMetric{{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", roleBloodLv), Tone: "accent"}},
+			Badge:   fmt.Sprintf("%s Lv.%d", qualName, roleBloodLv),
+			Summary: fmt.Sprintf("当前角色 %s Lv.%d", qualName, roleBloodLv),
+			Metrics: []web.CultivationMetric{{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", roleBloodLv), Hint: qualName, Tone: "accent"}},
 		}
 	}
 	return web.CultivationModuleCard{
 		Key:     "bloodline",
-		Name:    "血脉与血魄",
+		Name:    "血脉",
 		Group:   "inner",
 		Status:  "ok",
 		Badge:   "未佩戴",
@@ -2741,43 +3190,200 @@ func (c *RoleDetailController) collectAwakeSoulRoleOnly(ctx context.Context, ses
 	}
 }
 
-// collectFiveElementsDiskTeam 全队共享五行盘（532/0）。
-func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+// collectFiveElementsDiskTeam 全队共享「五行圆盘」（532/0 + 532/2）：
+// 展示五行当前经验、提升至下一级还需经验、已有五行精华个数、五行等级及赋属角色、潜能。
+func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, sess *client.RoleSession, charName string, partners []web.RolePartnerSummary) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsDiskInfoPacket(), protocol.ActionIDFiveElementsDiskInfo)
 	if !ok {
-		return notOpenCard("five_elements_plate", "五行盘", "team_shared", "532/0 五行盘未开放")
+		return notOpenCard("five_elements_plate", "五行圆盘", "team_shared", "532/0 五行圆盘未开放")
 	}
 	disk, err := protocol.ParseFiveElementsDiskResponse(resp.Payload)
 	if err != nil || disk == nil || len(disk.Disks) == 0 {
-		return notOpenCard("five_elements_plate", "五行盘", "team_shared", "五行盘暂无数据")
+		return notOpenCard("five_elements_plate", "五行圆盘", "team_shared", "五行圆盘暂无数据")
 	}
+
+	// 构建 game role_id -> 角色名映射（主角使用昵称）
+	mainGameRoleID := int32(0)
+	roleNameByGameID := make(map[int32]string, len(partners))
+	for _, pt := range partners {
+		if pt.IsMain && pt.GameRoleID > 0 {
+			mainGameRoleID = pt.GameRoleID
+		}
+		if pt.GameRoleID > 0 && pt.Name != "" {
+			roleNameByGameID[pt.GameRoleID] = pt.Name
+		}
+	}
+	resolveRoleName := func(rid int32) string {
+		if mainGameRoleID > 0 && rid == mainGameRoleID && charName != "" {
+			return charName
+		}
+		if nm := roleNameByGameID[rid]; nm != "" {
+			return nm
+		}
+		return c.roleTypeName(rid)
+	}
+
+	// 统计每系赋属角色（来自 532/0 potential_list）
+	assignedRoles := make(map[uint8][]string)
+	totalAssigned := 0
+	for _, pot := range disk.Potentials {
+		for _, rid := range pot.RoleIDs {
+			if rid > 0 {
+				assignedRoles[pot.PropertyID] = append(assignedRoles[pot.PropertyID], resolveRoleName(rid))
+				totalAssigned++
+			}
+		}
+	}
+
+	// 统计每系已有五行精华个数（来自 532/0 material_list）
+	essenceByProp := make(map[uint8]int32)
+	var extraMaterials []web.CultivationAttrPill
+	var totalEssence int32
+	for _, mat := range disk.Materials {
+		if pid, okP := protocol.FiveElementsEssenceItemToProp[mat.ItemID]; okP {
+			essenceByProp[pid] += mat.ItemNum
+			totalEssence += mat.ItemNum
+		} else if mat.ItemNum > 0 {
+			itemName := fmt.Sprintf("材料#%d", mat.ItemID)
+			if c.dictRepo != nil {
+				if it, iErr := c.dictRepo.GetItem(int(mat.ItemID)); iErr == nil && it != nil && it.Name != "" {
+					itemName = it.Name
+				}
+			}
+			extraMaterials = append(extraMaterials, web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%s ×%d", itemName, mat.ItemNum),
+				Color: "purple",
+			})
+			totalEssence += mat.ItemNum
+		}
+	}
+
+	// 按 property_id 1..5（金木水火土）排序
+	slots := append([]protocol.FiveElementsDiskSlot(nil), disk.Disks...)
+	sort.Slice(slots, func(i, j int) bool { return slots[i].PropertyID < slots[j].PropertyID })
+
 	var sumParts []string
-	var totalLv int32
+	var totalLv, totalMaxLv int32
+	var totalQianNengRemain int32
+	totalSkillLevels := 0
 	var items []web.CultivationItem
-	for _, d := range disk.Disks {
+	var essencePills []web.CultivationAttrPill
+
+	for _, d := range slots {
 		elem := protocol.FiveElementName(int(d.PropertyID))
 		totalLv += int32(d.DiskLevel)
+		totalMaxLv += int32(d.MaxLevel)
 		sumParts = append(sumParts, fmt.Sprintf("%sLv.%d", elem, d.DiskLevel))
+
+		// 查询 532/2 获取该系潜能点与 12 项潜能技能状态
+		var detail *protocol.FiveElementsDiskDetail
+		if dResp, dOK := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsDiskDetailPacket(d.PropertyID), protocol.ActionIDFiveElementsDiskDetail); dOK {
+			if parsed, pErr := protocol.ParseFiveElementsDiskDetailResponse(dResp.Payload); pErr == nil {
+				detail = parsed
+			}
+		}
+
+		needTotal, remExp, isFull := protocol.FiveElementsDiskNextLevelNeedExp(d.PropertyID, d.DiskLevel, d.MaxLevel, d.NowExp)
+		baseAttrs := []string{
+			fmt.Sprintf("当前经验 %d", d.NowExp),
+		}
+		if isFull {
+			baseAttrs = append(baseAttrs, "已满级")
+		} else {
+			baseAttrs = append(baseAttrs, fmt.Sprintf("升至Lv.%d还需 %d（需总计 %d）", d.DiskLevel+1, remExp, needTotal))
+		}
+		esNum := essenceByProp[d.PropertyID]
+		baseAttrs = append(baseAttrs, fmt.Sprintf("%s之精华 ×%d", elem, esNum))
+		essencePills = append(essencePills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("%s之精华 ×%d", elem, esNum),
+			Color:      fiveElemPillColor(d.PropertyID),
+			ColorLabel: elem,
+		})
+
+		// 潜能胶囊：可用潜能点 + 已加点潜能技能
+		var qnPills []web.CultivationAttrPill
+		emptyQnHint := ""
+		if detail != nil {
+			totalQianNengRemain += detail.QianNengPoint
+			if detail.QianNengPoint > 0 {
+				qnPills = append(qnPills, web.CultivationAttrPill{
+					Text:       fmt.Sprintf("可用潜能 %d 点", detail.QianNengPoint),
+					Color:      "green",
+					ColorLabel: "可加点",
+				})
+			}
+			for _, sk := range detail.Skills {
+				if sk.SkillLevel == 0 {
+					continue
+				}
+				totalSkillLevels += int(sk.SkillLevel)
+				meta := protocol.FiveElementsDiskSkillCatalog[sk.SkillID]
+				lbl, desc := protocol.FormatFiveElementsDiskSkillEffect(sk.SkillID, sk.SkillLevel)
+				col := "blue"
+				colLabel := fmt.Sprintf("Lv.%d/%d", sk.SkillLevel, sk.SkillMaxLevel)
+				if meta.Seq > 10 {
+					col = "orange"
+					colLabel = "绝技"
+				}
+				qnPills = append(qnPills, web.CultivationAttrPill{
+					Text:       lbl,
+					Color:      col,
+					ColorLabel: colLabel,
+					IsMax:      sk.SkillMaxLevel > 0 && sk.SkillLevel >= sk.SkillMaxLevel,
+					Hint:       desc,
+				})
+			}
+			if len(qnPills) == 0 {
+				emptyQnHint = "潜能 0 点（暂未分配）"
+			}
+		} else {
+			emptyQnHint = "潜能数据暂不可用"
+		}
+
+		roles := assignedRoles[d.PropertyID]
+		sub := "赋属角色：暂无"
+		if len(roles) > 0 {
+			sub = "赋属角色：" + strings.Join(roles, "、")
+		}
+
 		items = append(items, web.CultivationItem{
-			Title:   fmt.Sprintf("%s系五行盘", elem),
-			Badge:   fmt.Sprintf("Lv.%d/%d", d.DiskLevel, d.MaxLevel),
-			Detail:  fmt.Sprintf("当前经验 %d", d.NowExp),
-			Tone:    "accent",
-			Quality: 4,
+			Title:              fmt.Sprintf("%s系圆盘", elem),
+			Subtitle:           sub,
+			Badge:              fmt.Sprintf("Lv.%d / %d", d.DiskLevel, d.MaxLevel),
+			BaseAttrsLabel:     "经验与精华",
+			BaseAttrs:          baseAttrs,
+			AttrPillsLabel:     "潜能",
+			AttrPills:          qnPills,
+			AttrPillsEmptyHint: emptyQnHint,
+			Tone:               "accent",
+			Quality:            4,
 		})
 	}
-	return web.CultivationModuleCard{
-		Key:     "five_elements_plate",
-		Name:    "五行盘",
-		Group:   "team_shared",
-		Status:  "ok",
-		Badge:   fmt.Sprintf("总 Lv.%d", totalLv),
-		Summary: "全队共鸣五行盘：" + strings.Join(sumParts, " · "),
-		Metrics: []web.CultivationMetric{
-			{Label: "五行盘总等级", Value: fmt.Sprintf("Lv.%d", totalLv), Tone: "accent"},
-			{Label: "已开启元素", Value: fmt.Sprintf("%d 系", len(disk.Disks)), Tone: "ok"},
+	essencePills = append(essencePills, extraMaterials...)
+
+	subSections := []web.CultivationSubSection{
+		{
+			Title: "已有五行精华",
+			Badge: fmt.Sprintf("共 %d 个", totalEssence),
+			Pills: essencePills,
 		},
-		Items: items,
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "five_elements_plate",
+		Name:        "五行圆盘",
+		Group:       "team_shared",
+		Status:      "ok",
+		Badge:       fmt.Sprintf("总 Lv.%d/%d", totalLv, totalMaxLv),
+		Summary:     fmt.Sprintf("五行圆盘：%s（精华共 %d，赋属 %d 名角色，潜能已点 %d 级 / 剩余 %d 点）", strings.Join(sumParts, " · "), totalEssence, totalAssigned, totalSkillLevels, totalQianNengRemain),
+		Metrics: []web.CultivationMetric{
+			{Label: "圆盘总等级", Value: fmt.Sprintf("Lv.%d / %d", totalLv, totalMaxLv), Tone: "accent"},
+			{Label: "五行精华", Value: fmt.Sprintf("%d 个", totalEssence), Tone: "warn"},
+			{Label: "赋属角色", Value: fmt.Sprintf("%d 名", totalAssigned), Tone: "ok"},
+			{Label: "潜能状态", Value: fmt.Sprintf("已点 %d 级 · 剩 %d 点", totalSkillLevels, totalQianNengRemain), Tone: func() string { if totalQianNengRemain > 0 { return "ok" }; return "muted" }()},
+		},
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 

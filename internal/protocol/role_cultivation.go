@@ -35,9 +35,14 @@ const (
 	ActionIDRoleSealSoulList     uint32 = 0x00220004 // 34/4
 	ActionIDSealSoulResonanceInfo uint32 = 0x0022001E // 34/30
 	ActionIDOrangeEquipList      uint32 = 0x00900000 // 144/0
-	ActionIDRoleFiveElements     uint32 = 0x00A80001 // 168/1
-	ActionIDFiveElementsDetail   uint32 = 0x00A8000E // 168/14
-	ActionIDFiveElementsDiskInfo uint32 = 0x02140000 // 532/0
+	ActionIDRoleFiveElements          uint32 = 0x00A80001 // 168/1
+	ActionIDFiveElementsSkillStatus   uint32 = 0x00A80005 // 168/5
+	ActionIDFiveElementsRoleStone     uint32 = 0x00A80007 // 168/7
+	ActionIDFiveElementsAttrAddition  uint32 = 0x00A8000B // 168/11
+	ActionIDFiveElementsDetail        uint32 = 0x00A8000E // 168/14
+	ActionIDFiveElementsDiskInfo      uint32 = 0x02140000 // 532/0
+	ActionIDFiveElementsDiskDetail    uint32 = 0x02140002 // 532/2
+	ActionIDFiveElementsDiskStoneInfo uint32 = 0x02140003 // 532/3
 	ActionIDBloodlineDetail      uint32 = 0x00740017 // 116/23
 	ActionIDGoldenDanList        uint32 = 0x008B0000 // 139/0
 	ActionIDGoldenDanDetail      uint32 = 0x008B0009 // 139/9
@@ -524,9 +529,15 @@ type RoleFiveElementsInfo struct {
 }
 
 func BuildRoleFiveElementsPacket(playerRoleID int32) *Packet {
+	return BuildRoleFiveElementsWithStonePacket(playerRoleID, 0)
+}
+
+// BuildRoleFiveElementsWithStonePacket 构造 168/1 请求：
+// 主角查 (playerRoleID, 0)，伙伴仙石查 (0, playerStoneID)（对齐 FiveElementsPackView）。
+func BuildRoleFiveElementsWithStonePacket(playerRoleID, playerStoneID int32) *Packet {
 	w := NewWriter()
 	w.WriteInt32(playerRoleID)
-	w.WriteInt32(0)
+	w.WriteInt32(playerStoneID)
 	return NewPacketWithAutoPrevAct(ActionIDRoleFiveElements, w.Bytes())
 }
 
@@ -626,6 +637,152 @@ type FiveElementsDiskSlot struct {
 	MaxLevel   uint8
 }
 
+// FiveElementsSkillStatusEntry 168/5 主角五行技能状态条目。
+type FiveElementsSkillStatusEntry struct {
+	ArtID    uint8
+	IsActive bool // is_can_use == YES (17)
+	IsUsed   bool // is_use == YES (17)
+}
+
+// FiveElementsSkillStatus 168/5 get_player_skill_status 响应。
+type FiveElementsSkillStatus struct {
+	Skills    []FiveElementsSkillStatusEntry
+	ZiQiCount int32
+}
+
+func BuildFiveElementsSkillStatusPacket() *Packet {
+	return NewPacketWithAutoPrevAct(ActionIDFiveElementsSkillStatus, nil)
+}
+
+func ParseFiveElementsSkillStatusResponse(payload []byte) (*FiveElementsSkillStatus, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	out := &FiveElementsSkillStatus{Skills: make([]FiveElementsSkillStatusEntry, 0, cnt)}
+	const modFiveElementsYES uint8 = 17
+	for i := 0; i < int(cnt); i++ {
+		artID, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		canUse, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		isUse, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		out.Skills = append(out.Skills, FiveElementsSkillStatusEntry{
+			ArtID:    artID,
+			IsActive: canUse == modFiveElementsYES,
+			IsUsed:   isUse == modFiveElementsYES,
+		})
+	}
+	if r.Remaining() >= 4 {
+		if zq, err := r.ReadInt32(); err == nil {
+			out.ZiQiCount = zq
+		}
+	}
+	return out, nil
+}
+
+// FiveElementsRoleStone 168/7 伙伴五行仙石数据。
+type FiveElementsRoleStone struct {
+	PlayerRoleID  int32
+	PlayerStoneID int32
+	Props         []FiveElementProp
+	StoneLevel    uint8
+}
+
+func BuildFiveElementsRoleStonePacket() *Packet {
+	return NewPacketWithAutoPrevAct(ActionIDFiveElementsRoleStone, nil)
+}
+
+func ParseFiveElementsRoleStoneResponse(payload []byte) ([]FiveElementsRoleStone, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]FiveElementsRoleStone, 0, cnt)
+	for i := 0; i < int(cnt); i++ {
+		var st FiveElementsRoleStone
+		// 官方 Mod_FiveElements_Base.get_player_role_five_elements_stone 顺序：
+		// player_stone_id, player_role_id, property_list, level
+		if st.PlayerStoneID, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		if st.PlayerRoleID, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		pc, err := r.ReadUint16()
+		if err != nil {
+			return nil, err
+		}
+		for j := 0; j < int(pc); j++ {
+			var p FiveElementProp
+			if p.Type, err = r.ReadUint8(); err != nil {
+				return nil, err
+			}
+			if p.Value, err = r.ReadInt32(); err != nil {
+				return nil, err
+			}
+			if p.Extra, err = r.ReadInt32(); err != nil {
+				return nil, err
+			}
+			st.Props = append(st.Props, p)
+		}
+		if st.StoneLevel, err = r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}
+
+// FiveElementsAttrAdditionEntry 168/11 五行属性加成激活状态条目。
+type FiveElementsAttrAdditionEntry struct {
+	AdditionID int32
+	IsActive   bool // == YES (17)
+}
+
+func BuildFiveElementsAttrAdditionPacket(playerRoleID int32) *Packet {
+	w := NewWriter()
+	w.WriteInt32(playerRoleID)
+	return NewPacketWithAutoPrevAct(ActionIDFiveElementsAttrAddition, w.Bytes())
+}
+
+func ParseFiveElementsAttrAdditionResponse(payload []byte) ([]FiveElementsAttrAdditionEntry, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	const modFiveElementsYES uint8 = 17
+	out := make([]FiveElementsAttrAdditionEntry, 0, cnt)
+	for i := 0; i < int(cnt); i++ {
+		aid, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		flag, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, FiveElementsAttrAdditionEntry{AdditionID: aid, IsActive: flag == modFiveElementsYES})
+	}
+	return out, nil
+}
+
+// FiveElementsDiskMaterial 532/0 尾部五行精华库存条目。
+type FiveElementsDiskMaterial struct {
+	ItemID  int32
+	ItemNum int32
+}
+
 type FiveElementsDiskPanel struct {
 	Potentials []struct {
 		PropertyID uint8
@@ -633,7 +790,8 @@ type FiveElementsDiskPanel struct {
 		RoleIDs    []int32
 		Extra      uint8
 	}
-	Disks []FiveElementsDiskSlot
+	Disks     []FiveElementsDiskSlot
+	Materials []FiveElementsDiskMaterial
 }
 
 func BuildFiveElementsDiskInfoPacket() *Packet {
@@ -695,7 +853,135 @@ func ParseFiveElementsDiskResponse(payload []byte) (*FiveElementsDiskPanel, erro
 		}
 		p.Disks = append(p.Disks, d)
 	}
+	if r.Remaining() >= 2 {
+		c3, err := r.ReadUint16()
+		if err == nil {
+			for i := 0; i < int(c3); i++ {
+				iid, e1 := r.ReadInt32()
+				num, e2 := r.ReadInt32()
+				if e1 != nil || e2 != nil {
+					break
+				}
+				p.Materials = append(p.Materials, FiveElementsDiskMaterial{ItemID: iid, ItemNum: num})
+			}
+		}
+	}
 	return p, nil
+}
+
+// FiveElementsDiskSkillState 532/2 单个潜能技能状态。
+type FiveElementsDiskSkillState struct {
+	SkillID       int32
+	SkillLevel    uint8
+	IsLock        uint8
+	SkillMaxLevel uint8
+}
+
+// FiveElementsDiskDetail 532/2 five_elements_disk_info 响应（含潜能点与 12 项潜能技能）。
+type FiveElementsDiskDetail struct {
+	PropertyID    uint8
+	DiskLevel     uint8
+	NowExp        int32
+	MaxLevel      uint8
+	QianNengPoint int32
+	Skills        []FiveElementsDiskSkillState
+}
+
+func BuildFiveElementsDiskDetailPacket(propertyID uint8) *Packet {
+	w := NewWriter()
+	w.WriteUint8(propertyID)
+	return NewPacketWithAutoPrevAct(ActionIDFiveElementsDiskDetail, w.Bytes())
+}
+
+func ParseFiveElementsDiskDetailResponse(payload []byte) (*FiveElementsDiskDetail, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	d := &FiveElementsDiskDetail{}
+	var err error
+	if d.PropertyID, err = r.ReadUint8(); err != nil {
+		return nil, err
+	}
+	if d.DiskLevel, err = r.ReadUint8(); err != nil {
+		return nil, err
+	}
+	if d.NowExp, err = r.ReadInt32(); err != nil {
+		return nil, err
+	}
+	if d.MaxLevel, err = r.ReadUint8(); err != nil {
+		return nil, err
+	}
+	if d.QianNengPoint, err = r.ReadInt32(); err != nil {
+		return nil, err
+	}
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	d.Skills = make([]FiveElementsDiskSkillState, 0, cnt)
+	for i := 0; i < int(cnt); i++ {
+		var sk FiveElementsDiskSkillState
+		if sk.SkillID, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		if sk.SkillLevel, err = r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		if sk.IsLock, err = r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		if sk.SkillMaxLevel, err = r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		d.Skills = append(d.Skills, sk)
+	}
+	return d, nil
+}
+
+// FiveElementsDiskStoneEntry 532/3 five_elements_stone_info 单颗五行仙石赋属信息。
+type FiveElementsDiskStoneEntry struct {
+	PlayerStoneID int32
+	PropertyID    uint8
+	StoneLevel    int32
+	RoleID        int32
+}
+
+type FiveElementsDiskStonePanel struct {
+	Stones             []FiveElementsDiskStoneEntry
+	MainRolePropertyID uint8
+}
+
+func BuildFiveElementsDiskStoneInfoPacket() *Packet {
+	return NewPacketWithAutoPrevAct(ActionIDFiveElementsDiskStoneInfo, nil)
+}
+
+func ParseFiveElementsDiskStoneInfoResponse(payload []byte) (*FiveElementsDiskStonePanel, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	cnt, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	out := &FiveElementsDiskStonePanel{Stones: make([]FiveElementsDiskStoneEntry, 0, cnt)}
+	for i := 0; i < int(cnt); i++ {
+		var e FiveElementsDiskStoneEntry
+		if e.PlayerStoneID, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		if e.PropertyID, err = r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		if e.StoneLevel, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		if e.RoleID, err = r.ReadInt32(); err != nil {
+			return nil, err
+		}
+		out.Stones = append(out.Stones, e)
+	}
+	if r.Remaining() >= 1 {
+		if mp, err := r.ReadUint8(); err == nil {
+			out.MainRolePropertyID = mp
+		}
+	}
+	return out, nil
 }
 
 // ---- 6. 金丹 (139/0) ----
@@ -1333,18 +1619,31 @@ func ParseMainRoleRebirthPanelResponse(payload []byte) (*MainRoleRebirthPanel, e
 
 // BloodlineFullEntry 描述 116/0 单条血脉完整字段（含佩戴角色 PlayerRoleID 与四圣兽/二段血魄）。
 type BloodlineFullEntry struct {
-	PlayerBloodlineID int32
-	Level             int32
-	Exp               int32
-	Potential         int32
-	EquipPlayerRoleID int32
-	QingLongPoint     int32
-	BaiHuPoint        int32
-	ZhuQuePoint       int32
-	XuanWuPoint       int32
-	Rank              int32
-	MainRoleLevel     int32
-	TwoStageLv        int32
+	PlayerBloodlineID  int32
+	Level              int32
+	Exp                int32
+	Potential          int32
+	EquipPlayerRoleID  int32
+	QingLongPoint      int32
+	QingLongRate       int32 // 原始值 / 100 = 一阶青龙成长率
+	BaiHuPoint         int32
+	BaiHuRate          int32
+	ZhuQuePoint        int32
+	ZhuQueRate         int32
+	XuanWuPoint        int32
+	XuanWuRate         int32
+	Rank               int32
+	IsActivity         bool  // 血脉心魂已激活 (byte == 0, Mod_Bloodline_Base.TRUE)
+	IsLevelActivity    bool  // 血魄已升级 (byte == 0)
+	HasLimit           bool  // 突破上限 (byte == 0)
+	QingLongRate2      int32 // 原始值 / 100 = 二阶青龙成长率
+	BaiHuRate2         int32
+	ZhuQueRate2        int32
+	XuanWuRate2        int32
+	MainRoleLevel      int32
+	TwoStageLv         int32 // 二段变身阶数 0..5
+	TwoStageSkillID    int32 // 二段变身技能 stunt_id (443..452)
+	ActivateThirdLater bool  // 血灵结晶已激活 (byte == 0)
 }
 
 type BloodlineFullPanel struct {
@@ -1430,12 +1729,13 @@ func ParseBloodlinePanelFull(payload []byte) (*BloodlineFullPanel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadBytes(3); err != nil { // isActivity, isLevelActivity, hasLimit
+		flags, err := r.ReadBytes(3) // isActivity, isLevelActivity, hasLimit (0 == Mod_Bloodline_Base.TRUE)
+		if err != nil {
 			return nil, err
 		}
-		// tail: 4*(Int rate2 + UByte lock2), Int mainRoleLv, Int twoStageLv, Int twoStageSkill, UByte thirdLater
+		var rates2 [4]int32
 		for j := 0; j < 4; j++ {
-			if _, err := r.ReadInt32(); err != nil {
+			if rates2[j], err = r.ReadInt32(); err != nil {
 				return nil, err
 			}
 			if _, err := r.ReadUint8(); err != nil {
@@ -1450,25 +1750,40 @@ func ParseBloodlinePanelFull(payload []byte) (*BloodlineFullPanel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadInt32(); err != nil { // twoStageSkill
+		twoSkill, err := r.ReadInt32()
+		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadUint8(); err != nil { // thirdLater
+		thirdFlag, err := r.ReadUint8()
+		if err != nil {
 			return nil, err
 		}
 		panel.Entries = append(panel.Entries, BloodlineFullEntry{
-			PlayerBloodlineID: id,
-			Level:             int32(lv),
-			Exp:               v1[0],
-			Potential:         v1[1],
-			EquipPlayerRoleID: v1[2],
-			QingLongPoint:     v1[3],
-			BaiHuPoint:        bh[0],
-			ZhuQuePoint:       zq[0],
-			XuanWuPoint:       xw[0],
-			Rank:              rank,
-			MainRoleLevel:     mainLv,
-			TwoStageLv:        twoLv,
+			PlayerBloodlineID:  id,
+			Level:              int32(lv),
+			Exp:                v1[0],
+			Potential:          v1[1],
+			EquipPlayerRoleID:  v1[2],
+			QingLongPoint:      v1[3],
+			QingLongRate:       v1[4],
+			BaiHuPoint:         bh[0],
+			BaiHuRate:          bh[1],
+			ZhuQuePoint:        zq[0],
+			ZhuQueRate:         zq[1],
+			XuanWuPoint:        xw[0],
+			XuanWuRate:         xw[1],
+			Rank:               rank,
+			IsActivity:         flags[0] == 0,
+			IsLevelActivity:    flags[1] == 0,
+			HasLimit:           flags[2] == 0,
+			QingLongRate2:      rates2[0],
+			BaiHuRate2:         rates2[1],
+			ZhuQueRate2:        rates2[2],
+			XuanWuRate2:        rates2[3],
+			MainRoleLevel:      mainLv,
+			TwoStageLv:         twoLv,
+			TwoStageSkillID:    twoSkill,
+			ActivateThirdLater: thirdFlag == 0,
 		})
 	}
 	return panel, nil
