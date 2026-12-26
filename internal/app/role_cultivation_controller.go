@@ -169,58 +169,29 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	var modules []web.CultivationModuleCard
 
 	// ═══════════════════════════════════════════════════════════════
-	// 一、装备与器物 (equip): 常规装备+封灵、橙装、神兵/圣器+护甲淬炼、符印
+	// 一、装备与器物 (equip · 100% 纯单角色): 常规装备、封灵、橙装、神兵与神器
 	// ═══════════════════════════════════════════════════════════════
-
-	// 1. 常规装备 (2/52)
 	modules = append(modules, c.collectEquipment(ctx, sess, targetPRID))
-
-	// 1b. 封灵 (34/4 + 34/30) 独立卡片，逐颗展示每件灵件全部属性
 	modules = append(modules, c.collectSealSoul(ctx, sess, targetPRID))
-
-	// 2. 橙装 (144/0)
 	modules = append(modules, c.collectOrangeEquipment(ctx, sess, targetPRID))
-
-	// 3. 神兵 / 圣器 (280/0) + 护甲淬炼 (512/0)
-	modules = append(modules, c.collectSantWeaponAndArmorRefine(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
-
-	// 4. 符印 (72/0)
-	modules = append(modules, c.collectSigil(ctx, sess))
+	modules = append(modules, c.collectSantWeaponRoleOnly(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
 
 	// ═══════════════════════════════════════════════════════════════
-	// 二、内修与潜能 (inner): 五行+五行盘、血脉、金丹、命格、渡劫、丹药
+	// 二、内修与灵宝 (inner · 100% 纯单角色): 五行之灵、血脉、金丹、法宝/御宝、命格、渡劫、丹药
 	// ═══════════════════════════════════════════════════════════════
-
-	// 5. 五行之灵 (168/1) + 五行盘 (532/0)
-	modules = append(modules, c.collectFiveElements(ctx, sess, targetPRID, targetGameRoleID))
-
-	// 6. 血脉 / 血魄 (116/0 + 116/23)
-	modules = append(modules, c.collectBloodline(ctx, sess, targetPRID, targetGameRoleID, detailSnap.Partners))
-
-	// 7. 金丹 (139/0 + 139/9)
-	modules = append(modules, c.collectGoldenDan(ctx, sess, targetPRID, targetGameRoleID, detailSnap.Partners))
-
-	// 8. 命格 (22/6)
+	modules = append(modules, c.collectFiveElementsRoleOnly(ctx, sess, targetPRID))
+	modules = append(modules, c.collectBloodlineRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
+	modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
+	modules = append(modules, c.collectMagicWeaponRoleOnly(ctx, sess, targetPRID))
 	modules = append(modules, c.collectFateList(ctx, sess, targetPRID))
-
-	// 9. 渡劫 / 境界 (37/0)
 	modules = append(modules, c.collectDujie(ctx, sess, targetPRID))
-
-	// 10. 丹药服用进度 (2/30)
 	modules = append(modules, c.collectElixirRecord(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
-	// 三、进阶与形态 (advanced): 伙伴升阶/觉醒、仙魂/觉醒元神、特效/轮回技能
+	// 三、进阶与元神 (advanced · 100% 纯单角色): 伙伴升阶/觉醒、觉醒元神
 	// ═══════════════════════════════════════════════════════════════
-
-	// 11. 伙伴升阶 & 觉醒 (152/0 + 199/30)
 	modules = append(modules, c.collectUpgradeAndAwake(ctx, sess, targetPRID, targetGameRoleID))
-
-	// 12. 仙魂 / 觉醒元神 (322/2 + 839/1)
-	modules = append(modules, c.collectPartnerSoulAndAwakeSoul(ctx, sess, targetPRID))
-
-	// 13. 特效 / 轮回技能 (275/0)
-	modules = append(modules, c.collectSpecialEffect(ctx, sess))
+	modules = append(modules, c.collectAwakeSoulRoleOnly(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
 	// 四、主角专属 (main_exclusive): 仅选中主角时拉取并展示
@@ -229,7 +200,6 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 		modules = append(modules, c.collectMainRoleSaint(ctx, sess))
 		modules = append(modules, c.collectMainRoleFaXiang(ctx, sess))
 		modules = append(modules, c.collectXiuZhenRealm(detailSnap))
-		modules = append(modules, c.collectDestinySword(ctx, sess, targetPRID))
 		modules = append(modules, c.collectMainRoleRebirth(ctx, sess))
 	}
 
@@ -271,15 +241,39 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		charName = roleID
 	}
 
+	// 拉取伙伴名称表供穿戴分配总览使用（优先走 24h 缓存，0 额外开销）
+	var partners []web.RolePartnerSummary
+	if detailSnap, dErr := c.GetRoleDetail(ctx, roleID, 0, false); dErr == nil && detailSnap != nil {
+		partners = detailSnap.Partners
+	}
+	mainPRID := ps.MainPlayerRoleID
+	if mainPRID <= 0 {
+		for _, p := range partners {
+			if p.IsMain {
+				mainPRID = p.PlayerRoleID
+				break
+			}
+		}
+	}
+
 	modules := []web.CultivationModuleCard{
+		// A. 全队共享养成 (team_shared): 账号级生效，不随切换伙伴改变
 		c.collectDragonBallAndPet(ctx, sess, ps.PlayerID),
-		c.collectMagicWeapon(ctx, sess, ps.MainPlayerRoleID, charName),
-		c.collectMounts(ctx, sess),
 		c.collectResearchAndMagicArray(ctx, sess, ps.PlayerID),
+		c.collectFiveElementsDiskTeam(ctx, sess),
+		c.collectArmorRefineTeam(ctx, sess),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
+		c.collectMounts(ctx, sess),
 		c.collectEudemonsAndGems(ctx, sess),
+		c.collectSpecialEffectTeam(ctx, sess),
+
+		// B. 队伍穿戴分配 (team_assign): 横向查看全队谁佩戴了什么资源
+		c.collectBloodlineTeamAssign(ctx, sess, partners),
+		c.collectGoldenDanTeamAssign(ctx, sess, partners),
+		c.collectMagicWeapon(ctx, sess, mainPRID, charName),
 		c.collectSoulAbyss(ctx, sess),
+		c.collectDestinySwordTeam(ctx, sess, mainPRID),
 	}
 
 	snap := &web.RoleTeamSystemsSnapshot{
@@ -1515,12 +1509,12 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 		}
 	}
 	if !anyOK {
-		return notOpenCard("dragonball", "龙珠与神龙", "team", "龙珠与神龙未开放")
+		return notOpenCard("dragonball", "龙珠与神龙", "team_shared", "龙珠与神龙未开放")
 	}
 	return web.CultivationModuleCard{
 		Key:     "dragonball",
 		Name:    "龙珠与神龙",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 颗龙珠", totalBalls),
 		Summary: strings.Join(summaryParts, " · "),
@@ -1532,11 +1526,11 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *client.RoleSession, mainPlayerRoleID int32, mainCharName string) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
 	if !ok {
-		return notOpenCard("magic_weapon", "法宝与灵宝", "team", "273/0 法宝面板未开放")
+		return notOpenCard("magic_weapon", "法宝与御宝分配", "team_assign", "273/0 法宝面板未开放")
 	}
 	p, err := protocol.ParseMagicWeaponInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("magic_weapon", "法宝与灵宝", "team", "法宝数据解析失败")
+		return notOpenCard("magic_weapon", "法宝与御宝分配", "team_assign", "法宝数据解析失败")
 	}
 	var items []web.CultivationItem
 	for idx, rw := range p.RoleWeapons {
@@ -1575,8 +1569,8 @@ func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *cli
 	}
 	return web.CultivationModuleCard{
 		Key:     "magic_weapon",
-		Name:    "法宝与灵宝",
-		Group:   "team",
+		Name:    "法宝与御宝分配",
+		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("佩戴 %d 件", len(p.RoleWeapons)),
 		Summary: fmt.Sprintf("已佩戴法宝 %d 件，背包 %d 件，当前层数 %d，观摩符 %d", len(p.RoleWeapons), p.PackWeaponCount, p.CurFloor, p.GuanMoFuNum),
@@ -1593,11 +1587,11 @@ func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *cli
 func (c *RoleDetailController) collectMounts(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPlayerMountListPacket(), protocol.ActionIDPlayerMountList)
 	if !ok {
-		return notOpenCard("mount", "坐骑", "team", "84/1 坐骑面板未开放")
+		return notOpenCard("mount", "坐骑", "team_shared", "84/1 坐骑面板未开放")
 	}
 	ml, err := protocol.ParsePlayerMountListResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("mount", "坐骑", "team", "坐骑数据解析失败")
+		return notOpenCard("mount", "坐骑", "team_shared", "坐骑数据解析失败")
 	}
 	var items []web.CultivationItem
 	for idx, m := range ml.Mounts {
@@ -1623,7 +1617,7 @@ func (c *RoleDetailController) collectMounts(ctx context.Context, sess *client.R
 	return web.CultivationModuleCard{
 		Key:     "mount",
 		Name:    "坐骑",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 匹坐骑", len(ml.Mounts)),
 		Summary: fmt.Sprintf("共拥有 %d 匹坐骑（已激活幻化外观可直接穿戴）", len(ml.Mounts)),
@@ -1681,12 +1675,12 @@ func (c *RoleDetailController) collectResearchAndMagicArray(ctx context.Context,
 		}
 	}
 	if !anyOK {
-		return notOpenCard("research_array", "奇术与法阵", "team", "奇术与法阵暂未开放")
+		return notOpenCard("research_array", "奇术与法阵", "team_shared", "奇术与法阵暂未开放")
 	}
 	return web.CultivationModuleCard{
 		Key:     "research_array",
 		Name:    "奇术与法阵",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   "已同步",
 		Summary: strings.Join(summaryParts, " · "),
@@ -1698,16 +1692,16 @@ func (c *RoleDetailController) collectResearchAndMagicArray(ctx context.Context,
 func (c *RoleDetailController) collectTactics(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildTacticsInfoPacket(sess.LastActionID()), 0x012B0000)
 	if !ok {
-		return notOpenCard("tactics", "兵法", "team", "299/0 兵法面板未开放")
+		return notOpenCard("tactics", "兵法", "team_shared", "299/0 兵法面板未开放")
 	}
 	p, err := protocol.ParseTacticsInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("tactics", "兵法", "team", "兵法解析失败")
+		return notOpenCard("tactics", "兵法", "team_shared", "兵法解析失败")
 	}
 	return web.CultivationModuleCard{
 		Key:     "tactics",
 		Name:    "兵法",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("Lv.%d", p.Level),
 		Summary: fmt.Sprintf("兵法总等级 Lv.%d（当前经验 %d / %d）", p.Level, p.Exp, p.NextLevelExp),
@@ -1721,11 +1715,11 @@ func (c *RoleDetailController) collectTactics(ctx context.Context, sess *client.
 func (c *RoleDetailController) collectGongfa(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildGongfaMainPanelPacket(), protocol.ActionIDGongfaMainPanel)
 	if !ok {
-		return notOpenCard("gongfa", "功法", "team", "657/1 功法面板未开放")
+		return notOpenCard("gongfa", "功法", "team_shared", "657/1 功法面板未开放")
 	}
 	p, err := protocol.ParseGongfaMainPanelResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("gongfa", "功法", "team", "功法数据解析失败")
+		return notOpenCard("gongfa", "功法", "team_shared", "功法数据解析失败")
 	}
 	var items []web.CultivationItem
 	var totalLv int32
@@ -1751,7 +1745,7 @@ func (c *RoleDetailController) collectGongfa(ctx context.Context, sess *client.R
 	return web.CultivationModuleCard{
 		Key:     "gongfa",
 		Name:    "功法",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("已修 %d 本", activeCnt),
 		Summary: fmt.Sprintf("已修炼 %d 本功法（总等级 %d，评分 %d）", activeCnt, totalLv, p.Score),
@@ -1817,12 +1811,12 @@ func (c *RoleDetailController) collectEudemonsAndGems(ctx context.Context, sess 
 		}
 	}
 	if !anyOK {
-		return notOpenCard("eudemons", "山海幻兽与宝石", "team", "693/0 山海幻兽未开放")
+		return notOpenCard("eudemons", "山海幻兽与宝石", "team_shared", "693/0 山海幻兽未开放")
 	}
 	return web.CultivationModuleCard{
 		Key:     "eudemons",
 		Name:    "山海幻兽与宝石",
-		Group:   "team",
+		Group:   "team_shared",
 		Status:  "ok",
 		Badge:   "已开放",
 		Summary: strings.Join(summaryParts, " · "),
@@ -1834,11 +1828,11 @@ func (c *RoleDetailController) collectEudemonsAndGems(ctx context.Context, sess 
 func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSoulAbyssPanelPacket(), protocol.ActionIDSoulAbyssPanel)
 	if !ok {
-		return notOpenCard("soul_abyss", "灵结之渊", "team", "615/0 灵结之渊未开放（需 215 级成圣）")
+		return notOpenCard("soul_abyss", "灵结之渊", "team_assign", "615/0 灵结之渊未开放（需 215 级成圣）")
 	}
 	p, err := protocol.ParseSoulAbyssPanelResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("soul_abyss", "灵结之渊", "team", "灵结之渊解析失败")
+		return notOpenCard("soul_abyss", "灵结之渊", "team_assign", "灵结之渊解析失败")
 	}
 	sort.Slice(p.Souls, func(i, j int) bool { return p.Souls[i].SoulType < p.Souls[j].SoulType })
 	var items []web.CultivationItem
@@ -1878,7 +1872,7 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 	return web.CultivationModuleCard{
 		Key:     "soul_abyss",
 		Name:    "灵结之渊",
-		Group:   "team",
+		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("地灵 Lv.%d", p.EarthLevel),
 		Summary: fmt.Sprintf("地灵总等级 Lv.%d（%d 组灵契），文书残章 %d，龙脉结晶 %d", p.EarthLevel, len(p.Souls), p.BookChapter, p.JieJing),
@@ -1890,4 +1884,605 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 		},
 		Items: items,
 	}
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 解耦后的纯单角色切片 & 全队共享 / 穿戴分配采集方法
+// ═══════════════════════════════════════════════════════════════════════════
+
+// collectSantWeaponRoleOnly 仅展示当前角色自己的神器、神兵与本角色护甲淬炼件数。
+func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID, artifactLv, artifactStage int32) web.CultivationModuleCard {
+	var metrics []web.CultivationMetric
+	var items []web.CultivationItem
+	anyOK := false
+
+	if artifactLv > 0 || artifactStage > 0 {
+		anyOK = true
+		metrics = append(metrics, web.CultivationMetric{
+			Label: "神器等级", Value: fmt.Sprintf("%d 阶 %d 级", artifactStage, artifactLv), Tone: "accent",
+		})
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSantWeaponInfoPacket(sess.LastActionID()), 0x01180000); ok {
+		if panel, err := protocol.ParseSantWeaponInfoResponse(resp.Payload); err == nil && panel != nil {
+			anyOK = true
+			for _, r := range panel.Roles {
+				if r.PlayerRoleID == playerRoleID {
+					var totalWLv int32
+					for idx, w := range r.Weapons {
+						totalWLv += w.Level
+						wName := protocol.SantWeaponNames[w.ItemID]
+						if wName == "" {
+							wName = fmt.Sprintf("神兵 #%d", idx+1)
+						}
+						items = append(items, web.CultivationItem{
+							Title:   wName,
+							Badge:   fmt.Sprintf("Lv.%d", w.Level),
+							Detail:  fmt.Sprintf("%d 星 · 灵彩 %d 阶", w.StarLevel, w.LingCai),
+							Quality: 5,
+						})
+					}
+					swVal := "0 件（未铸造）"
+					if len(r.Weapons) > 0 {
+						swVal = fmt.Sprintf("%d 件 · 总 Lv.%d", len(r.Weapons), totalWLv)
+					}
+					metrics = append(metrics, web.CultivationMetric{Label: "圣器/神兵", Value: swVal, Tone: "ok"})
+					break
+				}
+			}
+		}
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo); ok {
+		if ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload); err == nil && ar != nil {
+			if roleArmorNum := ar.RoleLevels[gameRoleID]; roleArmorNum > 0 {
+				anyOK = true
+				metrics = append(metrics, web.CultivationMetric{
+					Label: "本角色护甲淬炼", Value: fmt.Sprintf("%d 件", roleArmorNum),
+				})
+			}
+		}
+	}
+	if !anyOK {
+		return notOpenCard("sant_weapon", "神兵与神器", "equip", "神兵与神器暂未开放")
+	}
+	badge := fmt.Sprintf("神兵 %d 件", len(items))
+	if artifactStage > 0 {
+		badge = fmt.Sprintf("神器 %d 阶", artifactStage)
+	}
+	var sumParts []string
+	for _, mt := range metrics {
+		sumParts = append(sumParts, mt.Label+" "+mt.Value)
+	}
+	return web.CultivationModuleCard{
+		Key:     "sant_weapon",
+		Name:    "神兵与神器",
+		Group:   "equip",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: strings.Join(sumParts, " · "),
+		Metrics: metrics,
+		Items:   items,
+	}
+}
+
+// collectFiveElementsRoleOnly 仅展示当前角色自己的五行之灵等级与 5 颗灵石（全队五行盘已拆至全队系统）。
+func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFiveElementsPacket(playerRoleID), protocol.ActionIDRoleFiveElements)
+	if !ok {
+		return notOpenCard("five_elements", "五行之灵", "inner", "168/1 五行之灵未开放")
+	}
+	fe, err := protocol.ParseRoleFiveElementsResponse(resp.Payload)
+	if err != nil || fe == nil {
+		return notOpenCard("five_elements", "五行之灵", "inner", "五行之灵数据解析失败")
+	}
+	var items []web.CultivationItem
+	for _, eq := range fe.Equips {
+		name, propID, qual := c.fiveElementMeta(eq.ItemID)
+		slotNum := int(eq.Pos)
+		if slotNum > 100 {
+			slotNum -= 100
+		}
+		sub := fmt.Sprintf("槽位 %d", slotNum)
+		if propID > 0 {
+			sub = protocol.FiveElementName(propID) + "系 · " + sub
+		}
+		items = append(items, web.CultivationItem{
+			Title:    name,
+			Subtitle: sub,
+			Badge:    protocol.FiveElementName(propID) + "灵",
+			Detail:   fmt.Sprintf("已装备五行灵石（部位 #%d）", slotNum),
+			Quality:  qual,
+		})
+	}
+	return web.CultivationModuleCard{
+		Key:     "five_elements",
+		Name:    "五行之灵",
+		Group:   "inner",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("Lv.%d", fe.NowLevel),
+		Summary: fmt.Sprintf("五行之灵 Lv.%d（经验 %d/%d，已装备 %d 颗灵石）", fe.NowLevel, fe.NowExp, fe.TotalExp, len(fe.Equips)),
+		Metrics: []web.CultivationMetric{
+			{Label: "五行等级", Value: fmt.Sprintf("Lv.%d", fe.NowLevel), Tone: "accent"},
+			{Label: "当前经验", Value: fmt.Sprintf("%d / %d", fe.NowExp, fe.TotalExp)},
+			{Label: "佩戴灵石", Value: fmt.Sprintf("%d 颗", len(fe.Equips)), Tone: "ok"},
+		},
+		Items: items,
+	}
+}
+
+// collectBloodlineRoleOnly 仅展示当前角色自己佩戴的那一条血脉（全队分配表见全队系统）。
+func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32) web.CultivationModuleCard {
+	var panel *protocol.BloodlineFullPanel
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000); ok {
+		if parsed, err := protocol.ParseBloodlinePanelFull(resp.Payload); err == nil {
+			panel = parsed
+		}
+	}
+	var roleBloodLv int32 = -1
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSimpleDetailInfoPacket(protocol.ActionIDBloodlineDetail), protocol.ActionIDBloodlineDetail); ok {
+		if list, err := protocol.ParseRoleLevelListResponse(resp.Payload); err == nil {
+			for _, e := range list {
+				if e.RoleID == gameRoleID {
+					roleBloodLv = e.Level
+					break
+				}
+			}
+		}
+	}
+	if panel == nil && roleBloodLv < 0 {
+		return notOpenCard("bloodline", "血脉与血魄", "inner", "116/0 血脉面板未开放或无回包")
+	}
+
+	var cur *protocol.BloodlineFullEntry
+	if panel != nil {
+		for idx := range panel.Entries {
+			if panel.Entries[idx].EquipPlayerRoleID == playerRoleID {
+				cp := panel.Entries[idx]
+				cur = &cp
+				break
+			}
+		}
+	}
+	if cur != nil {
+		metrics := []web.CultivationMetric{
+			{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", cur.Level), Tone: "accent"},
+			{Label: "四圣兽点数", Value: fmt.Sprintf("青龙%d / 白虎%d / 朱雀%d / 玄武%d", cur.QingLongPoint, cur.BaiHuPoint, cur.ZhuQuePoint, cur.XuanWuPoint), Tone: "ok"},
+		}
+		summary := fmt.Sprintf("已佩戴血脉 Lv.%d（青龙 %d · 白虎 %d · 朱雀 %d · 玄武 %d）",
+			cur.Level, cur.QingLongPoint, cur.BaiHuPoint, cur.ZhuQuePoint, cur.XuanWuPoint)
+		if cur.TwoStageLv > 0 {
+			metrics = append(metrics, web.CultivationMetric{Label: "二段血魄", Value: fmt.Sprintf("Lv.%d", cur.TwoStageLv), Tone: "warn"})
+			summary += fmt.Sprintf(" · 血魄 Lv.%d", cur.TwoStageLv)
+		}
+		return web.CultivationModuleCard{
+			Key:     "bloodline",
+			Name:    "血脉与血魄",
+			Group:   "inner",
+			Status:  "ok",
+			Badge:   fmt.Sprintf("Lv.%d", cur.Level),
+			Summary: summary,
+			Metrics: metrics,
+		}
+	}
+	if roleBloodLv > 0 {
+		return web.CultivationModuleCard{
+			Key:     "bloodline",
+			Name:    "血脉与血魄",
+			Group:   "inner",
+			Status:  "ok",
+			Badge:   fmt.Sprintf("Lv.%d", roleBloodLv),
+			Summary: fmt.Sprintf("当前角色血脉等级 Lv.%d", roleBloodLv),
+			Metrics: []web.CultivationMetric{{Label: "血脉等级", Value: fmt.Sprintf("Lv.%d", roleBloodLv), Tone: "accent"}},
+		}
+	}
+	return web.CultivationModuleCard{
+		Key:     "bloodline",
+		Name:    "血脉与血魄",
+		Group:   "inner",
+		Status:  "ok",
+		Badge:   "未佩戴",
+		Summary: "当前角色暂未佩戴血脉（全队分配见「全队系统」）",
+	}
+}
+
+// collectGoldenDanRoleOnly 仅展示当前角色自己佩戴的金丹（全队金丹分配表见全队系统）。
+func (c *RoleDetailController) collectGoldenDanRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32) web.CultivationModuleCard {
+	var dans []protocol.GoldenDanEntry
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildGoldenDanListPacket(), protocol.ActionIDGoldenDanList); ok {
+		if parsed, err := protocol.ParseGoldenDanListResponse(resp.Payload); err == nil {
+			dans = parsed
+		}
+	}
+	var roleDanLv int32 = -1
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSimpleDetailInfoPacket(protocol.ActionIDGoldenDanDetail), protocol.ActionIDGoldenDanDetail); ok {
+		if list, err := protocol.ParseRoleLevelListResponse(resp.Payload); err == nil {
+			for _, e := range list {
+				if e.RoleID == gameRoleID {
+					roleDanLv = e.Level
+					break
+				}
+			}
+		}
+	}
+	if len(dans) == 0 && roleDanLv < 0 {
+		return notOpenCard("golden_dan", "金丹", "inner", "139/0 金丹面板未开放或暂无金丹")
+	}
+
+	var items []web.CultivationItem
+	var summaryNames []string
+	for _, d := range dans {
+		if d.PlayerRoleID != playerRoleID {
+			continue
+		}
+		danName := protocol.GoldDanNames[d.DanID]
+		if danName == "" {
+			danName = fmt.Sprintf("金丹 %d 级", d.DanID)
+		}
+		stageTag := "普通"
+		if d.Height > 0 {
+			stageTag = fmt.Sprintf("高阶 %d", d.Height)
+		}
+		summaryNames = append(summaryNames, fmt.Sprintf("%s（%s）", danName, stageTag))
+		items = append(items, web.CultivationItem{
+			Title:   danName,
+			Badge:   stageTag,
+			Detail:  fmt.Sprintf("已佩戴 · %s（%s）", danName, stageTag),
+			Tone:    "warn",
+			Quality: 5,
+		})
+	}
+	if len(items) == 0 {
+		return web.CultivationModuleCard{
+			Key:     "golden_dan",
+			Name:    "金丹",
+			Group:   "inner",
+			Status:  "ok",
+			Badge:   "未佩戴",
+			Summary: "当前角色暂未佩戴金丹（全队金丹分配见「全队系统」）",
+		}
+	}
+	badge := items[0].Badge
+	if len(items) > 1 {
+		badge = fmt.Sprintf("佩戴 %d 颗", len(items))
+	}
+	return web.CultivationModuleCard{
+		Key:     "golden_dan",
+		Name:    "金丹",
+		Group:   "inner",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: "当前角色佩戴：" + strings.Join(summaryNames, "、"),
+		Metrics: []web.CultivationMetric{
+			{Label: "佩戴金丹", Value: items[0].Title, Tone: "accent"},
+			{Label: "品阶", Value: items[0].Badge, Tone: "warn"},
+		},
+		Items: items,
+	}
+}
+
+// collectMagicWeaponRoleOnly 从 273/0 透射出当前角色自己佩戴的御宝与法宝。
+func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
+	if !ok {
+		return notOpenCard("role_magic_weapon", "法宝与御宝", "inner", "273/0 法宝面板未开放")
+	}
+	p, err := protocol.ParseMagicWeaponInfoResponse(resp.Payload)
+	if err != nil {
+		return notOpenCard("role_magic_weapon", "法宝与御宝", "inner", "法宝数据解析失败")
+	}
+	for _, rw := range p.RoleWeapons {
+		if rw.PlayerRoleID != playerRoleID {
+			continue
+		}
+		var names []string
+		for _, wid := range rw.WeaponIDs {
+			nm := protocol.MagicWeaponNames[wid]
+			if nm == "" {
+				nm = fmt.Sprintf("法宝 #%d", wid)
+			}
+			names = append(names, nm)
+		}
+		metrics := []web.CultivationMetric{
+			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Tone: "accent"},
+			{Label: "装配法宝", Value: fmt.Sprintf("%d 件", len(names)), Tone: "ok"},
+		}
+		if rw.StoneLevel > 0 {
+			metrics = append(metrics, web.CultivationMetric{Label: "御宝灵石", Value: fmt.Sprintf("Lv.%d", rw.StoneLevel)})
+		}
+		var items []web.CultivationItem
+		for idx, nm := range names {
+			items = append(items, web.CultivationItem{
+				Title:   nm,
+				Badge:   fmt.Sprintf("法宝 #%d", idx+1),
+				Tone:    "accent",
+				Quality: 5,
+			})
+		}
+		summary := fmt.Sprintf("御宝 Lv.%d，已装配 %d 件法宝", rw.MagicLevel, len(names))
+		if len(names) > 0 {
+			summary += "：" + strings.Join(names, " / ")
+		}
+		if rw.StoneLevel > 0 {
+			summary += fmt.Sprintf(" · 灵石 Lv.%d", rw.StoneLevel)
+		}
+		return web.CultivationModuleCard{
+			Key:     "role_magic_weapon",
+			Name:    "法宝与御宝",
+			Group:   "inner",
+			Status:  "ok",
+			Badge:   fmt.Sprintf("御宝 Lv.%d", rw.MagicLevel),
+			Summary: summary,
+			Metrics: metrics,
+			Items:   items,
+		}
+	}
+	return web.CultivationModuleCard{
+		Key:     "role_magic_weapon",
+		Name:    "法宝与御宝",
+		Group:   "inner",
+		Status:  "ok",
+		Badge:   "未装配",
+		Summary: "当前角色暂未装配御宝（全队法宝分配见「全队系统」）",
+	}
+}
+
+// collectAwakeSoulRoleOnly 仅展示本角色仙魂阶位与觉醒元神，不混入“全号 86 名伙伴”噪音。
+func (c *RoleDetailController) collectAwakeSoulRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
+	var metrics []web.CultivationMetric
+	var summaryParts []string
+	anyOK := false
+
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSoulListPacket(), protocol.ActionIDPartnerSoulList); ok {
+		if list, err := protocol.ParsePartnerSoulListResponse(resp.Payload); err == nil {
+			for _, e := range list {
+				if e.PlayerRoleID == playerRoleID {
+					anyOK = true
+					metrics = append(metrics, web.CultivationMetric{Label: "本角色仙魂", Value: fmt.Sprintf("阶位 %d", e.Field2), Tone: "accent"})
+					summaryParts = append(summaryParts, fmt.Sprintf("仙魂阶位 %d", e.Field2))
+					break
+				}
+			}
+		}
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleAwakeSoulPanelPacket(), protocol.ActionIDRoleAwakeSoulPanel); ok {
+		if p, err := protocol.ParseRoleAwakeSoulPanelResponse(resp.Payload); err == nil && p != nil {
+			anyOK = true
+			metrics = append(metrics,
+				web.CultivationMetric{Label: "觉醒元神", Value: fmt.Sprintf("%d 阶 · Lv.%d", p.Advanced, p.MaxLevel), Tone: "accent"},
+				web.CultivationMetric{Label: "神意 / 破元", Value: fmt.Sprintf("%d / %d", p.ShenYiNum, p.PoYuanNum)},
+			)
+			summaryParts = append(summaryParts, fmt.Sprintf("觉醒元神 %d 阶 Lv.%d", p.Advanced, p.MaxLevel))
+		}
+	}
+	if !anyOK {
+		return notOpenCard("awake_soul", "仙魂与觉醒元神", "advanced", "仙魂与觉醒元神暂未开放")
+	}
+	return web.CultivationModuleCard{
+		Key:     "awake_soul",
+		Name:    "仙魂与觉醒元神",
+		Group:   "advanced",
+		Status:  "ok",
+		Badge:   "已开启",
+		Summary: strings.Join(summaryParts, " · "),
+		Metrics: metrics,
+	}
+}
+
+// collectFiveElementsDiskTeam 全队共享五行盘（532/0）。
+func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFiveElementsDiskInfoPacket(), protocol.ActionIDFiveElementsDiskInfo)
+	if !ok {
+		return notOpenCard("five_elements_plate", "五行盘", "team_shared", "532/0 五行盘未开放")
+	}
+	disk, err := protocol.ParseFiveElementsDiskResponse(resp.Payload)
+	if err != nil || disk == nil || len(disk.Disks) == 0 {
+		return notOpenCard("five_elements_plate", "五行盘", "team_shared", "五行盘暂无数据")
+	}
+	var sumParts []string
+	var totalLv int32
+	var items []web.CultivationItem
+	for _, d := range disk.Disks {
+		elem := protocol.FiveElementName(int(d.PropertyID))
+		totalLv += int32(d.DiskLevel)
+		sumParts = append(sumParts, fmt.Sprintf("%sLv.%d", elem, d.DiskLevel))
+		items = append(items, web.CultivationItem{
+			Title:   fmt.Sprintf("%s系五行盘", elem),
+			Badge:   fmt.Sprintf("Lv.%d/%d", d.DiskLevel, d.MaxLevel),
+			Detail:  fmt.Sprintf("当前经验 %d", d.NowExp),
+			Tone:    "accent",
+			Quality: 4,
+		})
+	}
+	return web.CultivationModuleCard{
+		Key:     "five_elements_plate",
+		Name:    "五行盘",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("总 Lv.%d", totalLv),
+		Summary: "全队共鸣五行盘：" + strings.Join(sumParts, " · "),
+		Metrics: []web.CultivationMetric{
+			{Label: "五行盘总等级", Value: fmt.Sprintf("Lv.%d", totalLv), Tone: "accent"},
+			{Label: "已开启元素", Value: fmt.Sprintf("%d 系", len(disk.Disks)), Tone: "ok"},
+		},
+		Items: items,
+	}
+}
+
+// collectArmorRefineTeam 全账号护甲淬炼与玄铁/精华材料总览（512/0 + 280/0）。
+func (c *RoleDetailController) collectArmorRefineTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	var metrics []web.CultivationMetric
+	var sumParts []string
+	anyOK := false
+	badge := "已同步"
+
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo); ok {
+		if ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload); err == nil && ar != nil {
+			anyOK = true
+			badge = fmt.Sprintf("总 Lv.%d", ar.Level)
+			metrics = append(metrics,
+				web.CultivationMetric{Label: "护甲淬炼总等级", Value: fmt.Sprintf("Lv.%d", ar.Level), Tone: "accent"},
+				web.CultivationMetric{Label: "淬炼石", Value: fmt.Sprintf("%d / %d", ar.RefineStoneNum, ar.NeedRefineStoneNum)},
+				web.CultivationMetric{Label: "已淬炼角色", Value: fmt.Sprintf("%d 名", len(ar.RoleLevels)), Tone: "ok"},
+			)
+			sumParts = append(sumParts, fmt.Sprintf("护甲淬炼总 Lv.%d（淬炼石 %d/%d）", ar.Level, ar.RefineStoneNum, ar.NeedRefineStoneNum))
+		}
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSantWeaponInfoPacket(sess.LastActionID()), 0x01180000); ok {
+		if panel, err := protocol.ParseSantWeaponInfoResponse(resp.Payload); err == nil && panel != nil {
+			anyOK = true
+			metrics = append(metrics, web.CultivationMetric{Label: "神兵玄铁 / 精华", Value: fmt.Sprintf("%d / %d", panel.XuanTie, panel.JingHua)})
+			sumParts = append(sumParts, fmt.Sprintf("玄铁 %d · 精华 %d", panel.XuanTie, panel.JingHua))
+		}
+	}
+	if !anyOK {
+		return notOpenCard("armor_refine_team", "护甲淬炼与神兵材料", "team_shared", "512/0 护甲淬炼未开放")
+	}
+	return web.CultivationModuleCard{
+		Key:     "armor_refine_team",
+		Name:    "护甲淬炼与神兵材料",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: strings.Join(sumParts, " · "),
+		Metrics: metrics,
+	}
+}
+
+// collectSpecialEffectTeam 全账号特效与轮回技能（275/0）。
+func (c *RoleDetailController) collectSpecialEffectTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	card := c.collectSpecialEffect(ctx, sess)
+	card.Group = "team_shared"
+	return card
+}
+
+// collectBloodlineTeamAssign 全队血脉穿戴分配总览（116/0）。
+func (c *RoleDetailController) collectBloodlineTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000)
+	if !ok {
+		return notOpenCard("bloodline_assign", "血脉分配", "team_assign", "116/0 血脉面板未开放或无回包")
+	}
+	panel, err := protocol.ParseBloodlinePanelFull(resp.Payload)
+	if err != nil || panel == nil {
+		return notOpenCard("bloodline_assign", "血脉分配", "team_assign", "血脉数据解析失败")
+	}
+	partnerNames := make(map[int32]string, len(partners))
+	for _, p := range partners {
+		partnerNames[p.PlayerRoleID] = p.Name
+	}
+	var items []web.CultivationItem
+	var maxLv int32
+	equippedCnt := 0
+	for idx, bl := range panel.Entries {
+		if bl.Level > maxLv {
+			maxLv = bl.Level
+		}
+		wearer := "未装备"
+		tone := "muted"
+		if bl.EquipPlayerRoleID > 0 {
+			equippedCnt++
+			tone = "ok"
+			if nm, ok := partnerNames[bl.EquipPlayerRoleID]; ok && nm != "" {
+				wearer = "佩戴：" + nm
+			} else if rid := panel.RoleIDs[bl.EquipPlayerRoleID]; rid > 0 {
+				wearer = "佩戴：" + c.roleTypeName(rid)
+			} else {
+				wearer = fmt.Sprintf("佩戴：角色 #%d", bl.EquipPlayerRoleID)
+			}
+		}
+		detail := fmt.Sprintf("青龙 %d · 白虎 %d · 朱雀 %d · 玄武 %d", bl.QingLongPoint, bl.BaiHuPoint, bl.ZhuQuePoint, bl.XuanWuPoint)
+		if bl.TwoStageLv > 0 {
+			detail += fmt.Sprintf(" · 血魄 Lv.%d", bl.TwoStageLv)
+		}
+		items = append(items, web.CultivationItem{
+			Title:    fmt.Sprintf("血脉 #%d", idx+1),
+			Subtitle: wearer,
+			Badge:    fmt.Sprintf("Lv.%d", bl.Level),
+			Detail:   detail,
+			Tone:     tone,
+			Quality:  5,
+		})
+	}
+	return web.CultivationModuleCard{
+		Key:     "bloodline_assign",
+		Name:    "血脉分配",
+		Group:   "team_assign",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("%d 条 · 最高 Lv.%d", len(items), maxLv),
+		Summary: fmt.Sprintf("全号共 %d 条血脉（已佩戴 %d 条），最高 Lv.%d", len(items), equippedCnt, maxLv),
+		Metrics: []web.CultivationMetric{
+			{Label: "全号血脉", Value: fmt.Sprintf("%d 条", len(items)), Tone: "ok"},
+			{Label: "已佩戴", Value: fmt.Sprintf("%d 条", equippedCnt), Tone: "accent"},
+			{Label: "最高等级", Value: fmt.Sprintf("Lv.%d", maxLv)},
+		},
+		Items: items,
+	}
+}
+
+// collectGoldenDanTeamAssign 全队金丹穿戴分配总览（139/0）。
+func (c *RoleDetailController) collectGoldenDanTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildGoldenDanListPacket(), protocol.ActionIDGoldenDanList)
+	if !ok {
+		return notOpenCard("golden_dan_assign", "金丹分配", "team_assign", "139/0 金丹面板未开放或暂无金丹")
+	}
+	dans, err := protocol.ParseGoldenDanListResponse(resp.Payload)
+	if err != nil || len(dans) == 0 {
+		return notOpenCard("golden_dan_assign", "金丹分配", "team_assign", "暂无金丹数据")
+	}
+	partnerNames := make(map[int32]string, len(partners))
+	for _, p := range partners {
+		partnerNames[p.PlayerRoleID] = p.Name
+	}
+	var items []web.CultivationItem
+	equippedCnt := 0
+	for _, d := range dans {
+		wearer := "背包闲置"
+		tone := "muted"
+		if d.PlayerRoleID > 0 {
+			equippedCnt++
+			tone = "ok"
+			if nm, ok := partnerNames[d.PlayerRoleID]; ok && nm != "" {
+				wearer = "佩戴：" + nm
+			} else {
+				wearer = fmt.Sprintf("佩戴：角色 #%d", d.PlayerRoleID)
+			}
+		}
+		danName := protocol.GoldDanNames[d.DanID]
+		if danName == "" {
+			danName = fmt.Sprintf("金丹 %d 级", d.DanID)
+		}
+		stageTag := "普通"
+		if d.Height > 0 {
+			stageTag = fmt.Sprintf("高阶 %d", d.Height)
+			tone = "warn"
+		}
+		items = append(items, web.CultivationItem{
+			Title:    danName,
+			Subtitle: wearer,
+			Badge:    stageTag,
+			Detail:   fmt.Sprintf("%s（%s）", danName, stageTag),
+			Tone:     tone,
+			Quality:  5,
+		})
+	}
+	return web.CultivationModuleCard{
+		Key:     "golden_dan_assign",
+		Name:    "金丹分配",
+		Group:   "team_assign",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("共 %d 颗", len(dans)),
+		Summary: fmt.Sprintf("全号共有 %d 颗金丹（已佩戴 %d 颗，闲置 %d 颗）", len(dans), equippedCnt, len(dans)-equippedCnt),
+		Metrics: []web.CultivationMetric{
+			{Label: "全号金丹", Value: fmt.Sprintf("%d 颗", len(dans)), Tone: "ok"},
+			{Label: "已佩戴", Value: fmt.Sprintf("%d 颗", equippedCnt), Tone: "accent"},
+			{Label: "背包闲置", Value: fmt.Sprintf("%d 颗", len(dans)-equippedCnt)},
+		},
+		Items: items,
+	}
+}
+
+// collectDestinySwordTeam 全队飞剑与剑意（842/1）。
+func (c *RoleDetailController) collectDestinySwordTeam(ctx context.Context, sess *client.RoleSession, mainPRID int32) web.CultivationModuleCard {
+	card := c.collectDestinySword(ctx, sess, mainPRID)
+	card.Group = "team_assign"
+	return card
 }

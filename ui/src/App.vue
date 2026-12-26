@@ -29,7 +29,7 @@ const quickTokenInput = ref('')
 
 const navItems: Array<{ id: NavTab; label: string; shortLabel: string; icon: IconName }> = [
   { id: 'dashboard', label: '全局总览', shortLabel: '总览', icon: 'dashboard' },
-  { id: 'hero', label: '主角详细属性', shortLabel: '属性', icon: 'hero' },
+  { id: 'hero', label: '阵容养成', shortLabel: '阵容', icon: 'hero' },
   { id: 'resources', label: '资源总览', shortLabel: '资源', icon: 'layers' },
   { id: 'routines', label: '玩法调度', shortLabel: '玩法', icon: 'routines' },
   { id: 'config', label: '配置与商店', shortLabel: '配置', icon: 'config' },

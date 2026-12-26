@@ -43,16 +43,21 @@ const cacheStatus = ref<{
   staleFallback: boolean
 } | null>(null)
 
-const selectedGroup = ref<'all' | 'equip' | 'inner' | 'advanced' | 'main_exclusive'>('all')
+const selectedGroup = ref<string>('all')
 const searchText = ref('')
 const expandedItemsMap = reactive<Record<string, boolean>>({})
 const unopenedExpanded = ref(false)
 
-const GROUPS = [
+const CULT_GROUPS = [
   { id: 'equip', label: '装备与器物', dot: '#D97706' },
-  { id: 'inner', label: '内修与潜能', dot: '#2563EB' },
-  { id: 'advanced', label: '进阶与形态', dot: '#9333EA' },
+  { id: 'inner', label: '内修与灵宝', dot: '#2563EB' },
+  { id: 'advanced', label: '进阶与元神', dot: '#9333EA' },
   { id: 'main_exclusive', label: '主角专属', dot: '#0D9488' },
+] as const
+
+const TEAM_GROUPS = [
+  { id: 'team_shared', label: '全队共享养成', dot: '#0D9488' },
+  { id: 'team_assign', label: '队伍穿戴分配', dot: '#D97706' },
 ] as const
 
 const activePartners = computed<RolePartnerSummary[]>(() => {
@@ -73,8 +78,8 @@ const activeModules = computed(() => allModules.value.filter((m) => m.status ===
 const unopenedModules = computed(() => allModules.value.filter((m) => m.status !== 'ok'))
 
 const availableGroups = computed(() => {
-  if (props.mode !== 'cultivation') return []
-  return GROUPS.filter((g) => allModules.value.some((m) => m.group === g.id))
+  const defs = props.mode === 'cultivation' ? CULT_GROUPS : TEAM_GROUPS
+  return defs.filter((g) => activeModules.value.some((m) => m.group === g.id))
 })
 
 function matchesSearch(m: CultivationModuleCard, q: string): boolean {
@@ -94,7 +99,7 @@ function matchesSearch(m: CultivationModuleCard, q: string): boolean {
 const filteredActiveModules = computed(() => {
   const q = searchText.value.trim().toLowerCase()
   return activeModules.value.filter((m) => {
-    if (props.mode === 'cultivation' && selectedGroup.value !== 'all' && m.group !== selectedGroup.value) {
+    if (selectedGroup.value !== 'all' && m.group !== selectedGroup.value) {
       return false
     }
     return matchesSearch(m, q)
@@ -102,20 +107,24 @@ const filteredActiveModules = computed(() => {
 })
 
 const groupedActiveModules = computed(() => {
-  if (props.mode === 'team') {
-    return [
-      {
-        id: 'team',
-        label: '全队共享养成系统',
-        dot: 'var(--accent)',
-        modules: filteredActiveModules.value,
-      },
-    ].filter((g) => g.modules.length > 0)
+  const defs = props.mode === 'cultivation' ? CULT_GROUPS : TEAM_GROUPS
+  const knownIds = new Set<string>(defs.map((d) => d.id))
+  const out: Array<{ id: string; label: string; dot: string; modules: CultivationModuleCard[] }> = defs
+    .map((g) => ({
+      ...g,
+      modules: filteredActiveModules.value.filter((m) => m.group === g.id),
+    }))
+    .filter((g) => g.modules.length > 0)
+  const fallback = filteredActiveModules.value.filter((m) => !knownIds.has(m.group))
+  if (fallback.length > 0) {
+    out.push({
+      id: 'other',
+      label: props.mode === 'team' ? '其他全队系统' : '其他养成',
+      dot: 'var(--accent)',
+      modules: fallback,
+    })
   }
-  return GROUPS.map((g) => ({
-    ...g,
-    modules: filteredActiveModules.value.filter((m) => m.group === g.id),
-  })).filter((g) => g.modules.length > 0)
+  return out
 })
 
 const cacheBadgeLabel = computed(() => {
@@ -385,7 +394,7 @@ watch(
         class="pt-2.5 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
         style="border-color: var(--border)"
       >
-        <div v-if="mode === 'cultivation'" class="flex flex-wrap items-center gap-1.5">
+        <div v-if="availableGroups.length > 0" class="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             class="min-h-[30px] px-2.5 rounded-md border text-[12px] font-medium cursor-pointer"
@@ -421,6 +430,25 @@ watch(
             placeholder="搜索五行、血脉、金丹、橙装、命格..."
           />
         </div>
+      </div>
+
+      <!-- 一键速览定位胶囊条（点击直达对应养成卡片） -->
+      <div
+        v-if="activeModules.length > 0"
+        class="pt-2 border-t flex flex-wrap items-center gap-1.5"
+        style="border-color: var(--border)"
+      >
+        <button
+          v-for="m in activeModules"
+          :key="`quick-${m.key}`"
+          type="button"
+          class="px-2 py-0.5 rounded-md border text-[11px] cursor-pointer inline-flex items-center gap-1 transition-colors hover:opacity-90"
+          style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
+          @click="scrollToModule(m.key)"
+        >
+          <span style="color: var(--text-primary)">{{ m.name }}</span>
+          <span v-if="m.badge" class="font-mono-num" style="color: var(--accent)">{{ m.badge }}</span>
+        </button>
       </div>
     </section>
 

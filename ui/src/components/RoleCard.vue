@@ -322,7 +322,7 @@ const ingotDeltaTone = computed(() => {
         <button
           type="button"
           class="btn-secondary !min-h-[30px] !px-2 !text-[12px]"
-          title="查看主角与伙伴详细属性、绝技与神通"
+          title="查看阵容详细属性、单角色养成与全队系统"
           @click="emit('openDetail', role.nodeId, role.role_id)"
         >
           <Icon name="hero" :size="13" />
