@@ -1,4 +1,4 @@
-import type { RoleDetailSnapshot, RoleResourcesSnapshot } from '@/types/api'
+import type { RoleCultivationSnapshot, RoleDetailSnapshot, RoleResourcesSnapshot, RoleTeamSystemsSnapshot } from '@/types/api'
 
 /** 默认本地缓存过期时间：1 天（24 小时） */
 export const DEFAULT_INSPECTOR_CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -175,3 +175,67 @@ export function formatShortTimestamp(epochMs: number): string {
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+function cultivationKey(nodeId: string, roleId: string, playerRoleId: number): string {
+  const prid = playerRoleId > 0 ? String(playerRoleId) : 'main'
+  return `${CACHE_PREFIX}cultivation:${nodeId}:${roleId}:${prid}`
+}
+
+function teamSystemsKey(nodeId: string, roleId: string): string {
+  return `${CACHE_PREFIX}team_systems:${nodeId}:${roleId}`
+}
+
+export function readCachedRoleCultivation(
+  nodeId: string,
+  roleId: string,
+  playerRoleId = 0,
+): LocalCacheLookup<RoleCultivationSnapshot> | null {
+  try {
+    return parseEnvelope<RoleCultivationSnapshot>(
+      localStorage.getItem(cultivationKey(nodeId, roleId, playerRoleId)),
+    )
+  } catch {
+    return null
+  }
+}
+
+export function writeCachedRoleCultivation(
+  nodeId: string,
+  roleId: string,
+  requestedPlayerRoleId: number,
+  snap: RoleCultivationSnapshot,
+): { cachedAt: number; expiresAt: number } {
+  const timing = computeTiming(snap)
+  writeRaw(cultivationKey(nodeId, roleId, requestedPlayerRoleId), snap, timing.cachedAt, timing.expiresAt)
+  if (snap.selected_player_role_id > 0 && snap.selected_player_role_id !== requestedPlayerRoleId) {
+    writeRaw(cultivationKey(nodeId, roleId, snap.selected_player_role_id), snap, timing.cachedAt, timing.expiresAt)
+  }
+  if (snap.is_main_role && requestedPlayerRoleId !== 0) {
+    writeRaw(cultivationKey(nodeId, roleId, 0), snap, timing.cachedAt, timing.expiresAt)
+  }
+  return timing
+}
+
+export function readCachedRoleTeamSystems(
+  nodeId: string,
+  roleId: string,
+): LocalCacheLookup<RoleTeamSystemsSnapshot> | null {
+  try {
+    return parseEnvelope<RoleTeamSystemsSnapshot>(
+      localStorage.getItem(teamSystemsKey(nodeId, roleId)),
+    )
+  } catch {
+    return null
+  }
+}
+
+export function writeCachedRoleTeamSystems(
+  nodeId: string,
+  roleId: string,
+  snap: RoleTeamSystemsSnapshot,
+): { cachedAt: number; expiresAt: number } {
+  const timing = computeTiming(snap)
+  writeRaw(teamSystemsKey(nodeId, roleId), snap, timing.cachedAt, timing.expiresAt)
+  return timing
+}
+

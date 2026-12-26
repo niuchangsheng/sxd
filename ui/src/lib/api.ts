@@ -13,7 +13,9 @@ import type {
   NodeSnapshotResponse,
   RoleBagSnapshot,
   RoleDetailHistoryRecord,
+  RoleCultivationSnapshot,
   RoleDetailSnapshot,
+  RoleTeamSystemsSnapshot,
   RoleInfo,
   RoleResourcesSnapshot,
   RoutineStatus,
@@ -227,6 +229,38 @@ export class NodeApiClient {
       `/api/v1/roles/${encodeURIComponent(roleID)}/detail/snapshots/${encodeURIComponent(snapshotID)}`,
       { method: 'DELETE' },
       10000,
+    )
+  }
+
+  getRoleCultivation(
+    roleID: string,
+    playerRoleID?: number,
+    forceRefresh = false,
+  ): Promise<RoleCultivationSnapshot> {
+    const sp = new URLSearchParams()
+    if (playerRoleID && playerRoleID > 0) {
+      sp.set('player_role_id', String(playerRoleID))
+    }
+    if (forceRefresh) {
+      sp.set('refresh', '1')
+    }
+    const qs = sp.toString() ? `?${sp.toString()}` : ''
+    return this.request<RoleCultivationSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/cultivation${qs}`,
+      {},
+      35000,
+    )
+  }
+
+  getRoleTeamSystems(
+    roleID: string,
+    forceRefresh = false,
+  ): Promise<RoleTeamSystemsSnapshot> {
+    const qs = forceRefresh ? '?refresh=1' : ''
+    return this.request<RoleTeamSystemsSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/team-systems${qs}`,
+      {},
+      35000,
     )
   }
 

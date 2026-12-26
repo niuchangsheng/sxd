@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import RoleComparePanel from '@/components/RoleComparePanel.vue'
+import RoleCultivationPanel from '@/components/RoleCultivationPanel.vue'
 import { ApiError } from '@/lib/api'
 import { formatCoins, formatNumber } from '@/lib/format'
 import {
@@ -18,7 +19,7 @@ const props = defineProps<{
   initialRoleId?: string
 }>()
 
-const viewMode = ref<'detail' | 'compare'>('detail')
+const viewMode = ref<'detail' | 'cultivation' | 'team' | 'compare'>('detail')
 const selectedRoleId = ref('')
 const selectedPlayerRoleId = ref<number>(0)
 const loading = ref(false)
@@ -302,7 +303,7 @@ watch(
     <section class="surface-panel p-3.5 flex flex-col gap-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div
-          class="inline-flex rounded-lg border p-0.5 self-start"
+          class="inline-flex flex-wrap rounded-lg border p-0.5 self-start"
           style="background: var(--bg-subtle); border-color: var(--border)"
         >
           <button
@@ -316,7 +317,33 @@ watch(
             @click="viewMode = 'detail'"
           >
             <Icon name="hero" :size="14" />
-            <span>单人详情</span>
+            <span>详细属性</span>
+          </button>
+          <button
+            type="button"
+            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            :style="
+              viewMode === 'cultivation'
+                ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { background: 'transparent', color: 'var(--text-secondary)' }
+            "
+            @click="viewMode = 'cultivation'"
+          >
+            <Icon name="sparkles" :size="14" />
+            <span>角色养成</span>
+          </button>
+          <button
+            type="button"
+            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            :style="
+              viewMode === 'team'
+                ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
+                : { background: 'transparent', color: 'var(--text-secondary)' }
+            "
+            @click="viewMode = 'team'"
+          >
+            <Icon name="layers" :size="14" />
+            <span>全队系统</span>
           </button>
           <button
             type="button"
@@ -371,9 +398,9 @@ watch(
         </div>
       </div>
 
-      <!-- 单人详情角色切换条 -->
+      <!-- 托管角色切换条（详细属性 / 角色养成 / 全队系统共用） -->
       <div
-        v-if="viewMode === 'detail'"
+        v-if="viewMode !== 'compare'"
         class="flex flex-wrap items-center gap-2 min-w-0 pt-2.5 border-t"
         style="border-color: var(--border)"
       >
@@ -408,6 +435,17 @@ watch(
       v-if="viewMode === 'compare'"
       :initial-node-id="activeNodeId"
       :initial-role-id="selectedRoleId"
+    />
+
+    <!-- 角色养成 / 全队系统模式 -->
+    <RoleCultivationPanel
+      v-else-if="viewMode === 'cultivation' || viewMode === 'team'"
+      :mode="viewMode"
+      :node-id="activeNodeId"
+      :role-id="selectedRoleId"
+      :player-role-id="selectedPlayerRoleId"
+      :partners="detail?.partners || []"
+      @select-partner="handleSelectPartner"
     />
 
     <!-- 单人详情模式 -->

@@ -1,0 +1,123 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+// CultivationMetric 表示养成模块卡片中的单项核心指标。
+type CultivationMetric struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Hint  string `json:"hint,omitempty"`
+	Tone  string `json:"tone,omitempty"` // "ok" | "accent" | "warn" | "muted"
+}
+
+// CultivationItem 表示养成模块卡片中的明细条目（如单件装备、单颗命格、单个五行之灵、单条灵契等）。
+type CultivationItem struct {
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle,omitempty"`
+	Badge    string `json:"badge,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	Tone     string `json:"tone,omitempty"`    // "ok" | "accent" | "warn" | "muted"
+	Quality  int    `json:"quality,omitempty"` // 1..6 品质色阶
+}
+
+// CultivationModuleCard 表示单个养成系统的标准化展示卡片。
+type CultivationModuleCard struct {
+	Key     string              `json:"key"`
+	Name    string              `json:"name"`
+	Group   string              `json:"group"`  // "equip" | "inner" | "advanced" | "main_exclusive" | "team"
+	Status  string              `json:"status"` // "ok" | "not_open" | "unavailable"
+	Badge   string              `json:"badge,omitempty"`
+	Summary string              `json:"summary"`
+	Metrics []CultivationMetric `json:"metrics,omitempty"`
+	Items   []CultivationItem   `json:"items,omitempty"`
+	Note    string              `json:"note,omitempty"`
+}
+
+// RoleCultivationSnapshot 表示单角色（主角或指定伙伴）全量养成状态快照。
+type RoleCultivationSnapshot struct {
+	RoleID               string                  `json:"role_id"`
+	CharacterName        string                  `json:"character_name"`
+	PlayerID             int32                   `json:"player_id"`
+	MainPlayerRoleID     int32                   `json:"main_player_role_id"`
+	SelectedPlayerRoleID int32                   `json:"selected_player_role_id"`
+	IsMainRole           bool                    `json:"is_main_role"`
+	PartnerName          string                  `json:"partner_name"`
+	GameRoleID           int32                   `json:"game_role_id"`
+	JobName              string                  `json:"job_name"`
+	Level                int32                   `json:"level"`
+	Partners             []RolePartnerSummary    `json:"partners"`
+	Modules              []CultivationModuleCard `json:"modules"`
+	SyncedAt             string                  `json:"synced_at"`
+	FromCache            bool                    `json:"from_cache,omitempty"`
+	CachedAt             string                  `json:"cached_at,omitempty"`
+	ExpiresAt            string                  `json:"expires_at,omitempty"`
+	CacheTTLSec          int64                   `json:"cache_ttl_sec,omitempty"`
+}
+
+// RoleTeamSystemsSnapshot 表示账号全队共享养成系统快照。
+type RoleTeamSystemsSnapshot struct {
+	RoleID        string                  `json:"role_id"`
+	CharacterName string                  `json:"character_name"`
+	PlayerID      int32                   `json:"player_id"`
+	Level         int32                   `json:"level"`
+	Modules       []CultivationModuleCard `json:"modules"`
+	SyncedAt      string                  `json:"synced_at"`
+	FromCache     bool                    `json:"from_cache,omitempty"`
+	CachedAt      string                  `json:"cached_at,omitempty"`
+	ExpiresAt     string                  `json:"expires_at,omitempty"`
+	CacheTTLSec   int64                   `json:"cache_ttl_sec,omitempty"`
+}
+
+// RoleCultivationInspector 可选扩展接口：提供单角色全量养成与全队共享系统只读快照。
+type RoleCultivationInspector interface {
+	GetRoleCultivation(ctx context.Context, roleID string, playerRoleID int32, forceRefresh bool) (*RoleCultivationSnapshot, error)
+	GetRoleTeamSystems(ctx context.Context, roleID string, forceRefresh bool) (*RoleTeamSystemsSnapshot, error)
+}
+
+func (s *Server) handleRoleCultivationGet(w http.ResponseWriter, r *http.Request) {
+	insp := s.getRoleInspector()
+	cult, ok := insp.(RoleCultivationInspector)
+	if !ok || cult == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role cultivation inspector unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	var playerRoleID int32
+	if raw := strings.TrimSpace(r.URL.Query().Get("player_role_id")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || parsed < 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid player_role_id"})
+			return
+		}
+		playerRoleID = int32(parsed)
+	}
+	forceRefresh := isTruthyRefreshParam(r)
+	snap, err := cult.GetRoleCultivation(r.Context(), roleID, playerRoleID, forceRefresh)
+	if err != nil {
+		writeInspectorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleRoleTeamSystemsGet(w http.ResponseWriter, r *http.Request) {
+	insp := s.getRoleInspector()
+	cult, ok := insp.(RoleCultivationInspector)
+	if !ok || cult == nil {
+		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "team systems inspector unavailable"})
+		return
+	}
+	roleID := strings.TrimSpace(r.PathValue("roleID"))
+	forceRefresh := isTruthyRefreshParam(r)
+	snap, err := cult.GetRoleTeamSystems(r.Context(), roleID, forceRefresh)
+	if err != nil {
+		writeInspectorError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snap)
+}

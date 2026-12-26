@@ -737,3 +737,65 @@ export interface RoutineStrategyCatalog {
   treasure_house_awards: TreasureHouseAwardMeta[]
   master_practice_jobs: MasterPracticeJobMeta[]
 }
+
+export interface CultivationMetric {
+  label: string
+  value: string
+  hint?: string
+  tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
+}
+
+export interface CultivationItem {
+  title: string
+  subtitle?: string
+  badge?: string
+  detail?: string
+  tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
+  quality?: number
+}
+
+export interface CultivationModuleCard {
+  key: string
+  name: string
+  group: 'equip' | 'inner' | 'advanced' | 'main_exclusive' | 'team' | string
+  status: 'ok' | 'not_open' | 'unavailable' | string
+  badge?: string
+  summary: string
+  metrics?: CultivationMetric[]
+  items?: CultivationItem[]
+  note?: string
+}
+
+export interface RoleCultivationSnapshot {
+  role_id: string
+  character_name: string
+  player_id: number
+  main_player_role_id: number
+  selected_player_role_id: number
+  is_main_role: boolean
+  partner_name: string
+  game_role_id: number
+  job_name: string
+  level: number
+  partners: RolePartnerSummary[]
+  modules: CultivationModuleCard[]
+  synced_at: string
+  from_cache?: boolean
+  cached_at?: string
+  expires_at?: string
+  cache_ttl_sec?: number
+}
+
+export interface RoleTeamSystemsSnapshot {
+  role_id: string
+  character_name: string
+  player_id: number
+  level: number
+  modules: CultivationModuleCard[]
+  synced_at: string
+  from_cache?: boolean
+  cached_at?: string
+  expires_at?: string
+  cache_ttl_sec?: number
+}
+
