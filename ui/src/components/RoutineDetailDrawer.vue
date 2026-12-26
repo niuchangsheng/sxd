@@ -4,6 +4,7 @@ import AnniversarySignInPanel from '@/components/AnniversarySignInPanel.vue'
 import Icon from '@/components/Icon.vue'
 import ShuilingGiftConfig, { type ShuilingLiveItemInfo } from '@/components/ShuilingGiftConfig.vue'
 import ThreeWorldPanel from '@/components/ThreeWorldPanel.vue'
+import DevilExpeditionPanel from '@/components/DevilExpeditionPanel.vue'
 import Tier1RoutineConfig, { type Tier1RoutineId } from '@/components/Tier1RoutineConfig.vue'
 import {
   getCadenceMeta,
@@ -776,6 +777,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                 </span>
               </div>
             </div>
+
+            <!-- 魔界远征实时材料与屠魔令面板 -->
+            <DevilExpeditionPanel
+              v-if="routine.id === 'devil_expedition'"
+              :roles="roles"
+              :focused-role-id="focusedRoleId"
+            />
 
             <!-- 结构化明细清单（副本城镇 / 推图任务 / 商店商品等） -->
             <div v-if="progressItems.length > 0" class="flex flex-col gap-2">

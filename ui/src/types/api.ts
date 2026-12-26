@@ -799,3 +799,44 @@ export interface RoleTeamSystemsSnapshot {
   cache_ttl_sec?: number
 }
 
+
+export interface DevilExpeditionMaterial {
+  name: string
+  total: number
+  week: number
+  week_max: number
+  capped: boolean
+}
+
+export interface DevilExpeditionSoul {
+  role_id: number
+  role_name: string
+  total: number
+  week: number
+  week_max: number
+  capped: boolean
+}
+
+export interface DevilExpeditionSnapshot {
+  role_id: string
+  character_name?: string
+  activity_open: boolean
+  panel_ok: boolean
+  panel_cached?: boolean
+  panel_result: number
+  status_text: string
+  tumoling_num: number
+  tumoling_source: string
+  tumoling_cost: number
+  panel_tumoling_num: number
+  fast_times: number
+  left_join: number
+  yinyang: DevilExpeditionMaterial
+  hermit: DevilExpeditionMaterial
+  monster_god_total: number
+  monster_god_week: number
+  monster_god_week_max: number
+  monster_god_capped: boolean
+  monster_gods: DevilExpeditionSoul[]
+  synced_at: string
+}

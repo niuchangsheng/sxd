@@ -253,6 +253,9 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 				"souls", len(panel.Souls),
 			)
 
+			// 先上报面板已知的阴阳石 / 隐仙石 / 魔神魔灵与屠魔令进度
+			reportDevilExpeditionProgress(ctx, panel, panel.TumoLingNum, false)
+
 			// 屠魔令为 0 时任何类型的 start_expedition_single 都不可能成功。
 			if panel.TumoLingNum <= 0 {
 				slog.Info("魔界远征屠魔令为 0，跳过所有伙伴挑战", "role_id", session.RoleID())
@@ -309,6 +312,7 @@ func NewDevilExpeditionRoutine() scheduler.ActivityRoutine {
 			}
 			slog.Info("魔界远征屠魔令数量", "role_id", session.RoleID(),
 				"have", tumoLing, "need", devilTumoLingCost)
+			reportDevilExpeditionProgress(ctx, panel, tumoLing, true)
 			if tumoLing < devilTumoLingCost {
 				slog.Info("魔界远征屠魔令不足，跳过全部伙伴挑战",
 					"role_id", session.RoleID(), "have", tumoLing, "need", devilTumoLingCost)
@@ -692,4 +696,86 @@ func nextDevilOpenAt(now time.Time) time.Time {
 		open = open.AddDate(0, 0, 7)
 	}
 	return open
+}
+
+// reportDevilExpeditionProgress 向调度面板上报魔界远征屠魔令、阴阳石、隐仙石与魔神魔灵进度。
+func reportDevilExpeditionProgress(ctx context.Context, panel *protocol.DevilMatchPanel, tumoLing int32, exactTumo bool) {
+	if panel == nil {
+		return
+	}
+	var mgTotal, mgWeek, mgWeekMax int32
+	for _, s := range panel.Souls {
+		wMax := s.WeekMaxSoul
+		if wMax <= 0 {
+			wMax = devilSoulWeekCapFallback
+		}
+		mgTotal += s.TotalSoul
+		mgWeek += s.WeekSoul
+		mgWeekMax += wMax
+	}
+	tumoLabel := fmt.Sprintf("%d 个", tumoLing)
+	if !exactTumo && tumoLing == 0 {
+		tumoLabel = "0 个"
+	}
+	summary := fmt.Sprintf("屠魔令 %s · 阴阳石 %d/%d(累计%d) · 隐仙石 %d/%d(累计%d) · 魔神 %d/%d(累计%d)",
+		tumoLabel,
+		panel.WeekStone, panel.WeekStoneMax, panel.TotalStone,
+		panel.WeekStone2, panel.WeekStone2Max, panel.TotalStone2,
+		mgWeek, mgWeekMax, mgTotal,
+	)
+	items := []scheduler.ProgressItem{
+		{
+			Key:    "tumoling",
+			Label:  "屠魔令",
+			Detail: fmt.Sprintf("当前持有 %d 个（单次远征消耗 %d 个）", tumoLing, devilTumoLingCost),
+			Status: func() string {
+				if tumoLing >= devilTumoLingCost {
+					return "done"
+				}
+				return "blocked"
+			}(),
+		},
+		{
+			Key:    "yinyang",
+			Label:  "双生 · 阴阳石",
+			Detail: fmt.Sprintf("已获得 %d 个 · 本周 %d/%d", panel.TotalStone, panel.WeekStone, panel.WeekStoneMax),
+			Status: func() string {
+				if panel.WeekStoneMax > 0 && panel.WeekStone >= panel.WeekStoneMax {
+					return "done"
+				}
+				return "pending"
+			}(),
+		},
+		{
+			Key:    "hermit",
+			Label:  "隐仙 · 隐仙石",
+			Detail: fmt.Sprintf("已获得 %d 个 · 本周 %d/%d", panel.TotalStone2, panel.WeekStone2, panel.WeekStone2Max),
+			Status: func() string {
+				if panel.WeekStone2Max > 0 && panel.WeekStone2 >= panel.WeekStone2Max {
+					return "done"
+				}
+				return "pending"
+			}(),
+		},
+	}
+	for idx, s := range panel.Souls {
+		wMax := s.WeekMaxSoul
+		if wMax <= 0 {
+			wMax = devilSoulWeekCapFallback
+		}
+		st := "pending"
+		if s.WeekSoul >= wMax {
+			st = "done"
+		}
+		items = append(items, scheduler.ProgressItem{
+			Key:    fmt.Sprintf("soul_%d", s.RoleID),
+			Label:  fmt.Sprintf("魔神 #%d（角色ID %d）", idx+1, s.RoleID),
+			Detail: fmt.Sprintf("已获得 %d 个 · 本周 %d/%d", s.TotalSoul, s.WeekSoul, wMax),
+			Status: st,
+		})
+	}
+	scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+		Summary: summary,
+		Items:   items,
+	})
 }

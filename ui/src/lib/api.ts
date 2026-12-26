@@ -27,6 +27,7 @@ import type {
   ThreeWorldElementKey,
   ThreeWorldSaveRequest,
   ThreeWorldSnapshot,
+  DevilExpeditionSnapshot,
   XindongCaptchaChallenge,
   XindongQQQRChallenge,
   XindongQQQRPollResponse,
@@ -329,6 +330,14 @@ export class NodeApiClient {
         method: 'POST',
         body: JSON.stringify(payload),
       },
+      20000,
+    )
+  }
+
+  getRoleDevilExpedition(roleID: string): Promise<DevilExpeditionSnapshot> {
+    return this.request<DevilExpeditionSnapshot>(
+      `/api/v1/roles/${encodeURIComponent(roleID)}/devil-expedition`,
+      {},
       20000,
     )
   }

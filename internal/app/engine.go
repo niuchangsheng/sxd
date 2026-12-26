@@ -293,6 +293,7 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	webServer.SetRoutineTrigger(routineMgr)
 	webServer.SetAnniversarySignInController(NewAnniversarySignInController(sessionMgr, dictRepo, routineMgr))
 	webServer.SetThreeWorldController(NewThreeWorldController(sessionMgr, routineMgr))
+	webServer.SetDevilExpeditionController(NewDevilExpeditionController(sessionMgr, dictRepo))
 
 	startable := RegisterPlans(plans, sessionMgr, dispatcher, routineMgr)
 	routineMgr.SetInitialConfig(cfg)
