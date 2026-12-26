@@ -22,6 +22,7 @@ type CultivationAttrPill struct {
 	Color      string `json:"color,omitempty"`       // "white" | "green" | "blue" | "purple" | "gold" | "orange" | "red" | "muted"
 	ColorLabel string `json:"color_label,omitempty"` // "白" | "绿" | "蓝" | "紫" | "金" | "橙" | "红"
 	IsMax      bool   `json:"is_max,omitempty"`      // 是否达到该品质属性满值
+	Hint       string `json:"hint,omitempty"`        // 悬停说明（如精魄色阶占比与上限）
 }
 
 // CultivationSubSection 表示卡片内的结构化子区（如封灵共鸣、已激活精魄状态）。
@@ -33,14 +34,18 @@ type CultivationSubSection struct {
 }
 
 type CultivationItem struct {
-	Title     string                `json:"title"`
-	Subtitle  string                `json:"subtitle,omitempty"`
-	Badge     string                `json:"badge,omitempty"`
-	Detail    string                `json:"detail,omitempty"`
-	Attrs     []string              `json:"attrs,omitempty"`      // 纯文本属性胶囊（搜索与向后兼容）
-	AttrPills []CultivationAttrPill `json:"attr_pills,omitempty"` // 带颜色品质的属性胶囊（白/绿/蓝/紫/金/橙/红）
-	Tone      string                `json:"tone,omitempty"`       // "ok" | "accent" | "warn" | "muted"
-	Quality   int                   `json:"quality,omitempty"`    // 1..6 品质色阶
+	Title              string                `json:"title"`
+	Subtitle           string                `json:"subtitle,omitempty"`
+	Badge              string                `json:"badge,omitempty"`
+	Detail             string                `json:"detail,omitempty"`
+	BaseAttrsLabel     string                `json:"base_attrs_label,omitempty"`      // 如「装备属性」
+	BaseAttrs          []string              `json:"base_attrs,omitempty"`            // 装备自身属性（与精魄/洗练属性区分开）
+	Attrs              []string              `json:"attrs,omitempty"`                 // 纯文本属性胶囊（搜索与向后兼容）
+	AttrPillsLabel     string                `json:"attr_pills_label,omitempty"`      // 如「精魄属性」
+	AttrPills          []CultivationAttrPill `json:"attr_pills,omitempty"`            // 带颜色品质的属性胶囊（白/绿/蓝/紫/金/橙/红）
+	AttrPillsEmptyHint string                `json:"attr_pills_empty_hint,omitempty"` // 精魄未激活等空状态提示
+	Tone               string                `json:"tone,omitempty"`                  // "ok" | "accent" | "warn" | "muted"
+	Quality            int                   `json:"quality,omitempty"`               // 1..6 品质色阶
 }
 
 // CultivationModuleCard 表示单个养成系统的标准化展示卡片。

@@ -100,7 +100,15 @@ function matchesSearch(m: CultivationModuleCard, q: string): boolean {
   ) {
     return true
   }
-  if ((m.items || []).some((it) => it.title.toLowerCase().includes(q) || (it.detail || '').toLowerCase().includes(q))) {
+  if (
+    (m.items || []).some(
+      (it) =>
+        it.title.toLowerCase().includes(q) ||
+        (it.detail || '').toLowerCase().includes(q) ||
+        (it.base_attrs || []).some((a) => a.toLowerCase().includes(q)) ||
+        (it.attr_pills || []).some((p) => p.text.toLowerCase().includes(q)),
+    )
+  ) {
     return true
   }
   return false
@@ -710,35 +718,78 @@ watch(
                       {{ it.subtitle }}
                     </span>
                   </div>
-                  <div v-if="it.attr_pills && it.attr_pills.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+                  <!-- 装备自身基础属性（与精魄/洗练属性分层展示） -->
+                  <div v-if="it.base_attrs && it.base_attrs.length > 0" class="mt-1.5 flex flex-wrap items-center gap-1.5">
                     <span
-                      v-for="(pill, aIdx) in it.attr_pills"
-                      :key="`${m.key}-it-${idx}-ap-${aIdx}`"
-                      class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
-                      :style="attrPillStyle(pill.color)"
-                      :title="pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined"
+                      v-if="it.base_attrs_label"
+                      class="text-[10.5px] font-medium shrink-0"
+                      style="color: var(--text-muted)"
                     >
-                      <span
-                        class="w-1.5 h-1.5 rounded-full shrink-0"
-                        :style="{ background: attrPillPalette(pill.color).dot }"
-                      />
-                      <span
-                        v-if="pill.color_label"
-                        class="text-[10px] font-semibold opacity-90"
-                      >
-                        {{ pill.color_label }}
-                      </span>
-                      <span>{{ pill.text }}</span>
-                      <span
-                        v-if="pill.is_max"
-                        class="text-[9.5px] px-1 rounded font-semibold"
-                        style="background: rgba(255,255,255,0.14)"
-                      >
-                        满
-                      </span>
+                      {{ it.base_attrs_label }}
+                    </span>
+                    <span
+                      v-for="(ba, bIdx) in it.base_attrs"
+                      :key="`${m.key}-it-${idx}-ba-${bIdx}`"
+                      class="font-mono-num text-[11px] px-2 py-0.5 rounded-md border"
+                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
+                    >
+                      {{ ba }}
                     </span>
                   </div>
-                  <div v-else-if="it.attrs && it.attrs.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+
+                  <!-- 带色阶的精魄 / 封灵属性 -->
+                  <div
+                    v-if="(it.attr_pills && it.attr_pills.length > 0) || it.attr_pills_empty_hint"
+                    class="mt-1.5 flex flex-wrap items-center gap-1.5"
+                  >
+                    <span
+                      v-if="it.attr_pills_label"
+                      class="text-[10.5px] font-medium shrink-0"
+                      style="color: var(--text-muted)"
+                    >
+                      {{ it.attr_pills_label }}
+                    </span>
+                    <template v-if="it.attr_pills && it.attr_pills.length > 0">
+                      <span
+                        v-for="(pill, aIdx) in it.attr_pills"
+                        :key="`${m.key}-it-${idx}-ap-${aIdx}`"
+                        class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
+                        :style="attrPillStyle(pill.color)"
+                        :title="pill.hint || (pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined)"
+                      >
+                        <span
+                          class="w-1.5 h-1.5 rounded-full shrink-0"
+                          :style="{ background: attrPillPalette(pill.color).dot }"
+                        />
+                        <span
+                          v-if="pill.color_label"
+                          class="text-[10px] font-semibold opacity-90"
+                        >
+                          {{ pill.color_label }}
+                        </span>
+                        <span>{{ pill.text }}</span>
+                        <span
+                          v-if="pill.is_max"
+                          class="text-[9.5px] px-1 rounded font-semibold"
+                          style="background: rgba(255,255,255,0.14)"
+                        >
+                          满
+                        </span>
+                      </span>
+                    </template>
+                    <span
+                      v-else-if="it.attr_pills_empty_hint"
+                      class="text-[11px] px-2 py-0.5 rounded-md border"
+                      style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-muted)"
+                    >
+                      {{ it.attr_pills_empty_hint }}
+                    </span>
+                  </div>
+
+                  <div
+                    v-else-if="!(it.base_attrs && it.base_attrs.length > 0) && it.attrs && it.attrs.length > 0"
+                    class="mt-1.5 flex flex-wrap gap-1.5"
+                  >
                     <span
                       v-for="(attr, aIdx) in it.attrs"
                       :key="`${m.key}-it-${idx}-a-${aIdx}`"
@@ -748,7 +799,11 @@ watch(
                       {{ attr }}
                     </span>
                   </div>
-                  <p v-else-if="it.detail" class="mt-0.5 text-[11.5px] leading-snug break-words" style="color: var(--text-secondary)">
+                  <p
+                    v-else-if="!(it.base_attrs && it.base_attrs.length > 0) && it.detail"
+                    class="mt-0.5 text-[11.5px] leading-snug break-words"
+                    style="color: var(--text-secondary)"
+                  >
                     {{ it.detail }}
                   </p>
                 </div>

@@ -750,6 +750,7 @@ export interface CultivationAttrPill {
   color?: 'white' | 'green' | 'blue' | 'purple' | 'gold' | 'orange' | 'red' | 'muted' | string
   color_label?: string
   is_max?: boolean
+  hint?: string
 }
 
 export interface CultivationSubSection {
@@ -764,8 +765,12 @@ export interface CultivationItem {
   subtitle?: string
   badge?: string
   detail?: string
+  base_attrs_label?: string
+  base_attrs?: string[]
   attrs?: string[]
+  attr_pills_label?: string
   attr_pills?: CultivationAttrPill[]
+  attr_pills_empty_hint?: string
   tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
   quality?: number
 }

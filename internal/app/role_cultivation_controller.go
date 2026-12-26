@@ -801,10 +801,12 @@ func (c *RoleDetailController) collectOrangeEquipment(ctx context.Context, sess 
 	sort.Slice(worn, func(i, j int) bool { return worn[i].GridID < worn[j].GridID })
 	var items []web.CultivationItem
 	var totalStar int32
+	activatedSpirit := 0
 	for _, eq := range worn {
 		totalStar += eq.StarLevel
 		name := fmt.Sprintf("橙装 #%d", eq.OrangeEquipID)
 		sub := fmt.Sprintf("槽位 %d", eq.GridID)
+		var baseAttrs []string
 		if meta, ok := protocol.OrangeEquipCatalog[eq.OrangeEquipID]; ok {
 			name = meta.Name
 			slotLabel := protocol.OrangeEquipSlotNames[meta.SlotType]
@@ -813,27 +815,62 @@ func (c *RoleDetailController) collectOrangeEquipment(ctx context.Context, sess 
 			} else if meta.Level > 0 {
 				sub = fmt.Sprintf("Lv.%d", meta.Level)
 			}
-		}
-		var washParts []string
-		for _, wa := range eq.WashAttrs {
-			if wa.Value > 0 {
-				washParts = append(washParts, fmt.Sprintf("%s +%d", warAttrName(wa.AttrID), wa.Value))
+			for _, ba := range protocol.OrangeEquipBaseAttrs(meta, eq.StarLevel) {
+				baseAttrs = append(baseAttrs, fmt.Sprintf("%s +%d", ba.Name, ba.Total))
 			}
 		}
-		detail := fmt.Sprintf("%d 星", eq.StarLevel)
-		if len(washParts) > 0 {
-			detail += " · 洗练: " + strings.Join(washParts, "、")
+
+		var spiritPills []web.CultivationAttrPill
+		var plainAttrs []string
+		plainAttrs = append(plainAttrs, baseAttrs...)
+		for _, wa := range eq.WashAttrs {
+			if wa.Value <= 0 {
+				continue
+			}
+			txt := protocol.FormatOrangeEquipWashAttr(wa.AttrID, wa.Value, warAttrName(wa.AttrID))
+			cInfo := protocol.OrangeEquipWashAttrColor(wa.AttrID, wa.Value)
+			hint := ""
+			if wm, ok := protocol.OrangeEquipWashAttrCatalog[wa.AttrID]; ok && wm.MaxValue > 0 {
+				maxStr := protocol.FormatOrangeEquipWashValue(wm.MaxValue, wm.IsPercent)
+				hint = fmt.Sprintf("%s色精魄 · 占比 %d%%（上限 %s）", cInfo.ColorLabel, cInfo.Rate, maxStr)
+			}
+			spiritPills = append(spiritPills, web.CultivationAttrPill{
+				Text:       txt,
+				Color:      cInfo.ColorKey,
+				ColorLabel: cInfo.ColorLabel,
+				IsMax:      cInfo.IsMax,
+				Hint:       hint,
+			})
+			plainAttrs = append(plainAttrs, txt)
+		}
+		emptySpiritHint := ""
+		if len(spiritPills) > 0 {
+			activatedSpirit++
+		} else if eq.StarLevel >= 10 {
+			emptySpiritHint = "未激活（已满 10 阶，可激活 4 条精魄属性）"
+		} else {
+			emptySpiritHint = "未激活（升至 10 阶可激活）"
+		}
+
+		badge := fmt.Sprintf("%d 阶", eq.StarLevel)
+		if eq.StarLevel <= 0 {
+			badge = "0 阶"
 		}
 		items = append(items, web.CultivationItem{
-			Title:    name,
-			Subtitle: sub,
-			Badge:    fmt.Sprintf("%d 星", eq.StarLevel),
-			Detail:   detail,
-			Quality:  5,
-			Tone:     "warn",
+			Title:              name,
+			Subtitle:           sub,
+			Badge:              badge,
+			BaseAttrsLabel:     "装备属性",
+			BaseAttrs:          baseAttrs,
+			Attrs:              plainAttrs,
+			AttrPillsLabel:     "精魄属性",
+			AttrPills:          spiritPills,
+			AttrPillsEmptyHint: emptySpiritHint,
+			Quality:            5,
+			Tone:               "warn",
 		})
 	}
-	summary := fmt.Sprintf("当前角色佩戴 %d 件橙装（总星级 %d），背包闲置 %d 件，橙装碎片 %d", len(worn), totalStar, packCnt, panel.OrangeScrapNum)
+	summary := fmt.Sprintf("当前角色佩戴 %d 件橙装（总品阶 %d 阶，精魄已激活 %d/%d），背包闲置 %d 件，橙装碎片 %d", len(worn), totalStar, activatedSpirit, len(worn), packCnt, panel.OrangeScrapNum)
 	if len(worn) == 0 {
 		summary = fmt.Sprintf("当前角色尚未佩戴橙装（全号橙装总数 %d 件，碎片 %d，灵晶 %d）", len(panel.Equipments), panel.OrangeScrapNum, panel.LingJingNum)
 	}
@@ -846,7 +883,13 @@ func (c *RoleDetailController) collectOrangeEquipment(ctx context.Context, sess 
 		Summary: summary,
 		Metrics: []web.CultivationMetric{
 			{Label: "当前佩戴", Value: fmt.Sprintf("%d 件", len(worn)), Tone: "warn"},
-			{Label: "佩戴总星级", Value: fmt.Sprintf("%d 星", totalStar), Tone: "accent"},
+			{Label: "佩戴总品阶", Value: fmt.Sprintf("%d 阶", totalStar), Tone: "accent"},
+			{Label: "精魄激活", Value: fmt.Sprintf("%d / %d", activatedSpirit, len(worn)), Tone: func() string {
+				if len(worn) > 0 && activatedSpirit == len(worn) {
+					return "ok"
+				}
+				return "muted"
+			}()},
 			{Label: "橙装碎片", Value: fmt.Sprintf("%d", panel.OrangeScrapNum)},
 			{Label: "洗练灵晶", Value: fmt.Sprintf("%d", panel.LingJingNum)},
 		},
