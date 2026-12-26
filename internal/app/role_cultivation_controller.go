@@ -181,7 +181,11 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	// ═══════════════════════════════════════════════════════════════
 	modules = append(modules, c.collectFiveElementsRoleOnly(ctx, sess, targetPRID, targetGameRoleID, isMain))
 	modules = append(modules, c.collectBloodlineRoleOnly(ctx, sess, targetPRID, targetGameRoleID, isMain))
-	modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
+	if isMain {
+		modules = append(modules, c.collectBecomeImmortalMainRole(ctx, sess, detailSnap))
+	} else {
+		modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
+	}
 	modules = append(modules, c.collectMagicWeaponRoleOnly(ctx, sess, targetPRID))
 	modules = append(modules, c.collectFateList(ctx, sess, targetPRID))
 	modules = append(modules, c.collectDujie(ctx, sess, targetPRID))
@@ -199,7 +203,6 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	if isMain {
 		modules = append(modules, c.collectMainRoleSaint(ctx, sess))
 		modules = append(modules, c.collectMainRoleFaXiang(ctx, sess))
-		modules = append(modules, c.collectXiuZhenRealm(detailSnap))
 		modules = append(modules, c.collectMainRoleRebirth(ctx, sess))
 	}
 
@@ -1324,69 +1327,201 @@ func (c *RoleDetailController) collectGoldenDan(ctx context.Context, sess *clien
 func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleFateListPacket(playerRoleID), protocol.ActionIDRoleFateList)
 	if !ok {
-		return notOpenCard("fate", "命格", "inner", "22/6 命格列表未开放或无回包")
+		return notOpenCard("fate", "命格与命途", "inner", "22/6 命格列表未开放或无回包")
 	}
 	info, err := protocol.ParseRoleFateListResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("fate", "命格", "inner", "命格数据解析失败")
+		return notOpenCard("fate", "命格与命途", "inner", "命格数据解析失败")
 	}
-	sort.Slice(info.Fates, func(i, j int) bool { return info.Fates[i].Position < info.Fates[j].Position })
-	var items []web.CultivationItem
-	var maxLv uint8
+
 	sort.Slice(info.Fates, func(i, j int) bool {
 		if info.Fates[i].Level != info.Fates[j].Level {
 			return info.Fates[i].Level > info.Fates[j].Level
 		}
+		if info.Fates[i].TopLevel != info.Fates[j].TopLevel {
+			return info.Fates[i].TopLevel > info.Fates[j].TopLevel
+		}
 		return info.Fates[i].Exp > info.Fates[j].Exp
 	})
+
+	var items []web.CultivationItem
+	var maxLv, maxTopLv uint8
+	breakthroughCount := 0
 	for idx, f := range info.Fates {
 		if f.Level > maxLv {
 			maxLv = f.Level
 		}
+		if f.TopLevel > 0 {
+			breakthroughCount++
+			if f.TopLevel > maxTopLv {
+				maxTopLv = f.TopLevel
+			}
+		}
 		fname, qual := c.fateMeta(f.FateID)
+		if staticMeta, okS := protocol.FateStaticCatalog[f.FateID]; okS && staticMeta.Name != "" {
+			if fname == "" || strings.HasPrefix(fname, "命格 #") {
+				fname = staticMeta.Name
+			}
+			if qual == 0 && staticMeta.Quality > 0 {
+				qual = int(staticMeta.Quality)
+			}
+		}
+		baseAttr, breakAttr := protocol.FormatFateAttrSummary(f.FateID, f.Level, f.TopLevel)
+		var baseAttrs []string
+		if baseAttr != "" {
+			baseAttrs = append(baseAttrs, baseAttr)
+		}
+		var attrPills []web.CultivationAttrPill
+		if breakAttr != "" {
+			attrPills = append(attrPills, web.CultivationAttrPill{
+				Text:       breakAttr,
+				Color:      "orange",
+				ColorLabel: "突破",
+				IsMax:      f.TopLevel >= 5,
+			})
+		}
+		badge := fmt.Sprintf("Lv.%d", f.Level)
+		if f.TopLevel > 0 {
+			badge = fmt.Sprintf("Lv.%d · 突破%d", f.Level, f.TopLevel)
+		}
 		items = append(items, web.CultivationItem{
-			Title:    fname,
-			Subtitle: fmt.Sprintf("#%d", idx+1),
-			Badge:    fmt.Sprintf("Lv.%d", f.Level),
-			Detail:   fmt.Sprintf("经验 %s", formatCompactNumber(int64(f.Exp))),
-			Quality:  qual,
+			Title:              fname,
+			Subtitle:           fmt.Sprintf("槽位 #%d · 经验 %s", idx+1, formatCompactNumber(int64(f.Exp))),
+			Badge:              badge,
+			BaseAttrsLabel:     "命格属性",
+			BaseAttrs:          baseAttrs,
+			AttrPillsLabel:     "命格突破",
+			AttrPills:          attrPills,
+			AttrPillsEmptyHint: "未突破",
+			Quality:            qual,
 		})
 	}
+
+	// 查询 822/0 命途主面板（获取当前角色命途槽位等级、命途属性、命途生效百分比）
+	var subSections []web.CultivationSubSection
+	fateRoadMetricVal := "未开启"
+	fateRoadEffectHint := ""
+	if frResp, frOK := c.callReadOnly(ctx, sess, protocol.BuildFateRoadMainInfoPacket(), protocol.ActionIDFateRoadMainInfo); frOK {
+		if theories, frErr := protocol.ParseFateRoadMainInfoResponse(frResp.Payload); frErr == nil {
+			for _, th := range theories {
+				if th.PlayerRoleID != playerRoleID {
+					continue
+				}
+				unlocked := 0
+				maxStep, maxGridLv := int32(0), int32(0)
+				maxPct := 0
+				for _, g := range th.Grids {
+					if !g.IsUnlock {
+						continue
+					}
+					unlocked++
+					if g.Step > maxStep || (g.Step == maxStep && g.Level > maxGridLv) {
+						maxStep = g.Step
+						maxGridLv = g.Level
+					}
+					meta, okM := protocol.FateRoadGridLevelCatalog[[3]int32{g.GridID, g.Step, g.Level}]
+					pct := 0
+					var gridAttrs []string
+					if okM {
+						pct = int(math.Round(meta.FateEffectRatio * 100.0))
+						if pct > maxPct {
+							maxPct = pct
+						}
+						for _, a := range meta.Attrs {
+							gridAttrs = append(gridAttrs, protocol.FormatFateRoadAttr(a))
+						}
+					}
+					fateLabel := "未镶嵌命格"
+					if g.HasFate {
+						fn, _ := c.fateMeta(g.FateID)
+						if sm, okS := protocol.FateStaticCatalog[g.FateID]; okS && sm.Name != "" {
+							fn = sm.Name
+						}
+						fateLabel = fmt.Sprintf("镶嵌：%s Lv.%d", fn, g.FateLevel)
+						if g.FateTopLv > 0 {
+							fateLabel += fmt.Sprintf("（突破%d）", g.FateTopLv)
+						}
+					}
+					var pills []web.CultivationAttrPill
+					pills = append(pills, web.CultivationAttrPill{
+						Text:       fmt.Sprintf("命途生效 %d%%", pct),
+						Color:      func() string { if pct >= 100 { return "gold" }; if pct > 0 { return "green" }; return "muted" }(),
+						ColorLabel: "生效比",
+						IsMax:      pct >= 100,
+					})
+					for _, aText := range gridAttrs {
+						pills = append(pills, web.CultivationAttrPill{
+							Text:  aText,
+							Color: "blue",
+						})
+					}
+					subSections = append(subSections, web.CultivationSubSection{
+						Title:   fmt.Sprintf("命途槽 #%d · %d阶%d级", g.GridID, g.Step, g.Level),
+						Badge:   fmt.Sprintf("生效 %d%%", pct),
+						Summary: fateLabel,
+						Pills:   pills,
+					})
+				}
+				if unlocked > 0 {
+					fateRoadMetricVal = fmt.Sprintf("%d 槽 · 最高 %d阶%d级", unlocked, maxStep, maxGridLv)
+					fateRoadEffectHint = fmt.Sprintf("最高命途生效 %d%%", maxPct)
+				} else {
+					fateRoadMetricVal = "未解锁槽位"
+				}
+				break
+			}
+		}
+	}
+
+	breakMetric := "未突破"
+	if breakthroughCount > 0 {
+		breakMetric = fmt.Sprintf("%d 颗 (最高%d阶)", breakthroughCount, maxTopLv)
+	}
+	summary := fmt.Sprintf("已装备 %d/%d 颗命格（最高 Lv.%d/%d，突破 %d 颗），命格战力 %s", len(info.Fates), info.CanWearNumber, maxLv, info.MaxLevel, breakthroughCount, formatCompactNumber(int64(info.FatePower)))
+	if fateRoadMetricVal != "未开启" {
+		summary += " · 命途 " + fateRoadMetricVal
+		if fateRoadEffectHint != "" {
+			summary += "（" + fateRoadEffectHint + "）"
+		}
+	}
+
 	return web.CultivationModuleCard{
-		Key:     "fate",
-		Name:    "命格",
-		Group:   "inner",
-		Status:  "ok",
-		Badge:   fmt.Sprintf("%d/%d 槽", len(info.Fates), info.CanWearNumber),
-		Summary: fmt.Sprintf("已装备 %d/%d 颗命格，命格战力 %s，最高 Lv.%d/%d", len(info.Fates), info.CanWearNumber, formatCompactNumber(int64(info.FatePower)), maxLv, info.MaxLevel),
+		Key:         "fate",
+		Name:        "命格与命途",
+		Group:       "inner",
+		Status:      "ok",
+		Badge:       fmt.Sprintf("%d/%d 槽", len(info.Fates), info.CanWearNumber),
+		Summary:     summary,
 		Metrics: []web.CultivationMetric{
 			{Label: "已装备槽位", Value: fmt.Sprintf("%d / %d", len(info.Fates), info.CanWearNumber), Tone: "ok"},
 			{Label: "命格战力", Value: formatCompactNumber(int64(info.FatePower)), Tone: "accent"},
-			{Label: "最高等级", Value: fmt.Sprintf("Lv.%d / %d", maxLv, info.MaxLevel)},
+			{Label: "命格突破", Value: breakMetric, Tone: "warn"},
+			{Label: "命途状态", Value: fateRoadMetricVal, Hint: fateRoadEffectHint},
 		},
-		Items: items,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 
 func (c *RoleDetailController) collectDujie(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleDujieInfoPacket(playerRoleID), protocol.ActionIDRoleDujieInfo)
 	if !ok {
-		return notOpenCard("dujie", "渡劫与境界", "inner", "37/0 渡劫面板未开放或无回包")
+		return notOpenCard("dujie", "渡劫", "inner", "37/0 渡劫面板未开放或无回包")
 	}
 	dj, err := protocol.ParseRoleDujieInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("dujie", "渡劫与境界", "inner", "渡劫数据解析失败")
+		return notOpenCard("dujie", "渡劫", "inner", "渡劫数据解析失败")
 	}
-	curName := fmt.Sprintf("%s %d 阶", protocol.DujieStateName(dj.NowState), dj.NowStateLevel)
+	curName := protocol.FormatDujieRealm(dj.NowState, dj.NowStateLevel)
 	nextName := "已达满阶"
 	summary := fmt.Sprintf("当前境界 %s（已达最高渡劫境界，账号可用境界点 %d）", curName, dj.PlayerStatePoint)
 	if dj.NextState > 0 {
-		nextName = fmt.Sprintf("%s %d 阶", protocol.DujieStateName(dj.NextState), dj.NextStateLevel)
+		nextName = protocol.FormatDujieRealm(dj.NextState, dj.NextStateLevel)
 		summary = fmt.Sprintf("当前境界 %s → 下一境界 %s（需角色 %d 级、境界点 %d/%d）", curName, nextName, dj.NeedRoleLevel, dj.RoleStatePoint, dj.NeedStatePoint)
 	}
 	return web.CultivationModuleCard{
 		Key:     "dujie",
-		Name:    "渡劫与境界",
+		Name:    "渡劫",
 		Group:   "inner",
 		Status:  "ok",
 		Badge:   curName,
@@ -1403,31 +1538,60 @@ func (c *RoleDetailController) collectDujie(ctx context.Context, sess *client.Ro
 func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleElixirRecordPacket(playerRoleID), protocol.ActionIDRoleElixirRecord)
 	if !ok {
-		return notOpenCard("elixir", "丹药服用进度", "inner", "2/30 丹药记录无回包")
+		return notOpenCard("elixir", "丹药", "inner", "2/30 丹药记录无回包")
 	}
 	rec, err := protocol.ParseRoleElixirRecordResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("elixir", "丹药服用进度", "inner", "丹药数据解析失败")
+		return notOpenCard("elixir", "丹药", "inner", "丹药数据解析失败")
 	}
-	var totalEaten, totalAttr int32
-	eatenKinds := 0
-	var eatenRows []protocol.ElixirRecordRow
-	for _, r := range rec.Records {
-		if r.EatenCount <= 0 {
-			continue
+
+	// 可选拉取 347/0 丹魂与克敌技能状态
+	var soulInfo *protocol.ElixirSoulRoleInfo
+	if sResp, sOK := c.callReadOnly(ctx, sess, protocol.BuildElixirSoulRoleDetailPacket(playerRoleID), protocol.ActionIDElixirSoulRoleInfo); sOK {
+		if si, sErr := protocol.ParseElixirSoulRoleDetailResponse(sResp.Payload); sErr == nil && si != nil && si.Result == 0 {
+			soulInfo = si
 		}
-		eatenKinds++
-		totalEaten += r.EatenCount
-		eatenRows = append(eatenRows, r)
 	}
-	sort.Slice(eatenRows, func(i, j int) bool {
-		if eatenRows[i].AttrValue != eatenRows[j].AttrValue {
-			return eatenRows[i].AttrValue > eatenRows[j].AttrValue
+
+	type catStats struct {
+		name         string
+		eaten        int32
+		maxCap       int32
+		elixirAttr   int32
+		soulAttr     int32
+		soulPctTotal int32
+		fuseAttr     int32
+	}
+	cats := map[int32]*catStats{
+		protocol.ElixirTypeWuLi:  {name: "武力"},
+		protocol.ElixirTypeJueJi: {name: "绝技"},
+		protocol.ElixirTypeFaShu: {name: "法术"},
+	}
+
+	// 按 类别(武力/绝技/法术) -> 品级(1..9品) 排序
+	rows := append([]protocol.ElixirRecordRow(nil), rec.Records...)
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Type != rows[j].Type {
+			return rows[i].Type < rows[j].Type
 		}
-		return eatenRows[i].ItemID < eatenRows[j].ItemID
+		gi := protocol.ElixirSoulByItemID[rows[i].ItemID].Grade
+		gj := protocol.ElixirSoulByItemID[rows[j].ItemID].Grade
+		if gi != gj {
+			return gi < gj
+		}
+		return rows[i].ItemID < rows[j].ItemID
 	})
+
+	var totalEaten, totalCap int32
 	var items []web.CultivationItem
-	for _, r := range eatenRows {
+
+	for _, r := range rows {
+		cat := r.Type
+		meta, hasMeta := protocol.ElixirSoulByItemID[r.ItemID]
+		if cat == 0 && hasMeta {
+			cat = meta.Category
+		}
+		cs := cats[cat]
 		var rowAttr int32
 		for k := int32(0); k < r.EatenCount; k++ {
 			add := r.AttrValue - 5*k
@@ -1436,38 +1600,197 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 			}
 			rowAttr += add
 		}
-		totalAttr += rowAttr
 		maxCap := r.AttrValue / 5
-		name, qual := c.itemName(r.ItemID)
-		badge := fmt.Sprintf("已服 %d 颗", r.EatenCount)
-		if maxCap > 0 {
-			badge = fmt.Sprintf("%d/%d 颗", r.EatenCount, maxCap)
+		if maxCap <= 0 && hasMeta {
+			maxCap = meta.Grade + 1
 		}
-		detail := fmt.Sprintf("已服用 %d 颗 · 累计属性 +%d", r.EatenCount, rowAttr)
-		if r.NowMaxFuseLv > 0 {
-			detail += fmt.Sprintf(" · 融合上限 Lv.%d", r.NowMaxFuseLv)
+		// 单品融合加成（逐颗累加 ElixirFuseType.getLeveAttr）
+		var rowFuse int32
+		for _, f := range r.Fuses {
+			rowFuse += protocol.ElixirFuseAttrForLevel(r.ItemID, f.FuseLv)
+		}
+		// 单品丹魂激活与加成
+		soulActive := false
+		var rowSoulPct int32
+		if hasMeta && soulInfo != nil && soulInfo.ActivatedSouls[meta.SoulID] {
+			soulActive = true
+			rowSoulPct = meta.AttrPlusPercent
+		}
+		rowSoulAttr := int32(math.Round(float64(rowAttr) * float64(rowSoulPct) / 100.0))
+
+		totalEaten += r.EatenCount
+		totalCap += maxCap
+		if cs != nil {
+			cs.eaten += r.EatenCount
+			cs.maxCap += maxCap
+			cs.elixirAttr += rowAttr
+			cs.soulAttr += rowSoulAttr
+			cs.soulPctTotal += rowSoulPct
+			cs.fuseAttr += rowFuse
+		}
+
+		name, qual := c.itemName(r.ItemID)
+		if name == "" || strings.HasPrefix(name, "物品 #") {
+			if hasMeta {
+				name = strings.TrimSuffix(meta.Name, "魂")
+			}
+		}
+		attrName := "属性"
+		if cs != nil {
+			attrName = cs.name
+		}
+		badge := fmt.Sprintf("%d/%d 颗", r.EatenCount, maxCap)
+		if maxCap <= 0 {
+			badge = fmt.Sprintf("已服 %d 颗", r.EatenCount)
+		}
+		baseAttrs := []string{
+			fmt.Sprintf("已服 %d / %d 颗", r.EatenCount, maxCap),
+			fmt.Sprintf("丹药加成 %s +%d", attrName, rowAttr),
+		}
+		var pills []web.CultivationAttrPill
+		if soulActive {
+			sText := fmt.Sprintf("丹魂 +%d%%（%s +%d）", rowSoulPct, attrName, rowSoulAttr)
+			if rowSoulAttr == 0 {
+				sText = fmt.Sprintf("丹魂 +%d%%（同系%s丹生效）", rowSoulPct, attrName)
+			}
+			pills = append(pills, web.CultivationAttrPill{
+				Text:       sText,
+				Color:      "purple",
+				ColorLabel: "丹魂",
+				IsMax:      true,
+			})
+		} else if hasMeta {
+			pills = append(pills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("丹魂未激活（激活可 +%d%%）", meta.AttrPlusPercent),
+				Color:      "muted",
+				ColorLabel: "丹魂",
+			})
+		}
+		if rowFuse > 0 {
+			pills = append(pills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("融合加成 %s +%d", attrName, rowFuse),
+				Color:      "gold",
+				ColorLabel: "融合",
+			})
+		} else if r.NowMaxFuseLv > 0 {
+			pills = append(pills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("融合 +0（上限 Lv.%d）", r.NowMaxFuseLv),
+				Color:      "muted",
+				ColorLabel: "融合",
+			})
+		}
+
+		tone := "ok"
+		if r.EatenCount <= 0 {
+			tone = "muted"
+		} else if maxCap > 0 && r.EatenCount >= maxCap {
+			tone = "accent"
 		}
 		items = append(items, web.CultivationItem{
-			Title:   name,
-			Badge:   badge,
-			Detail:  detail,
-			Quality: qual,
-			Tone:    "ok",
+			Title:              name,
+			Subtitle:           fmt.Sprintf("%s丹 · %d品", attrName, meta.Grade),
+			Badge:              badge,
+			BaseAttrsLabel:     "服用与基础加成",
+			BaseAttrs:          baseAttrs,
+			AttrPillsLabel:     "丹魂与融合加成",
+			AttrPills:          pills,
+			AttrPillsEmptyHint: "暂无额外加成",
+			Quality:            qual,
+			Tone:               tone,
 		})
 	}
+
+	// 使用服务端权威的融合总加成（rec.FuseAddStrength/Agile/Intellect）校正汇总
+	if rec.FuseAddStrength > 0 {
+		cats[protocol.ElixirTypeWuLi].fuseAttr = rec.FuseAddStrength
+	}
+	if rec.FuseAddAgile > 0 {
+		cats[protocol.ElixirTypeJueJi].fuseAttr = rec.FuseAddAgile
+	}
+	if rec.FuseAddIntellect > 0 {
+		cats[protocol.ElixirTypeFaShu].fuseAttr = rec.FuseAddIntellect
+	}
+
+	pctOf := func(c *catStats) string {
+		if c == nil || c.maxCap <= 0 {
+			return "0%"
+		}
+		return fmt.Sprintf("%d%% (%d/%d)", int(math.Round(float64(c.eaten)*100.0/float64(c.maxCap))), c.eaten, c.maxCap)
+	}
+
+	var subSections []web.CultivationSubSection
+	// 三围总加成拆解（丹药加成 + 融合加成 + 丹魂加成）
+	var totalPills []web.CultivationAttrPill
+	for _, cid := range []int32{protocol.ElixirTypeWuLi, protocol.ElixirTypeJueJi, protocol.ElixirTypeFaShu} {
+		cs := cats[cid]
+		// 注意：游戏内「丹魂加成」按同系全部已激活丹魂百分比之和作用在同系丹药总加成上，
+		// 同步展示精确按系累计的丹魂总加成。
+		catSoulTotal := int32(math.Round(float64(cs.elixirAttr) * float64(cs.soulPctTotal) / 100.0))
+		grand := cs.elixirAttr + cs.fuseAttr + catSoulTotal
+		totalPills = append(totalPills, web.CultivationAttrPill{
+			Text:       fmt.Sprintf("%s总加成 +%d（丹药 +%d · 融合 +%d · 丹魂 +%d）", cs.name, grand, cs.elixirAttr, cs.fuseAttr, catSoulTotal),
+			Color:      func() string { if cid == protocol.ElixirTypeWuLi { return "orange" }; if cid == protocol.ElixirTypeJueJi { return "blue" }; return "purple" }(),
+			ColorLabel: cs.name,
+			Hint:       fmt.Sprintf("%s丹魂累计 +%d%%（丹药基础 +%d × %d%% = +%d）", cs.name, cs.soulPctTotal, cs.elixirAttr, cs.soulPctTotal, catSoulTotal),
+		})
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title: "三围总加成（丹药 / 融合 / 丹魂）",
+		Badge: "武力 · 绝技 · 法术",
+		Pills: totalPills,
+	})
+
+	// 克敌技能
+	kediBadge := "未激活"
+	var kediPills []web.CultivationAttrPill
+	if soulInfo != nil && soulInfo.SkillLevel > 0 {
+		if sk, okS := protocol.ElixirKeDiSkills[soulInfo.SkillLevel]; okS {
+			kediBadge = sk.Name
+			kediPills = append(kediPills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("%s：%s", sk.Name, sk.Desc),
+				Color:      "red",
+				ColorLabel: "克敌",
+				IsMax:      soulInfo.SkillLevel >= 5,
+			})
+		} else {
+			kediBadge = fmt.Sprintf("克敌 %d 阶", soulInfo.SkillLevel)
+			kediPills = append(kediPills, web.CultivationAttrPill{Text: kediBadge, Color: "red", ColorLabel: "克敌"})
+		}
+	} else {
+		kediPills = append(kediPills, web.CultivationAttrPill{
+			Text:  "克敌技能未激活（激活高阶丹魂可解锁克敌一阶~五阶）",
+			Color: "muted",
+		})
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title: "克敌技能",
+		Badge: kediBadge,
+		Pills: kediPills,
+	})
+
+	wl := cats[protocol.ElixirTypeWuLi]
+	jj := cats[protocol.ElixirTypeJueJi]
+	fs := cats[protocol.ElixirTypeFaShu]
+	overallPct := 0
+	if totalCap > 0 {
+		overallPct = int(math.Round(float64(totalEaten) * 100.0 / float64(totalCap)))
+	}
+
 	return web.CultivationModuleCard{
 		Key:     "elixir",
-		Name:    "丹药服用进度",
+		Name:    "丹药",
 		Group:   "inner",
 		Status:  "ok",
-		Badge:   fmt.Sprintf("已服 %d 颗", totalEaten),
-		Summary: fmt.Sprintf("已服用 %d 种共 %d 颗丹药（累计属性 +%d），丹药融合加成 武力+%d / 绝技+%d / 法术+%d", eatenKinds, totalEaten, totalAttr, rec.FuseAddStrength, rec.FuseAddAgile, rec.FuseAddIntellect),
+		Badge:   fmt.Sprintf("%d%% (%d/%d)", overallPct, totalEaten, totalCap),
+		Summary: fmt.Sprintf("武力丹 %s · 绝技丹 %s · 法术丹 %s · 克敌技能 %s", pctOf(wl), pctOf(jj), pctOf(fs), kediBadge),
 		Metrics: []web.CultivationMetric{
-			{Label: "累计服用", Value: fmt.Sprintf("%d 颗 (%d/%d 种)", totalEaten, eatenKinds, len(rec.Records)), Tone: "ok"},
-			{Label: "丹药属性加成", Value: fmt.Sprintf("+%d", totalAttr), Tone: "accent"},
-			{Label: "融合武/绝/法", Value: fmt.Sprintf("+%d / +%d / +%d", rec.FuseAddStrength, rec.FuseAddAgile, rec.FuseAddIntellect)},
+			{Label: "武力丹进度", Value: pctOf(wl), Tone: "accent"},
+			{Label: "绝技丹进度", Value: pctOf(jj), Tone: "ok"},
+			{Label: "法术丹进度", Value: pctOf(fs), Tone: "warn"},
+			{Label: "克敌技能", Value: kediBadge},
 		},
-		Items: items,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 
@@ -3007,6 +3330,191 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 	}
 }
 
+// collectBecomeImmortalMainRole 展示主角「百炼成仙」（替代金丹，伙伴无此系统）：
+// 境界（如「凌霄上仙5星」）、属性加成（134/0 + 134/8）、炼魂法则（746/1：几重及几层、法则总提升）、
+// 修真境界（552/1 + 552/4：当前修真阶段、修真之力、修真魂魄 如 5372/6500）。
+func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context, sess *client.RoleSession, detail *web.RoleDetailSnapshot) web.CultivationModuleCard {
+	level := int32(0)
+	if detail != nil && detail.BecomeImmortalLevel > 0 {
+		level = int32(detail.BecomeImmortalLevel)
+	}
+	var biData *protocol.BecomeImmortalData
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBecomeImmortalDataPacket(), protocol.ActionIDBecomeImmortalData); ok {
+		if d, err := protocol.ParseBecomeImmortalDataResponse(resp.Payload); err == nil && d != nil {
+			biData = d
+			if d.Level > 0 {
+				level = d.Level
+			}
+		}
+	}
+	var threeWay *protocol.BecomeImmortal3Way
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBecomeImmortal3WayPacket(), protocol.ActionIDBecomeImmortal3Way); ok {
+		if tw, err := protocol.ParseBecomeImmortal3WayResponse(resp.Payload); err == nil && tw != nil {
+			threeWay = tw
+		}
+	}
+
+	var law *protocol.PracticeSoulLawInfo
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPracticeSoulLawMainPacket(), protocol.ActionIDPracticeSoulLawMain); ok {
+		if lw, err := protocol.ParsePracticeSoulLawResponse(resp.Payload); err == nil && lw != nil && lw.Result == 0 {
+			law = lw
+		}
+	}
+
+	var xiuZhen *protocol.XiuZhenMainPanel
+	var xiuZhenStep int32
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenGetStepPacket(), protocol.ActionIDXiuZhenGetStep); ok {
+		if st, err := protocol.ParseXiuZhenGetStepResponse(resp.Payload); err == nil && st > 0 {
+			xiuZhenStep = st
+		}
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenMainPanelPacket(), protocol.ActionIDXiuZhenMainPanel); ok {
+		if xz, err := protocol.ParseXiuZhenMainPanelResponse(resp.Payload); err == nil && xz != nil && xz.Result == 0 {
+			xiuZhen = xz
+			if xiuZhenStep <= 0 && xz.CurStepID > 0 {
+				xiuZhenStep = xz.CurStepID
+			}
+		}
+	}
+
+	if level <= 0 && law == nil && xiuZhen == nil {
+		return notOpenCard("become_immortal", "百炼成仙", "inner", "134/0 百炼成仙暂未开启")
+	}
+
+	realmTitle := protocol.FormatBecomeImmortalTitle(level)
+
+	// 1. 属性加成（优先使用 134/8 实测三维加成，补充静态阶位基准）
+	var attrPills []web.CultivationAttrPill
+	var strAdd, agiAdd, intAdd int32
+	if threeWay != nil && (threeWay.Strength > 0 || threeWay.Agile > 0 || threeWay.Intellect > 0) {
+		strAdd, agiAdd, intAdd = threeWay.Strength, threeWay.Agile, threeWay.Intellect
+	} else if meta, okM := protocol.BecomeImmortalCatalog[level]; okM {
+		strAdd, agiAdd, intAdd = meta.Strength, meta.Agile, meta.Intellect
+	}
+	if strAdd > 0 {
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("武力 +%d", strAdd), Color: "blue"})
+	}
+	if agiAdd > 0 {
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("绝技 +%d", agiAdd), Color: "blue"})
+	}
+	if intAdd > 0 {
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("法术 +%d", intAdd), Color: "blue"})
+	}
+	if biData != nil && biData.Exp > 0 {
+		if meta, okM := protocol.BecomeImmortalCatalog[level]; okM && meta.Limit > 0 && biData.NextLevel > 0 {
+			attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("灵气进度 %d / %d", biData.Exp, meta.Limit), Color: "green"})
+		}
+	}
+
+	var subSections []web.CultivationSubSection
+	if len(attrPills) > 0 {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "境界属性加成",
+			Badge:   realmTitle,
+			Summary: fmt.Sprintf("当前境界 %s（第 %d 阶）", realmTitle, level),
+			Pills:   attrPills,
+		})
+	}
+
+	// 2. 炼魂法则（746/1）
+	lawMetricVal := "未开启"
+	if law != nil {
+		lawMetricVal = fmt.Sprintf("%d重 %d层", law.Heights, law.Levels)
+		lawPills := []web.CultivationAttrPill{
+			{Text: fmt.Sprintf("当前进度：%d重 %d层", law.Heights, law.Levels), Color: "purple", IsMax: law.Heights >= 10 && law.Levels >= 10},
+			{Text: fmt.Sprintf("法则总提升 +%d%%", law.TotalAttribute), Color: "gold", IsMax: law.TotalAttribute >= 220},
+		}
+		if law.TotalSuppress > 0 {
+			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则压制 +%.1f%%", float64(law.TotalSuppress)/10.0), Color: "orange"})
+		}
+		if law.TotalResist > 0 {
+			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则抵抗 +%.1f%%", float64(law.TotalResist)/10.0), Color: "blue"})
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "炼魂法则",
+			Badge:   fmt.Sprintf("%d重%d层 · 总提升 +%d%%", law.Heights, law.Levels, law.TotalAttribute),
+			Summary: fmt.Sprintf("炼魂法则 %d重 %d层，法则总提升 +%d%%（压制 +%.1f%% / 抵抗 +%.1f%%）", law.Heights, law.Levels, law.TotalAttribute, float64(law.TotalSuppress)/10.0, float64(law.TotalResist)/10.0),
+			Pills:   lawPills,
+		})
+	}
+
+	// 3. 修真境界（552/1 + 552/4）
+	xzStageVal := "未开启"
+	xzSoulVal := "-"
+	if xiuZhen != nil || xiuZhenStep > 0 {
+		pts := int32(0)
+		if xiuZhen != nil {
+			pts = xiuZhen.Points
+		}
+		curStep, nextNeed, nextName := protocol.XiuZhenStepByPoints(xiuZhenStep, pts)
+		if curStep != nil {
+			xzStageVal = curStep.Name
+		} else {
+			xzStageVal = "凡人"
+		}
+		if nextNeed > 0 {
+			xzSoulVal = fmt.Sprintf("%d / %d", pts, nextNeed)
+		} else {
+			xzSoulVal = fmt.Sprintf("%d", pts)
+		}
+		var xzPills []web.CultivationAttrPill
+		if curStep != nil {
+			xzPills = append(xzPills,
+				web.CultivationAttrPill{Text: fmt.Sprintf("阶位赛主角攻防 +%d%%", curStep.EffectRate1), Color: "gold", ColorLabel: "修真之力"},
+				web.CultivationAttrPill{Text: fmt.Sprintf("副本战斗全属性 +%d%%", curStep.EffectRate2), Color: "green", ColorLabel: "修真之力"},
+				web.CultivationAttrPill{Text: fmt.Sprintf("小型赛事队伍生命 +%d%%", curStep.EffectRate3), Color: "blue", ColorLabel: "修真之力"},
+				web.CultivationAttrPill{Text: fmt.Sprintf("巅峰赛事队伍先攻 +%d%%", curStep.EffectRate4), Color: "purple", ColorLabel: "修真之力"},
+			)
+		}
+		if nextName != "" && nextNeed > 0 {
+			xzPills = append(xzPills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("修真魂魄 %d / %d（下阶：%s）", pts, nextNeed, nextName),
+				Color:      "orange",
+				ColorLabel: "魂魄",
+			})
+		} else {
+			xzPills = append(xzPills, web.CultivationAttrPill{
+				Text:       fmt.Sprintf("修真魂魄 %d（已满阶）", pts),
+				Color:      "gold",
+				ColorLabel: "魂魄",
+				IsMax:      true,
+			})
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "修真境界",
+			Badge:   fmt.Sprintf("%s · 魂魄 %s", xzStageVal, xzSoulVal),
+			Summary: fmt.Sprintf("当前修真阶段：%s · 修真魂魄 %s", xzStageVal, xzSoulVal),
+			Pills:   xzPills,
+		})
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "成仙境界", Value: realmTitle, Tone: "accent"},
+		{Label: "炼魂法则", Value: lawMetricVal, Hint: func() string { if law != nil { return fmt.Sprintf("总提升 +%d%%", law.TotalAttribute) }; return "" }(), Tone: "ok"},
+		{Label: "修真阶段", Value: xzStageVal, Tone: "warn"},
+		{Label: "修真魂魄", Value: xzSoulVal},
+	}
+
+	summary := fmt.Sprintf("境界 %s", realmTitle)
+	if law != nil {
+		summary += fmt.Sprintf(" · 炼魂法则 %d重%d层（总提升 +%d%%）", law.Heights, law.Levels, law.TotalAttribute)
+	}
+	if xzStageVal != "未开启" {
+		summary += fmt.Sprintf(" · 修真 %s（魂魄 %s）", xzStageVal, xzSoulVal)
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "become_immortal",
+		Name:        "百炼成仙",
+		Group:       "inner",
+		Status:      "ok",
+		Badge:       realmTitle,
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+	}
+}
+
 // collectGoldenDanRoleOnly 仅展示当前角色自己佩戴的金丹（全队金丹分配表见全队系统）。
 func (c *RoleDetailController) collectGoldenDanRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32) web.CultivationModuleCard {
 	var dans []protocol.GoldenDanEntry
@@ -3082,65 +3590,269 @@ func (c *RoleDetailController) collectGoldenDanRoleOnly(ctx context.Context, ses
 	}
 }
 
-// collectMagicWeaponRoleOnly 从 273/0 透射出当前角色自己佩戴的御宝与法宝。
+// collectMagicWeaponRoleOnly 展示当前角色「御宝」完整状态（273/0 + 273/26）：
+// 御宝等级、主法宝（法宝技能、法宝属性、灌魔属性颜色区分）、副法宝一、副法宝二、
+// 灵觉法宝、法宝共鸣等级、融合石等级（副法宝一/二属性与技能生效状态）。
 func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
 	if !ok {
-		return notOpenCard("role_magic_weapon", "法宝与御宝", "inner", "273/0 法宝面板未开放")
+		return notOpenCard("role_magic_weapon", "御宝", "inner", "273/0 御宝面板未开放")
 	}
 	p, err := protocol.ParseMagicWeaponInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("role_magic_weapon", "法宝与御宝", "inner", "法宝数据解析失败")
+		return notOpenCard("role_magic_weapon", "御宝", "inner", "御宝数据解析失败")
 	}
+
+	var globalResonanceLv int32
+	if rResp, rOK := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponResonancePacket(), protocol.ActionIDMagicWeaponResonance); rOK {
+		if rInfo, rErr := protocol.ParseMagicWeaponResonanceResponse(rResp.Payload); rErr == nil && rInfo != nil {
+			globalResonanceLv = rInfo.ResonanceLevel
+		}
+	}
+
+	weaponDisplayName := func(wid int32) string {
+		if meta, okM := protocol.MagicWeaponCatalog[wid]; okM && meta.Name != "" {
+			return meta.Name
+		}
+		if nm := protocol.MagicWeaponNames[wid]; nm != "" {
+			return nm
+		}
+		return fmt.Sprintf("法宝 #%d", wid)
+	}
+
 	for _, rw := range p.RoleWeapons {
 		if rw.PlayerRoleID != playerRoleID {
 			continue
 		}
-		var names []string
-		for _, wid := range rw.WeaponIDs {
-			nm := protocol.MagicWeaponNames[wid]
-			if nm == "" {
-				nm = fmt.Sprintf("法宝 #%d", wid)
+
+		var mainSlot, sub1Slot, sub2Slot *protocol.MagicWeaponSlotDetail
+		sortedWeapons := append([]protocol.MagicWeaponSlotDetail(nil), rw.Weapons...)
+		sort.Slice(sortedWeapons, func(i, j int) bool { return sortedWeapons[i].SlotType < sortedWeapons[j].SlotType })
+		for idx := range sortedWeapons {
+			w := &sortedWeapons[idx]
+			if w.WeaponID <= 0 {
+				continue
 			}
-			names = append(names, nm)
+			switch w.SlotType {
+			case 1:
+				mainSlot = w
+			case 2:
+				sub1Slot = w
+			case 3:
+				sub2Slot = w
+			default:
+				if mainSlot == nil {
+					mainSlot = w
+				} else if sub1Slot == nil {
+					sub1Slot = w
+				} else if sub2Slot == nil {
+					sub2Slot = w
+				}
+			}
 		}
-		metrics := []web.CultivationMetric{
-			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Tone: "accent"},
-			{Label: "装配法宝", Value: fmt.Sprintf("%d 件", len(names)), Tone: "ok"},
+
+		mainSkillLv := protocol.MagicWeaponMainSkillLevel(rw.MagicLevel)
+		sub1AttrPct, sub1SkillLv, sub2AttrPct, sub2SkillLv := protocol.MagicWeaponDeputyEffectsByStoneLevel(rw.StoneLevel)
+
+		resonanceLv := globalResonanceLv
+		for _, lj := range rw.LingJueWeapons {
+			if lj.ResonanceLevel > resonanceLv {
+				resonanceLv = lj.ResonanceLevel
+			}
 		}
-		if rw.StoneLevel > 0 {
-			metrics = append(metrics, web.CultivationMetric{Label: "御宝灵石", Value: fmt.Sprintf("Lv.%d", rw.StoneLevel)})
+		resonanceText := protocol.FormatMagicWeaponResonanceLevel(resonanceLv)
+
+		buildWeaponCard := func(slotTitle string, w *protocol.MagicWeaponSlotDetail, skillLv, attrScalePct int32, tone string) web.CultivationItem {
+			if w == nil || w.WeaponID <= 0 {
+				return web.CultivationItem{
+					Title:    slotTitle + " · 未装配",
+					Subtitle: "当前槽位尚未装配法宝",
+					Badge:    "未装配",
+					Tone:     "muted",
+					Quality:  1,
+				}
+			}
+			wName := weaponDisplayName(w.WeaponID)
+			baseAttrs := protocol.MagicWeaponBaseAttrLines(w.WeaponID, attrScalePct)
+			if len(baseAttrs) == 0 {
+				baseAttrs = []string{"暂无基础属性"}
+			}
+			skillDesc := "未激活技能"
+			skillName := "未激活"
+			if skillLv > 0 {
+				if sk, okS := protocol.MagicWeaponSkillCatalog[[2]int32{w.WeaponID, skillLv}]; okS {
+					skillName = sk.Name
+					skillDesc = fmt.Sprintf("%s：%s", sk.Name, sk.Desc)
+				} else {
+					skillName = fmt.Sprintf("%d阶技能", skillLv)
+					skillDesc = skillName
+				}
+			}
+			var guanMoPills []web.CultivationAttrPill
+			for _, attr := range w.Attrs {
+				if attr.AttrID <= 0 {
+					continue
+				}
+				cName, cLabel := protocol.MagicWeaponGuanMoColor(attr.Quality)
+				aName := protocol.WarAttributeName(attr.AttrID)
+				guanMoPills = append(guanMoPills, web.CultivationAttrPill{
+					Text:       fmt.Sprintf("%s +%d", aName, attr.AttrValue),
+					Color:      cName,
+					ColorLabel: cLabel,
+					IsMax:      attr.Quality >= 4,
+				})
+			}
+			sub := fmt.Sprintf("技能：%s", skillDesc)
+			if attrScalePct > 0 && attrScalePct < 100 {
+				sub = fmt.Sprintf("属性生效 %d%% · %s", attrScalePct, sub)
+			}
+			badge := slotTitle
+			if skillLv > 0 {
+				badge = fmt.Sprintf("%s · %s", slotTitle, skillName)
+			}
+			return web.CultivationItem{
+				Title:              fmt.Sprintf("%s（%s）", wName, slotTitle),
+				Subtitle:           sub,
+				Badge:              badge,
+				BaseAttrsLabel:     "法宝属性",
+				BaseAttrs:          baseAttrs,
+				AttrPillsLabel:     "灌魔属性",
+				AttrPills:          guanMoPills,
+				AttrPillsEmptyHint: "暂无灌魔属性",
+				Tone:               tone,
+				Quality:            5,
+			}
 		}
-		var items []web.CultivationItem
-		for idx, nm := range names {
-			items = append(items, web.CultivationItem{
-				Title:   nm,
-				Badge:   fmt.Sprintf("法宝 #%d", idx+1),
-				Tone:    "accent",
-				Quality: 5,
+
+		items := []web.CultivationItem{
+			buildWeaponCard("主法宝", mainSlot, mainSkillLv, 100, "accent"),
+			buildWeaponCard("副法宝一", sub1Slot, sub1SkillLv, sub1AttrPct, "ok"),
+			buildWeaponCard("副法宝二", sub2Slot, sub2SkillLv, sub2AttrPct, "warn"),
+		}
+
+		var lingJuePills []web.CultivationAttrPill
+		for _, lj := range rw.LingJueWeapons {
+			if lj.WeaponID <= 0 {
+				continue
+			}
+			wName := weaponDisplayName(lj.WeaponID)
+			resType := ""
+			if meta, okM := protocol.MagicWeaponCatalog[lj.WeaponID]; okM {
+				if rn := protocol.MagicWeaponResonanceTypeNames[meta.ResonanceType]; rn != "" {
+					resType = rn
+				}
+			}
+			txt := wName
+			if lj.ResonanceLevel > 0 {
+				txt = fmt.Sprintf("%s · 共鸣 %s", wName, protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel))
+			}
+			lingJuePills = append(lingJuePills, web.CultivationAttrPill{
+				Text:       txt,
+				Color:      "purple",
+				ColorLabel: resType,
 			})
 		}
-		summary := fmt.Sprintf("御宝 Lv.%d，已装配 %d 件法宝", rw.MagicLevel, len(names))
-		if len(names) > 0 {
-			summary += "：" + strings.Join(names, " / ")
+
+		var resonancePills []web.CultivationAttrPill
+		if resonanceLv > 0 {
+			for _, ra := range protocol.MagicWeaponResonanceAttrs[resonanceLv] {
+				if ra.Value <= 0 {
+					continue
+				}
+				aName := protocol.WarAttributeName(ra.AttrType)
+				var valText string
+				if ra.Rate > 1 {
+					valText = fmt.Sprintf("%s +%.2f%%", aName, float64(ra.Value)*100.0/float64(ra.Rate))
+				} else {
+					valText = fmt.Sprintf("%s +%d", aName, ra.Value)
+				}
+				resonancePills = append(resonancePills, web.CultivationAttrPill{
+					Text:  valText,
+					Color: "gold",
+				})
+			}
 		}
+
+		fmtSkillTier := func(lv int32) string {
+			if lv <= 0 {
+				return "未激活"
+			}
+			return fmt.Sprintf("%d阶", lv)
+		}
+		stoneBadge := "未激活"
 		if rw.StoneLevel > 0 {
-			summary += fmt.Sprintf(" · 灵石 Lv.%d", rw.StoneLevel)
+			stoneBadge = fmt.Sprintf("Lv.%d", rw.StoneLevel)
 		}
+		stonePills := []web.CultivationAttrPill{
+			{Text: fmt.Sprintf("副法宝一属性 %d%%", sub1AttrPct), Color: func() string { if sub1AttrPct >= 100 { return "gold" }; if sub1AttrPct > 0 { return "green" }; return "muted" }(), IsMax: sub1AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝一技能 %s", fmtSkillTier(sub1SkillLv)), Color: func() string { if sub1SkillLv >= 5 { return "gold" }; if sub1SkillLv > 0 { return "blue" }; return "muted" }(), IsMax: sub1SkillLv >= 5},
+			{Text: fmt.Sprintf("副法宝二属性 %d%%", sub2AttrPct), Color: func() string { if sub2AttrPct >= 100 { return "gold" }; if sub2AttrPct > 0 { return "green" }; return "muted" }(), IsMax: sub2AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝二技能 %s", fmtSkillTier(sub2SkillLv)), Color: func() string { if sub2SkillLv >= 5 { return "gold" }; if sub2SkillLv > 0 { return "blue" }; return "muted" }(), IsMax: sub2SkillLv >= 5},
+		}
+
+		subSections := []web.CultivationSubSection{
+			{
+				Title:   "融合石等级",
+				Badge:   stoneBadge,
+				Summary: fmt.Sprintf("融合石 %s：副法宝一属性 %d%% / 技能 %s；副法宝二属性 %d%% / 技能 %s", stoneBadge, sub1AttrPct, fmtSkillTier(sub1SkillLv), sub2AttrPct, fmtSkillTier(sub2SkillLv)),
+				Pills:   stonePills,
+			},
+			{
+				Title: "灵觉法宝",
+				Badge: fmt.Sprintf("%d 件", len(lingJuePills)),
+				Pills: func() []web.CultivationAttrPill {
+					if len(lingJuePills) == 0 {
+						return []web.CultivationAttrPill{{Text: "当前未装配灵觉法宝", Color: "muted"}}
+					}
+					return lingJuePills
+				}(),
+			},
+		}
+		if resonanceLv > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "法宝共鸣",
+				Badge: resonanceText,
+				Pills: resonancePills,
+			})
+		}
+
+		metrics := []web.CultivationMetric{
+			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Hint: func() string { if rw.LevelAddition > 0 { return fmt.Sprintf("属性加成 +%d%%", rw.LevelAddition) }; return "" }(), Tone: "accent"},
+			{Label: "融合石等级", Value: stoneBadge, Tone: "ok"},
+			{Label: "法宝共鸣等级", Value: resonanceText, Tone: "warn"},
+			{Label: "灵觉法宝", Value: fmt.Sprintf("%d 件", len(lingJuePills))},
+		}
+
+		var nameSummary []string
+		if mainSlot != nil {
+			nameSummary = append(nameSummary, "主:"+weaponDisplayName(mainSlot.WeaponID))
+		}
+		if sub1Slot != nil {
+			nameSummary = append(nameSummary, "副一:"+weaponDisplayName(sub1Slot.WeaponID))
+		}
+		if sub2Slot != nil {
+			nameSummary = append(nameSummary, "副二:"+weaponDisplayName(sub2Slot.WeaponID))
+		}
+		summary := fmt.Sprintf("御宝 Lv.%d · 融合石 %s · 共鸣 %s", rw.MagicLevel, stoneBadge, resonanceText)
+		if len(nameSummary) > 0 {
+			summary += " · " + strings.Join(nameSummary, " / ")
+		}
+
 		return web.CultivationModuleCard{
-			Key:     "role_magic_weapon",
-			Name:    "法宝与御宝",
-			Group:   "inner",
-			Status:  "ok",
-			Badge:   fmt.Sprintf("御宝 Lv.%d", rw.MagicLevel),
-			Summary: summary,
-			Metrics: metrics,
-			Items:   items,
+			Key:         "role_magic_weapon",
+			Name:        "御宝",
+			Group:       "inner",
+			Status:      "ok",
+			Badge:       fmt.Sprintf("御宝 Lv.%d", rw.MagicLevel),
+			Summary:     summary,
+			Metrics:     metrics,
+			SubSections: subSections,
+			Items:       items,
 		}
 	}
 	return web.CultivationModuleCard{
 		Key:     "role_magic_weapon",
-		Name:    "法宝与御宝",
+		Name:    "御宝",
 		Group:   "inner",
 		Status:  "ok",
 		Badge:   "未装配",

@@ -156,16 +156,24 @@ func ParseRoleEquipListResponse(payload []byte) ([]RoleEquipEntry, error) {
 
 // ---- 2. 丹药服用记录 (2/30) ----
 
+// ElixirFuseEntry 2/30 单颗丹药的融合槽状态。
+type ElixirFuseEntry struct {
+	Seq     int32
+	FuseVal int32
+	FuseLv  int32
+}
+
 type ElixirRecordRow struct {
 	ItemID        int32 // 丹药道具 ID
-	Type          int32 // 属性类型
-	AttrValue     int32 // 已服用累计加成属性 (a)
+	Type          int32 // 属性类型 (11001=武力, 11002=绝技, 11003=法术)
+	AttrValue     int32 // 首颗丹药基础加成值 (a)
 	EatenCount    int32 // 已服用数量 (c)
 	GID           int32
 	PackNum       int32
 	NowMaxFuseLv  int32
 	NextMaxFuseLv int32
 	FuseCount     int
+	Fuses         []ElixirFuseEntry
 }
 
 type RoleElixirRecord struct {
@@ -206,8 +214,13 @@ func ParseRoleElixirRecordResponse(payload []byte) (*RoleElixirRecord, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := skipInt32s(r, int(subCnt)*3); err != nil {
-			return nil, err
+		fuses := make([]ElixirFuseEntry, 0, subCnt)
+		for j := 0; j < int(subCnt); j++ {
+			fv, err := readInt32s(r, 3)
+			if err != nil {
+				return nil, err
+			}
+			fuses = append(fuses, ElixirFuseEntry{Seq: fv[0], FuseVal: fv[1], FuseLv: fv[2]})
 		}
 		res.Records = append(res.Records, ElixirRecordRow{
 			ItemID:        vals[0],
@@ -219,6 +232,7 @@ func ParseRoleElixirRecordResponse(payload []byte) (*RoleElixirRecord, error) {
 			NowMaxFuseLv:  vals[7],
 			NextMaxFuseLv: vals[8],
 			FuseCount:     int(subCnt),
+			Fuses:         fuses,
 		})
 	}
 	itemCnt, err := r.ReadUint16()
@@ -1030,9 +1044,10 @@ type RoleFateSlot struct {
 	FateID       int16
 	Level        uint8
 	Exp          int32
-	PlayerRoleID int32
-	Position     uint8
-	AttrVal      int32
+	PlayerRoleID int32 // upDataExp in 22/6
+	Position     uint8 // 实际槽位 position (field 10)
+	AttrVal      int32 // wearLevel in 22/6
+	TopLevel     uint8 // 命格突破等级 (field 7)
 }
 
 type RoleFateListInfo struct {
@@ -1080,7 +1095,7 @@ func ParseRoleFateListResponse(payload []byte) (*RoleFateListInfo, error) {
 		if f.AttrVal, err = r.ReadInt32(); err != nil {
 			return nil, err
 		}
-		if _, err = r.ReadUint8(); err != nil {
+		if f.TopLevel, err = r.ReadUint8(); err != nil {
 			return nil, err
 		}
 		subCnt, err := r.ReadUint16()
@@ -1095,8 +1110,10 @@ func ParseRoleFateListResponse(payload []byte) (*RoleFateListInfo, error) {
 		if _, err = r.ReadInt32(); err != nil {
 			return nil, err
 		}
-		if _, err = r.ReadUint8(); err != nil {
+		if pos, err := r.ReadUint8(); err != nil {
 			return nil, err
+		} else if pos > 0 {
+			f.Position = pos
 		}
 		info.Fates = append(info.Fates, f)
 	}
@@ -1190,6 +1207,24 @@ func DujieStateName(state uint8) string {
 		return names[state]
 	}
 	return fmt.Sprintf("境界%d", state)
+}
+
+// FormatDujieRealm 将渡劫境界与小阶段映射为游戏内标准称谓（1=初期, 2=中期, 3=后期），如「神仙后期」。
+func FormatDujieRealm(state, level uint8) string {
+	base := DujieStateName(state)
+	switch level {
+	case 1:
+		return base + "初期"
+	case 2:
+		return base + "中期"
+	case 3:
+		return base + "后期"
+	default:
+		if level > 3 {
+			return fmt.Sprintf("%s%d阶", base, level)
+		}
+		return base
+	}
 }
 
 // ---- 9. 伙伴升阶/觉醒/符印/仙魂/元神/特效/淬炼/神器 ----
