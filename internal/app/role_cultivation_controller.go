@@ -304,7 +304,10 @@ func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *clien
 
 	sort.Slice(equips, func(i, j int) bool { return equips[i].GridID < equips[j].GridID })
 	var items []web.CultivationItem
-	maxUp, maxGoldID, maxJewel := int32(0), int32(0), uint8(0)
+	maxUp, maxGoldID := int32(0), int32(0)
+	maxJewel, minCuiMo, maxCuiMo := uint8(0), uint8(255), uint8(0)
+	minGodEquip, maxGodEquip := uint8(255), uint8(0)
+	cuiMoCount, godEquipCount := 0, 0
 	maxGoldName := "未镀金"
 	for _, eq := range equips {
 		if eq.UpgradeLevel > maxUp {
@@ -317,6 +320,24 @@ func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *clien
 		if eq.JewelLv > maxJewel {
 			maxJewel = eq.JewelLv
 		}
+		if eq.JewelUpgradeLevel > 0 {
+			cuiMoCount++
+			if eq.JewelUpgradeLevel > maxCuiMo {
+				maxCuiMo = eq.JewelUpgradeLevel
+			}
+			if eq.JewelUpgradeLevel < minCuiMo {
+				minCuiMo = eq.JewelUpgradeLevel
+			}
+		}
+		if eq.GodEquipLv > 0 {
+			godEquipCount++
+			if eq.GodEquipLv > maxGodEquip {
+				maxGodEquip = eq.GodEquipLv
+			}
+			if eq.GodEquipLv < minGodEquip {
+				minGodEquip = eq.GodEquipLv
+			}
+		}
 		name, qual := c.itemName(eq.ItemID)
 		var parts []string
 		if eq.UpgradeLevel > 0 {
@@ -327,14 +348,26 @@ func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *clien
 			parts = append(parts, fmt.Sprintf("镀金: %s", gName))
 		}
 		if eq.JewelLv > 0 {
-			if eq.JewelUpgradeLevel > 0 {
-				parts = append(parts, fmt.Sprintf("魔石 %d级/%d阶", eq.JewelLv, eq.JewelUpgradeLevel))
+			parts = append(parts, fmt.Sprintf("附魔 %d级魔石", eq.JewelLv))
+		}
+		if eq.JewelUpgradeLevel > 0 {
+			// 官方 mc_jewel_upgrade.swf 规则：生效淬魔阶段不超过当前装备的魔石等级。
+			if eq.JewelLv > 0 && eq.JewelLv < eq.JewelUpgradeLevel {
+				parts = append(parts, fmt.Sprintf("淬魔 %s(生效%s)",
+					formatCuiMoStage(eq.JewelUpgradeLevel), formatCuiMoStage(eq.JewelLv)))
 			} else {
-				parts = append(parts, fmt.Sprintf("魔石 %d级", eq.JewelLv))
+				parts = append(parts, fmt.Sprintf("淬魔 %s", formatCuiMoStage(eq.JewelUpgradeLevel)))
 			}
+		} else if eq.JewelLv > 0 {
+			parts = append(parts, "未淬魔")
 		}
 		if eq.GodEquipLv > 0 {
-			parts = append(parts, fmt.Sprintf("神装 %d阶", eq.GodEquipLv))
+			if eq.GodEquipPercent > 0 {
+				parts = append(parts, fmt.Sprintf("神装 %s(炼魂+%d%%)",
+					formatGodEquipLevel(eq.GodEquipLv), eq.GodEquipPercent))
+			} else {
+				parts = append(parts, fmt.Sprintf("神装 %s", formatGodEquipLevel(eq.GodEquipLv)))
+			}
 		}
 		if eq.ExtremeUpgradeLevel > 0 {
 			parts = append(parts, fmt.Sprintf("极限 +%d", eq.ExtremeUpgradeLevel))
@@ -350,11 +383,43 @@ func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *clien
 			Quality:  qual,
 		})
 	}
+
+	jewelMetric := "未附魔"
+	if maxJewel > 0 {
+		jewelMetric = fmt.Sprintf("最高 %d 级", maxJewel)
+	}
+	cuiMoMetric := "未淬魔"
+	if maxCuiMo > 0 {
+		if len(equips) > 0 && cuiMoCount == len(equips) {
+			if minCuiMo == maxCuiMo {
+				cuiMoMetric = formatCuiMoStage(maxCuiMo)
+			} else {
+				cuiMoMetric = fmt.Sprintf("%s~%s", formatCuiMoStage(minCuiMo), formatCuiMoStage(maxCuiMo))
+			}
+		} else {
+			cuiMoMetric = fmt.Sprintf("最高 %s (%d/%d)", formatCuiMoStage(maxCuiMo), cuiMoCount, len(equips))
+		}
+	}
+	godEquipMetric := "未激活"
+	if maxGodEquip > 0 {
+		if len(equips) > 0 && godEquipCount == len(equips) {
+			if minGodEquip == maxGodEquip {
+				godEquipMetric = formatGodEquipLevel(maxGodEquip)
+			} else {
+				godEquipMetric = fmt.Sprintf("%s~%s", formatGodEquipLevel(minGodEquip), formatGodEquipLevel(maxGodEquip))
+			}
+		} else {
+			godEquipMetric = fmt.Sprintf("最高 %s (%d/%d)", formatGodEquipLevel(maxGodEquip), godEquipCount, len(equips))
+		}
+	}
+
 	metrics := []web.CultivationMetric{
 		{Label: "已穿戴", Value: fmt.Sprintf("%d/6 件", len(equips)), Tone: "ok"},
 		{Label: "最高强化", Value: fmt.Sprintf("+%d", maxUp), Tone: "accent"},
 		{Label: "最高镀金", Value: maxGoldName},
-		{Label: "最高魔石", Value: fmt.Sprintf("%d 级", maxJewel)},
+		{Label: "附魔魔石", Value: jewelMetric},
+		{Label: "淬魔等级", Value: cuiMoMetric, Tone: "accent"},
+		{Label: "神装等级", Value: godEquipMetric, Tone: "accent"},
 	}
 	return web.CultivationModuleCard{
 		Key:     "equipment",
@@ -362,10 +427,37 @@ func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *clien
 		Group:   "equip",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 件在身", len(equips)),
-		Summary: fmt.Sprintf("已穿戴 %d 件装备，最高强化 +%d，镀金最高 %s，魔石最高 %d 级", len(equips), maxUp, maxGoldName, maxJewel),
+		Summary: fmt.Sprintf("已穿戴 %d 件装备 · 最高强化 +%d · 镀金 %s · 魔石 %s · 淬魔 %s · 神装 %s", len(equips), maxUp, maxGoldName, jewelMetric, cuiMoMetric, godEquipMetric),
 		Metrics: metrics,
 		Items:   items,
 	}
+}
+
+// formatGodEquipLevel 按官方 ItemInfo::godEquipTip & super_upgrade2.swf SuperUpgrade.as
+// 规则将原始神装等级换算为「X阶Y级」：tier = ceil(lv/10), sub = lv%10==0 ? 10 : lv%10。
+// 例：1 -> "1阶1级"，10 -> "1阶10级"，11 -> "2阶1级"，60 -> "6阶10级"。
+func formatGodEquipLevel(lv uint8) string {
+	if lv == 0 {
+		return "未激活"
+	}
+	tier := int(lv-1)/10 + 1
+	sub := int(lv-1)%10 + 1
+	return fmt.Sprintf("%d阶%d级", tier, sub)
+}
+
+var cuiMoStageNames = [...]string{
+	"", "一阶", "二阶", "三阶", "四阶", "五阶", "六阶", "七阶", "八阶", "九阶", "十阶",
+}
+
+// formatCuiMoStage 按官方 super_upgrade2.swf SuperUpgrade.stageArr 格式化淬魔阶数。
+func formatCuiMoStage(lv uint8) string {
+	if lv == 0 {
+		return "未淬魔"
+	}
+	if int(lv) < len(cuiMoStageNames) {
+		return cuiMoStageNames[lv]
+	}
+	return fmt.Sprintf("%d阶", lv)
 }
 
 func formatSealSoulFloat(v float64) string {

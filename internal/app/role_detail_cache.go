@@ -110,9 +110,11 @@ func (c *roleInspectorCache) loadFromDisk() {
 			c.resources[k] = e
 		}
 	}
-	for k, e := range disk.Cultivations {
-		if e != nil && e.Snapshot != nil && now.Before(e.ExpiresAt) {
-			c.cultivations[k] = e
+	if disk.Version >= 2 {
+		for k, e := range disk.Cultivations {
+			if e != nil && e.Snapshot != nil && now.Before(e.ExpiresAt) {
+				c.cultivations[k] = e
+			}
 		}
 	}
 	for k, e := range disk.TeamSystems {
@@ -128,7 +130,7 @@ func (c *roleInspectorCache) saveLocked() {
 	}
 	now := c.now()
 	disk := roleInspectorCacheDisk{
-		Version:      1,
+		Version:      2,
 		Details:      make(map[string]*roleDetailCacheEntry, len(c.details)),
 		Resources:    make(map[string]*roleResourcesCacheEntry, len(c.resources)),
 		Cultivations: make(map[string]*roleCultivationCacheEntry, len(c.cultivations)),
