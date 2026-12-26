@@ -63,8 +63,9 @@ const devilSmallTailThreshold int32 = 5
 // devilM2LastAreaID 第二关迷宫幻阵终点区域编号（DevilExpeditionMapView.LastAreaId = 4）。
 const devilM2LastAreaID int32 = 4
 
-// devilMaxConsecutiveRefreshErrors 炼化战后刷新连续无回包允许上限；单次超时不中断剩余场次。
-const devilMaxConsecutiveRefreshErrors = 3
+// devilRefreshDegradeThreshold 战后刷新连续失败达到该次数后，缩短单次刷新探测超时
+// （仍不因刷新失败退出战斗循环，保证花了 10 屠魔令能打满 9 场；仅当同时出现战斗失败时才提前收尾）。
+const devilRefreshDegradeThreshold = 2
 
 // devilNow 允许单测固定当前时间以覆盖活动窗口分支；生产环境即 time.Now。
 var devilNow = time.Now
@@ -631,11 +632,14 @@ func runDevilRefineStage(
 			slog.Info("魔界远征队伍战斗结束", "role_id", session.RoleID(),
 				"mission", name, "team_id", teamID, "fights", fights,
 				"consecutive_failures", consecutiveFailures,
+				"consecutive_refresh_errors", consecutiveRefreshErrors,
 				"result", fightCode, "result_text", protocol.DevilResultText(fightCode))
-			if consecutiveFailures >= maxConsecutiveTeamFailures {
-				slog.Info("魔界远征连续多个队伍战斗失败，结束该关卡",
+			if consecutiveFailures >= maxConsecutiveTeamFailures ||
+				(consecutiveRefreshErrors >= devilRefreshDegradeThreshold && consecutiveFailures >= 1) {
+				slog.Info("魔界远征战斗失败（或伴随连续刷新失败），结束该关卡",
 					"role_id", session.RoleID(), "mission", name,
-					"consecutive_failures", consecutiveFailures)
+					"consecutive_failures", consecutiveFailures,
+					"consecutive_refresh_errors", consecutiveRefreshErrors)
 				break
 			}
 			teamIdx++
@@ -650,32 +654,33 @@ func runDevilRefineStage(
 			"team_fights", teamFights)
 
 		// 每场战斗后复查本周材料上限。
-		// 2026-12-25 线上复盘：单次战后 429/57|68|74 超时偶发丢包时若直接 break 会白白
-		// 浪费掉剩余场次（如 9 场只打 3 场）。改为容忍单次刷新失败并继续战斗，仅连续失败达上限才停。
-		refresh := resyncCall(protocol.BuildDevilGetMissionDataPacket(missionType),
-			protocol.DevilMissionDataAction(missionType))
+		// 刷新仅用于判断是否已达本周上限：单次乃至多次刷新丢包/超时绝不直接退出整轮副本，
+		// 跳过本轮上限检查继续打下一场（仅在战斗本身也失败或会话断开时才退出），
+		// 保证消耗 10 屠魔令后一定打满全部场次，不出现“打 1 场就退出白扔 8 场”。
+		var refresh *protocol.Packet
+		if consecutiveRefreshErrors >= devilRefreshDegradeThreshold {
+			refresh = resyncCall(protocol.BuildDevilGetMissionDataPacket(missionType),
+				protocol.DevilMissionDataAction(missionType), 3*time.Second)
+		} else {
+			refresh = resyncCall(protocol.BuildDevilGetMissionDataPacket(missionType),
+				protocol.DevilMissionDataAction(missionType))
+		}
 		if refresh == nil {
 			if abort := caller.AbortErr(); abort != nil {
 				return abort
 			}
 			consecutiveRefreshErrors++
-			slog.Warn("魔界远征战后刷新关卡数据无回包，继续下一场",
+			slog.Warn("魔界远征战后刷新关卡数据无回包，跳过本轮上限检查继续下一场",
 				"role_id", session.RoleID(), "mission", name,
 				"fights", fights, "consecutive_refresh_errors", consecutiveRefreshErrors)
-			if consecutiveRefreshErrors >= devilMaxConsecutiveRefreshErrors {
-				break
-			}
 			continue
 		}
 		refreshed, rErr := protocol.ParseDevilMissionData(missionType, refresh.Payload)
 		if rErr != nil {
 			consecutiveRefreshErrors++
-			slog.Warn("魔界远征战后解析关卡数据失败，继续下一场",
+			slog.Warn("魔界远征战后解析关卡数据失败，跳过本轮上限检查继续下一场",
 				"role_id", session.RoleID(), "mission", name,
-				"fights", fights, "err", rErr)
-			if consecutiveRefreshErrors >= devilMaxConsecutiveRefreshErrors {
-				break
-			}
+				"fights", fights, "consecutive_refresh_errors", consecutiveRefreshErrors, "err", rErr)
 			continue
 		}
 		consecutiveRefreshErrors = 0

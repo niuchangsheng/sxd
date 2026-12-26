@@ -1033,3 +1033,68 @@ func TestDevilExpeditionRoutine_NormalPathZeroIngotFallback(t *testing.T) {
 			fastSingleCalls.Load(), m7Fights.Load())
 	}
 }
+
+// TestDevilExpeditionRoutine_AllPostFightRefreshFailStillCompletes9Fights 验证即使
+// 全部 9 场战后刷新都失败/丢包，只要战斗本身持续成功，就不会中途退出，保证花了 10 个
+// 屠魔令一定打满 9 场；若连续刷新失败的同时战斗也失败，则及时收尾退出。
+func TestDevilExpeditionRoutine_AllPostFightRefreshFailStillCompletes9Fights(t *testing.T) {
+	var fightCalls, dataCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 20, []protocol.DevilSoul{{RoleID: 486, WeekSoul: 20, WeekMaxSoul: 20}})
+			panel.TumoLingNum = 30
+			panel.FastTimes = 2
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			w := protocol.NewWriter().WriteInt32(6).WriteInt32(144).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilEnterTown:
+			w := protocol.NewWriter().WriteUint8(protocol.DevilResultSuccess).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDDevilGetPlayers:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, protocol.NewWriter().WriteUint16(0).Bytes()))
+		case protocol.ActionIDDevilGetMissionDataM6:
+			n := dataCalls.Add(1)
+			if n == 1 {
+				// 首次入场查询正常返回双队伍
+				_ = protocol.WritePacket(conn, protocol.BuildDevilMissionDataResultPacket(
+					protocol.DevilMissionYinYang, protocol.DevilResultSuccess,
+					[]int32{1, 2},
+					[]protocol.DevilRefine{{Got: 0, CurrentBout: 0, NeedBout: 2, Week: 0, WeekMax: 20}}))
+				return
+			}
+			// 之后全部 9 场战后刷新均返回残包模拟持续丢包/解析失败
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
+		case protocol.ActionIDDevilFightMonsterM6:
+			c := fightCalls.Add(1)
+			if c <= 9 {
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			} else {
+				// 第 10 次战斗失败（此时已连续刷新失败 >= 2 且战斗也失败，应立刻收尾不再切队重试）
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultFailed}))
+			}
+		case protocol.ActionIDDevilMoveTo:
+			// 无回包
+		case protocol.ActionIDDevilQuit, protocol.ActionIDDevilRejectBuyBox,
+			protocol.ActionIDDevilCloseMatchPanel, protocol.ActionIDDevilGetSkipWarInfo,
+			protocol.ActionIDDevilGetDeployInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("devil expedition: %v", err)
+	}
+	// 应打满 9 场成功 + 第 10 场失败后在连续刷新失败状态下直接收尾（共 10 次战斗请求，不因前 3 次刷新失败提前退出）。
+	if fightCalls.Load() != 10 {
+		t.Fatalf("全部战后刷新失败时应打满 9 场并在第 10 场失败时立刻退出, got fightCalls=%d", fightCalls.Load())
+	}
+}
