@@ -16,27 +16,45 @@ type CultivationMetric struct {
 }
 
 // CultivationItem 表示养成模块卡片中的明细条目（如单件装备、单颗命格、单个五行之灵、单条灵契等）。
+// CultivationAttrPill 表示带品质色阶的属性/状态胶囊（区分白/绿/蓝/紫/金/橙/红）。
+type CultivationAttrPill struct {
+	Text       string `json:"text"`
+	Color      string `json:"color,omitempty"`       // "white" | "green" | "blue" | "purple" | "gold" | "orange" | "red" | "muted"
+	ColorLabel string `json:"color_label,omitempty"` // "白" | "绿" | "蓝" | "紫" | "金" | "橙" | "红"
+	IsMax      bool   `json:"is_max,omitempty"`      // 是否达到该品质属性满值
+}
+
+// CultivationSubSection 表示卡片内的结构化子区（如封灵共鸣、已激活精魄状态）。
+type CultivationSubSection struct {
+	Title   string                `json:"title"`
+	Badge   string                `json:"badge,omitempty"`
+	Summary string                `json:"summary,omitempty"`
+	Pills   []CultivationAttrPill `json:"pills,omitempty"`
+}
+
 type CultivationItem struct {
-	Title    string   `json:"title"`
-	Subtitle string   `json:"subtitle,omitempty"`
-	Badge    string   `json:"badge,omitempty"`
-	Detail   string   `json:"detail,omitempty"`
-	Attrs    []string `json:"attrs,omitempty"`   // 逐条展示的属性胶囊（如封灵每颗灵件的 3~6 条洗练属性）
-	Tone     string   `json:"tone,omitempty"`    // "ok" | "accent" | "warn" | "muted"
-	Quality  int      `json:"quality,omitempty"` // 1..6 品质色阶
+	Title     string                `json:"title"`
+	Subtitle  string                `json:"subtitle,omitempty"`
+	Badge     string                `json:"badge,omitempty"`
+	Detail    string                `json:"detail,omitempty"`
+	Attrs     []string              `json:"attrs,omitempty"`      // 纯文本属性胶囊（搜索与向后兼容）
+	AttrPills []CultivationAttrPill `json:"attr_pills,omitempty"` // 带颜色品质的属性胶囊（白/绿/蓝/紫/金/橙/红）
+	Tone      string                `json:"tone,omitempty"`       // "ok" | "accent" | "warn" | "muted"
+	Quality   int                   `json:"quality,omitempty"`    // 1..6 品质色阶
 }
 
 // CultivationModuleCard 表示单个养成系统的标准化展示卡片。
 type CultivationModuleCard struct {
-	Key     string              `json:"key"`
-	Name    string              `json:"name"`
-	Group   string              `json:"group"`  // "equip" | "inner" | "advanced" | "main_exclusive" | "team"
-	Status  string              `json:"status"` // "ok" | "not_open" | "unavailable"
-	Badge   string              `json:"badge,omitempty"`
-	Summary string              `json:"summary"`
-	Metrics []CultivationMetric `json:"metrics,omitempty"`
-	Items   []CultivationItem   `json:"items,omitempty"`
-	Note    string              `json:"note,omitempty"`
+	Key         string                  `json:"key"`
+	Name        string                  `json:"name"`
+	Group       string                  `json:"group"`  // "equip" | "inner" | "advanced" | "main_exclusive" | "team"
+	Status      string                  `json:"status"` // "ok" | "not_open" | "unavailable"
+	Badge       string                  `json:"badge,omitempty"`
+	Summary     string                  `json:"summary"`
+	Metrics     []CultivationMetric     `json:"metrics,omitempty"`
+	SubSections []CultivationSubSection `json:"sub_sections,omitempty"`
+	Items       []CultivationItem       `json:"items,omitempty"`
+	Note        string                  `json:"note,omitempty"`
 }
 
 // RoleCultivationSnapshot 表示单角色（主角或指定伙伴）全量养成状态快照。

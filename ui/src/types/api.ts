@@ -745,12 +745,27 @@ export interface CultivationMetric {
   tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
 }
 
+export interface CultivationAttrPill {
+  text: string
+  color?: 'white' | 'green' | 'blue' | 'purple' | 'gold' | 'orange' | 'red' | 'muted' | string
+  color_label?: string
+  is_max?: boolean
+}
+
+export interface CultivationSubSection {
+  title: string
+  badge?: string
+  summary?: string
+  pills?: CultivationAttrPill[]
+}
+
 export interface CultivationItem {
   title: string
   subtitle?: string
   badge?: string
   detail?: string
   attrs?: string[]
+  attr_pills?: CultivationAttrPill[]
   tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
   quality?: number
 }
@@ -763,6 +778,7 @@ export interface CultivationModuleCard {
   badge?: string
   summary: string
   metrics?: CultivationMetric[]
+  sub_sections?: CultivationSubSection[]
   items?: CultivationItem[]
   note?: string
 }

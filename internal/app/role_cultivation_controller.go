@@ -552,12 +552,32 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 	})
 
 	totalAttrLines := 0
+	// 按官方 seal_soul.swf addBlessList：统计所有灵件上金色及以上 (QualityIdx >= 3) 属性出现次数，用于精魄激活判定。
+	goldCountByWarAttr := make(map[int32]int)
+	colorCounts := make(map[string]int)
 	var items []web.CultivationItem
 	for idx, s := range souls {
 		sName := c.soulName(s.SoulID)
 		attrChips := make([]string, 0, len(s.Attrs))
+		attrPills := make([]web.CultivationAttrPill, 0, len(s.Attrs))
 		for _, a := range s.Attrs {
-			attrChips = append(attrChips, formatSealSoulAttr(a.AttrID, a.Value, s.Addition))
+			txt := formatSealSoulAttr(a.AttrID, a.Value, s.Addition)
+			cInfo := protocol.SealSoulAttrColor(a.AttrID, s.SoulID, a.Value)
+			colorCounts[cInfo.ColorKey]++
+			if cInfo.QualityIdx >= 3 {
+				warID := protocol.SealSoulAttrToWarAttr[a.AttrID]
+				if warID == 0 {
+					warID = a.AttrID
+				}
+				goldCountByWarAttr[warID]++
+			}
+			attrChips = append(attrChips, txt)
+			attrPills = append(attrPills, web.CultivationAttrPill{
+				Text:       txt,
+				Color:      cInfo.ColorKey,
+				ColorLabel: cInfo.ColorLabel,
+				IsMax:      cInfo.IsMax,
+			})
 		}
 		totalAttrLines += len(attrChips)
 
@@ -571,7 +591,8 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 		}
 		badge := fmt.Sprintf("%d 条属性", len(attrChips))
 		tone := "ok"
-		qual := 4
+		soulQ := protocol.SealSoulQuality(s.SoulID) // 1蓝 2紫 3金 4橙
+		qual := soulQ + 1                           // 对应前端 qualityAccent 2蓝 3紫 4金 5橙
 		if s.Addition > 0 {
 			if s.MaxAddition > 0 {
 				badge = fmt.Sprintf("加成 +%d%% / %d%%", s.Addition, s.MaxAddition)
@@ -579,44 +600,183 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 				badge = fmt.Sprintf("加成 +%d%%", s.Addition)
 			}
 			tone = "accent"
-			qual = 5
-		} else if len(attrChips) >= 6 {
-			qual = 5
 		}
 		items = append(items, web.CultivationItem{
-			Title:    sName,
-			Subtitle: sub,
-			Badge:    badge,
-			Detail:   strings.Join(attrChips, " · "),
-			Attrs:    attrChips,
-			Tone:     tone,
-			Quality:  qual,
+			Title:     sName,
+			Subtitle:  sub,
+			Badge:     badge,
+			Detail:    strings.Join(attrChips, " · "),
+			Attrs:     attrChips,
+			AttrPills: attrPills,
+			Tone:      tone,
+			Quality:   qual,
 		})
+	}
+
+	// 1. 封灵共鸣详情子区（对齐 34/4 resonance_value + 34/30 resonance_info + seal_soul_resonance.swf）
+	var subSections []web.CultivationSubSection
+	resonanceMetricVal := "未激活"
+	if resInfo != nil && (resInfo.UpgradeLevel > 0 || resInfo.TopLevel > 0 || sInfo.ResonanceValue > 0) {
+		upPct, topPct, combPct := protocol.SealSoulResonanceRates(resInfo.UpgradeLevel, resInfo.TopLevel)
+		if sInfo.ResonanceValue >= 10000 {
+			// 服务端 34/4 下发 resonance_value 单位为 0.01%（如 44500 -> 445%），优先以服务端实值为准
+			combPct = sInfo.ResonanceValue / 100
+		}
+		resonanceMetricVal = fmt.Sprintf("Lv.%d · %d阶 · %d%%", resInfo.UpgradeLevel, resInfo.TopLevel, combPct)
+		resPills := []web.CultivationAttrPill{
+			{
+				Text:       fmt.Sprintf("综合共鸣倍率 %d%% (%.2f×)", combPct, float64(combPct)/100.0),
+				Color:      "orange",
+				ColorLabel: "橙",
+			},
+			{
+				Text:       fmt.Sprintf("共鸣强化 Lv.%d (%.2f×)", resInfo.UpgradeLevel, float64(upPct)/100.0),
+				Color:      "gold",
+				ColorLabel: "金",
+			},
+			{
+				Text:       fmt.Sprintf("共鸣突破 %d 阶 (%.2f×)", resInfo.TopLevel, float64(topPct)/100.0),
+				Color:      "purple",
+				ColorLabel: "紫",
+			},
+			{
+				Text:       fmt.Sprintf("灵石 %d · 高级灵石 %d · 灵晶 %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum),
+				Color:      "blue",
+				ColorLabel: "蓝",
+			},
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "封灵共鸣",
+			Badge:   fmt.Sprintf("综合 %d%%", combPct),
+			Summary: "综合加成 = 共鸣强化倍率 × 共鸣突破倍率（额外强化灵件属性）",
+			Pills:   resPills,
+		})
+	} else if sInfo.ResonanceValue > 0 {
+		pct := sInfo.ResonanceValue / 100
+		resonanceMetricVal = fmt.Sprintf("%d%%", pct)
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "封灵共鸣",
+			Badge: fmt.Sprintf("综合 %d%%", pct),
+			Pills: []web.CultivationAttrPill{
+				{Text: fmt.Sprintf("当前共鸣倍率 %d%% (共鸣值 %d)", pct, sInfo.ResonanceValue), Color: "gold", ColorLabel: "金"},
+			},
+		})
+	}
+
+	// 2. 已激活精魄状态子区（对齐 34/4 player_nine_regions_info + seal_soul.swf addBlessList/renderBlessList2）
+	regionLvMap := make(map[uint8]uint8, len(sInfo.NineRegions))
+	for _, nr := range sInfo.NineRegions {
+		if nr.Level > regionLvMap[nr.RegionID] {
+			regionLvMap[nr.RegionID] = nr.Level
+		}
+	}
+	activatedEssences := 0
+	var activeEssencePills []web.CultivationAttrPill
+	var inactiveEssencePills []web.CultivationAttrPill
+	for _, def := range protocol.NineRegionEssenceDefs {
+		lv := regionLvMap[def.RegionID]
+		cnt := goldCountByWarAttr[def.WarAttrID]
+		if cnt > 6 {
+			cnt = 6
+		}
+		lvTag := ""
+		if lv > 0 {
+			lvTag = fmt.Sprintf(" Lv.%d", lv)
+		}
+		if bonus, ok := protocol.LookupNineRegionEssenceBonus(def.RegionID, lv, cnt); ok {
+			activatedEssences++
+			var bonusParts []string
+			if b1 := protocol.FormatNineRegionWarAttrBonus(bonus.WarAttr1, bonus.Val1); b1 != "" {
+				bonusParts = append(bonusParts, b1)
+			}
+			if b2 := protocol.FormatNineRegionWarAttrBonus(bonus.WarAttr2, bonus.Val2); b2 != "" {
+				bonusParts = append(bonusParts, b2)
+			}
+			colorKey, colorLbl := "gold", "金"
+			if cnt >= 6 {
+				colorKey, colorLbl = "orange", "橙"
+			} else if cnt >= 5 {
+				colorKey, colorLbl = "red", "红"
+			}
+			text := fmt.Sprintf("%s%s (%d/6)", def.Name, lvTag, cnt)
+			if len(bonusParts) > 0 {
+				text += " · " + strings.Join(bonusParts, "、")
+			}
+			activeEssencePills = append(activeEssencePills, web.CultivationAttrPill{
+				Text:       text,
+				Color:      colorKey,
+				ColorLabel: colorLbl,
+				IsMax:      cnt >= 6,
+			})
+		} else if cnt > 0 || lv > 0 {
+			inactiveEssencePills = append(inactiveEssencePills, web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%s%s (%d/6 未激活)", def.Name, lvTag, cnt),
+				Color: "muted",
+			})
+		}
+	}
+	essencePills := append(activeEssencePills, inactiveEssencePills...)
+	if len(essencePills) == 0 {
+		essencePills = append(essencePills, web.CultivationAttrPill{
+			Text:  "暂无已激活精魄（需至少 3 条金色及以上同属性）",
+			Color: "muted",
+		})
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title:   "已激活精魄状态",
+		Badge:   fmt.Sprintf("已激活 %d/9", activatedEssences),
+		Summary: "同属性达到 3/4/5/6 条金色及以上洗练属性即可激活对应九界精魄加成",
+		Pills:   essencePills,
+	})
+
+	// 色阶分布汇总（按高阶到低阶：橙 / 红 / 金 / 紫 / 蓝 / 绿 / 白）
+	colorOrder := []struct{ key, label string }{
+		{"orange", "橙"}, {"red", "红"}, {"gold", "金"},
+		{"purple", "紫"}, {"blue", "蓝"}, {"green", "绿"}, {"white", "白"},
+	}
+	var distParts []string
+	for _, co := range colorOrder {
+		if n := colorCounts[co.key]; n > 0 {
+			distParts = append(distParts, fmt.Sprintf("%s%d", co.label, n))
+		}
+	}
+	distText := strings.Join(distParts, " · ")
+	if distText == "" {
+		distText = "无"
 	}
 
 	metrics := []web.CultivationMetric{
 		{Label: "载体装备", Value: carrierName},
 		{Label: "已镶嵌灵件", Value: fmt.Sprintf("%d 颗 (%d 条属性)", len(souls), totalAttrLines), Tone: "ok"},
+		{Label: "封灵共鸣", Value: resonanceMetricVal, Tone: "accent"},
+		{Label: "已激活精魄", Value: fmt.Sprintf("%d/9 个", activatedEssences), Tone: func() string {
+			if activatedEssences > 0 {
+				return "ok"
+			}
+			return "muted"
+		}()},
+		{Label: "属性色阶分布", Value: distText},
 	}
-	summary := fmt.Sprintf("载体 %s 已镶嵌 %d 颗封灵灵件（共 %d 条洗练属性）", carrierName, len(souls), totalAttrLines)
-	if resInfo != nil && (resInfo.UpgradeLevel > 0 || resInfo.TopLevel > 0 || sInfo.ResonanceValue > 0) {
-		resText := fmt.Sprintf("Lv.%d · 突破 %d 阶", resInfo.UpgradeLevel, resInfo.TopLevel)
-		metrics = append(metrics, web.CultivationMetric{Label: "封灵共鸣", Value: resText, Tone: "accent"})
-		metrics = append(metrics, web.CultivationMetric{Label: "灵石 / 高级 / 灵晶", Value: fmt.Sprintf("%d / %d / %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum)})
-		summary += fmt.Sprintf(" · 共鸣 %s", resText)
-	} else if sInfo.ResonanceValue > 0 {
-		metrics = append(metrics, web.CultivationMetric{Label: "共鸣值", Value: fmt.Sprintf("%d", sInfo.ResonanceValue), Tone: "accent"})
+	if resInfo != nil {
+		metrics = append(metrics, web.CultivationMetric{
+			Label: "灵石 / 高级 / 灵晶",
+			Value: fmt.Sprintf("%d / %d / %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum),
+		})
 	}
 
+	summary := fmt.Sprintf("载体 %s · %d 颗灵件 (%d 条属性: %s) · 共鸣 %s · 已激活精魄 %d/9",
+		carrierName, len(souls), totalAttrLines, distText, resonanceMetricVal, activatedEssences)
+
 	return web.CultivationModuleCard{
-		Key:     "seal_soul",
-		Name:    "封灵",
-		Group:   "equip",
-		Status:  "ok",
-		Badge:   fmt.Sprintf("%d 颗灵件", len(souls)),
-		Summary: summary,
-		Metrics: metrics,
-		Items:   items,
+		Key:         "seal_soul",
+		Name:        "封灵",
+		Group:       "equip",
+		Status:      "ok",
+		Badge:       fmt.Sprintf("%d 颗 · 共鸣 %s", len(souls), resonanceMetricVal),
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 

@@ -256,11 +256,18 @@ type SealSoulEntry struct {
 	Attrs        []SealSoulAttr
 }
 
+// SealSoulNineRegion 表示 34/4 回包中的九界精魄等级条目 [Byte nineRegionsId, Byte nineRegionsLevel]。
+type SealSoulNineRegion struct {
+	RegionID uint8
+	Level    uint8
+}
+
 type RoleSealSoulInfo struct {
 	PlayerItemID   int32
 	ItemID         int32
 	ItemLv         int32
 	ResonanceValue int32
+	NineRegions    []SealSoulNineRegion
 	Souls          []SealSoulEntry
 }
 
@@ -318,12 +325,20 @@ func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c1 > 0 {
+		info.NineRegions = make([]SealSoulNineRegion, 0, c1)
+	}
 	for i := 0; i < int(c1); i++ {
-		if _, err := r.ReadUint8(); err != nil {
+		rid, err := r.ReadUint8()
+		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadUint8(); err != nil {
+		rlv, err := r.ReadUint8()
+		if err != nil {
 			return nil, err
+		}
+		if rid > 0 {
+			info.NineRegions = append(info.NineRegions, SealSoulNineRegion{RegionID: rid, Level: rlv})
 		}
 	}
 	c2, err := r.ReadUint16()

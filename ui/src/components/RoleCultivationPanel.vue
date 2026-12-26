@@ -90,10 +90,91 @@ function matchesSearch(m: CultivationModuleCard, q: string): boolean {
   if ((m.metrics || []).some((mt) => mt.label.toLowerCase().includes(q) || mt.value.toLowerCase().includes(q))) {
     return true
   }
+  if (
+    (m.sub_sections || []).some(
+      (sec) =>
+        sec.title.toLowerCase().includes(q) ||
+        (sec.summary || '').toLowerCase().includes(q) ||
+        (sec.pills || []).some((p) => p.text.toLowerCase().includes(q)),
+    )
+  ) {
+    return true
+  }
   if ((m.items || []).some((it) => it.title.toLowerCase().includes(q) || (it.detail || '').toLowerCase().includes(q))) {
     return true
   }
   return false
+}
+
+// 封灵属性 7 色阶配色（白 / 绿 / 蓝 / 紫 / 金 / 橙 / 红），兼顾深浅双主题可读性
+function attrPillPalette(color?: string): { bg: string; border: string; text: string; dot: string } {
+  switch (color) {
+    case 'white':
+      return {
+        bg: 'rgba(148, 163, 184, 0.10)',
+        border: 'rgba(148, 163, 184, 0.40)',
+        text: 'var(--text-primary)',
+        dot: '#e2e8f0',
+      }
+    case 'green':
+      return {
+        bg: 'rgba(34, 197, 94, 0.12)',
+        border: 'rgba(34, 197, 94, 0.42)',
+        text: '#22c55e',
+        dot: '#22c55e',
+      }
+    case 'blue':
+      return {
+        bg: 'rgba(14, 165, 233, 0.12)',
+        border: 'rgba(14, 165, 233, 0.42)',
+        text: '#0ea5e9',
+        dot: '#0ea5e9',
+      }
+    case 'purple':
+      return {
+        bg: 'rgba(168, 85, 247, 0.13)',
+        border: 'rgba(168, 85, 247, 0.45)',
+        text: '#a855f7',
+        dot: '#a855f7',
+      }
+    case 'gold':
+      return {
+        bg: 'rgba(234, 179, 8, 0.14)',
+        border: 'rgba(234, 179, 8, 0.48)',
+        text: '#eab308',
+        dot: '#eab308',
+      }
+    case 'orange':
+      return {
+        bg: 'rgba(249, 115, 22, 0.15)',
+        border: 'rgba(249, 115, 22, 0.52)',
+        text: '#f97316',
+        dot: '#f97316',
+      }
+    case 'red':
+      return {
+        bg: 'rgba(239, 68, 68, 0.15)',
+        border: 'rgba(239, 68, 68, 0.50)',
+        text: '#ef4444',
+        dot: '#ef4444',
+      }
+    default:
+      return {
+        bg: 'var(--bg-surface)',
+        border: 'var(--border)',
+        text: 'var(--text-muted)',
+        dot: 'var(--text-muted)',
+      }
+  }
+}
+
+function attrPillStyle(color?: string) {
+  const p = attrPillPalette(color)
+  return {
+    background: p.bg,
+    borderColor: p.border,
+    color: p.text,
+  }
 }
 
 const filteredActiveModules = computed(() => {
@@ -551,6 +632,60 @@ watch(
               </div>
             </div>
 
+            <!-- 结构化子区（如封灵共鸣、已激活精魄状态） -->
+            <div v-if="m.sub_sections && m.sub_sections.length > 0" class="flex flex-col gap-2">
+              <div
+                v-for="(sec, sIdx) in m.sub_sections"
+                :key="`${m.key}-sec-${sIdx}`"
+                class="rounded-lg border px-3 py-2.5 space-y-1.5"
+                style="background: var(--bg-subtle); border-color: var(--border)"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-[12px] font-semibold" style="color: var(--text-primary)">{{ sec.title }}</span>
+                    <span
+                      v-if="sec.summary"
+                      class="text-[11px] truncate hidden sm:inline"
+                      style="color: var(--text-muted)"
+                      :title="sec.summary"
+                    >
+                      {{ sec.summary }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="sec.badge"
+                    class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
+                    :style="toneStyle('accent')"
+                  >
+                    {{ sec.badge }}
+                  </span>
+                </div>
+                <div v-if="sec.pills && sec.pills.length > 0" class="flex flex-wrap gap-1.5">
+                  <span
+                    v-for="(pill, pIdx) in sec.pills"
+                    :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
+                    class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
+                    :style="attrPillStyle(pill.color)"
+                    :title="pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined"
+                  >
+                    <span
+                      v-if="pill.color && pill.color !== 'muted'"
+                      class="w-1.5 h-1.5 rounded-full shrink-0"
+                      :style="{ background: attrPillPalette(pill.color).dot }"
+                    />
+                    <span>{{ pill.text }}</span>
+                    <span
+                      v-if="pill.is_max"
+                      class="text-[9.5px] px-1 rounded font-semibold"
+                      style="background: rgba(255,255,255,0.14)"
+                    >
+                      满
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
             <!-- 明细条目列表 -->
             <div v-if="m.items && m.items.length > 0" class="flex flex-col gap-1.5">
               <div
@@ -575,7 +710,35 @@ watch(
                       {{ it.subtitle }}
                     </span>
                   </div>
-                  <div v-if="it.attrs && it.attrs.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+                  <div v-if="it.attr_pills && it.attr_pills.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+                    <span
+                      v-for="(pill, aIdx) in it.attr_pills"
+                      :key="`${m.key}-it-${idx}-ap-${aIdx}`"
+                      class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
+                      :style="attrPillStyle(pill.color)"
+                      :title="pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined"
+                    >
+                      <span
+                        class="w-1.5 h-1.5 rounded-full shrink-0"
+                        :style="{ background: attrPillPalette(pill.color).dot }"
+                      />
+                      <span
+                        v-if="pill.color_label"
+                        class="text-[10px] font-semibold opacity-90"
+                      >
+                        {{ pill.color_label }}
+                      </span>
+                      <span>{{ pill.text }}</span>
+                      <span
+                        v-if="pill.is_max"
+                        class="text-[9.5px] px-1 rounded font-semibold"
+                        style="background: rgba(255,255,255,0.14)"
+                      >
+                        满
+                      </span>
+                    </span>
+                  </div>
+                  <div v-else-if="it.attrs && it.attrs.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
                     <span
                       v-for="(attr, aIdx) in it.attrs"
                       :key="`${m.key}-it-${idx}-a-${aIdx}`"
