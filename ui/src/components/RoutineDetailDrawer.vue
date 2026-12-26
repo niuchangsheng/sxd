@@ -238,8 +238,16 @@ function toggleWpPartner(name: string) {
   const idx = wpCfg.value.partnerNames.indexOf(clean)
   if (idx >= 0) {
     wpCfg.value.partnerNames.splice(idx, 1)
+    if (wpCfg.value.partnerNames.length === 0) {
+      wpCfg.value.autoFallback = true
+    }
   } else {
+    const wasEmpty = wpCfg.value.partnerNames.length === 0
     wpCfg.value.partnerNames.push(clean)
+    // 首次勾选指定伙伴时自动关闭兜底，避免多余空房误升非目标伙伴（可按需手动再勾回）
+    if (wasEmpty) {
+      wpCfg.value.autoFallback = false
+    }
   }
 }
 
@@ -247,7 +255,11 @@ function addWpCustomPartner() {
   const clean = wpPartnerInput.value.trim()
   if (!clean) return
   if (!wpCfg.value.partnerNames.includes(clean)) {
+    const wasEmpty = wpCfg.value.partnerNames.length === 0
     wpCfg.value.partnerNames.push(clean)
+    if (wasEmpty) {
+      wpCfg.value.autoFallback = false
+    }
   }
   wpPartnerInput.value = ''
 }
@@ -1330,7 +1342,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                       class="mt-0.5 accent-[var(--accent)]"
                     />
                     <span style="color: var(--text-secondary)">
-                      当优先名单均在修炼、不可选或为空时，自动按等级从低到高兜底选择其他伙伴（不浪费空闲修炼位）
+                      当优先名单均在修炼、不可选或存在多余空房时，自动按等级从低到高兜底选择其他未满级伙伴（关闭则仅挂上方指定伙伴，避免误升非目标伙伴）
                     </span>
                   </label>
 

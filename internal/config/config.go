@@ -463,16 +463,34 @@ type WeekendPracticeConfig struct {
 	PartnerNames []string `yaml:"partner_names,omitempty"`
 	// PartnerRoleIDs 优先挂机的伙伴 ID 列表（兼容 player_role_id 与 game role_id，优先级高于 PartnerNames）。
 	PartnerRoleIDs []int32 `yaml:"partner_role_ids,omitempty"`
-	// AutoFallback 当指定伙伴不在空闲列表或已满级时，是否自动兜底选择等级最低的未满级空闲伙伴（默认 true）。
+	// AutoFallback 当指定伙伴不在空闲列表、已满级或有多余空房时，是否自动兜底选择等级最低的未满级空闲伙伴。
+	// 若未显式配置：显式指定了 PartnerNames / PartnerRoleIDs 时默认 false（避免误升非目标伙伴）；未指定任何伙伴时默认 true。
 	AutoFallback *bool `yaml:"auto_fallback,omitempty"`
 }
 
-// EffectiveAutoFallback 返回周末修炼是否开启兜底自动选未满级空闲伙伴（默认 true）。
-func (c WeekendPracticeConfig) EffectiveAutoFallback() bool {
-	if c.AutoFallback == nil {
-		return true
+// HasConfiguredPartners 返回是否显式配置了目标修炼伙伴（PartnerNames 或 PartnerRoleIDs 任一有效）。
+func (c WeekendPracticeConfig) HasConfiguredPartners() bool {
+	for _, id := range c.PartnerRoleIDs {
+		if id > 0 {
+			return true
+		}
 	}
-	return *c.AutoFallback
+	for _, name := range c.PartnerNames {
+		if strings.TrimSpace(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveAutoFallback 返回周末修炼是否开启兜底自动选未满级空闲伙伴：
+//   - 若显式配置了 AutoFallback，则严格以配置为准；
+//   - 若未显式配置：已配置目标伙伴时默认 false，未配置任何目标伙伴时默认 true。
+func (c WeekendPracticeConfig) EffectiveAutoFallback() bool {
+	if c.AutoFallback != nil {
+		return *c.AutoFallback
+	}
+	return !c.HasConfiguredPartners()
 }
 
 // ThreeWorldConfig 三界修炼 / 人界自动修炼策略配置 (scheduler.three_world, Mod 529/531)。

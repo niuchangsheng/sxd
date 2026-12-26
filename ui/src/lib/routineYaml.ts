@@ -967,9 +967,11 @@ export function extractWeekendPracticeConfig(
     const root = asObj(doc.toJS())
     const sched = asObj(root.scheduler)
     const g = asObj(sched.weekend_practice)
+    const basePartners = asStringList(g.partner_names) ?? []
+    const baseExplicitFallback = asBool(g.auto_fallback)
     const base: WeekendPracticeYamlConfig = {
-      partnerNames: asStringList(g.partner_names) ?? [],
-      autoFallback: asBool(g.auto_fallback) ?? true,
+      partnerNames: basePartners,
+      autoFallback: baseExplicitFallback ?? basePartners.length === 0,
       inherited: false,
     }
     if (!scopeServerId) return base
@@ -977,13 +979,17 @@ export function extractWeekendPracticeConfig(
     const overrides = asObj(sched.server_overrides)
     const ov = asObj(overrides[scopeServerId])
     const ovWp = asObj(ov.weekend_practice)
-    const hasOverride =
-      asStringList(ovWp.partner_names) !== null ||
-      asBool(ovWp.auto_fallback) !== null
+    const ovPartners = asStringList(ovWp.partner_names)
+    const ovExplicitFallback = asBool(ovWp.auto_fallback)
+    const hasOverride = ovPartners !== null || ovExplicitFallback !== null
+    const effectivePartners = ovPartners ?? base.partnerNames
 
     return {
-      partnerNames: asStringList(ovWp.partner_names) ?? base.partnerNames,
-      autoFallback: asBool(ovWp.auto_fallback) ?? base.autoFallback,
+      partnerNames: effectivePartners,
+      autoFallback:
+        ovExplicitFallback ??
+        baseExplicitFallback ??
+        effectivePartners.length === 0,
       inherited: !hasOverride,
     }
   } catch {

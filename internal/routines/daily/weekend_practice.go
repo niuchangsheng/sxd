@@ -20,6 +20,59 @@ const (
 	weekendMaxPartnerLevel = 300
 )
 
+// matchesWeekendPracticeTarget 判断某伙伴是否命中用户显式配置的周末修炼目标名单（PartnerRoleIDs 或 PartnerNames）。
+func matchesWeekendPracticeTarget(
+	playerRoleID, roleID int32,
+	cfg config.WeekendPracticeConfig,
+	nameOf func(roleID int32) string,
+) bool {
+	for _, wantID := range cfg.PartnerRoleIDs {
+		if wantID <= 0 {
+			continue
+		}
+		if playerRoleID == wantID || roleID == wantID {
+			return true
+		}
+	}
+	if len(cfg.PartnerNames) > 0 && nameOf != nil {
+		partnerName := strings.TrimSpace(nameOf(roleID))
+		if partnerName != "" {
+			for _, rawName := range cfg.PartnerNames {
+				want := strings.TrimSpace(rawName)
+				if want == "" {
+					continue
+				}
+				if strings.EqualFold(partnerName, want) || strings.Contains(partnerName, want) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// shouldStartOccupiedWeekendRoom 判断“空闲但房间内原本已有伙伴”的修炼房间是否允许直接启动。
+// 当未开启兜底（EffectiveAutoFallback == false）且用户显式配置了目标名单时，
+// 若房间里存在不在名单内的伙伴，则禁止启动，防止误升非目标伙伴。
+func shouldStartOccupiedWeekendRoom(
+	rm protocol.WeekendPracticeRoom,
+	cfg config.WeekendPracticeConfig,
+	nameOf func(roleID int32) string,
+) bool {
+	if len(rm.Roles) == 0 {
+		return true
+	}
+	if cfg.EffectiveAutoFallback() || !cfg.HasConfiguredPartners() {
+		return true
+	}
+	for _, rr := range rm.Roles {
+		if !matchesWeekendPracticeTarget(rr.PlayerRoleID, rr.RoleID, cfg, nameOf) {
+			return false
+		}
+	}
+	return true
+}
+
 // SelectWeekendPracticeCandidate 按用户配置的伙伴优先级从空闲候选列表中挑选要放入周末修炼房间的伙伴：
 //  1. 先匹配 cfg.PartnerRoleIDs（同时兼容 player_role_id 与 game role_id）；
 //  2. 再匹配 cfg.PartnerNames（支持精确/子串匹配，如 "仙水灵"、"圣宇文拓"）；
@@ -173,9 +226,29 @@ func NewWeekendPracticeRoutine(cfg config.WeekendPracticeConfig, dictRepo dictio
 			var candidates []protocol.WeekendPracticeCandidate
 			candidatesLoaded := false
 			used := make(map[int32]bool)
+			for _, rm := range rooms {
+				for _, rr := range rm.Roles {
+					if rr.PlayerRoleID > 0 {
+						used[rr.PlayerRoleID] = true
+					}
+				}
+			}
 
 			for _, rm := range rooms {
 				if rm.PracticeState != protocol.WeekendPracticeStateNone {
+					continue
+				}
+				// 若空闲房间原本站着非目标伙伴且未开启兜底，直接跳过，避免误升非目标伙伴
+				if len(rm.Roles) > 0 && !shouldStartOccupiedWeekendRoom(rm, cfg, nameOf) {
+					occupants := make([]string, 0, len(rm.Roles))
+					for _, rr := range rm.Roles {
+						occupants = append(occupants, nameOf(rr.RoleID))
+					}
+					slog.Info("周末修炼空闲房间存在非目标伙伴且未开启兜底，跳过启动",
+						"role_id", roleID,
+						"room_id", rm.RoomID,
+						"occupants", strings.Join(occupants, ","),
+					)
 					continue
 				}
 				// 如果房间里还没有伙伴，按自选配置挑选伙伴放入
