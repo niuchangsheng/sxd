@@ -30,10 +30,12 @@ const (
 
 type MagicWeaponEquipSummary struct {
 	PlayerRoleID int32
+	RoleID       int32
 	WeaponID     int32
-	WeaponLevel  int32
-	Quality      uint8
-	YuBaoCount   int
+	WeaponIDs    []int32
+	MagicLevel   int32
+	StoneLevel   int32
+	WeaponCount  int
 }
 
 type MagicWeaponPanel struct {
@@ -51,47 +53,58 @@ func BuildMagicWeaponInfoPacket() *Packet {
 	return NewPacketWithAutoPrevAct(ActionIDMagicWeaponInfo, nil)
 }
 
-func skipMagicWeaponDetail(r *Reader) (int32, int32, int, error) {
-	// [Int*7, [[Int, Int, [[Int, Int, Byte]], Int, Int]], Int, [[Int, Int, Int]]]
+// parseYuBaoDetail 对齐 MagicWeaponData.parseYuBaoInfo:
+// head=[0:player_yu_bao_id, 1:player_role_id, 2:role_id, 3:magic_level, 4:magic_exp, 5:next_level_exp, 6:level_addition],
+// weapon_list=[[player_weapon_id, weapon_id, [[attr_id, attr_val, qual]], grade, is_equip]],
+// stone_level, weapon_lingjue_list=[[Int, Int, Int]]。
+// parseYuBaoDetail 对齐 MagicWeaponData.parseYuBaoInfo:
+// head=[0:player_yu_bao_id, 1:player_role_id, 2:role_id, 3:magic_level, 4:magic_exp, 5:next_level_exp, 6:level_addition]
+// weapon_list[i]: [0:equip_weapon_id(模板ID), 1:equip_player_weapon_id(实例ID), 2:attribute_list, 3:grade, 4:type]
+func parseYuBaoDetail(r *Reader) (roleID, magicLv int32, weaponIDs []int32, stoneLv int32, weaponCnt int, err error) {
 	head, err := readInt32s(r, 7)
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, nil, 0, 0, err
 	}
 	c1, err := r.ReadUint16()
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, nil, 0, 0, err
 	}
 	for i := 0; i < int(c1); i++ {
-		if err := skipInt32s(r, 2); err != nil {
-			return 0, 0, 0, err
+		wHead, err := readInt32s(r, 2) // [0]=equip_weapon_id, [1]=equip_player_weapon_id
+		if err != nil {
+			return 0, 0, nil, 0, 0, err
+		}
+		if wHead[0] > 0 {
+			weaponIDs = append(weaponIDs, wHead[0])
 		}
 		c2, err := r.ReadUint16()
 		if err != nil {
-			return 0, 0, 0, err
+			return 0, 0, nil, 0, 0, err
 		}
 		for j := 0; j < int(c2); j++ {
 			if err := skipInt32s(r, 2); err != nil {
-				return 0, 0, 0, err
+				return 0, 0, nil, 0, 0, err
 			}
 			if _, err = r.ReadUint8(); err != nil {
-				return 0, 0, 0, err
+				return 0, 0, nil, 0, 0, err
 			}
 		}
-		if err := skipInt32s(r, 2); err != nil {
-			return 0, 0, 0, err
+		if _, err := readInt32s(r, 2); err != nil { // grade, type
+			return 0, 0, nil, 0, 0, err
 		}
 	}
-	if _, err = r.ReadInt32(); err != nil {
-		return 0, 0, 0, err
+	stLv, err := r.ReadInt32()
+	if err != nil {
+		return 0, 0, nil, 0, 0, err
 	}
 	c3, err := r.ReadUint16()
 	if err != nil {
-		return 0, 0, 0, err
+		return 0, 0, nil, 0, 0, err
 	}
 	if err := skipInt32s(r, int(c3)*3); err != nil {
-		return 0, 0, 0, err
+		return 0, 0, nil, 0, 0, err
 	}
-	return head[1], head[2], int(c1), nil
+	return head[2], head[3], weaponIDs, stLv, int(c1), nil
 }
 
 func ParseMagicWeaponInfoResponse(payload []byte) (*MagicWeaponPanel, error) {
@@ -106,14 +119,17 @@ func ParseMagicWeaponInfoResponse(payload []byte) (*MagicWeaponPanel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := skipInt32s(r, 2); err != nil {
-			return nil, err
-		}
-		qual, err := r.ReadUint8()
+		roleIDFromList, err := r.ReadInt32()
 		if err != nil {
 			return nil, err
 		}
-		if _, err = r.ReadInt16(); err != nil {
+		if _, err = r.ReadInt32(); err != nil { // level
+			return nil, err
+		}
+		if _, err = r.ReadUint8(); err != nil { // is_deploy
+			return nil, err
+		}
+		if _, err = r.ReadInt16(); err != nil { // suit_equip_id
 			return nil, err
 		}
 		wc, err := r.ReadUint16()
@@ -121,12 +137,20 @@ func ParseMagicWeaponInfoResponse(payload []byte) (*MagicWeaponPanel, error) {
 			return nil, err
 		}
 		for j := 0; j < int(wc); j++ {
-			wid, wlv, yb, err := skipMagicWeaponDetail(r)
+			ybRoleID, magicLv, wids, stLv, wcnt, err := parseYuBaoDetail(r)
 			if err != nil {
 				return nil, err
 			}
+			rid := ybRoleID
+			if rid <= 0 {
+				rid = roleIDFromList
+			}
+			var firstWID int32
+			if len(wids) > 0 {
+				firstWID = wids[0]
+			}
 			p.RoleWeapons = append(p.RoleWeapons, MagicWeaponEquipSummary{
-				PlayerRoleID: prid, WeaponID: wid, WeaponLevel: wlv, Quality: qual, YuBaoCount: yb,
+				PlayerRoleID: prid, RoleID: rid, WeaponID: firstWID, WeaponIDs: wids, MagicLevel: magicLv, StoneLevel: stLv, WeaponCount: wcnt,
 			})
 		}
 	}
@@ -145,7 +169,7 @@ func ParseMagicWeaponInfoResponse(payload []byte) (*MagicWeaponPanel, error) {
 	}
 	p.PackWeaponCount = int(pc)
 	for i := 0; i < int(pc); i++ {
-		if _, _, _, err := skipMagicWeaponDetail(r); err != nil {
+		if _, _, _, _, _, err := parseYuBaoDetail(r); err != nil {
 			return nil, err
 		}
 	}

@@ -120,21 +120,28 @@ func formatCompactNumber(v int64) string {
 
 func equipSlotName(gridID int32) string {
 	switch gridID {
-	case 1:
-		return "武器"
-	case 2:
-		return "魂器"
-	case 3:
-		return "护符"
-	case 4:
-		return "战靴"
-	case 5:
-		return "战甲"
-	case 6:
+	case 201, 6:
 		return "头盔"
+	case 202, 1:
+		return "武器"
+	case 203, 2:
+		return "魂器"
+	case 204, 5:
+		return "战甲"
+	case 205, 3:
+		return "护符"
+	case 206, 4:
+		return "战靴"
 	default:
 		return fmt.Sprintf("部位 %d", gridID)
 	}
+}
+
+func warAttrName(attrID int32) string {
+	if def, ok := protocol.WarAttrCatalog[attrID]; ok && def.Name != "" {
+		return def.Name
+	}
+	return fmt.Sprintf("属性#%d", attrID)
 }
 
 // GetRoleCultivation 拉取单角色（主角或指定伙伴）全量养成状态快照（第一/二梯队 + 主角专属），支持 1 天本地缓存。
@@ -171,7 +178,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectOrangeEquipment(ctx, sess, targetPRID))
 
 	// 3. 神兵 / 圣器 (280/0) + 护甲淬炼 (512/0)
-	modules = append(modules, c.collectSantWeaponAndArmorRefine(ctx, sess, targetPRID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
+	modules = append(modules, c.collectSantWeaponAndArmorRefine(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
 
 	// 4. 符印 (72/0)
 	modules = append(modules, c.collectSigil(ctx, sess))
@@ -184,7 +191,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectFiveElements(ctx, sess, targetPRID, targetGameRoleID))
 
 	// 6. 血脉 / 血魄 (116/0 + 116/23)
-	modules = append(modules, c.collectBloodline(ctx, sess, targetGameRoleID))
+	modules = append(modules, c.collectBloodline(ctx, sess, targetPRID, targetGameRoleID, detailSnap.Partners))
 
 	// 7. 金丹 (139/0 + 139/9)
 	modules = append(modules, c.collectGoldenDan(ctx, sess, targetPRID, targetGameRoleID, detailSnap.Partners))
@@ -262,7 +269,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 
 	modules := []web.CultivationModuleCard{
 		c.collectDragonBallAndPet(ctx, sess, ps.PlayerID),
-		c.collectMagicWeapon(ctx, sess),
+		c.collectMagicWeapon(ctx, sess, ps.MainPlayerRoleID, charName),
 		c.collectMounts(ctx, sess),
 		c.collectResearchAndMagicArray(ctx, sess, ps.PlayerID),
 		c.collectTactics(ctx, sess),
@@ -296,27 +303,28 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 	if err != nil {
 		return notOpenCard("equipment", "常规装备与封灵", "equip", "装备数据解析失败")
 	}
-	// 同步尝试查封灵灵件 (34/4)
-	sealMap := make(map[int32]protocol.SealSoulEquipItem)
+
+	// 34/4 (get_item_info_by_role_id) 返回该角色当前聚焦件的封灵灵件列表（准确解析 27 字段）
+	sealMap := make(map[int32][]protocol.SealSoulEntry)
 	totalSouls := 0
 	if sResp, sOK := c.callReadOnly(ctx, sess, protocol.BuildRoleSealSoulPacket(playerRoleID), protocol.ActionIDRoleSealSoulList); sOK {
-		if sInfo, sErr := protocol.ParseRoleSealSoulResponse(sResp.Payload); sErr == nil && sInfo != nil {
-			for _, si := range sInfo.Items {
-				sealMap[si.PlayerItemID] = si
-				totalSouls += si.SoulCount
-			}
+		if sInfo, sErr := protocol.ParseRoleSealSoulResponse(sResp.Payload); sErr == nil && sInfo != nil && len(sInfo.Souls) > 0 {
+			sealMap[sInfo.PlayerItemID] = sInfo.Souls
+			totalSouls = len(sInfo.Souls)
 		}
 	}
 
 	sort.Slice(equips, func(i, j int) bool { return equips[i].GridID < equips[j].GridID })
 	var items []web.CultivationItem
-	maxUp, maxGold, maxJewel := int32(0), int32(0), uint8(0)
+	maxUp, maxGoldID, maxJewel := int32(0), int32(0), uint8(0)
+	maxGoldName := "未镀金"
 	for _, eq := range equips {
 		if eq.UpgradeLevel > maxUp {
 			maxUp = eq.UpgradeLevel
 		}
-		if eq.GoldID > maxGold {
-			maxGold = eq.GoldID
+		if eq.GoldID > maxGoldID {
+			maxGoldID = eq.GoldID
+			maxGoldName, _ = c.itemName(eq.GoldID)
 		}
 		if eq.JewelLv > maxJewel {
 			maxJewel = eq.JewelLv
@@ -327,7 +335,8 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 			parts = append(parts, fmt.Sprintf("强化 +%d", eq.UpgradeLevel))
 		}
 		if eq.GoldID > 0 {
-			parts = append(parts, fmt.Sprintf("镀金 %d", eq.GoldID))
+			gName, _ := c.itemName(eq.GoldID)
+			parts = append(parts, fmt.Sprintf("镀金: %s", gName))
 		}
 		if eq.JewelLv > 0 {
 			if eq.JewelUpgradeLevel > 0 {
@@ -345,14 +354,14 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 		if eq.OpenLightFirstAttack > 0 {
 			parts = append(parts, fmt.Sprintf("开光先攻 +%d", eq.OpenLightFirstAttack))
 		}
-		if si, ok := sealMap[eq.PlayerItemID]; ok && si.SoulCount > 0 {
+		if souls, ok := sealMap[eq.PlayerItemID]; ok && len(souls) > 0 {
 			var snames []string
-			for _, sid := range si.SoulIDs {
+			for _, s := range souls {
 				if len(snames) < 3 {
-					snames = append(snames, c.soulName(sid))
+					snames = append(snames, c.soulName(s.SoulID))
 				}
 			}
-			parts = append(parts, fmt.Sprintf("封灵: %s", strings.Join(snames, " / ")))
+			parts = append(parts, fmt.Sprintf("封灵(%d): %s", len(souls), strings.Join(snames, " / ")))
 		}
 		items = append(items, web.CultivationItem{
 			Title:    name,
@@ -362,21 +371,24 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 			Quality:  qual,
 		})
 	}
+	metrics := []web.CultivationMetric{
+		{Label: "已穿戴", Value: fmt.Sprintf("%d/6 件", len(equips)), Tone: "ok"},
+		{Label: "最高强化", Value: fmt.Sprintf("+%d", maxUp), Tone: "accent"},
+		{Label: "最高镀金", Value: maxGoldName},
+		{Label: "最高魔石", Value: fmt.Sprintf("%d 级", maxJewel)},
+	}
+	if totalSouls > 0 {
+		metrics = append(metrics, web.CultivationMetric{Label: "封灵灵件", Value: fmt.Sprintf("%d 颗", totalSouls)})
+	}
 	return web.CultivationModuleCard{
 		Key:     "equipment",
 		Name:    "常规装备与封灵",
 		Group:   "equip",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 件在身", len(equips)),
-		Summary: fmt.Sprintf("已穿戴 %d 件装备，最高强化 +%d，镀金最高 %d，魔石最高 %d 级", len(equips), maxUp, maxGold, maxJewel),
-		Metrics: []web.CultivationMetric{
-			{Label: "已穿戴", Value: fmt.Sprintf("%d/6 件", len(equips)), Tone: "ok"},
-			{Label: "最高强化", Value: fmt.Sprintf("+%d", maxUp), Tone: "accent"},
-			{Label: "最高镀金", Value: fmt.Sprintf("%d 阶", maxGold)},
-			{Label: "最高魔石", Value: fmt.Sprintf("%d 级", maxJewel)},
-			{Label: "封灵灵件", Value: fmt.Sprintf("%d 颗", totalSouls)},
-		},
-		Items: items,
+		Summary: fmt.Sprintf("已穿戴 %d 件装备，最高强化 +%d，镀金最高 %s，魔石最高 %d 级", len(equips), maxUp, maxGoldName, maxJewel),
+		Metrics: metrics,
+		Items:   items,
 	}
 }
 
@@ -403,26 +415,33 @@ func (c *RoleDetailController) collectOrangeEquipment(ctx context.Context, sess 
 	var totalStar int32
 	for _, eq := range worn {
 		totalStar += eq.StarLevel
-		name, qual := c.itemName(eq.OrangeEquipID)
-		if qual < 5 {
-			qual = 5
+		name := fmt.Sprintf("橙装 #%d", eq.OrangeEquipID)
+		sub := fmt.Sprintf("槽位 %d", eq.GridID)
+		if meta, ok := protocol.OrangeEquipCatalog[eq.OrangeEquipID]; ok {
+			name = meta.Name
+			slotLabel := protocol.OrangeEquipSlotNames[meta.SlotType]
+			if slotLabel != "" {
+				sub = fmt.Sprintf("%s · Lv.%d", slotLabel, meta.Level)
+			} else if meta.Level > 0 {
+				sub = fmt.Sprintf("Lv.%d", meta.Level)
+			}
 		}
 		var washParts []string
 		for _, wa := range eq.WashAttrs {
 			if wa.Value > 0 {
-				washParts = append(washParts, fmt.Sprintf("属性#%d +%d", wa.AttrID, wa.Value))
+				washParts = append(washParts, fmt.Sprintf("%s +%d", warAttrName(wa.AttrID), wa.Value))
 			}
 		}
-		detail := fmt.Sprintf("槽位 #%d · %d 星", eq.GridID, eq.StarLevel)
+		detail := fmt.Sprintf("%d 星", eq.StarLevel)
 		if len(washParts) > 0 {
-			detail += " · 洗练: " + strings.Join(washParts, ", ")
+			detail += " · 洗练: " + strings.Join(washParts, "、")
 		}
 		items = append(items, web.CultivationItem{
 			Title:    name,
-			Subtitle: fmt.Sprintf("槽位 %d", eq.GridID),
+			Subtitle: sub,
 			Badge:    fmt.Sprintf("%d 星", eq.StarLevel),
 			Detail:   detail,
-			Quality:  qual,
+			Quality:  5,
 			Tone:     "warn",
 		})
 	}
@@ -447,7 +466,7 @@ func (c *RoleDetailController) collectOrangeEquipment(ctx context.Context, sess 
 	}
 }
 
-func (c *RoleDetailController) collectSantWeaponAndArmorRefine(ctx context.Context, sess *client.RoleSession, playerRoleID int32, artifactLv, artifactStage int32) web.CultivationModuleCard {
+func (c *RoleDetailController) collectSantWeaponAndArmorRefine(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID, artifactLv, artifactStage int32) web.CultivationModuleCard {
 	var metrics []web.CultivationMetric
 	var items []web.CultivationItem
 	anyOK := false
@@ -464,17 +483,28 @@ func (c *RoleDetailController) collectSantWeaponAndArmorRefine(ctx context.Conte
 			anyOK = true
 			for _, r := range panel.Roles {
 				if r.PlayerRoleID == playerRoleID {
-					metrics = append(metrics, web.CultivationMetric{
-						Label: "圣器/神兵", Value: fmt.Sprintf("Lv.%d (%d 件)", r.Level, len(r.Weapons)), Tone: "ok",
-					})
+					totalWLv := int32(0)
 					for idx, w := range r.Weapons {
+						totalWLv += w.Level
+						wName := protocol.SantWeaponNames[w.ItemID]
+						if wName == "" {
+							wName = fmt.Sprintf("神兵 #%d", idx+1)
+						}
+						detail := fmt.Sprintf("%d 星 · 灵彩 %d 阶", w.StarLevel, w.LingCai)
 						items = append(items, web.CultivationItem{
-							Title:   fmt.Sprintf("神兵 #%d", idx+1),
+							Title:   wName,
 							Badge:   fmt.Sprintf("Lv.%d", w.Level),
-							Detail:  fmt.Sprintf("圣器 ID %d · 灵彩等级 %d", w.ItemID, w.LingCai),
+							Detail:  detail,
 							Quality: 5,
 						})
 					}
+					swVal := "0 件（未铸造）"
+					if len(r.Weapons) > 0 {
+						swVal = fmt.Sprintf("%d 件 · 总 Lv.%d", len(r.Weapons), totalWLv)
+					}
+					metrics = append(metrics, web.CultivationMetric{
+						Label: "圣器/神兵", Value: swVal, Tone: "ok",
+					})
 					break
 				}
 			}
@@ -485,9 +515,15 @@ func (c *RoleDetailController) collectSantWeaponAndArmorRefine(ctx context.Conte
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo); ok {
 		if ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload); err == nil && ar != nil {
 			anyOK = true
-			roleRefineLv := ar.RoleLevels[playerRoleID]
+			roleArmorNum := ar.RoleLevels[gameRoleID]
+			arVal := fmt.Sprintf("总 Lv.%d", ar.Level)
+			if roleArmorNum > 0 {
+				arVal = fmt.Sprintf("总 Lv.%d (本角色 %d 件)", ar.Level, roleArmorNum)
+			} else if ar.ActiveStageCount > 0 {
+				arVal = fmt.Sprintf("总 Lv.%d (激活 %d 阶)", ar.Level, ar.ActiveStageCount)
+			}
 			metrics = append(metrics, web.CultivationMetric{
-				Label: "护甲淬炼", Value: fmt.Sprintf("总 Lv.%d (本角色 %d 阶)", ar.Level, roleRefineLv),
+				Label: "护甲淬炼", Value: arVal,
 			})
 			metrics = append(metrics, web.CultivationMetric{
 				Label: "淬炼石", Value: fmt.Sprintf("%d / %d", ar.RefineStoneNum, ar.NeedRefineStoneNum),
@@ -498,13 +534,21 @@ func (c *RoleDetailController) collectSantWeaponAndArmorRefine(ctx context.Conte
 	if !anyOK {
 		return notOpenCard("sant_weapon_refine", "神兵与护甲淬炼", "equip", "神兵与护甲淬炼暂未开放")
 	}
+	badge := fmt.Sprintf("神兵 %d 件", len(items))
+	if artifactStage > 0 {
+		badge = fmt.Sprintf("神器 %d 阶", artifactStage)
+	}
+	var sumParts []string
+	for _, mt := range metrics {
+		sumParts = append(sumParts, mt.Label+" "+mt.Value)
+	}
 	return web.CultivationModuleCard{
 		Key:     "sant_weapon_refine",
 		Name:    "神兵与护甲淬炼",
 		Group:   "equip",
 		Status:  "ok",
-		Badge:   fmt.Sprintf("神器 %d 阶", artifactStage),
-		Summary: fmt.Sprintf("神器 %d 阶 %d 级，已同步圣器/神兵与护甲淬炼进度", artifactStage, artifactLv),
+		Badge:   badge,
+		Summary: strings.Join(sumParts, " · "),
 		Metrics: metrics,
 		Items:   items,
 	}
@@ -520,25 +564,36 @@ func (c *RoleDetailController) collectSigil(ctx context.Context, sess *client.Ro
 		return notOpenCard("sigil", "符印", "equip", "符印解析失败")
 	}
 	activated := 0
-	var maxLv uint8
 	var items []web.CultivationItem
 	for _, st := range info.Stunts {
-		if st.IsActivate > 0 {
-			activated++
-			if st.Level > maxLv {
-				maxLv = st.Level
-			}
-			badge := fmt.Sprintf("Lv.%d", st.Level)
-			tone := "ok"
-			if st.StuntID == info.CurStuntID {
-				badge = fmt.Sprintf("佩戴中 · Lv.%d", st.Level)
-				tone = "accent"
-			}
-			items = append(items, web.CultivationItem{
-				Title: fmt.Sprintf("符印 #%d", st.StuntID),
-				Badge: badge,
-				Tone:  tone,
-			})
+		if !st.IsActivated {
+			continue
+		}
+		activated++
+		sName := protocol.SigilStuntNames[st.StuntID]
+		if sName == "" {
+			sName = fmt.Sprintf("符印 #%d", st.StuntID)
+		}
+		badge := "已激活"
+		tone := "ok"
+		if st.StuntID == info.CurStuntID {
+			badge = "当前佩戴"
+			tone = "accent"
+		}
+		items = append(items, web.CultivationItem{
+			Title:   sName,
+			Badge:   badge,
+			Detail:  protocol.SigilStuntDescs[st.StuntID],
+			Tone:    tone,
+			Quality: 5,
+		})
+	}
+	curName := protocol.SigilStuntNames[info.CurStuntID]
+	if curName == "" {
+		if info.CurStuntID > 0 {
+			curName = fmt.Sprintf("符印 #%d", info.CurStuntID)
+		} else {
+			curName = "未佩戴"
 		}
 	}
 	return web.CultivationModuleCard{
@@ -546,12 +601,11 @@ func (c *RoleDetailController) collectSigil(ctx context.Context, sess *client.Ro
 		Name:    "符印",
 		Group:   "equip",
 		Status:  "ok",
-		Badge:   fmt.Sprintf("已激活 %d 个", activated),
-		Summary: fmt.Sprintf("已激活 %d/%d 个符印，当前使用符印 #%d（最高 Lv.%d）", activated, len(info.Stunts), info.CurStuntID, maxLv),
+		Badge:   fmt.Sprintf("已激活 %d/%d", activated, len(info.Stunts)),
+		Summary: fmt.Sprintf("已激活 %d/%d 个主角符印，当前佩戴：%s", activated, len(info.Stunts), curName),
 		Metrics: []web.CultivationMetric{
-			{Label: "已激活符印", Value: fmt.Sprintf("%d/%d", activated, len(info.Stunts)), Tone: "ok"},
-			{Label: "当前佩戴", Value: fmt.Sprintf("#%d", info.CurStuntID), Tone: "accent"},
-			{Label: "最高等级", Value: fmt.Sprintf("Lv.%d", maxLv)},
+			{Label: "已激活符印", Value: fmt.Sprintf("%d / %d", activated, len(info.Stunts)), Tone: "ok"},
+			{Label: "当前佩戴", Value: curName, Tone: "accent"},
 		},
 		Items: items,
 	}
@@ -589,15 +643,19 @@ func (c *RoleDetailController) collectFiveElements(ctx context.Context, sess *cl
 		)
 		for _, eq := range fe.Equips {
 			name, propID, qual := c.fiveElementMeta(eq.ItemID)
-			sub := fmt.Sprintf("槽位 %d", eq.Pos)
+			slotNum := int(eq.Pos)
+			if slotNum > 100 {
+				slotNum -= 100
+			}
+			sub := fmt.Sprintf("槽位 %d", slotNum)
 			if propID > 0 {
 				sub = protocol.FiveElementName(propID) + "系 · " + sub
 			}
 			items = append(items, web.CultivationItem{
 				Title:    name,
 				Subtitle: sub,
-				Badge:    fmt.Sprintf("Lv.%d", eq.Level),
-				Detail:   fmt.Sprintf("经验 %d", eq.Exp),
+				Badge:    protocol.FiveElementName(propID) + "灵",
+				Detail:   fmt.Sprintf("已装备五行灵石（部位 #%d）", slotNum),
 				Quality:  qual,
 			})
 		}
@@ -630,10 +688,10 @@ func (c *RoleDetailController) collectFiveElements(ctx context.Context, sess *cl
 	}
 }
 
-func (c *RoleDetailController) collectBloodline(ctx context.Context, sess *client.RoleSession, gameRoleID int32) web.CultivationModuleCard {
-	var panel *protocol.BloodlinePanel
+func (c *RoleDetailController) collectBloodline(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	var panel *protocol.BloodlineFullPanel
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000); ok {
-		if parsed, err := protocol.ParseBloodlineInfoResponse(resp.Payload); err == nil {
+		if parsed, err := protocol.ParseBloodlinePanelFull(resp.Payload); err == nil {
 			panel = parsed
 		}
 	}
@@ -652,43 +710,86 @@ func (c *RoleDetailController) collectBloodline(ctx context.Context, sess *clien
 		return notOpenCard("bloodline", "血脉与血魄", "inner", "116/0 血脉面板未开放或无回包")
 	}
 
+	partnerNames := make(map[int32]string, len(partners))
+	for _, p := range partners {
+		partnerNames[p.PlayerRoleID] = p.Name
+	}
+
 	var metrics []web.CultivationMetric
 	var items []web.CultivationItem
 	maxLv := int32(0)
-	if roleBloodLv >= 0 {
-		metrics = append(metrics, web.CultivationMetric{
-			Label: "当前角色血脉", Value: fmt.Sprintf("Lv.%d", roleBloodLv), Tone: "accent",
-		})
-	}
+	var curRoleEntry *protocol.BloodlineFullEntry
 	if panel != nil {
-		for _, bl := range panel.Bloodlines {
+		for idx := range panel.Entries {
+			bl := panel.Entries[idx]
 			if bl.Level > maxLv {
 				maxLv = bl.Level
 			}
+			isCur := bl.EquipPlayerRoleID == playerRoleID
+			if isCur {
+				cp := bl
+				curRoleEntry = &cp
+			}
+			wearer := "未装备"
+			if bl.EquipPlayerRoleID > 0 {
+				if nm, ok := partnerNames[bl.EquipPlayerRoleID]; ok && nm != "" {
+					wearer = "佩戴：" + nm
+				} else if rid := panel.RoleIDs[bl.EquipPlayerRoleID]; rid > 0 {
+					wearer = "佩戴：" + c.roleTypeName(rid)
+				} else {
+					wearer = fmt.Sprintf("佩戴：角色 #%d", bl.EquipPlayerRoleID)
+				}
+			}
+			title := fmt.Sprintf("血脉 #%d", idx+1)
+			detail := fmt.Sprintf("青龙 %d · 白虎 %d · 朱雀 %d · 玄武 %d", bl.QingLongPoint, bl.BaiHuPoint, bl.ZhuQuePoint, bl.XuanWuPoint)
+			if bl.TwoStageLv > 0 {
+				detail += fmt.Sprintf(" · 血魄 Lv.%d", bl.TwoStageLv)
+			}
+			tone := "ok"
+			if isCur {
+				tone = "accent"
+			} else if bl.EquipPlayerRoleID == 0 {
+				tone = "muted"
+			}
 			items = append(items, web.CultivationItem{
-				Title:    fmt.Sprintf("血脉 #%d", bl.ID),
-				Subtitle: fmt.Sprintf("主角等级 %d", bl.MainRoleLevel),
+				Title:    title,
+				Subtitle: wearer,
 				Badge:    fmt.Sprintf("Lv.%d", bl.Level),
-				Detail:   fmt.Sprintf("当前血脉经验 %d", bl.Exp),
-				Tone:     "ok",
+				Detail:   detail,
+				Tone:     tone,
+				Quality:  5,
 			})
 		}
-		metrics = append(metrics,
-			web.CultivationMetric{Label: "已激活血脉", Value: fmt.Sprintf("%d 条", len(panel.Bloodlines)), Tone: "ok"},
-			web.CultivationMetric{Label: "最高血脉等级", Value: fmt.Sprintf("Lv.%d", maxLv)},
-		)
 	}
+
 	badge := fmt.Sprintf("最高 Lv.%d", maxLv)
-	if roleBloodLv >= 0 {
+	summary := fmt.Sprintf("全号共 %d 条血脉，最高 Lv.%d", len(items), maxLv)
+	if curRoleEntry != nil {
+		badge = fmt.Sprintf("Lv.%d", curRoleEntry.Level)
+		summary = fmt.Sprintf("当前角色佩戴血脉 Lv.%d（青龙%d/白虎%d/朱雀%d/玄武%d），全号共 %d 条血脉",
+			curRoleEntry.Level, curRoleEntry.QingLongPoint, curRoleEntry.BaiHuPoint, curRoleEntry.ZhuQuePoint, curRoleEntry.XuanWuPoint, len(items))
+		metrics = append(metrics,
+			web.CultivationMetric{Label: "当前血脉等级", Value: fmt.Sprintf("Lv.%d", curRoleEntry.Level), Tone: "accent"},
+			web.CultivationMetric{Label: "四圣兽点数", Value: fmt.Sprintf("%d/%d/%d/%d", curRoleEntry.QingLongPoint, curRoleEntry.BaiHuPoint, curRoleEntry.ZhuQuePoint, curRoleEntry.XuanWuPoint)},
+		)
+		if curRoleEntry.TwoStageLv > 0 {
+			metrics = append(metrics, web.CultivationMetric{Label: "二段血魄", Value: fmt.Sprintf("Lv.%d", curRoleEntry.TwoStageLv), Tone: "warn"})
+		}
+	} else if roleBloodLv >= 0 {
 		badge = fmt.Sprintf("Lv.%d", roleBloodLv)
+		metrics = append(metrics, web.CultivationMetric{Label: "当前角色血脉", Value: fmt.Sprintf("Lv.%d", roleBloodLv), Tone: "accent"})
 	}
+	metrics = append(metrics,
+		web.CultivationMetric{Label: "全号血脉数", Value: fmt.Sprintf("%d 条", len(items)), Tone: "ok"},
+		web.CultivationMetric{Label: "全号最高", Value: fmt.Sprintf("Lv.%d", maxLv)},
+	)
 	return web.CultivationModuleCard{
 		Key:     "bloodline",
 		Name:    "血脉与血魄",
 		Group:   "inner",
 		Status:  "ok",
 		Badge:   badge,
-		Summary: fmt.Sprintf("已激活 %d 条血脉，最高 Lv.%d", len(items), maxLv),
+		Summary: summary,
 		Metrics: metrics,
 		Items:   items,
 	}
@@ -745,11 +846,19 @@ func (c *RoleDetailController) collectGoldenDan(ctx context.Context, sess *clien
 		} else if d.PlayerRoleID > 0 {
 			tone = "ok"
 		}
+		danName := protocol.GoldDanNames[d.DanID]
+		if danName == "" {
+			danName = fmt.Sprintf("金丹 %d 级", d.DanID)
+		}
+		stageTag := "普通"
+		if d.Height > 0 {
+			stageTag = fmt.Sprintf("高阶 %d", d.Height)
+		}
 		items = append(items, web.CultivationItem{
-			Title:    fmt.Sprintf("金丹 #%d", d.DanID),
+			Title:    danName,
 			Subtitle: wearer,
-			Badge:    fmt.Sprintf("%d 阶", d.Height),
-			Detail:   fmt.Sprintf("金丹品阶 %d · 实例 #%d", d.Height, d.PlayerDanID),
+			Badge:    stageTag,
+			Detail:   fmt.Sprintf("%s（%s）", danName, stageTag),
 			Tone:     tone,
 			Quality:  5,
 		})
@@ -764,7 +873,7 @@ func (c *RoleDetailController) collectGoldenDan(ctx context.Context, sess *clien
 	metrics := []web.CultivationMetric{
 		{Label: "当前佩戴", Value: fmt.Sprintf("%d 颗", len(worn)), Tone: "warn"},
 		{Label: "全号金丹", Value: fmt.Sprintf("%d 颗", len(dans)), Tone: "ok"},
-		{Label: "最高品阶", Value: fmt.Sprintf("%d 阶", maxHeight), Tone: "accent"},
+		
 	}
 	if roleDanLv > 0 {
 		metrics = append([]web.CultivationMetric{{Label: "金丹等级", Value: fmt.Sprintf("Lv.%d", roleDanLv), Tone: "accent"}}, metrics...)
@@ -775,7 +884,7 @@ func (c *RoleDetailController) collectGoldenDan(ctx context.Context, sess *clien
 		Group:   "inner",
 		Status:  "ok",
 		Badge:   badge,
-		Summary: fmt.Sprintf("当前角色佩戴 %d 颗金丹，全号共有 %d 颗（最高 %d 阶）", len(worn), len(dans), maxHeight),
+		Summary: fmt.Sprintf("当前角色佩戴 %d 颗金丹，全号共有 %d 颗金丹", len(worn), len(dans)),
 		Metrics: metrics,
 		Items:   items,
 	}
@@ -793,16 +902,22 @@ func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client
 	sort.Slice(info.Fates, func(i, j int) bool { return info.Fates[i].Position < info.Fates[j].Position })
 	var items []web.CultivationItem
 	var maxLv uint8
-	for _, f := range info.Fates {
+	sort.Slice(info.Fates, func(i, j int) bool {
+		if info.Fates[i].Level != info.Fates[j].Level {
+			return info.Fates[i].Level > info.Fates[j].Level
+		}
+		return info.Fates[i].Exp > info.Fates[j].Exp
+	})
+	for idx, f := range info.Fates {
 		if f.Level > maxLv {
 			maxLv = f.Level
 		}
 		fname, qual := c.fateMeta(f.FateID)
 		items = append(items, web.CultivationItem{
 			Title:    fname,
-			Subtitle: fmt.Sprintf("槽位 %d", f.Position),
+			Subtitle: fmt.Sprintf("#%d", idx+1),
 			Badge:    fmt.Sprintf("Lv.%d", f.Level),
-			Detail:   fmt.Sprintf("经验 %d", f.Exp),
+			Detail:   fmt.Sprintf("经验 %s", formatCompactNumber(int64(f.Exp))),
 			Quality:  qual,
 		})
 	}
@@ -865,22 +980,45 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 	}
 	var totalEaten, totalAttr int32
 	eatenKinds := 0
-	var items []web.CultivationItem
+	var eatenRows []protocol.ElixirRecordRow
 	for _, r := range rec.Records {
-		totalEaten += r.EatenCount
-		totalAttr += r.AttrValue
-		if r.EatenCount <= 0 && r.AttrValue <= 0 {
+		if r.EatenCount <= 0 {
 			continue
 		}
 		eatenKinds++
+		totalEaten += r.EatenCount
+		eatenRows = append(eatenRows, r)
+	}
+	sort.Slice(eatenRows, func(i, j int) bool {
+		if eatenRows[i].AttrValue != eatenRows[j].AttrValue {
+			return eatenRows[i].AttrValue > eatenRows[j].AttrValue
+		}
+		return eatenRows[i].ItemID < eatenRows[j].ItemID
+	})
+	var items []web.CultivationItem
+	for _, r := range eatenRows {
+		var rowAttr int32
+		for k := int32(0); k < r.EatenCount; k++ {
+			add := r.AttrValue - 5*k
+			if add < 5 {
+				add = 5
+			}
+			rowAttr += add
+		}
+		totalAttr += rowAttr
+		maxCap := r.AttrValue / 5
 		name, qual := c.itemName(r.ItemID)
-		detail := fmt.Sprintf("已服用 %d 颗 · 累计属性 +%d", r.EatenCount, r.AttrValue)
+		badge := fmt.Sprintf("已服 %d 颗", r.EatenCount)
+		if maxCap > 0 {
+			badge = fmt.Sprintf("%d/%d 颗", r.EatenCount, maxCap)
+		}
+		detail := fmt.Sprintf("已服用 %d 颗 · 累计属性 +%d", r.EatenCount, rowAttr)
 		if r.NowMaxFuseLv > 0 {
 			detail += fmt.Sprintf(" · 融合上限 Lv.%d", r.NowMaxFuseLv)
 		}
 		items = append(items, web.CultivationItem{
 			Title:   name,
-			Badge:   fmt.Sprintf("已服 %d 颗", r.EatenCount),
+			Badge:   badge,
 			Detail:  detail,
 			Quality: qual,
 			Tone:    "ok",
@@ -894,7 +1032,7 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		Badge:   fmt.Sprintf("已服 %d 颗", totalEaten),
 		Summary: fmt.Sprintf("已服用 %d 种共 %d 颗丹药（累计属性 +%d），丹药融合加成 武力+%d / 绝技+%d / 法术+%d", eatenKinds, totalEaten, totalAttr, rec.FuseAddStrength, rec.FuseAddAgile, rec.FuseAddIntellect),
 		Metrics: []web.CultivationMetric{
-			{Label: "累计服用", Value: fmt.Sprintf("%d 颗 (%d 种)", totalEaten, eatenKinds), Tone: "ok"},
+			{Label: "累计服用", Value: fmt.Sprintf("%d 颗 (%d/%d 种)", totalEaten, eatenKinds, len(rec.Records)), Tone: "ok"},
 			{Label: "丹药属性加成", Value: fmt.Sprintf("+%d", totalAttr), Tone: "accent"},
 			{Label: "融合武/绝/法", Value: fmt.Sprintf("+%d / +%d / +%d", rec.FuseAddStrength, rec.FuseAddAgile, rec.FuseAddIntellect)},
 		},
@@ -998,10 +1136,18 @@ func (c *RoleDetailController) collectSpecialEffect(ctx context.Context, sess *c
 	}
 	var items []web.CultivationItem
 	var totalLv int32
+	branchNames := map[uint8]string{1: "武力特效", 2: "绝技特效", 3: "法术特效", 4: "先攻/综合特效"}
 	for _, e := range info.Infos {
 		totalLv += int32(e.Level)
+		if e.Level <= 0 {
+			continue
+		}
+		bName := branchNames[e.Type]
+		if bName == "" {
+			bName = fmt.Sprintf("特效分支 #%d", e.Type)
+		}
 		items = append(items, web.CultivationItem{
-			Title: fmt.Sprintf("特效分支 #%d", e.Type),
+			Title: bName,
 			Badge: fmt.Sprintf("Lv.%d", e.Level),
 			Tone:  "ok",
 		})
@@ -1073,18 +1219,30 @@ func (c *RoleDetailController) collectMainRoleFaXiang(ctx context.Context, sess 
 	case 2:
 		side = "魔相"
 	}
+	metrics := []web.CultivationMetric{
+		{Label: "当前侧向", Value: side, Tone: "accent"},
+	}
+	summaryParts := []string{"当前法相：" + side}
+	if foResp, foOK := c.callReadOnly(ctx, sess, protocol.BuildFaxiangExtraFoInfoPacket(), protocol.ActionIDFaxiangExtraFoInfo); foOK {
+		if fo, fErr := protocol.ParseFaxiangExtraFoInfo(foResp.Payload); fErr == nil && fo != nil {
+			metrics = append(metrics, web.CultivationMetric{Label: "造物佛手", Value: fmt.Sprintf("Lv.%d", fo.Level), Tone: "ok"})
+			summaryParts = append(summaryParts, fmt.Sprintf("造物佛手 Lv.%d", fo.Level))
+		}
+	}
+	if moResp, moOK := c.callReadOnly(ctx, sess, protocol.BuildFaxiangExtraMoInfoPacket(), protocol.ActionIDFaxiangExtraMoInfo); moOK {
+		if mo, mErr := protocol.ParseFaxiangExtraMoInfo(moResp.Payload); mErr == nil && mo != nil {
+			metrics = append(metrics, web.CultivationMetric{Label: "守护魔兽", Value: fmt.Sprintf("Lv.%d", mo.Level)})
+			summaryParts = append(summaryParts, fmt.Sprintf("守护魔兽 Lv.%d", mo.Level))
+		}
+	}
 	return web.CultivationModuleCard{
 		Key:     "main_faxiang",
 		Name:    "主角法相",
 		Group:   "main_exclusive",
 		Status:  "ok",
 		Badge:   side,
-		Summary: fmt.Sprintf("当前法相：%s · 佛侧加成 +%d / 魔侧加成 +%d", side, info.FoAttrAdd, info.MoAttrAdd),
-		Metrics: []web.CultivationMetric{
-			{Label: "当前侧向", Value: side, Tone: "accent"},
-			{Label: "佛相属性加成", Value: fmt.Sprintf("+%d", info.FoAttrAdd), Tone: "ok"},
-			{Label: "魔相属性加成", Value: fmt.Sprintf("+%d", info.MoAttrAdd)},
-		},
+		Summary: strings.Join(summaryParts, " · "),
+		Metrics: metrics,
 	}
 }
 
@@ -1201,10 +1359,14 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 					break
 				}
 				name, qual := c.dragonBallMeta(b.ItemID)
+				detail := fmt.Sprintf("经验 %s", formatCompactNumber(int64(b.Exp)))
+				if b.Grade > 0 {
+					detail = fmt.Sprintf("升阶 %d · %s", b.Grade, detail)
+				}
 				items = append(items, web.CultivationItem{
 					Title:   name,
 					Badge:   fmt.Sprintf("Lv.%d", b.Level),
-					Detail:  fmt.Sprintf("品阶 %d · 经验 %d", b.Grade, b.Exp),
+					Detail:  detail,
 					Quality: qual,
 				})
 			}
@@ -1225,7 +1387,7 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 	}
 }
 
-func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *client.RoleSession, mainPlayerRoleID int32, mainCharName string) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
 	if !ok {
 		return notOpenCard("magic_weapon", "法宝与灵宝", "team", "273/0 法宝面板未开放")
@@ -1239,13 +1401,34 @@ func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *cli
 		if idx >= 10 {
 			break
 		}
-		name, qual := c.itemName(rw.WeaponID)
+		var names []string
+		for _, wid := range rw.WeaponIDs {
+			nm := protocol.MagicWeaponNames[wid]
+			if nm == "" {
+				nm = fmt.Sprintf("法宝 #%d", wid)
+			}
+			names = append(names, nm)
+		}
+		wName := strings.Join(names, " / ")
+		if wName == "" {
+			wName = "御宝槽位"
+		}
+		owner := c.roleTypeName(rw.RoleID)
+		if mainPlayerRoleID > 0 && rw.PlayerRoleID == mainPlayerRoleID && mainCharName != "" {
+			owner = mainCharName + "（主角）"
+		} else if owner == "" {
+			owner = fmt.Sprintf("角色 #%d", rw.PlayerRoleID)
+		}
+		detail := fmt.Sprintf("佩戴：%s · 装配 %d 件法宝", owner, len(names))
+		if rw.StoneLevel > 0 {
+			detail += fmt.Sprintf(" · 灵石 Lv.%d", rw.StoneLevel)
+		}
 		items = append(items, web.CultivationItem{
-			Title:    name,
-			Subtitle: fmt.Sprintf("角色 #%d", rw.PlayerRoleID),
-			Badge:    fmt.Sprintf("Lv.%d", rw.WeaponLevel),
-			Detail:   fmt.Sprintf("御宝数 %d", rw.YuBaoCount),
-			Quality:  qual,
+			Title:    wName,
+			Subtitle: owner,
+			Badge:    fmt.Sprintf("御宝 Lv.%d", rw.MagicLevel),
+			Detail:   detail,
+			Quality:  5,
 		})
 	}
 	return web.CultivationModuleCard{
@@ -1280,10 +1463,18 @@ func (c *RoleDetailController) collectMounts(ctx context.Context, sess *client.R
 			break
 		}
 		name, qual := c.itemName(m.MountID)
+		badge := "永久"
+		if m.BuffTime > 0 {
+			badge = "限时"
+		}
+		detail := ""
+		if len(m.CanChangeIDs) > 0 {
+			detail = fmt.Sprintf("可幻化 %d 种外观", len(m.CanChangeIDs))
+		}
 		items = append(items, web.CultivationItem{
 			Title:   name,
-			Badge:   fmt.Sprintf("幻化 %d", len(m.CanChangeIDs)),
-			Detail:  fmt.Sprintf("坐骑 ID %d", m.MountID),
+			Badge:   badge,
+			Detail:  detail,
 			Quality: qual,
 		})
 	}
@@ -1311,14 +1502,25 @@ func (c *RoleDetailController) collectResearchAndMagicArray(ctx context.Context,
 		if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildResearchAddListPacket(playerID), protocol.ActionIDResearchAddList); ok {
 			if list, err := protocol.ParseResearchAddListResponse(resp.Payload); err == nil && len(list) > 0 {
 				anyOK = true
-				metrics = append(metrics, web.CultivationMetric{Label: "奇术加成条目", Value: fmt.Sprintf("%d 项", len(list)), Tone: "ok"})
-				summaryParts = append(summaryParts, fmt.Sprintf("奇术 %d 项生效", len(list)))
-				for idx, r := range list {
-					if idx >= 10 {
+				var active []protocol.ResearchAddEntry
+				for _, r := range list {
+					if r.AddValue > 0 {
+						active = append(active, r)
+					}
+				}
+				sort.Slice(active, func(i, j int) bool { return active[i].AddValue > active[j].AddValue })
+				metrics = append(metrics, web.CultivationMetric{Label: "奇术加成条目", Value: fmt.Sprintf("%d / %d 项生效", len(active), len(list)), Tone: "ok"})
+				summaryParts = append(summaryParts, fmt.Sprintf("奇术 %d 项生效", len(active)))
+				for idx, r := range active {
+					if idx >= 12 {
 						break
 					}
+					rName := protocol.ResearchNames[r.ResearchID]
+					if rName == "" {
+						rName = fmt.Sprintf("奇术 #%d", r.ResearchID)
+					}
 					items = append(items, web.CultivationItem{
-						Title: fmt.Sprintf("奇术 #%d", r.ResearchID),
+						Title: rName,
 						Badge: fmt.Sprintf("+%d", r.AddValue),
 						Tone:  "ok",
 					})
@@ -1393,8 +1595,12 @@ func (c *RoleDetailController) collectGongfa(ctx context.Context, sess *client.R
 		activeCnt++
 		totalLv += g.Level
 		if len(items) < 12 {
+			gName := protocol.GongFaNames[g.ID]
+			if gName == "" {
+				gName = fmt.Sprintf("功法 #%d", g.ID)
+			}
 			items = append(items, web.CultivationItem{
-				Title: fmt.Sprintf("功法 #%d", g.ID),
+				Title: gName,
 				Badge: fmt.Sprintf("%d 阶 Lv.%d", g.Grade, g.Level),
 				Tone:  "ok",
 			})
@@ -1433,9 +1639,9 @@ func (c *RoleDetailController) collectEudemonsAndGems(ctx context.Context, sess 
 			}
 			metrics = append(metrics,
 				web.CultivationMetric{Label: "幻兽经脉", Value: fmt.Sprintf("%d / %d 条激活", activeMeridians, len(ep.Meridians)), Tone: "accent"},
-				web.CultivationMetric{Label: "宝石最高阶", Value: fmt.Sprintf("%d 阶", ep.StoneMaxLevel), Tone: "ok"},
+				web.CultivationMetric{Label: "镶嵌宝石总阶", Value: fmt.Sprintf("%d 阶", ep.StoneMaxLevel), Tone: "ok"},
 			)
-			summaryParts = append(summaryParts, fmt.Sprintf("经脉 %d/%d 激活 · 最高 %d 阶宝石", activeMeridians, len(ep.Meridians), ep.StoneMaxLevel))
+			summaryParts = append(summaryParts, fmt.Sprintf("经脉 %d/%d 激活 · 镶嵌总阶 %d", activeMeridians, len(ep.Meridians), ep.StoneMaxLevel))
 		}
 	}
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPhantomGemBagPanelPacket(), protocol.ActionIDPhantomGemBagPanel); ok {
@@ -1492,11 +1698,18 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 	if err != nil {
 		return notOpenCard("soul_abyss", "灵结之渊", "team", "灵结之渊解析失败")
 	}
+	sort.Slice(p.Souls, func(i, j int) bool { return p.Souls[i].SoulType < p.Souls[j].SoulType })
 	var items []web.CultivationItem
 	for _, s := range p.Souls {
 		var boundNames []string
 		for _, r := range s.Roles {
-			boundNames = append(boundNames, c.roleTypeName(r.RoleID))
+			if r.RoleID <= 0 {
+				continue
+			}
+			nm := c.roleTypeName(r.RoleID)
+			if nm != "" {
+				boundNames = append(boundNames, nm)
+			}
 		}
 		detail := "未绑定伙伴"
 		if len(boundNames) > 0 {
@@ -1505,11 +1718,19 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 		if s.SoulSkillID > 0 {
 			detail += fmt.Sprintf(" · 技能 #%d", s.SoulSkillID)
 		}
+		sName := protocol.SoulAbyssTypeNames[s.SoulType]
+		if sName == "" {
+			sName = fmt.Sprintf("灵契 #%d", s.SoulType)
+		}
+		tone := "accent"
+		if len(boundNames) == 0 && s.SoulLevel == 0 {
+			tone = "muted"
+		}
 		items = append(items, web.CultivationItem{
-			Title:  fmt.Sprintf("灵契 #%d", s.SoulType),
+			Title:  sName,
 			Badge:  fmt.Sprintf("Lv.%d", s.SoulLevel),
 			Detail: detail,
-			Tone:   "accent",
+			Tone:   tone,
 		})
 	}
 	return web.CultivationModuleCard{

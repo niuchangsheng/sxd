@@ -141,20 +141,13 @@ function toneStyle(tone?: string): Record<string, string> {
 }
 
 function qualityAccent(q?: number): string {
-  switch (q) {
-    case 2:
-      return '#10B981' // 绿
-    case 3:
-      return '#3B82F6' // 蓝
-    case 4:
-      return '#A855F7' // 紫
-    case 5:
-      return '#F59E0B' // 橙/金
-    case 6:
-      return '#EF4444' // 红
-    default:
-      return 'var(--border-strong)'
-  }
+  if (!q || q <= 1) return 'var(--border-strong)'
+  if (q === 2) return '#10B981' // 绿
+  if (q === 3) return '#3B82F6' // 蓝
+  if (q === 4) return '#A855F7' // 紫
+  if (q === 5) return '#F59E0B' // 橙/金
+  if (q >= 6 && q <= 8) return '#EF4444' // 红 / 天命
+  return '#EC4899' // 天道 / 极品
 }
 
 function deployLabel(state: string, isMain: boolean): string {

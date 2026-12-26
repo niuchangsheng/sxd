@@ -240,35 +240,45 @@ func ParseRoleElixirRecordResponse(payload []byte) (*RoleElixirRecord, error) {
 
 // ---- 3. 封灵灵件 (34/4) ----
 
-type SealSoulEquipItem struct {
-	PlayerItemID int32
-	ItemID       int32
-	SoulCount    int
-	SoulIDs      []int32
+type SealSoulAttr struct {
+	AttrID int32
+	Value  int32
+}
+
+type SealSoulEntry struct {
+	PlayerSoulID int32
+	SoulID       int32
+	PackLocation int32
+	Addition     int16
+	Attrs        []SealSoulAttr
 }
 
 type RoleSealSoulInfo struct {
-	PlayerRoleID int32
-	EquipCount   int
-	Items        []SealSoulEquipItem
+	PlayerItemID int32
+	ItemID       int32
+	ItemLv       int32
+	Souls        []SealSoulEntry
 }
 
-func BuildRoleSealSoulPacket(playerRoleID int32) *Packet {
+func BuildRoleSealSoulPacket(playerItemID int32) *Packet {
 	w := NewWriter()
-	w.WriteInt32(playerRoleID)
+	w.WriteInt32(playerItemID)
 	return NewPacketWithAutoPrevAct(ActionIDRoleSealSoulList, w.Bytes())
 }
 
-// ParseRoleSealSoulResponse 解析 34/4:
-// [Int, Int, Int, [[Byte, Byte]], [[Int*15, Short, Int*9, Short, Int]], UByte, Int, Int]
+// ParseRoleSealSoulResponse 解析 34/4 (SealSoulController.itemInfo + renderSoul):
+// [Int playerItemId, Int itemId, Int itemLv, [[Byte, Byte]], [[Int*15, Short addition, Int*9, Short max_addition, Int need_score]], UByte, Int, Int]
 func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 	r := NewReader(DecompressPayloadIfNeeded(payload))
 	info := &RoleSealSoulInfo{}
 	var err error
-	if info.PlayerRoleID, err = r.ReadInt32(); err != nil {
+	if info.PlayerItemID, err = r.ReadInt32(); err != nil {
 		return nil, err
 	}
-	if err := skipInt32s(r, 2); err != nil {
+	if info.ItemID, err = r.ReadInt32(); err != nil {
+		return nil, err
+	}
+	if info.ItemLv, err = r.ReadInt32(); err != nil {
 		return nil, err
 	}
 	c1, err := r.ReadUint16()
@@ -287,13 +297,13 @@ func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	info.EquipCount = int(c2)
 	for i := 0; i < int(c2); i++ {
 		head, err := readInt32s(r, 15)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadInt16(); err != nil {
+		add, err := r.ReadInt16()
+		if err != nil {
 			return nil, err
 		}
 		mid, err := readInt32s(r, 9)
@@ -306,18 +316,24 @@ func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 		if _, err := r.ReadInt32(); err != nil {
 			return nil, err
 		}
-		var sids []int32
-		// 常见槽位中 head[2]/head[5]/head[8] 或 mid 中承载非零灵件 ID
-		for _, cand := range []int32{head[2], head[3], head[4], mid[0], mid[1], mid[2]} {
-			if cand > 0 && cand < 10000 {
-				sids = append(sids, cand)
+		if head[1] <= 0 {
+			continue
+		}
+		var attrs []SealSoulAttr
+		for _, pair := range [][2]int32{
+			{head[2], head[3]}, {head[4], head[5]}, {head[6], head[7]},
+			{mid[0], mid[1]}, {mid[2], mid[3]}, {mid[4], mid[5]},
+		} {
+			if pair[0] > 0 && pair[1] > 0 {
+				attrs = append(attrs, SealSoulAttr{AttrID: pair[0], Value: pair[1]})
 			}
 		}
-		info.Items = append(info.Items, SealSoulEquipItem{
-			PlayerItemID: head[0],
-			ItemID:       head[1],
-			SoulCount:    len(sids),
-			SoulIDs:      sids,
+		info.Souls = append(info.Souls, SealSoulEntry{
+			PlayerSoulID: head[0],
+			SoulID:       head[1],
+			PackLocation: head[8],
+			Addition:     add,
+			Attrs:        attrs,
 		})
 	}
 	return info, nil
@@ -424,13 +440,15 @@ func ParseOrangeEquipListResponse(payload []byte) (*OrangeEquipPanel, error) {
 
 // ---- 5. 五行之灵 (168/1, 168/14) & 五行盘 (532/0) ----
 
+// FiveElementEquipSlot 对齐 FiveElementsController.getRoleEquipList:
+// [Int player_equip_id, Int equip_id, Byte grid_id, Int player_role_id, Int player_stone_id, Short count]。
 type FiveElementEquipSlot struct {
-	ID     int32
-	ItemID int32
-	Pos    uint8
-	Level  int32
-	Exp    int32
-	Extra  int16
+	ID            int32
+	ItemID        int32
+	Pos           uint8
+	PlayerRoleID  int32
+	PlayerStoneID int32
+	Count         int16
 }
 
 type FiveElementProp struct {
@@ -472,13 +490,13 @@ func ParseRoleFiveElementsResponse(payload []byte) (*RoleFiveElementsInfo, error
 		if s.Pos, err = r.ReadUint8(); err != nil {
 			return nil, err
 		}
-		if s.Level, err = r.ReadInt32(); err != nil {
+		if s.PlayerRoleID, err = r.ReadInt32(); err != nil {
 			return nil, err
 		}
-		if s.Exp, err = r.ReadInt32(); err != nil {
+		if s.PlayerStoneID, err = r.ReadInt32(); err != nil {
 			return nil, err
 		}
-		if s.Extra, err = r.ReadInt16(); err != nil {
+		if s.Count, err = r.ReadInt16(); err != nil {
 			return nil, err
 		}
 		info.Equips = append(info.Equips, s)
@@ -919,9 +937,9 @@ func ParseRoleAwakePartnersResponse(payload []byte) ([]RoleAwakePartnerEntry, er
 }
 
 type SigilStuntEntry struct {
-	StuntID    uint8
-	IsActivate uint8
-	Level      uint8
+	StuntID     uint8
+	IsActivate  uint8 // 0=YES(已激活), 1=NO(未激活) (Mod_Sigil_Base.YES=0, NO=1)
+	IsActivated bool
 }
 
 type PlayerSigilInfo struct {
@@ -933,6 +951,9 @@ func BuildPlayerSigilInfoPacket() *Packet {
 	return NewPacketWithAutoPrevAct(ActionIDPlayerSigilInfo, nil)
 }
 
+// ParsePlayerSigilInfoResponse 解析 72/0:
+// [Byte cur_stunt_id, [[Byte stunt_id, [[Int item_id, Int have_number]], UByte is_activate]]]
+// 注意 Mod_Sigil_Base.YES=0, NO=1。
 func ParsePlayerSigilInfoResponse(payload []byte) (*PlayerSigilInfo, error) {
 	r := NewReader(DecompressPayloadIfNeeded(payload))
 	info := &PlayerSigilInfo{}
@@ -949,9 +970,6 @@ func ParsePlayerSigilInfoResponse(payload []byte) (*PlayerSigilInfo, error) {
 		if s.StuntID, err = r.ReadUint8(); err != nil {
 			return nil, err
 		}
-		if s.IsActivate, err = r.ReadUint8(); err != nil {
-			return nil, err
-		}
 		mc, err := r.ReadUint16()
 		if err != nil {
 			return nil, err
@@ -959,9 +977,10 @@ func ParsePlayerSigilInfoResponse(payload []byte) (*PlayerSigilInfo, error) {
 		if err := skipInt32s(r, int(mc)*2); err != nil {
 			return nil, err
 		}
-		if s.Level, err = r.ReadUint8(); err != nil {
+		if s.IsActivate, err = r.ReadUint8(); err != nil {
 			return nil, err
 		}
+		s.IsActivated = s.IsActivate == 0
 		info.Stunts = append(info.Stunts, s)
 	}
 	return info, nil
@@ -1094,9 +1113,10 @@ func ParseSpecialEffectInfoResponse(payload []byte) (*SpecialEffectInfo, error) 
 type ArmorRefineInfo struct {
 	Level              uint8
 	SkillCount         int
-	RoleLevels         map[int32]uint8
+	RoleLevels         map[int32]uint8 // keyed by game role_id (not player_role_id)
 	RefineStoneNum     int32
 	NeedRefineStoneNum int32
+	ActiveStageCount   int
 }
 
 func BuildArmorRefineInfoPacket() *Packet {
@@ -1142,6 +1162,21 @@ func ParseArmorRefineInfoResponse(payload []byte) (*ArmorRefineInfo, error) {
 	}
 	if info.NeedRefineStoneNum, err = r.ReadInt32(); err != nil {
 		return nil, err
+	}
+	// 可选 6th field: armor_refine_stage_list [[Int stage_id, UByte is_act]]
+	if sc2, err := r.ReadUint16(); err == nil {
+		for i := 0; i < int(sc2); i++ {
+			if _, err := r.ReadInt32(); err != nil {
+				break
+			}
+			isAct, err := r.ReadUint8()
+			if err != nil {
+				break
+			}
+			if isAct > 0 {
+				info.ActiveStageCount++
+			}
+		}
 	}
 	return info, nil
 }
@@ -1235,4 +1270,148 @@ func ParseMainRoleRebirthPanelResponse(payload []byte) (*MainRoleRebirthPanel, e
 	}
 	p.CanBreak = cb > 0
 	return p, nil
+}
+
+
+// BloodlineFullEntry 描述 116/0 单条血脉完整字段（含佩戴角色 PlayerRoleID 与四圣兽/二段血魄）。
+type BloodlineFullEntry struct {
+	PlayerBloodlineID int32
+	Level             int32
+	Exp               int32
+	Potential         int32
+	EquipPlayerRoleID int32
+	QingLongPoint     int32
+	BaiHuPoint        int32
+	ZhuQuePoint       int32
+	XuanWuPoint       int32
+	Rank              int32
+	MainRoleLevel     int32
+	TwoStageLv        int32
+}
+
+type BloodlineFullPanel struct {
+	Entries []BloodlineFullEntry
+	RoleIDs map[int32]int32 // player_role_id -> role_id
+}
+
+func ParseBloodlinePanelFull(payload []byte) (*BloodlineFullPanel, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	if _, err := r.ReadUint8(); err != nil { // isWakeUp
+		return nil, err
+	}
+	roleCount, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	roleIDs := make(map[int32]int32, roleCount)
+	for i := 0; i < int(roleCount); i++ {
+		rv, err := readInt32s(r, 3) // player_role_id, role_id, level
+		if err != nil {
+			return nil, err
+		}
+		roleIDs[rv[0]] = rv[1]
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadInt16(); err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+	}
+	if err := skipInt32s(r, 2); err != nil { // min, cream
+		return nil, err
+	}
+	bloodCount, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	panel := &BloodlineFullPanel{
+		Entries: make([]BloodlineFullEntry, 0, bloodCount),
+		RoleIDs: roleIDs,
+	}
+	for i := 0; i < int(bloodCount); i++ {
+		id, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		lv, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		v1, err := readInt32s(r, 5) // exp, potential, equip_role, qingLongPoint, qingLongRate
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		bh, err := readInt32s(r, 2)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		zq, err := readInt32s(r, 2)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		xw, err := readInt32s(r, 2)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil {
+			return nil, err
+		}
+		rank, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadBytes(3); err != nil { // isActivity, isLevelActivity, hasLimit
+			return nil, err
+		}
+		// tail: 4*(Int rate2 + UByte lock2), Int mainRoleLv, Int twoStageLv, Int twoStageSkill, UByte thirdLater
+		for j := 0; j < 4; j++ {
+			if _, err := r.ReadInt32(); err != nil {
+				return nil, err
+			}
+			if _, err := r.ReadUint8(); err != nil {
+				return nil, err
+			}
+		}
+		mainLv, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		twoLv, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := r.ReadInt32(); err != nil { // twoStageSkill
+			return nil, err
+		}
+		if _, err := r.ReadUint8(); err != nil { // thirdLater
+			return nil, err
+		}
+		panel.Entries = append(panel.Entries, BloodlineFullEntry{
+			PlayerBloodlineID: id,
+			Level:             int32(lv),
+			Exp:               v1[0],
+			Potential:         v1[1],
+			EquipPlayerRoleID: v1[2],
+			QingLongPoint:     v1[3],
+			BaiHuPoint:        bh[0],
+			ZhuQuePoint:       zq[0],
+			XuanWuPoint:       xw[0],
+			Rank:              rank,
+			MainRoleLevel:     mainLv,
+			TwoStageLv:        twoLv,
+		})
+	}
+	return panel, nil
 }

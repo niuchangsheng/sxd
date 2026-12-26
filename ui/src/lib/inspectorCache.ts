@@ -178,11 +178,11 @@ export function formatShortTimestamp(epochMs: number): string {
 
 function cultivationKey(nodeId: string, roleId: string, playerRoleId: number): string {
   const prid = playerRoleId > 0 ? String(playerRoleId) : 'main'
-  return `${CACHE_PREFIX}cultivation:${nodeId}:${roleId}:${prid}`
+  return `${CACHE_PREFIX}cultivation.v3:${nodeId}:${roleId}:${prid}`
 }
 
 function teamSystemsKey(nodeId: string, roleId: string): string {
-  return `${CACHE_PREFIX}team_systems:${nodeId}:${roleId}`
+  return `${CACHE_PREFIX}team_systems.v3:${nodeId}:${roleId}`
 }
 
 export function readCachedRoleCultivation(
