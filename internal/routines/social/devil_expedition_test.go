@@ -725,3 +725,311 @@ func TestDevilExpeditionRoutine_ItemNumDropReconnectsAndRetries(t *testing.T) {
 		t.Fatalf("重建后应发出一次 start, got %d", startCalls.Load())
 	}
 }
+
+
+// TestDevilSelectMissionOrder_AntiWasteDeficit 验证防浪费智能选关顺序：
+// 剩余缺口 < 5 的小尾巴（如 17/20 差 3 个）自动延后至大缺口伙伴之后；
+// 仅剩小尾巴时仍会正常返回以收尾。
+func TestDevilSelectMissionOrder_AntiWasteDeficit(t *testing.T) {
+	// 复现 2026-12-26 s0-tongchen 真实面板：阴阳石 17/20(缺3)、隐仙石 12/20(缺8)、魔神 18/60(缺42)。
+	panel := &protocol.DevilMatchPanel{
+		WeekStone:     17,
+		WeekStoneMax:  20,
+		WeekStone2:    12,
+		WeekStone2Max: 20,
+		Souls: []protocol.DevilSoul{
+			{RoleID: 486, WeekSoul: 6, WeekMaxSoul: 20},
+			{RoleID: 487, WeekSoul: 6, WeekMaxSoul: 20},
+			{RoleID: 488, WeekSoul: 6, WeekMaxSoul: 20},
+		},
+	}
+	got := devilSelectMissionOrder(panel)
+	want := []uint8{
+		protocol.DevilMissionMonsterGod,
+		protocol.DevilMissionHermit,
+		protocol.DevilMissionYinYang,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("order len=%d want=%d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order[%d]=%d want=%d (full=%v)", i, got[i], want[i], got)
+		}
+	}
+
+	// 仅剩小尾巴时仍返回该伙伴完成周上限收尾。
+	tailOnly := &protocol.DevilMatchPanel{
+		WeekStone:     18,
+		WeekStoneMax:  20,
+		WeekStone2:    20,
+		WeekStone2Max: 20,
+		Souls: []protocol.DevilSoul{
+			{RoleID: 486, WeekSoul: 20, WeekMaxSoul: 20},
+		},
+	}
+	gotTail := devilSelectMissionOrder(tailOnly)
+	if len(gotTail) != 1 || gotTail[0] != protocol.DevilMissionYinYang {
+		t.Fatalf("tailOnly order=%v want=[YinYang]", gotTail)
+	}
+}
+
+// TestDevilExpeditionRoutine_PostFightRefreshErrorContinues 验证单次战后刷新异常
+// 不会立刻 break 丢弃剩余场次（修复 2026-12-25 00:07:33 线上只打 3 场误退问题）。
+func TestDevilExpeditionRoutine_PostFightRefreshErrorContinues(t *testing.T) {
+	var fightCalls, dataCalls atomic.Int32
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := devilPanel(0, 20, []protocol.DevilSoul{{RoleID: 486, WeekSoul: 20, WeekMaxSoul: 20}})
+			panel.TumoLingNum = 30
+			panel.FastTimes = 2
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			w := protocol.NewWriter().WriteInt32(6).WriteInt32(144).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilEnterTown:
+			w := protocol.NewWriter().WriteUint8(protocol.DevilResultSuccess).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDDevilGetPlayers:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, protocol.NewWriter().WriteUint16(0).Bytes()))
+		case protocol.ActionIDDevilGetMissionDataM6:
+			n := dataCalls.Add(1)
+			if n == 2 {
+				// 第一次战后刷新返回空残包，模拟单次刷新失败。
+				_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, nil))
+				return
+			}
+			week := int32(0)
+			if n >= 4 {
+				week = 20 // 第 3 场战后达周上限正常收尾
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionDataResultPacket(
+				protocol.DevilMissionYinYang, protocol.DevilResultSuccess,
+				[]int32{1},
+				[]protocol.DevilRefine{{Got: week, CurrentBout: 2, NeedBout: 2, Week: week, WeekMax: 20}}))
+		case protocol.ActionIDDevilFightMonsterM6:
+			fightCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilMoveTo:
+			// 无回包
+		case protocol.ActionIDDevilQuit, protocol.ActionIDDevilRejectBuyBox,
+			protocol.ActionIDDevilCloseMatchPanel, protocol.ActionIDDevilGetSkipWarInfo,
+			protocol.ActionIDDevilGetDeployInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		}
+	})
+	defer sess.Close()
+
+	if err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("devil expedition: %v", err)
+	}
+	if fightCalls.Load() != 3 {
+		t.Fatalf("单次刷新异常后应继续打满 3 场而非在第 1 场中断, got fights=%d", fightCalls.Load())
+	}
+}
+
+// TestDevilExpeditionRoutine_NormalPathZeroIngotFallback 验证 fast_times=0 且道缘充足时
+// 自动走 0 元宝普通替身通道（429/5 + 2×429/64 → M1 → M2 → M3 → M6 炼化），
+// 且严禁调用可能消耗元宝的 429/54 get_clue；通关补票后下一伙伴无缝切回 429/63 速通通道。
+func TestDevilExpeditionRoutine_NormalPathZeroIngotFallback(t *testing.T) {
+	var createCalls, startNormalCalls, fastSingleCalls atomic.Int32
+	var m1Fights, m2Doors, m3Fights, m6Fights, m7Fights atomic.Int32
+	var subPositions []int32
+	var nextTypes []uint8
+	var mu sync.Mutex
+	var panelRefreshed atomic.Bool
+
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		switch pkt.ActionID {
+		case protocol.ActionIDPlayerGetFunctions:
+			_ = protocol.WritePacket(conn, protocol.BuildPlayerFunctionsResultPacket(
+				[]int32{protocol.FunctionIDDevilExpedition}))
+		case protocol.ActionIDDevilActivityStatus:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilActivityOpen}))
+		case protocol.ActionIDDevilMatchPanel:
+			panel := protocol.DevilMatchPanel{
+				Result:        protocol.DevilResultSuccess,
+				IsComplete:    1, // 本周 Boss 已击杀，M3 通关后直通炼化
+				LevelSection:  6,
+				TumoLingNum:   100,
+				Souls:         []protocol.DevilSoul{{RoleID: 486, WeekSoul: 20, WeekMaxSoul: 20}},
+				WeekStone:     0,
+				WeekStoneMax:  20,
+				WeekStone2:    5,
+				WeekStone2Max: 20,
+				FastTimes:     0,
+			}
+			if panelRefreshed.Load() {
+				// 第一轮普通通关后获得速通券，下一轮（隐仙）自动走 0 道缘速通通道。
+				panel.WeekStone = 20
+				panel.FastTimes = 1
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMatchPanelResultPacket(panel))
+		case protocol.ActionIDDevilCreateTeam:
+			createCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilCallSubstitute:
+			pos := int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
+			mu.Lock()
+			subPositions = append(subPositions, pos)
+			mu.Unlock()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilStartExpedition:
+			startNormalCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			w := protocol.NewWriter().WriteInt32(1).WriteInt32(141).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilStartExpeditionSingle:
+			fastSingleCalls.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			w := protocol.NewWriter().WriteInt32(7).WriteInt32(145).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilEnterTown:
+			w := protocol.NewWriter().WriteUint8(protocol.DevilResultSuccess).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+		case protocol.ActionIDDevilGetPlayers:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, protocol.NewWriter().WriteUint16(0).Bytes()))
+		case protocol.ActionIDDevilGetMissionDataM1:
+			d := protocol.DevilMissionM1Data{
+				Result:     protocol.DevilResultSuccess,
+				TeamIDs:    []int32{1},
+				KillNum:    m1Fights.Load(),
+				MaxKillNum: 1,
+			}
+			if d.KillNum >= 1 {
+				d.Boxes = []protocol.DevilBox{{BoxID: 1, PlayerID: 0}}
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionM1ResultPacket(d))
+		case protocol.ActionIDDevilFightMonsterM1:
+			m1Fights.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilGetMissionDataM2:
+			area := int32(1)
+			var boxes []protocol.DevilBox
+			if m2Doors.Load() >= 1 {
+				area = 4
+				boxes = []protocol.DevilBox{{BoxID: 1, PlayerID: 0}}
+			}
+			d := protocol.DevilMissionM2Data{
+				Result:  protocol.DevilResultSuccess,
+				Members: []protocol.DevilMember{{PlayerID: 1, IsLeader: 1, MissionID: 2, AreaID: area}},
+				Areas: []protocol.DevilAreaM2{{
+					AreaID: 1,
+					Doors: []protocol.DevilDoorM2{
+						{DoorID: 101, IsReal: 0},
+						{DoorID: 102, IsReal: 1},
+					},
+				}},
+				Boxes: boxes,
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionM2ResultPacket(d))
+		case protocol.ActionIDDevilEnterDoorM2:
+			doorID := int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
+			if doorID != 102 {
+				t.Errorf("M2 应优先选择 is_real=1 的门 102, got %d", doorID)
+			}
+			m2Doors.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilGetMissionDataM3:
+			d := protocol.DevilMissionM3Data{
+				Result:       protocol.DevilResultSuccess,
+				TeamIDs:      []int32{1, 2},
+				Inscriptions: []protocol.DevilInscriptionM3{{TeamID: 2, IsHide: 0}},
+			}
+			if m3Fights.Load() >= 1 {
+				d.Boxes = []protocol.DevilBox{{BoxID: 1, PlayerID: 0}}
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionM3ResultPacket(d))
+		case protocol.ActionIDDevilFightMonsterM3:
+			teamID := int32(binary.BigEndian.Uint32(pkt.Payload[:4]))
+			if teamID != 2 {
+				t.Errorf("M3 应优先按符文序列挑战队伍 2, got %d", teamID)
+			}
+			m3Fights.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilEnterNextMission:
+			nt := pkt.Payload[0]
+			mu.Lock()
+			nextTypes = append(nextTypes, nt)
+			step := len(nextTypes)
+			mu.Unlock()
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+			var mid, tid int32
+			switch step {
+			case 1:
+				mid, tid = 2, 142
+			case 2:
+				mid, tid = 3, 143
+			default:
+				mid, tid = 6, 144
+			}
+			w := protocol.NewWriter().WriteInt32(mid).WriteInt32(tid).WriteInt32(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDDevilNotifyEnterMission, w.Bytes()))
+		case protocol.ActionIDDevilGetMissionDataM6:
+			week := int32(0)
+			if m6Fights.Load() >= 1 {
+				week = 20
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionDataResultPacket(
+				protocol.DevilMissionYinYang, protocol.DevilResultSuccess,
+				[]int32{1}, []protocol.DevilRefine{{Got: week, Week: week, WeekMax: 20}}))
+		case protocol.ActionIDDevilFightMonsterM6:
+			m6Fights.Add(1)
+			panelRefreshed.Store(true)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case protocol.ActionIDDevilGetMissionDataM7:
+			week := int32(5)
+			if m7Fights.Load() >= 1 {
+				week = 20
+			}
+			_ = protocol.WritePacket(conn, protocol.BuildDevilMissionDataResultPacket(
+				protocol.DevilMissionHermit, protocol.DevilResultSuccess,
+				[]int32{1}, []protocol.DevilRefine{{Got: week, Week: week, WeekMax: 20}}))
+		case protocol.ActionIDDevilFightMonsterM7:
+			m7Fights.Add(1)
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		case 0x01AD0036: // get_clue (429/54) - 严禁调用（可能耗元宝）
+			t.Errorf("严禁调用可能消耗元宝的 get_clue (429/54)")
+		case protocol.ActionIDDevilMoveTo:
+			// 无回包
+		case protocol.ActionIDDevilGetBoxM1, protocol.ActionIDDevilGetBoxM2, protocol.ActionIDDevilGetBoxM3,
+			protocol.ActionIDDevilQuit, protocol.ActionIDDevilRejectBuyBox,
+			protocol.ActionIDDevilCloseMatchPanel, protocol.ActionIDDevilGetSkipWarInfo,
+			protocol.ActionIDDevilGetDeployInfo:
+			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.DevilResultSuccess}))
+		}
+	})
+	defer sess.Close()
+
+	// 道缘 >= 400 允许启动普通替身通道
+	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.DaoYuan = 1200 })
+
+	if err := NewDevilExpeditionRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("devil expedition normal fallback: %v", err)
+	}
+	if createCalls.Load() != 1 || startNormalCalls.Load() != 1 {
+		t.Fatalf("应走一次普通建房出征: create=%d start=%d", createCalls.Load(), startNormalCalls.Load())
+	}
+	if len(subPositions) != 2 || subPositions[0] != 2 || subPositions[1] != 3 {
+		t.Fatalf("应依次召唤 pos=2,3 替身, got %v", subPositions)
+	}
+	if m1Fights.Load() != 1 || m2Doors.Load() != 1 || m3Fights.Load() != 1 || m6Fights.Load() != 1 {
+		t.Fatalf("普通链路各关执行不全: m1=%d m2=%d m3=%d m6=%d",
+			m1Fights.Load(), m2Doors.Load(), m3Fights.Load(), m6Fights.Load())
+	}
+	if len(nextTypes) != 3 || nextTypes[0] != protocol.DevilMissionNext ||
+		nextTypes[1] != protocol.DevilMissionNext || nextTypes[2] != protocol.DevilMissionYinYang {
+		t.Fatalf("传送门参数不符: %v", nextTypes)
+	}
+	if fastSingleCalls.Load() != 1 || m7Fights.Load() != 1 {
+		t.Fatalf("第一轮补票后隐仙应无缝切回 429/63 速通通道: fast=%d m7=%d",
+			fastSingleCalls.Load(), m7Fights.Load())
+	}
+}
