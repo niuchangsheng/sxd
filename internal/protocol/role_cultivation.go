@@ -33,6 +33,7 @@ const (
 	ActionIDRoleEquipList        uint32 = 0x00020034 // 2/52
 	ActionIDRoleElixirRecord     uint32 = 0x0002001E // 2/30
 	ActionIDRoleSealSoulList     uint32 = 0x00220004 // 34/4
+	ActionIDSealSoulResonanceInfo uint32 = 0x0022001E // 34/30
 	ActionIDOrangeEquipList      uint32 = 0x00900000 // 144/0
 	ActionIDRoleFiveElements     uint32 = 0x00A80001 // 168/1
 	ActionIDFiveElementsDetail   uint32 = 0x00A8000E // 168/14
@@ -249,15 +250,47 @@ type SealSoulEntry struct {
 	PlayerSoulID int32
 	SoulID       int32
 	PackLocation int32
+	OpenKey      int32
 	Addition     int16
+	MaxAddition  int16
 	Attrs        []SealSoulAttr
 }
 
 type RoleSealSoulInfo struct {
-	PlayerItemID int32
-	ItemID       int32
-	ItemLv       int32
-	Souls        []SealSoulEntry
+	PlayerItemID   int32
+	ItemID         int32
+	ItemLv         int32
+	ResonanceValue int32
+	Souls          []SealSoulEntry
+}
+
+type SealSoulResonanceInfo struct {
+	LingShiNum     int32
+	HighLingShiNum int32
+	LingJingNum    int32
+	UpgradeLevel   int32
+	TopLevel       int32
+}
+
+func BuildSealSoulResonanceInfoPacket(playerItemID int32) *Packet {
+	w := NewWriter()
+	w.WriteInt32(playerItemID)
+	return NewPacketWithAutoPrevAct(ActionIDSealSoulResonanceInfo, w.Bytes())
+}
+
+func ParseSealSoulResonanceInfoResponse(payload []byte) (*SealSoulResonanceInfo, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	v, err := readInt32s(r, 5)
+	if err != nil {
+		return nil, err
+	}
+	return &SealSoulResonanceInfo{
+		LingShiNum:     v[0],
+		HighLingShiNum: v[1],
+		LingJingNum:    v[2],
+		UpgradeLevel:   v[3],
+		TopLevel:       v[4],
+	}, nil
 }
 
 func BuildRoleSealSoulPacket(playerItemID int32) *Packet {
@@ -310,10 +343,11 @@ func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadInt16(); err != nil {
+		maxAdd, err := r.ReadInt16()
+		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadInt32(); err != nil {
+		if _, err := r.ReadInt32(); err != nil { // need_score
 			return nil, err
 		}
 		if head[1] <= 0 {
@@ -332,9 +366,18 @@ func ParseRoleSealSoulResponse(payload []byte) (*RoleSealSoulInfo, error) {
 			PlayerSoulID: head[0],
 			SoulID:       head[1],
 			PackLocation: head[8],
+			OpenKey:      head[9],
 			Addition:     add,
+			MaxAddition:  maxAdd,
 			Attrs:        attrs,
 		})
+	}
+	if _, err := r.ReadUint8(); err == nil {
+		if _, err := r.ReadInt32(); err == nil {
+			if rv, err := r.ReadInt32(); err == nil {
+				info.ResonanceValue = rv
+			}
+		}
 	}
 	return info, nil
 }

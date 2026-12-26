@@ -547,7 +547,17 @@ watch(
                       {{ it.subtitle }}
                     </span>
                   </div>
-                  <p v-if="it.detail" class="mt-0.5 text-[11.5px] leading-snug break-words" style="color: var(--text-secondary)">
+                  <div v-if="it.attrs && it.attrs.length > 0" class="mt-1.5 flex flex-wrap gap-1.5">
+                    <span
+                      v-for="(attr, aIdx) in it.attrs"
+                      :key="`${m.key}-it-${idx}-a-${aIdx}`"
+                      class="font-mono-num text-[11px] px-2 py-0.5 rounded-md border"
+                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
+                    >
+                      {{ attr }}
+                    </span>
+                  </div>
+                  <p v-else-if="it.detail" class="mt-0.5 text-[11.5px] leading-snug break-words" style="color: var(--text-secondary)">
                     {{ it.detail }}
                   </p>
                 </div>

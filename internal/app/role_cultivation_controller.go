@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -171,8 +172,11 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	// 一、装备与器物 (equip): 常规装备+封灵、橙装、神兵/圣器+护甲淬炼、符印
 	// ═══════════════════════════════════════════════════════════════
 
-	// 1. 常规装备 (2/52) + 封灵灵件 (34/4)
-	modules = append(modules, c.collectEquipmentAndSealSoul(ctx, sess, targetPRID))
+	// 1. 常规装备 (2/52)
+	modules = append(modules, c.collectEquipment(ctx, sess, targetPRID))
+
+	// 1b. 封灵 (34/4 + 34/30) 独立卡片，逐颗展示每件灵件全部属性
+	modules = append(modules, c.collectSealSoul(ctx, sess, targetPRID))
 
 	// 2. 橙装 (144/0)
 	modules = append(modules, c.collectOrangeEquipment(ctx, sess, targetPRID))
@@ -294,24 +298,14 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 
 // ── 单角色各子系统采集实现 ────────────────────────────────────────────────
 
-func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
+func (c *RoleDetailController) collectEquipment(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildRoleEquipListPacket(playerRoleID), protocol.ActionIDRoleEquipList)
 	if !ok {
-		return notOpenCard("equipment", "常规装备与封灵", "equip", "2/52 装备列表暂无回包")
+		return notOpenCard("equipment", "常规装备", "equip", "2/52 装备列表暂无回包")
 	}
 	equips, err := protocol.ParseRoleEquipListResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("equipment", "常规装备与封灵", "equip", "装备数据解析失败")
-	}
-
-	// 34/4 (get_item_info_by_role_id) 返回该角色当前聚焦件的封灵灵件列表（准确解析 27 字段）
-	sealMap := make(map[int32][]protocol.SealSoulEntry)
-	totalSouls := 0
-	if sResp, sOK := c.callReadOnly(ctx, sess, protocol.BuildRoleSealSoulPacket(playerRoleID), protocol.ActionIDRoleSealSoulList); sOK {
-		if sInfo, sErr := protocol.ParseRoleSealSoulResponse(sResp.Payload); sErr == nil && sInfo != nil && len(sInfo.Souls) > 0 {
-			sealMap[sInfo.PlayerItemID] = sInfo.Souls
-			totalSouls = len(sInfo.Souls)
-		}
+		return notOpenCard("equipment", "常规装备", "equip", "装备数据解析失败")
 	}
 
 	sort.Slice(equips, func(i, j int) bool { return equips[i].GridID < equips[j].GridID })
@@ -354,15 +348,6 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 		if eq.OpenLightFirstAttack > 0 {
 			parts = append(parts, fmt.Sprintf("开光先攻 +%d", eq.OpenLightFirstAttack))
 		}
-		if souls, ok := sealMap[eq.PlayerItemID]; ok && len(souls) > 0 {
-			var snames []string
-			for _, s := range souls {
-				if len(snames) < 3 {
-					snames = append(snames, c.soulName(s.SoulID))
-				}
-			}
-			parts = append(parts, fmt.Sprintf("封灵(%d): %s", len(souls), strings.Join(snames, " / ")))
-		}
 		items = append(items, web.CultivationItem{
 			Title:    name,
 			Subtitle: equipSlotName(eq.GridID),
@@ -377,16 +362,173 @@ func (c *RoleDetailController) collectEquipmentAndSealSoul(ctx context.Context, 
 		{Label: "最高镀金", Value: maxGoldName},
 		{Label: "最高魔石", Value: fmt.Sprintf("%d 级", maxJewel)},
 	}
-	if totalSouls > 0 {
-		metrics = append(metrics, web.CultivationMetric{Label: "封灵灵件", Value: fmt.Sprintf("%d 颗", totalSouls)})
-	}
 	return web.CultivationModuleCard{
 		Key:     "equipment",
-		Name:    "常规装备与封灵",
+		Name:    "常规装备",
 		Group:   "equip",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 件在身", len(equips)),
 		Summary: fmt.Sprintf("已穿戴 %d 件装备，最高强化 +%d，镀金最高 %s，魔石最高 %d 级", len(equips), maxUp, maxGoldName, maxJewel),
+		Metrics: metrics,
+		Items:   items,
+	}
+}
+
+func formatSealSoulFloat(v float64) string {
+	s := fmt.Sprintf("%.1f", v)
+	s = strings.TrimSuffix(s, ".0")
+	return s
+}
+
+// formatSealSoulAttr 严格对齐 Main.swf SealSoulController.renderLocationList + SoulType.warValueChange。
+func formatSealSoulAttr(attrID, rawVal int32, addition int16) string {
+	warID := protocol.SealSoulAttrToWarAttr[attrID]
+	meta, ok := protocol.SealSoulWarAttrMeta[warID]
+	name := meta.Name
+	if !ok || name == "" {
+		if warID > 0 {
+			name = warAttrName(warID)
+		} else {
+			name = fmt.Sprintf("属性 #%d", attrID)
+		}
+	}
+	val := float64(rawVal) / 1000.0
+	var baseStr, extraStr string
+	switch meta.IsPercentage {
+	case 1:
+		baseInt := int(val * 10.0)
+		baseStr = fmt.Sprintf("+%d", baseInt)
+		if addition > 0 {
+			extra := int(math.Ceil(float64(baseInt) * float64(addition) / 100.0))
+			if extra > 0 {
+				extraStr = fmt.Sprintf("+%d", extra)
+			}
+		}
+	case 2:
+		baseStr = fmt.Sprintf("+%s%%", formatSealSoulFloat(val))
+		if addition > 0 {
+			addBase := int(val * 10.0)
+			extra := int(math.Ceil(float64(addBase) * float64(addition) / 100.0))
+			if extra > 0 {
+				extraStr = fmt.Sprintf("+%s%%", formatSealSoulFloat(float64(extra)/10.0))
+			}
+		}
+	default:
+		baseInt := int(val)
+		baseStr = fmt.Sprintf("+%d", baseInt)
+		if addition > 0 {
+			extra := int(math.Ceil(float64(baseInt) * float64(addition) / 100.0))
+			if extra > 0 {
+				extraStr = fmt.Sprintf("+%d", extra)
+			}
+		}
+	}
+	if extraStr != "" {
+		return fmt.Sprintf("%s %s (%s)", name, baseStr, extraStr)
+	}
+	return fmt.Sprintf("%s %s", name, baseStr)
+}
+
+func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
+	sResp, sOK := c.callReadOnly(ctx, sess, protocol.BuildRoleSealSoulPacket(playerRoleID), protocol.ActionIDRoleSealSoulList)
+	if !sOK {
+		return notOpenCard("seal_soul", "封灵", "equip", "34/4 封灵面板未开放或无回包")
+	}
+	sInfo, err := protocol.ParseRoleSealSoulResponse(sResp.Payload)
+	if err != nil || sInfo == nil {
+		return notOpenCard("seal_soul", "封灵", "equip", "封灵数据解析失败")
+	}
+	if sInfo.PlayerItemID <= 0 && len(sInfo.Souls) == 0 {
+		return notOpenCard("seal_soul", "封灵", "equip", "当前角色尚未镶嵌封灵灵件")
+	}
+
+	carrierName := "当前灵器"
+	if sInfo.ItemID > 0 {
+		carrierName, _ = c.itemName(sInfo.ItemID)
+	}
+
+	// 可选只读查询 34/30 共鸣强化/突破与灵石库存
+	var resInfo *protocol.SealSoulResonanceInfo
+	if sInfo.PlayerItemID > 0 {
+		if rResp, rOK := c.callReadOnly(ctx, sess, protocol.BuildSealSoulResonanceInfoPacket(sInfo.PlayerItemID), protocol.ActionIDSealSoulResonanceInfo); rOK {
+			if parsed, rErr := protocol.ParseSealSoulResonanceInfoResponse(rResp.Payload); rErr == nil {
+				resInfo = parsed
+			}
+		}
+	}
+
+	souls := append([]protocol.SealSoulEntry(nil), sInfo.Souls...)
+	sort.Slice(souls, func(i, j int) bool {
+		if souls[i].PackLocation != souls[j].PackLocation {
+			return souls[i].PackLocation < souls[j].PackLocation
+		}
+		return souls[i].SoulID < souls[j].SoulID
+	})
+
+	totalAttrLines := 0
+	var items []web.CultivationItem
+	for idx, s := range souls {
+		sName := c.soulName(s.SoulID)
+		attrChips := make([]string, 0, len(s.Attrs))
+		for _, a := range s.Attrs {
+			attrChips = append(attrChips, formatSealSoulAttr(a.AttrID, a.Value, s.Addition))
+		}
+		totalAttrLines += len(attrChips)
+
+		slotNo := s.PackLocation
+		if slotNo <= 0 {
+			slotNo = int32(idx + 1)
+		}
+		sub := fmt.Sprintf("槽位 #%d", slotNo)
+		if s.OpenKey > 0 {
+			sub += fmt.Sprintf(" · %d 孔", s.OpenKey)
+		}
+		badge := fmt.Sprintf("%d 条属性", len(attrChips))
+		tone := "ok"
+		qual := 4
+		if s.Addition > 0 {
+			if s.MaxAddition > 0 {
+				badge = fmt.Sprintf("加成 +%d%% / %d%%", s.Addition, s.MaxAddition)
+			} else {
+				badge = fmt.Sprintf("加成 +%d%%", s.Addition)
+			}
+			tone = "accent"
+			qual = 5
+		} else if len(attrChips) >= 6 {
+			qual = 5
+		}
+		items = append(items, web.CultivationItem{
+			Title:    sName,
+			Subtitle: sub,
+			Badge:    badge,
+			Detail:   strings.Join(attrChips, " · "),
+			Attrs:    attrChips,
+			Tone:     tone,
+			Quality:  qual,
+		})
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "载体装备", Value: carrierName},
+		{Label: "已镶嵌灵件", Value: fmt.Sprintf("%d 颗 (%d 条属性)", len(souls), totalAttrLines), Tone: "ok"},
+	}
+	summary := fmt.Sprintf("载体 %s 已镶嵌 %d 颗封灵灵件（共 %d 条洗练属性）", carrierName, len(souls), totalAttrLines)
+	if resInfo != nil && (resInfo.UpgradeLevel > 0 || resInfo.TopLevel > 0 || sInfo.ResonanceValue > 0) {
+		resText := fmt.Sprintf("Lv.%d · 突破 %d 阶", resInfo.UpgradeLevel, resInfo.TopLevel)
+		metrics = append(metrics, web.CultivationMetric{Label: "封灵共鸣", Value: resText, Tone: "accent"})
+		metrics = append(metrics, web.CultivationMetric{Label: "灵石 / 高级 / 灵晶", Value: fmt.Sprintf("%d / %d / %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum)})
+		summary += fmt.Sprintf(" · 共鸣 %s", resText)
+	} else if sInfo.ResonanceValue > 0 {
+		metrics = append(metrics, web.CultivationMetric{Label: "共鸣值", Value: fmt.Sprintf("%d", sInfo.ResonanceValue), Tone: "accent"})
+	}
+
+	return web.CultivationModuleCard{
+		Key:     "seal_soul",
+		Name:    "封灵",
+		Group:   "equip",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("%d 颗灵件", len(souls)),
+		Summary: summary,
 		Metrics: metrics,
 		Items:   items,
 	}

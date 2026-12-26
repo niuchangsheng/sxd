@@ -750,6 +750,7 @@ export interface CultivationItem {
   subtitle?: string
   badge?: string
   detail?: string
+  attrs?: string[]
   tone?: 'ok' | 'accent' | 'warn' | 'muted' | string
   quality?: number
 }

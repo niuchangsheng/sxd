@@ -17,12 +17,13 @@ type CultivationMetric struct {
 
 // CultivationItem 表示养成模块卡片中的明细条目（如单件装备、单颗命格、单个五行之灵、单条灵契等）。
 type CultivationItem struct {
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle,omitempty"`
-	Badge    string `json:"badge,omitempty"`
-	Detail   string `json:"detail,omitempty"`
-	Tone     string `json:"tone,omitempty"`    // "ok" | "accent" | "warn" | "muted"
-	Quality  int    `json:"quality,omitempty"` // 1..6 品质色阶
+	Title    string   `json:"title"`
+	Subtitle string   `json:"subtitle,omitempty"`
+	Badge    string   `json:"badge,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+	Attrs    []string `json:"attrs,omitempty"`   // 逐条展示的属性胶囊（如封灵每颗灵件的 3~6 条洗练属性）
+	Tone     string   `json:"tone,omitempty"`    // "ok" | "accent" | "warn" | "muted"
+	Quality  int      `json:"quality,omitempty"` // 1..6 品质色阶
 }
 
 // CultivationModuleCard 表示单个养成系统的标准化展示卡片。
