@@ -162,6 +162,15 @@ func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string,
 		return nil, fmt.Errorf("解析角色详细属性失败: %w", err)
 	}
 
+	if ps.CombatPower <= 0 && (targetPRID == mainPRID || protocol.MainRoleIDs[warAttr.RoleID]) {
+		gaCtx, gaCancel := context.WithTimeout(ctx, 4*time.Second)
+		if gaResp, gaErr := sess.Call(gaCtx, protocol.BuildGameAssistantInfoPacket(), protocol.ActionIDGameAssistantInfo); gaErr == nil && gaResp != nil {
+			if ga, pErr := protocol.ParseGameAssistantInfo(gaResp.Payload); pErr == nil && ga != nil && ga.CombatPower > 0 {
+				ps.CombatPower = ga.CombatPower
+			}
+		}
+		gaCancel()
+	}
 	snap := buildRoleDetailSnapshot(roleID, ps, roleList, warAttr, mainPRID, targetPRID)
 	if c.cache != nil {
 		c.cache.PutDetail(roleID, requestedPlayerRoleID, snap)
@@ -349,18 +358,8 @@ func buildRoleDetailSnapshot(
 		snap.Partners = partners
 	}
 
-	if snap.IsMainRole {
-		cp := sess.GetPlayerState().CombatPower
-		if cp <= 0 {
-			gaCtx, gaCancel := context.WithTimeout(ctx, 4*time.Second)
-			if gaResp, gaErr := sess.Call(gaCtx, protocol.BuildGameAssistantInfoPacket(), protocol.ActionIDGameAssistantInfo); gaErr == nil && gaResp != nil {
-				if ga, pErr := protocol.ParseGameAssistantInfo(gaResp.Payload); pErr == nil && ga != nil && ga.CombatPower > 0 {
-					cp = ga.CombatPower
-				}
-			}
-			gaCancel()
-		}
-		snap.CombatPower = cp
+	if snap.IsMainRole && ps.CombatPower > 0 {
+		snap.CombatPower = ps.CombatPower
 	}
 	if matchedRole != nil {
 		snap.PartnerName = strings.TrimSpace(matchedRole.Name)
