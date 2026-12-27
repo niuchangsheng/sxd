@@ -43,8 +43,6 @@ const cacheStatus = ref<{
   staleFallback: boolean
 } | null>(null)
 
-const selectedGroup = ref<string>('all')
-const searchText = ref('')
 const expandedItemsMap = reactive<Record<string, boolean>>({})
 const unopenedExpanded = ref(false)
 
@@ -76,43 +74,6 @@ const allModules = computed<CultivationModuleCard[]>(() => {
 
 const activeModules = computed(() => allModules.value.filter((m) => m.status === 'ok'))
 const unopenedModules = computed(() => allModules.value.filter((m) => m.status !== 'ok'))
-
-const availableGroups = computed(() => {
-  const defs = props.mode === 'cultivation' ? CULT_GROUPS : TEAM_GROUPS
-  return defs.filter((g) => activeModules.value.some((m) => m.group === g.id))
-})
-
-function matchesSearch(m: CultivationModuleCard, q: string): boolean {
-  if (!q) return true
-  if (m.name.toLowerCase().includes(q) || m.summary.toLowerCase().includes(q) || (m.badge || '').toLowerCase().includes(q)) {
-    return true
-  }
-  if ((m.metrics || []).some((mt) => mt.label.toLowerCase().includes(q) || mt.value.toLowerCase().includes(q))) {
-    return true
-  }
-  if (
-    (m.sub_sections || []).some(
-      (sec) =>
-        sec.title.toLowerCase().includes(q) ||
-        (sec.summary || '').toLowerCase().includes(q) ||
-        (sec.pills || []).some((p) => p.text.toLowerCase().includes(q)),
-    )
-  ) {
-    return true
-  }
-  if (
-    (m.items || []).some(
-      (it) =>
-        it.title.toLowerCase().includes(q) ||
-        (it.detail || '').toLowerCase().includes(q) ||
-        (it.base_attrs || []).some((a) => a.toLowerCase().includes(q)) ||
-        (it.attr_pills || []).some((p) => p.text.toLowerCase().includes(q)),
-    )
-  ) {
-    return true
-  }
-  return false
-}
 
 // 封灵属性 7 色阶配色（白 / 绿 / 蓝 / 紫 / 金 / 橙 / 红），兼顾深浅双主题可读性
 function attrPillPalette(color?: string): { bg: string; border: string; text: string; dot: string } {
@@ -192,26 +153,16 @@ function attrPillStyle(color?: string) {
   }
 }
 
-const filteredActiveModules = computed(() => {
-  const q = searchText.value.trim().toLowerCase()
-  return activeModules.value.filter((m) => {
-    if (selectedGroup.value !== 'all' && m.group !== selectedGroup.value) {
-      return false
-    }
-    return matchesSearch(m, q)
-  })
-})
-
 const groupedActiveModules = computed(() => {
   const defs = props.mode === 'cultivation' ? CULT_GROUPS : TEAM_GROUPS
   const knownIds = new Set<string>(defs.map((d) => d.id))
   const out: Array<{ id: string; label: string; dot: string; modules: CultivationModuleCard[] }> = defs
     .map((g) => ({
       ...g,
-      modules: filteredActiveModules.value.filter((m) => m.group === g.id),
+      modules: activeModules.value.filter((m) => m.group === g.id),
     }))
     .filter((g) => g.modules.length > 0)
-  const fallback = filteredActiveModules.value.filter((m) => !knownIds.has(m.group))
+  const fallback = activeModules.value.filter((m) => !knownIds.has(m.group))
   if (fallback.length > 0) {
     out.push({
       id: 'other',
@@ -228,8 +179,8 @@ const cacheBadgeLabel = computed(() => {
   if (!cs) return ''
   if (cs.staleFallback) return `离线缓存已过期 · ${formatShortTimestamp(cs.cachedAt)}`
   const rem = formatCacheRemaining(cs.expiresAt)
-  if (cs.source === 'live') return `实时同步 · 缓存剩 ${rem}`
-  return `缓存于 ${formatShortTimestamp(cs.cachedAt)} · 剩 ${rem}`
+  if (cs.source === 'live') return `实时同步 · 缓存${rem}`
+  return `缓存于 ${formatShortTimestamp(cs.cachedAt)} · ${rem}`
 })
 
 function toneStyle(tone?: string): Record<string, string> {
@@ -273,13 +224,6 @@ function visibleItems(m: CultivationModuleCard): CultivationItem[] {
   const list = m.items || []
   if (expandedItemsMap[m.key] || list.length <= 6) return list
   return list.slice(0, 6)
-}
-
-function scrollToModule(key: string) {
-  const el = document.getElementById(`cult-card-${key}`)
-  if (el) {
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }
 }
 
 async function fetchData(forceRefresh = false) {
@@ -365,7 +309,6 @@ async function fetchData(forceRefresh = false) {
 watch(
   () => [props.mode, props.nodeId, props.roleId, props.playerRoleId],
   () => {
-    selectedGroup.value = 'all'
     void fetchData(false)
   },
   { immediate: true },
@@ -374,32 +317,16 @@ watch(
 
 <template>
   <div class="flex flex-col gap-3.5">
-    <!-- 顶部操作与缓存状态条 -->
-    <section class="surface-panel p-3.5 flex flex-col gap-3">
+    <!-- 顶部操作与角色切换条 -->
+    <section class="surface-panel p-3.5 flex flex-col gap-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2.5">
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <span class="font-semibold text-[14px]" style="color: var(--text-primary)">
-            {{
-              mode === 'cultivation'
-                ? `${cultSnap?.partner_name || '当前角色'} · 全量养成状态`
-                : `${teamSnap?.character_name || roleId} · 全队共享养成`
-            }}
-          </span>
-          <span
-            v-if="allModules.length > 0"
-            class="font-mono-num text-[11px] px-2 py-0.5 rounded-full border"
-            :style="toneStyle('ok')"
-          >
-            已激活 {{ activeModules.length }} / {{ allModules.length }} 项
-          </span>
-          <span
-            v-if="mode === 'cultivation' && cultSnap?.is_main_role"
-            class="text-[11px] px-2 py-0.5 rounded-full border"
-            :style="toneStyle('accent')"
-          >
-            含主角专属模块
-          </span>
-        </div>
+        <span class="font-semibold text-[14px]" style="color: var(--text-primary)">
+          {{
+            mode === 'cultivation'
+              ? `${cultSnap?.partner_name || '当前角色'} · 角色养成`
+              : `${teamSnap?.character_name || roleId} · 全队系统`
+          }}
+        </span>
 
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           <span
@@ -417,7 +344,7 @@ watch(
           </span>
           <button
             type="button"
-            class="btn-primary !min-h-[34px] !px-3 !text-[12.5px]"
+            class="btn-primary !min-h-[32px] !px-3 !text-[12px]"
             :disabled="loading || !roleId"
             title="强制从游戏服实时拉取全部养成状态并更新 1 天缓存（100% 只读）"
             @click="void fetchData(true)"
@@ -431,119 +358,29 @@ watch(
       <!-- 角色养成模式：主角与伙伴切换条 -->
       <div
         v-if="mode === 'cultivation' && activePartners.length > 1"
-        class="pt-2.5 border-t flex flex-col gap-2"
+        class="pt-2.5 border-t flex flex-wrap items-center gap-1.5"
         style="border-color: var(--border)"
       >
-        <div class="flex items-center justify-between gap-2 text-[11.5px]">
-          <span class="font-medium" style="color: var(--text-secondary)">
-            主角与伙伴切换（共 {{ activePartners.length }} 位）
+        <button
+          v-for="p in activePartners"
+          :key="p.player_role_id"
+          type="button"
+          class="min-h-[30px] px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+          :style="
+            (cultSnap ? p.player_role_id === cultSnap.selected_player_role_id : (playerRoleId === 0 ? p.is_main : p.player_role_id === playerRoleId))
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+              : { background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+          "
+          @click="emit('select-partner', p)"
+        >
+          <span
+            class="text-[10px] px-1.5 py-0.2 rounded border"
+            :style="deployBadgeStyle(p.deploy_state, p.is_main)"
+          >
+            {{ deployLabel(p.deploy_state, p.is_main) }}
           </span>
-          <span style="color: var(--text-muted)">点击任意角色查看其装备、橙装、五行、血脉、金丹、命格与渡劫</span>
-        </div>
-        <div class="flex flex-wrap gap-1.5">
-          <button
-            v-for="p in activePartners"
-            :key="p.player_role_id"
-            type="button"
-            class="min-h-[30px] px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
-            :style="
-              (cultSnap ? p.player_role_id === cultSnap.selected_player_role_id : (playerRoleId === 0 ? p.is_main : p.player_role_id === playerRoleId))
-                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
-                : { background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-            "
-            @click="emit('select-partner', p)"
-          >
-            <span
-              class="text-[10px] px-1.5 py-0.2 rounded border"
-              :style="deployBadgeStyle(p.deploy_state, p.is_main)"
-            >
-              {{ deployLabel(p.deploy_state, p.is_main) }}
-            </span>
-            <span>{{ p.name }}</span>
-            <span class="font-mono-num text-[11px] opacity-70">Lv.{{ p.level }}</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- 摘要快跳条（一眼总览所有已激活模块的阶位/数量，点击直达） -->
-      <div
-        v-if="activeModules.length > 0"
-        class="pt-2.5 border-t flex flex-wrap gap-1.5"
-        style="border-color: var(--border)"
-      >
-        <button
-          v-for="m in activeModules"
-          :key="`jump-${m.key}`"
-          type="button"
-          class="px-2.5 py-1 rounded-md border text-[11.5px] cursor-pointer inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
-          style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-primary)"
-          @click="scrollToModule(m.key)"
-        >
-          <span class="opacity-80">{{ m.name }}</span>
-          <span class="font-mono-num font-semibold" style="color: var(--accent)">{{ m.badge || '已激活' }}</span>
-        </button>
-      </div>
-
-      <!-- 分组筛选 + 搜索框 -->
-      <div
-        v-if="allModules.length > 0"
-        class="pt-2.5 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-        style="border-color: var(--border)"
-      >
-        <div v-if="availableGroups.length > 0" class="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            class="min-h-[30px] px-2.5 rounded-md border text-[12px] font-medium cursor-pointer"
-            :style="selectedGroup === 'all' ? toneStyle('accent') : toneStyle('muted')"
-            @click="selectedGroup = 'all'"
-          >
-            全部 ({{ activeModules.length }})
-          </button>
-          <button
-            v-for="g in availableGroups"
-            :key="g.id"
-            type="button"
-            class="min-h-[30px] px-2.5 rounded-md border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5"
-            :style="selectedGroup === g.id ? toneStyle('accent') : toneStyle('muted')"
-            @click="selectedGroup = g.id"
-          >
-            <span class="w-1.5 h-1.5 rounded-full" :style="{ background: g.dot }" />
-            <span>{{ g.label }}</span>
-          </button>
-        </div>
-
-        <div class="relative flex-1 sm:max-w-[280px]">
-          <Icon
-            name="search"
-            :size="14"
-            class="absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            style="color: var(--text-muted)"
-          />
-          <input
-            v-model="searchText"
-            type="text"
-            class="field-input !min-h-[32px] !pl-8 !text-[12px] w-full"
-            placeholder="搜索五行、血脉、金丹、橙装、命格..."
-          />
-        </div>
-      </div>
-
-      <!-- 一键速览定位胶囊条（点击直达对应养成卡片） -->
-      <div
-        v-if="activeModules.length > 0"
-        class="pt-2 border-t flex flex-wrap items-center gap-1.5"
-        style="border-color: var(--border)"
-      >
-        <button
-          v-for="m in activeModules"
-          :key="`quick-${m.key}`"
-          type="button"
-          class="px-2 py-0.5 rounded-md border text-[11px] cursor-pointer inline-flex items-center gap-1 transition-colors hover:opacity-90"
-          style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-secondary)"
-          @click="scrollToModule(m.key)"
-        >
-          <span style="color: var(--text-primary)">{{ m.name }}</span>
-          <span v-if="m.badge" class="font-mono-num" style="color: var(--accent)">{{ m.badge }}</span>
+          <span>{{ p.name }}</span>
+          <span class="font-mono-num text-[11px] opacity-70">Lv.{{ p.level }}</span>
         </button>
       </div>
     </section>
