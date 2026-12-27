@@ -176,6 +176,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectOrangeEquipment(ctx, sess, targetPRID))
 	modules = append(modules, c.collectSantWeaponRoleOnly(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
 	modules = append(modules, c.collectRoleArtifact(ctx, sess, targetPRID, isMain))
+	modules = append(modules, c.collectMagicArms(ctx, sess, targetPRID, detailSnap.JobName))
 
 	// ═══════════════════════════════════════════════════════════════
 	// 二、内修与灵宝 (inner · 100% 纯单角色): 五行之灵、血脉、金丹、法宝/御宝、命格、渡劫、丹药
@@ -3274,6 +3275,216 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 // ═══════════════════════════════════════════════════════════════════════════
 // 解耦后的纯单角色切片 & 全队共享 / 穿戴分配采集方法
 // ═══════════════════════════════════════════════════════════════════════════
+
+
+// collectMagicArms 展示单角色「神兵」（131/3 Mod_MagicArms_Base.get_magic_arms_info）：
+// 神兵属性（含基础值与冶炼加成）、探索进度（如 太初3阶）、冶炼加成（百分比及 6 档冶炼技能）、魂技详情。
+func (c *RoleDetailController) collectMagicArms(ctx context.Context, sess *client.RoleSession, playerRoleID int32, jobName string) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicArmsGetInfoPacket(), protocol.ActionIDMagicArmsGetInfo)
+	if !ok {
+		return notOpenCard("magic_arms", "神兵", "equip", "131/3 神兵面板未开放或无回包")
+	}
+	info, err := protocol.ParseMagicArmsGetInfoResponse(resp.Payload)
+	if err != nil || info == nil {
+		return notOpenCard("magic_arms", "神兵", "equip", "神兵数据解析失败")
+	}
+	arm := info.FindByPlayerRoleID(playerRoleID)
+	if arm == nil {
+		return notOpenCard("magic_arms", "神兵", "equip", "当前角色暂未装备神兵")
+	}
+
+	stageMeta, hasStage := protocol.MagicArmStagesByID[arm.MagicArmsID]
+	stageName := fmt.Sprintf("神兵 #%d", arm.MagicArmsID)
+	armFamily := "神兵"
+	if hasStage {
+		if stageMeta.StageName != "" {
+			stageName = stageMeta.StageName
+		}
+		if stageMeta.Name != "" {
+			armFamily = stageMeta.Name
+		}
+	}
+
+	addition := arm.Addition
+	if addition < 0 {
+		addition = 0
+	}
+
+	// 1. 神兵属性（严格按官方 MagicArmsEquipt.tabTo / MagicArmsUpgrade.updateMagicArmsInfo 规则）
+	attackLabel := "普攻"
+	if jobName == "术士" || jobName == "天师" {
+		attackLabel = "法攻"
+	}
+	fmtAttr := func(label string, base int64, add int64) (web.CultivationAttrPill, bool) {
+		if base <= 0 && add <= 0 {
+			return web.CultivationAttrPill{}, false
+		}
+		text := fmt.Sprintf("%s +%d", label, base)
+		if add > 0 {
+			text = fmt.Sprintf("%s +%d (+%d)", label, base, add)
+		}
+		return web.CultivationAttrPill{Text: text}, true
+	}
+	rawAttrs := []struct {
+		label string
+		base  int64
+		add   int64
+	}{
+		{"生命", arm.Health, int64(arm.HealthAddition)},
+		{attackLabel, int64(arm.Attack), int64(arm.AttackAddition)},
+		{"普防", int64(arm.Defense), int64(arm.DefenseAddition)},
+		{"绝攻", int64(arm.StuntAttack), int64(arm.StuntAttackAddition)},
+		{"绝防", int64(arm.StuntDefense), int64(arm.StuntDefenseAddition)},
+		{"暴击", int64(arm.Critical) * 10, int64(protocol.MagicArmCeilDiv10(arm.CriticalAddition))},
+		{"必杀", int64(arm.Kill) * 10, int64(protocol.MagicArmCeilDiv10(arm.KillAddition))},
+		{"守护", int64(arm.Protect) * 10, int64(protocol.MagicArmCeilDiv10(arm.ProtectAddition))},
+		{"韧性", int64(arm.BreakCritical) * 10, int64(protocol.MagicArmCeilDiv10(arm.BreakCriticalAddition))},
+		{"闪避", int64(arm.Dodge) * 10, int64(protocol.MagicArmCeilDiv10(arm.DodgeAddition))},
+		{"命中", int64(arm.Hit) * 10, int64(protocol.MagicArmCeilDiv10(arm.HitAddition))},
+		{"挡格", int64(arm.Block) * 10, int64(protocol.MagicArmCeilDiv10(arm.BlockAddition))},
+	}
+	var attrPills []web.CultivationAttrPill
+	for _, a := range rawAttrs {
+		if pill, okP := fmtAttr(a.label, a.base, a.add); okP {
+			attrPills = append(attrPills, pill)
+		}
+	}
+
+	// 2. 冶炼加成技能（60% / 70% / 80% / 90% / 95% / 100%）
+	unlockedSmelt := 0
+	smeltPills := make([]web.CultivationAttrPill, 0, len(protocol.MagicArmSmeltSkills))
+	for _, sk := range protocol.MagicArmSmeltSkills {
+		unlocked := addition >= sk.NeedAddition
+		stateText := fmt.Sprintf("冶炼 %d%% · 未解锁", sk.NeedAddition)
+		if unlocked {
+			unlockedSmelt++
+			stateText = fmt.Sprintf("冶炼 %d%% · 已激活", sk.NeedAddition)
+		}
+		smeltPills = append(smeltPills, web.CultivationAttrPill{
+			Text:    sk.BonusText,
+			SubText: stateText,
+			Hint:    sk.Desc,
+		})
+	}
+
+	// 3. 魂技详情（按槽位 grid_id 升序，同时统计绝世/非凡/普通数量）
+	sortedSkills := append([]protocol.MagicArmSoulSkillSlot(nil), arm.SoulSkills...)
+	sort.Slice(sortedSkills, func(i, j int) bool {
+		if sortedSkills[i].GridID != sortedSkills[j].GridID {
+			return sortedSkills[i].GridID < sortedSkills[j].GridID
+		}
+		return sortedSkills[i].SoulSkillID < sortedSkills[j].SoulSkillID
+	})
+	typeCounts := map[int32]int{}
+	var skillPills []web.CultivationAttrPill
+	for idx, slot := range sortedSkills {
+		meta, okM := protocol.MagicArmSoulSkillsByID[slot.SoulSkillID]
+		skName := fmt.Sprintf("魂技 #%d", slot.SoulSkillID)
+		typeName := ""
+		skDesc := ""
+		if okM {
+			if meta.Name != "" {
+				skName = meta.Name
+			}
+			typeName = meta.TypeName
+			skDesc = meta.Desc
+			typeCounts[meta.TypeID]++
+		}
+		title := fmt.Sprintf("%d. 【%s】", idx+1, skName)
+		if typeName != "" {
+			title = fmt.Sprintf("%d. 【%s】· %s", idx+1, skName, typeName)
+		}
+		skillPills = append(skillPills, web.CultivationAttrPill{
+			Text:    title,
+			SubText: skDesc,
+			Hint:    fmt.Sprintf("槽位 %d · %s：%s", slot.GridID, skName, skDesc),
+		})
+	}
+
+	maxGrids := protocol.MagicArmSoulSkillGridCount(arm.MagicArmsID)
+	if int32(len(sortedSkills)) > maxGrids {
+		maxGrids = int32(len(sortedSkills))
+	}
+
+	var typeParts []string
+	for _, tid := range []int32{3, 2, 1} {
+		if cnt := typeCounts[tid]; cnt > 0 {
+			shortName := strings.TrimSuffix(protocol.MagicArmSoulSkillTypesByID[tid], "魂技")
+			if shortName == "" {
+				shortName = fmt.Sprintf("T%d", tid)
+			}
+			typeParts = append(typeParts, fmt.Sprintf("%s %d", shortName, cnt))
+		}
+	}
+	skillDist := "暂未镶嵌"
+	if len(typeParts) > 0 {
+		skillDist = strings.Join(typeParts, " · ")
+	}
+
+	var subSections []web.CultivationSubSection
+	if len(attrPills) > 0 {
+		attrSummary := ""
+		if addition > 0 {
+			attrSummary = "括号内为冶炼加成属性"
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "神兵属性",
+			Summary: attrSummary,
+			Badge:   fmt.Sprintf("%s · %d 项", stageName, len(attrPills)),
+			Pills:   attrPills,
+		})
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title: "冶炼加成",
+		Badge: fmt.Sprintf("冶炼 %d%% · 已激活 %d/%d", addition, unlockedSmelt, len(protocol.MagicArmSmeltSkills)),
+		Pills: smeltPills,
+	})
+	if len(skillPills) > 0 {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "魂技详情",
+			Summary: skillDist,
+			Badge:   fmt.Sprintf("已镶嵌 %d/%d", len(skillPills), maxGrids),
+			Pills:   skillPills,
+		})
+	} else {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "魂技详情",
+			Summary: "当前神兵暂未镶嵌魂技",
+			Badge:   fmt.Sprintf("0/%d", maxGrids),
+		})
+	}
+
+	smeltTone := ""
+	if addition >= 100 {
+		smeltTone = "ok"
+	} else if addition >= 60 {
+		smeltTone = "accent"
+	}
+	badge := stageName
+	if addition > 0 {
+		badge = fmt.Sprintf("%s · 冶炼 %d%%", stageName, addition)
+	}
+	summary := fmt.Sprintf("%s（%s），冶炼加成 %d%%，已镶嵌 %d/%d 个魂技", armFamily, stageName, addition, len(sortedSkills), maxGrids)
+	if len(typeParts) > 0 {
+		summary += fmt.Sprintf("（%s）", skillDist)
+	}
+
+	return web.CultivationModuleCard{
+		Key:     "magic_arms",
+		Name:    "神兵",
+		Group:   "equip",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: summary,
+		Metrics: []web.CultivationMetric{
+			{Label: "探索进度", Value: stageName, Tone: "ok"},
+			{Label: "冶炼加成", Value: fmt.Sprintf("%d%%", addition), Tone: smeltTone},
+			{Label: "魂技槽位", Value: fmt.Sprintf("%d / %d", len(sortedSkills), maxGrids), Tone: "accent"},
+			{Label: "魂技分布", Value: skillDist},
+		},
+		SubSections: subSections,
+	}
+}
 
 // collectSantWeaponRoleOnly 展示当前角色的「圣器」完整养成状态：
 //   - 每件圣器的等级（如十阶5级）基础属性、星级（1~6星）百分比加成属性、嵌灵灵材属性；
