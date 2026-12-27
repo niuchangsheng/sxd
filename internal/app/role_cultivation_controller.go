@@ -4661,34 +4661,80 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 			}
 		}
 
+		var activeLingJue []protocol.MagicWeaponLingJueDetail
+		for _, lj := range rw.LingJueWeapons {
+			if lj.WeaponID > 0 {
+				activeLingJue = append(activeLingJue, lj)
+			}
+		}
+
+		var lingJueItem web.CultivationItem
+		if len(activeLingJue) == 0 {
+			lingJueItem = web.CultivationItem{
+				Title:    "灵觉法宝 · 未装配",
+				Subtitle: "当前槽位尚未装配灵觉法宝",
+				Badge:    "未装配",
+				Tone:     "muted",
+				Quality:  1,
+			}
+		} else if len(activeLingJue) == 1 {
+			lj := activeLingJue[0]
+			wName := weaponDisplayName(lj.WeaponID)
+			sub := "灵觉法宝"
+			if meta, okM := protocol.MagicWeaponCatalog[lj.WeaponID]; okM {
+				if rn := protocol.MagicWeaponResonanceTypeNames[meta.ResonanceType]; rn != "" {
+					sub = "灵觉法宝 · " + rn
+				}
+			}
+			badge := "已装配"
+			if lj.ResonanceLevel > 0 {
+				badge = "共鸣 " + protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel)
+			}
+			baseAttrs := protocol.MagicWeaponBaseAttrLines(lj.WeaponID, 100)
+			lingJueItem = web.CultivationItem{
+				Title:          wName,
+				Subtitle:       sub,
+				Badge:          badge,
+				BaseAttrsLabel: "法宝属性",
+				BaseAttrs:      baseAttrs,
+				Tone:           "accent",
+				Quality:        5,
+			}
+		} else {
+			var lines []string
+			for _, lj := range activeLingJue {
+				wName := weaponDisplayName(lj.WeaponID)
+				resType := ""
+				if meta, okM := protocol.MagicWeaponCatalog[lj.WeaponID]; okM {
+					if rn := protocol.MagicWeaponResonanceTypeNames[meta.ResonanceType]; rn != "" {
+						resType = rn
+					}
+				}
+				txt := wName
+				if resType != "" {
+					txt = fmt.Sprintf("%s（%s）", wName, resType)
+				}
+				if lj.ResonanceLevel > 0 {
+					txt = fmt.Sprintf("%s · 共鸣 %s", txt, protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel))
+				}
+				lines = append(lines, txt)
+			}
+			lingJueItem = web.CultivationItem{
+				Title:          "灵觉法宝",
+				Subtitle:       "已装配灵觉法宝",
+				Badge:          fmt.Sprintf("%d 件", len(activeLingJue)),
+				BaseAttrsLabel: "已装配列表",
+				BaseAttrs:      lines,
+				Tone:           "accent",
+				Quality:        5,
+			}
+		}
+
 		items := []web.CultivationItem{
 			buildWeaponCard("主法宝", mainSlot, mainSkillLv, 100, "accent"),
 			buildWeaponCard("副法宝一", sub1Slot, sub1SkillLv, sub1AttrPct, "ok"),
 			buildWeaponCard("副法宝二", sub2Slot, sub2SkillLv, sub2AttrPct, "warn"),
-		}
-
-		var lingJuePills []web.CultivationAttrPill
-		for _, lj := range rw.LingJueWeapons {
-			if lj.WeaponID <= 0 {
-				continue
-			}
-			wName := weaponDisplayName(lj.WeaponID)
-			resType := ""
-			if meta, okM := protocol.MagicWeaponCatalog[lj.WeaponID]; okM {
-				if rn := protocol.MagicWeaponResonanceTypeNames[meta.ResonanceType]; rn != "" {
-					resType = rn
-				}
-			}
-			txt := wName
-			if resType != "" {
-				txt = fmt.Sprintf("%s（%s）", wName, resType)
-			}
-			if lj.ResonanceLevel > 0 {
-				txt = fmt.Sprintf("%s · 共鸣 %s", txt, protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel))
-			}
-			lingJuePills = append(lingJuePills, web.CultivationAttrPill{
-				Text: txt,
-			})
+			lingJueItem,
 		}
 
 		var resonancePills []web.CultivationAttrPill
@@ -4733,13 +4779,6 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 				Pills: stonePills,
 			},
 		}
-		if len(lingJuePills) > 0 {
-			subSections = append(subSections, web.CultivationSubSection{
-				Title: "灵觉法宝",
-				Badge: fmt.Sprintf("%d 件", len(lingJuePills)),
-				Pills: lingJuePills,
-			})
-		}
 		if resonanceLv > 0 && len(resonancePills) > 0 {
 			subSections = append(subSections, web.CultivationSubSection{
 				Title: "法宝共鸣属性",
@@ -4751,7 +4790,7 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Hint: func() string { if rw.LevelAddition > 0 { return fmt.Sprintf("属性加成 +%d%%", rw.LevelAddition) }; return "" }(), Tone: "accent"},
 			{Label: "融合石等级", Value: stoneBadge, Tone: "ok"},
 			{Label: "法宝共鸣", Value: resonanceText, Tone: "warn"},
-			{Label: "灵觉法宝", Value: fmt.Sprintf("%d 件", len(lingJuePills))},
+			{Label: "灵觉法宝", Value: fmt.Sprintf("%d 件", len(activeLingJue))},
 		}
 
 		return web.CultivationModuleCard{

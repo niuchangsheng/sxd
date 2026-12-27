@@ -253,7 +253,10 @@ function itemGridClass(m: CultivationModuleCard): string {
   if (m.key === 'seal_soul' || m.key === 'orange_equipment') {
     return 'grid-cols-1 lg:grid-cols-2'
   }
-  if (n === 3 || m.key === 'role_magic_weapon') {
+  if (m.key === 'role_magic_weapon') {
+    return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
+  }
+  if (n === 3) {
     return 'grid-cols-1 lg:grid-cols-3'
   }
   return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
