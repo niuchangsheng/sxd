@@ -17,18 +17,18 @@ func TestSealSoulAttrColor(t *testing.T) {
 		{"orange_stone_blue", 4, 91, 1950 * 1000, "blue", false},
 		{"orange_stone_purple", 4, 91, 2100 * 1000, "purple", false},
 		{"orange_stone_gold", 4, 91, 2400 * 1000, "gold", false},
-		{"orange_stone_red", 4, 91, 3000 * 1000, "red", false},
-		{"orange_stone_orange_max", 4, 91, 3500 * 1000, "orange", true},
+		{"orange_stone_orange", 4, 91, 3000 * 1000, "orange", false},
+		{"orange_stone_red_max", 4, 91, 3500 * 1000, "red", true},
 		// 橙灵件生命 (attrID=1 -> warAttr=1)
-		{"orange_life_red", 1, 94, 19850 * 1000, "red", false},
-		{"orange_life_max", 1, 94, 25000 * 1000, "orange", true},
+		{"orange_life_orange", 1, 94, 19850 * 1000, "orange", false},
+		{"orange_life_red_max", 1, 94, 25000 * 1000, "red", true},
 		// 橙灵件暴击 (attrID=31 -> warAttr=11, 16% = 16000)
-		{"orange_crit_max", 31, 91, 16000, "orange", true},
-		{"orange_crit_red", 31, 91, 12300, "red", false},
+		{"orange_crit_red_max", 31, 91, 16000, "red", true},
+		{"orange_crit_orange", 31, 91, 12300, "orange", false},
 		// 橙灵件伤害加成 (attrID=59 -> warAttr=26, 10% = 10000)
-		{"orange_hurt_max", 59, 91, 10000, "orange", true},
-		// 金灵件 (soulID=3, quality=3) 满值为红 (2500)
-		{"gold_stone_red_max", 4, 3, 2500 * 1000, "red", true},
+		{"orange_hurt_red_max", 59, 91, 10000, "red", true},
+		// 金灵件 (soulID=3, quality=3) 5 档满值为橙 (2500)
+		{"gold_stone_orange_max", 4, 3, 2500 * 1000, "orange", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

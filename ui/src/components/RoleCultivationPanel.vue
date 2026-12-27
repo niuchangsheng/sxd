@@ -166,11 +166,18 @@ function attrPillPalette(color?: string): { bg: string; border: string; text: st
         text: '#ef4444',
         dot: '#ef4444',
       }
+    case 'muted':
+      return {
+        bg: 'var(--bg-subtle)',
+        border: 'var(--border)',
+        text: 'var(--text-muted)',
+        dot: 'var(--text-muted)',
+      }
     default:
       return {
         bg: 'var(--bg-surface)',
         border: 'var(--border)',
-        text: 'var(--text-muted)',
+        text: 'var(--text-primary)',
         dot: 'var(--text-muted)',
       }
   }
@@ -674,7 +681,7 @@ watch(
                     :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
                     class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
                     :style="attrPillStyle(pill.color)"
-                    :title="pill.hint || (pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
+                    :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
                   >
                     <span
                       v-if="pill.color && pill.color !== 'muted'"
@@ -685,7 +692,7 @@ watch(
                     <span
                       v-if="pill.is_max"
                       class="text-[9.5px] px-1 rounded font-semibold"
-                      style="background: rgba(255,255,255,0.14)"
+                      :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
                     >
                       满
                     </span>
@@ -755,9 +762,10 @@ watch(
                         :key="`${m.key}-it-${idx}-ap-${aIdx}`"
                         class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
                         :style="attrPillStyle(pill.color)"
-                        :title="pill.hint || (pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined)"
+                        :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined)"
                       >
                         <span
+                          v-if="pill.color && pill.color !== 'muted'"
                           class="w-1.5 h-1.5 rounded-full shrink-0"
                           :style="{ background: attrPillPalette(pill.color).dot }"
                         />
@@ -771,7 +779,7 @@ watch(
                         <span
                           v-if="pill.is_max"
                           class="text-[9.5px] px-1 rounded font-semibold"
-                          style="background: rgba(255,255,255,0.14)"
+                          :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
                         >
                           满
                         </span>

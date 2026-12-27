@@ -627,26 +627,10 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 		}
 		resonanceMetricVal = fmt.Sprintf("Lv.%d · %d阶 · %d%%", resInfo.UpgradeLevel, resInfo.TopLevel, combPct)
 		resPills := []web.CultivationAttrPill{
-			{
-				Text:       fmt.Sprintf("综合共鸣倍率 %d%% (%.2f×)", combPct, float64(combPct)/100.0),
-				Color:      "orange",
-				ColorLabel: "橙",
-			},
-			{
-				Text:       fmt.Sprintf("共鸣强化 Lv.%d (%.2f×)", resInfo.UpgradeLevel, float64(upPct)/100.0),
-				Color:      "gold",
-				ColorLabel: "金",
-			},
-			{
-				Text:       fmt.Sprintf("共鸣突破 %d 阶 (%.2f×)", resInfo.TopLevel, float64(topPct)/100.0),
-				Color:      "purple",
-				ColorLabel: "紫",
-			},
-			{
-				Text:       fmt.Sprintf("灵石 %d · 高级灵石 %d · 灵晶 %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum),
-				Color:      "blue",
-				ColorLabel: "蓝",
-			},
+			{Text: fmt.Sprintf("综合共鸣倍率 %d%% (%.2f×)", combPct, float64(combPct)/100.0)},
+			{Text: fmt.Sprintf("共鸣强化 Lv.%d (%.2f×)", resInfo.UpgradeLevel, float64(upPct)/100.0)},
+			{Text: fmt.Sprintf("共鸣突破 %d 阶 (%.2f×)", resInfo.TopLevel, float64(topPct)/100.0)},
+			{Text: fmt.Sprintf("灵石 %d · 高级灵石 %d · 灵晶 %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum)},
 		}
 		subSections = append(subSections, web.CultivationSubSection{
 			Title:   "封灵共鸣",
@@ -661,7 +645,7 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 			Title: "封灵共鸣",
 			Badge: fmt.Sprintf("综合 %d%%", pct),
 			Pills: []web.CultivationAttrPill{
-				{Text: fmt.Sprintf("当前共鸣倍率 %d%% (共鸣值 %d)", pct, sInfo.ResonanceValue), Color: "gold", ColorLabel: "金"},
+				{Text: fmt.Sprintf("当前共鸣倍率 %d%% (共鸣值 %d)", pct, sInfo.ResonanceValue)},
 			},
 		})
 	}
@@ -695,21 +679,13 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 			if b2 := protocol.FormatNineRegionWarAttrBonus(bonus.WarAttr2, bonus.Val2); b2 != "" {
 				bonusParts = append(bonusParts, b2)
 			}
-			colorKey, colorLbl := "gold", "金"
-			if cnt >= 6 {
-				colorKey, colorLbl = "orange", "橙"
-			} else if cnt >= 5 {
-				colorKey, colorLbl = "red", "红"
-			}
 			text := fmt.Sprintf("%s%s (%d/6)", def.Name, lvTag, cnt)
 			if len(bonusParts) > 0 {
 				text += " · " + strings.Join(bonusParts, "、")
 			}
 			activeEssencePills = append(activeEssencePills, web.CultivationAttrPill{
-				Text:       text,
-				Color:      colorKey,
-				ColorLabel: colorLbl,
-				IsMax:      cnt >= 6,
+				Text:  text,
+				IsMax: cnt >= 6,
 			})
 		} else if cnt > 0 || lv > 0 {
 			inactiveEssencePills = append(inactiveEssencePills, web.CultivationAttrPill{
@@ -732,9 +708,9 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 		Pills:   essencePills,
 	})
 
-	// 色阶分布汇总（按高阶到低阶：橙 / 红 / 金 / 紫 / 蓝 / 绿 / 白）
+	// 色阶分布汇总（按高阶到低阶：红 / 橙 / 金 / 紫 / 蓝 / 绿 / 白）
 	colorOrder := []struct{ key, label string }{
-		{"orange", "橙"}, {"red", "红"}, {"gold", "金"},
+		{"red", "红"}, {"orange", "橙"}, {"gold", "金"},
 		{"purple", "紫"}, {"blue", "蓝"}, {"green", "绿"}, {"white", "白"},
 	}
 	var distParts []string
@@ -1375,7 +1351,6 @@ func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client
 		if breakAttr != "" {
 			attrPills = append(attrPills, web.CultivationAttrPill{
 				Text:       breakAttr,
-				Color:      "orange",
 				ColorLabel: "突破",
 				IsMax:      f.TopLevel >= 5,
 			})
@@ -1444,15 +1419,13 @@ func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client
 					}
 					var pills []web.CultivationAttrPill
 					pills = append(pills, web.CultivationAttrPill{
-						Text:       fmt.Sprintf("命途生效 %d%%", pct),
-						Color:      func() string { if pct >= 100 { return "gold" }; if pct > 0 { return "green" }; return "muted" }(),
-						ColorLabel: "生效比",
-						IsMax:      pct >= 100,
+						Text:  fmt.Sprintf("命途生效 %d%%", pct),
+						Color: func() string { if pct <= 0 { return "muted" }; return "" }(),
+						IsMax: pct >= 100,
 					})
 					for _, aText := range gridAttrs {
 						pills = append(pills, web.CultivationAttrPill{
-							Text:  aText,
-							Color: "blue",
+							Text: aText,
 						})
 					}
 					subSections = append(subSections, web.CultivationSubSection{
@@ -1655,9 +1628,7 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 			}
 			pills = append(pills, web.CultivationAttrPill{
 				Text:       sText,
-				Color:      "purple",
 				ColorLabel: "丹魂",
-				IsMax:      true,
 			})
 		} else if hasMeta {
 			pills = append(pills, web.CultivationAttrPill{
@@ -1669,7 +1640,6 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		if rowFuse > 0 {
 			pills = append(pills, web.CultivationAttrPill{
 				Text:       fmt.Sprintf("融合加成 %s +%d", attrName, rowFuse),
-				Color:      "gold",
 				ColorLabel: "融合",
 			})
 		} else if r.NowMaxFuseLv > 0 {
@@ -1728,10 +1698,8 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		catSoulTotal := int32(math.Round(float64(cs.elixirAttr) * float64(cs.soulPctTotal) / 100.0))
 		grand := cs.elixirAttr + cs.fuseAttr + catSoulTotal
 		totalPills = append(totalPills, web.CultivationAttrPill{
-			Text:       fmt.Sprintf("%s总加成 +%d（丹药 +%d · 融合 +%d · 丹魂 +%d）", cs.name, grand, cs.elixirAttr, cs.fuseAttr, catSoulTotal),
-			Color:      func() string { if cid == protocol.ElixirTypeWuLi { return "orange" }; if cid == protocol.ElixirTypeJueJi { return "blue" }; return "purple" }(),
-			ColorLabel: cs.name,
-			Hint:       fmt.Sprintf("%s丹魂累计 +%d%%（丹药基础 +%d × %d%% = +%d）", cs.name, cs.soulPctTotal, cs.elixirAttr, cs.soulPctTotal, catSoulTotal),
+			Text: fmt.Sprintf("%s总加成 +%d（丹药 +%d · 融合 +%d · 丹魂 +%d）", cs.name, grand, cs.elixirAttr, cs.fuseAttr, catSoulTotal),
+			Hint: fmt.Sprintf("%s丹魂累计 +%d%%（丹药基础 +%d × %d%% = +%d）", cs.name, cs.soulPctTotal, cs.elixirAttr, cs.soulPctTotal, catSoulTotal),
 		})
 	}
 	subSections = append(subSections, web.CultivationSubSection{
@@ -1747,14 +1715,12 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		if sk, okS := protocol.ElixirKeDiSkills[soulInfo.SkillLevel]; okS {
 			kediBadge = sk.Name
 			kediPills = append(kediPills, web.CultivationAttrPill{
-				Text:       fmt.Sprintf("%s：%s", sk.Name, sk.Desc),
-				Color:      "red",
-				ColorLabel: "克敌",
-				IsMax:      soulInfo.SkillLevel >= 5,
+				Text:  fmt.Sprintf("%s：%s", sk.Name, sk.Desc),
+				IsMax: soulInfo.SkillLevel >= 5,
 			})
 		} else {
 			kediBadge = fmt.Sprintf("克敌 %d 阶", soulInfo.SkillLevel)
-			kediPills = append(kediPills, web.CultivationAttrPill{Text: kediBadge, Color: "red", ColorLabel: "克敌"})
+			kediPills = append(kediPills, web.CultivationAttrPill{Text: kediBadge})
 		}
 	} else {
 		kediPills = append(kediPills, web.CultivationAttrPill{
@@ -2509,19 +2475,6 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 // 解耦后的纯单角色切片 & 全队共享 / 穿戴分配采集方法
 // ═══════════════════════════════════════════════════════════════════════════
 
-func lingCaiPillColor(typeSign string) string {
-	switch typeSign {
-	case "fujin":
-		return "gold"
-	case "miyin":
-		return "blue"
-	case "chitong":
-		return "orange"
-	default:
-		return "muted"
-	}
-}
-
 // collectSantWeaponRoleOnly 展示当前角色的「圣器」完整养成状态：
 //   - 每件圣器的等级（如十阶5级）基础属性、星级（1~6星）百分比加成属性、嵌灵灵材属性；
 //   - 属性加成汇总：6件同星圣器先攻值加成、嵌灵灵材全属性百分比加成（赤铜9/秘银12/浮金15）、36件圣器总等级抵御加成。
@@ -2604,9 +2557,7 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 				txt := fmt.Sprintf("%s +%d", lm.AttrName, lm.DisplayVal)
 				lingPills = append(lingPills, web.CultivationAttrPill{
 					Text:       txt,
-					Color:      lingCaiPillColor(lm.TypeSign),
 					ColorLabel: lm.TypeName,
-					IsMax:      lm.TypeSign == "fujin",
 					Hint:       fmt.Sprintf("嵌灵孔 %d · %s（%s灵材）", lc.Position, lm.Name, lm.TypeName),
 				})
 				plainAttrs = append(plainAttrs, lm.TypeName+" "+txt)
@@ -2654,11 +2605,9 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 	if starSuite.ActiveStar > 0 {
 		bonusBadges = append(bonusBadges, fmt.Sprintf("先攻 +%d", starSuite.ActiveFirstAtk))
 		bonusPills = append(bonusPills, web.CultivationAttrPill{
-			Text:       fmt.Sprintf("6件%d星圣器 (6/6)：先攻值 +%d", starSuite.ActiveStar, starSuite.ActiveFirstAtk),
-			Color:      "orange",
-			ColorLabel: "先攻",
-			IsMax:      starSuite.ActiveStar >= 6,
-			Hint:       "星级套装先攻加成（满档：6件6星圣器提供 +5000 先攻）",
+			Text:  fmt.Sprintf("6件%d星圣器 (6/6)：先攻值 +%d", starSuite.ActiveStar, starSuite.ActiveFirstAtk),
+			IsMax: starSuite.ActiveStar >= 6,
+			Hint:  "星级套装先攻加成（满档：6件6星圣器提供 +5000 先攻）",
 		})
 	}
 	if starSuite.NextStar > 0 {
@@ -2672,11 +2621,9 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 	if lingSuite.ActivePercent > 0 {
 		bonusBadges = append(bonusBadges, fmt.Sprintf("全属性 +%d%%", lingSuite.ActivePercent))
 		bonusPills = append(bonusPills, web.CultivationAttrPill{
-			Text:       lingSuite.ActiveLabel,
-			Color:      "gold",
-			ColorLabel: "全属性",
-			IsMax:      lingSuite.ActivePercent >= 5,
-			Hint:       fmt.Sprintf("当前嵌灵：浮金 %d · 秘银 %d · 赤铜 %d（共 %d 颗）", lingSuite.FuJinCount, lingSuite.MiYinCount, lingSuite.ChiTongCount, lingSuite.TotalCount),
+			Text:  lingSuite.ActiveLabel,
+			IsMax: lingSuite.ActivePercent >= 5,
+			Hint:  fmt.Sprintf("当前嵌灵：浮金 %d · 秘银 %d · 赤铜 %d（共 %d 颗）", lingSuite.FuJinCount, lingSuite.MiYinCount, lingSuite.ChiTongCount, lingSuite.TotalCount),
 		})
 	}
 	if lingSuite.NextPercent > 0 {
@@ -2691,11 +2638,9 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 	if totalAccountWeapons >= 36 && (antiEffect > 0 || antiProb > 0) {
 		bonusBadges = append(bonusBadges, fmt.Sprintf("抵御 +%d", antiEffect))
 		bonusPills = append(bonusPills, web.CultivationAttrPill{
-			Text:       fmt.Sprintf("36件圣器达成（总Lv.%d）：抵御等级 +%d、抵御概率 +%d", totalRoleLv, antiEffect, antiProb),
-			Color:      "purple",
-			ColorLabel: "抵御",
-			IsMax:      totalRoleLv >= 300,
-			Hint:       fmt.Sprintf("全号圣器共 %d 件（需集齐 36 件激活，按本角色圣器总等级提升）", totalAccountWeapons),
+			Text:  fmt.Sprintf("36件圣器达成（总Lv.%d）：抵御等级 +%d、抵御概率 +%d", totalRoleLv, antiEffect, antiProb),
+			IsMax: totalRoleLv >= 300,
+			Hint:  fmt.Sprintf("全号圣器共 %d 件（需集齐 36 件激活，按本角色圣器总等级提升）", totalAccountWeapons),
 		})
 	} else {
 		bonusPills = append(bonusPills, web.CultivationAttrPill{
@@ -2758,23 +2703,6 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 		Metrics:     metrics,
 		SubSections: subSections,
 		Items:       items,
-	}
-}
-
-func fiveElemPillColor(propID uint8) string {
-	switch propID {
-	case 1: // 金
-		return "gold"
-	case 2: // 木
-		return "green"
-	case 3: // 水
-		return "blue"
-	case 4: // 火
-		return "red"
-	case 5: // 土
-		return "orange"
-	default:
-		return "purple"
 	}
 }
 
@@ -2876,14 +2804,12 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 		pName := protocol.FiveElementPropName(pr.Type)
 		if pr.Value > 0 {
 			basePropPills = append(basePropPills, web.CultivationAttrPill{
-				Text:  fmt.Sprintf("%s +%d", pName, pr.Value),
-				Color: "blue",
+				Text: fmt.Sprintf("%s +%d", pName, pr.Value),
 			})
 		}
 		if pr.Extra > 0 {
 			addPropPills = append(addPropPills, web.CultivationAttrPill{
-				Text:  fmt.Sprintf("%s +%d", pName, pr.Extra),
-				Color: "green",
+				Text: fmt.Sprintf("%s +%d", pName, pr.Extra),
 			})
 		}
 	}
@@ -2906,10 +2832,8 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 					activeAdditions++
 					if meta, okM := protocol.FiveElementAttrAdditionCatalog[e.AdditionID]; okM {
 						addPropPills = append(addPropPills, web.CultivationAttrPill{
-							Text:       fmt.Sprintf("%s（%s）", meta.Name, meta.BonusSummary),
-							Color:      fiveElemPillColor(meta.PropertyID),
-							ColorLabel: protocol.FiveElementName(int(meta.PropertyID)),
-							Hint:       fmt.Sprintf("%s · 需求 Lv.%d", meta.Name, meta.NeedLevel),
+							Text: fmt.Sprintf("%s（%s）", meta.Name, meta.BonusSummary),
+							Hint: fmt.Sprintf("%s · 需求 Lv.%d", meta.Name, meta.NeedLevel),
 						})
 					}
 				}
@@ -2931,30 +2855,23 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 				for _, s := range sk.Skills {
 					meta, okM := protocol.FiveElementArtCatalog[s.ArtID]
 					sName := fmt.Sprintf("五行技#%d", s.ArtID)
-					var pid uint8
 					desc := ""
 					if okM {
 						sName = meta.Name
-						pid = meta.PropertyID
 						desc = meta.Desc
 					}
 					if s.IsUsed {
 						usedName = sName
 						activeCnt++
 						skillPills = append(skillPills, web.CultivationAttrPill{
-							Text:       sName + " · 使用中",
-							Color:      "orange",
-							ColorLabel: protocol.FiveElementName(int(pid)),
-							IsMax:      true,
-							Hint:       desc,
+							Text: sName + " · 使用中",
+							Hint: desc,
 						})
 					} else if s.IsActive {
 						activeCnt++
 						skillPills = append(skillPills, web.CultivationAttrPill{
-							Text:       sName,
-							Color:      fiveElemPillColor(pid),
-							ColorLabel: protocol.FiveElementName(int(pid)),
-							Hint:       desc,
+							Text: sName,
+							Hint: desc,
 						})
 					}
 				}
@@ -2975,10 +2892,8 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 			if int(stoneLevel) >= sk.NeedLevel {
 				unlocked++
 				skillPills = append(skillPills, web.CultivationAttrPill{
-					Text:       fmt.Sprintf("%s（%s）", sk.Name, sk.Desc),
-					Color:      "green",
-					ColorLabel: fmt.Sprintf("Lv.%d", sk.NeedLevel),
-					Hint:       fmt.Sprintf("五行仙石 Lv.%d 解锁：%s", sk.NeedLevel, sk.Desc),
+					Text: fmt.Sprintf("%s（%s）", sk.Name, sk.Desc),
+					Hint: fmt.Sprintf("五行仙石 Lv.%d 解锁：%s", sk.NeedLevel, sk.Desc),
 				})
 			} else {
 				skillPills = append(skillPills, web.CultivationAttrPill{
@@ -3152,13 +3067,10 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 			}
 			mb := protocol.CalcBloodlineMainRoleBuff(mbLv)
 			quadTone := func(pct int) string {
-				if pct >= 30 {
-					return "gold"
+				if pct <= 0 {
+					return "muted"
 				}
-				if pct > 0 {
-					return "green"
-				}
-				return "muted"
+				return ""
 			}
 			subSections = append(subSections, web.CultivationSubSection{
 				Title:   "血脉加成（主角特有）",
@@ -3177,18 +3089,15 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 		awakePills := []web.CultivationAttrPill{
 			{
 				Text:  "血脉心魂：" + xinHunVal,
-				Color: func() string { if cur.IsActivity { return "purple" }; return "muted" }(),
-				IsMax: cur.IsActivity,
+				Color: func() string { if !cur.IsActivity { return "muted" }; return "" }(),
 			},
 			{
 				Text:  "血魄：" + xuePoVal,
-				Color: func() string { if cur.IsLevelActivity { return "purple" }; return "muted" }(),
-				IsMax: cur.IsLevelActivity,
+				Color: func() string { if !cur.IsLevelActivity { return "muted" }; return "" }(),
 			},
 			{
 				Text:  func() string { if cur.ActivateThirdLater { return "血灵结晶：已升级" }; return "血灵结晶：未升级" }(),
-				Color: func() string { if cur.ActivateThirdLater { return "blue" }; return "muted" }(),
-				IsMax: cur.ActivateThirdLater,
+				Color: func() string { if !cur.ActivateThirdLater { return "muted" }; return "" }(),
 			},
 		}
 		subSections = append(subSections, web.CultivationSubSection{
@@ -3200,10 +3109,10 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 		// SubSection C: 二段变身（等级、属性、技能）
 		if tsMeta, okT := protocol.BloodlineTwoStageCatalog[cur.TwoStageLv]; okT {
 			tsPills := []web.CultivationAttrPill{
-				{Text: fmt.Sprintf("血脉属性加成 +%d%%", tsMeta.AttrAddonPct), Color: "orange", IsMax: cur.TwoStageLv >= 5},
-				{Text: fmt.Sprintf("二次变身概率 %d%%", tsMeta.TransformProb), Color: "gold", IsMax: cur.TwoStageLv >= 5},
-				{Text: fmt.Sprintf("变身伤害加成 +%d%%", tsMeta.HurtBonusPct), Color: "red", IsMax: cur.TwoStageLv >= 5},
-				{Text: fmt.Sprintf("变身攻击加成 +%d%%", tsMeta.AttackBonusPct), Color: "purple", IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("血脉属性加成 +%d%%", tsMeta.AttrAddonPct), IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("二次变身概率 %d%%", tsMeta.TransformProb), IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("变身伤害加成 +%d%%", tsMeta.HurtBonusPct), IsMax: cur.TwoStageLv >= 5},
+				{Text: fmt.Sprintf("变身攻击加成 +%d%%", tsMeta.AttackBonusPct), IsMax: cur.TwoStageLv >= 5},
 			}
 			if twoStageSkillName != "" {
 				skillTxt := "技能：" + twoStageSkillName
@@ -3211,10 +3120,8 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 					skillTxt += "（" + twoStageSkillDesc + "）"
 				}
 				tsPills = append(tsPills, web.CultivationAttrPill{
-					Text:       skillTxt,
-					Color:      "green",
-					ColorLabel: "技能",
-					Hint:       twoStageSkillDesc,
+					Text: skillTxt,
+					Hint: twoStageSkillDesc,
 				})
 			}
 			subSections = append(subSections, web.CultivationSubSection{
@@ -3242,9 +3149,8 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 					hint = fmt.Sprintf("%s合计 +%d（基础 +%d + 主角与二段加成 +%d）", st.Name, st.Total, st.Base, st.Bonus)
 				}
 				statPills = append(statPills, web.CultivationAttrPill{
-					Text:  txt,
-					Color: "blue",
-					Hint:  hint,
+					Text: txt,
+					Hint: hint,
 				})
 			}
 			subSections = append(subSections, web.CultivationSubSection{
@@ -3285,10 +3191,10 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 				},
 				AttrPillsLabel: "二阶成长率",
 				AttrPills: []web.CultivationAttrPill{
-					{Text: fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate2)/100.0), Color: "green"},
-					{Text: fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate2)/100.0), Color: "gold"},
-					{Text: fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate2)/100.0), Color: "red"},
-					{Text: fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate2)/100.0), Color: "blue"},
+					{Text: fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate2)/100.0)},
+					{Text: fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate2)/100.0)},
+					{Text: fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate2)/100.0)},
+					{Text: fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate2)/100.0)},
 				},
 				Tone:    "ok",
 				Quality: 5,
@@ -3392,17 +3298,17 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 		strAdd, agiAdd, intAdd = meta.Strength, meta.Agile, meta.Intellect
 	}
 	if strAdd > 0 {
-		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("武力 +%d", strAdd), Color: "blue"})
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("武力 +%d", strAdd)})
 	}
 	if agiAdd > 0 {
-		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("绝技 +%d", agiAdd), Color: "blue"})
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("绝技 +%d", agiAdd)})
 	}
 	if intAdd > 0 {
-		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("法术 +%d", intAdd), Color: "blue"})
+		attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("法术 +%d", intAdd)})
 	}
 	if biData != nil && biData.Exp > 0 {
 		if meta, okM := protocol.BecomeImmortalCatalog[level]; okM && meta.Limit > 0 && biData.NextLevel > 0 {
-			attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("灵气进度 %d / %d", biData.Exp, meta.Limit), Color: "green"})
+			attrPills = append(attrPills, web.CultivationAttrPill{Text: fmt.Sprintf("灵气进度 %d / %d", biData.Exp, meta.Limit)})
 		}
 	}
 
@@ -3421,14 +3327,14 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 	if law != nil {
 		lawMetricVal = fmt.Sprintf("%d重 %d层", law.Heights, law.Levels)
 		lawPills := []web.CultivationAttrPill{
-			{Text: fmt.Sprintf("当前进度：%d重 %d层", law.Heights, law.Levels), Color: "purple", IsMax: law.Heights >= 10 && law.Levels >= 10},
-			{Text: fmt.Sprintf("法则总提升 +%d%%", law.TotalAttribute), Color: "gold", IsMax: law.TotalAttribute >= 220},
+			{Text: fmt.Sprintf("当前进度：%d重 %d层", law.Heights, law.Levels), IsMax: law.Heights >= 10 && law.Levels >= 10},
+			{Text: fmt.Sprintf("法则总提升 +%d%%", law.TotalAttribute), IsMax: law.TotalAttribute >= 220},
 		}
 		if law.TotalSuppress > 0 {
-			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则压制 +%.1f%%", float64(law.TotalSuppress)/10.0), Color: "orange"})
+			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则压制 +%.1f%%", float64(law.TotalSuppress)/10.0)})
 		}
 		if law.TotalResist > 0 {
-			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则抵抗 +%.1f%%", float64(law.TotalResist)/10.0), Color: "blue"})
+			lawPills = append(lawPills, web.CultivationAttrPill{Text: fmt.Sprintf("法则抵抗 +%.1f%%", float64(law.TotalResist)/10.0)})
 		}
 		subSections = append(subSections, web.CultivationSubSection{
 			Title:   "炼魂法则",
@@ -3460,24 +3366,20 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 		var xzPills []web.CultivationAttrPill
 		if curStep != nil {
 			xzPills = append(xzPills,
-				web.CultivationAttrPill{Text: fmt.Sprintf("阶位赛主角攻防 +%d%%", curStep.EffectRate1), Color: "gold", ColorLabel: "修真之力"},
-				web.CultivationAttrPill{Text: fmt.Sprintf("副本战斗全属性 +%d%%", curStep.EffectRate2), Color: "green", ColorLabel: "修真之力"},
-				web.CultivationAttrPill{Text: fmt.Sprintf("小型赛事队伍生命 +%d%%", curStep.EffectRate3), Color: "blue", ColorLabel: "修真之力"},
-				web.CultivationAttrPill{Text: fmt.Sprintf("巅峰赛事队伍先攻 +%d%%", curStep.EffectRate4), Color: "purple", ColorLabel: "修真之力"},
+				web.CultivationAttrPill{Text: fmt.Sprintf("阶位赛主角攻防 +%d%%", curStep.EffectRate1)},
+				web.CultivationAttrPill{Text: fmt.Sprintf("副本战斗全属性 +%d%%", curStep.EffectRate2)},
+				web.CultivationAttrPill{Text: fmt.Sprintf("小型赛事队伍生命 +%d%%", curStep.EffectRate3)},
+				web.CultivationAttrPill{Text: fmt.Sprintf("巅峰赛事队伍先攻 +%d%%", curStep.EffectRate4)},
 			)
 		}
 		if nextName != "" && nextNeed > 0 {
 			xzPills = append(xzPills, web.CultivationAttrPill{
-				Text:       fmt.Sprintf("修真魂魄 %d / %d（下阶：%s）", pts, nextNeed, nextName),
-				Color:      "orange",
-				ColorLabel: "魂魄",
+				Text: fmt.Sprintf("修真魂魄 %d / %d（下阶：%s）", pts, nextNeed, nextName),
 			})
 		} else {
 			xzPills = append(xzPills, web.CultivationAttrPill{
-				Text:       fmt.Sprintf("修真魂魄 %d（已满阶）", pts),
-				Color:      "gold",
-				ColorLabel: "魂魄",
-				IsMax:      true,
+				Text:  fmt.Sprintf("修真魂魄 %d（已满阶）", pts),
+				IsMax: true,
 			})
 		}
 		subSections = append(subSections, web.CultivationSubSection{
@@ -3693,13 +3595,9 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 				if attr.AttrID <= 0 {
 					continue
 				}
-				cName, cLabel := protocol.MagicWeaponGuanMoColor(attr.Quality)
 				aName := protocol.WarAttributeName(attr.AttrID)
 				guanMoPills = append(guanMoPills, web.CultivationAttrPill{
-					Text:       fmt.Sprintf("%s +%d", aName, attr.AttrValue),
-					Color:      cName,
-					ColorLabel: cLabel,
-					IsMax:      attr.Quality >= 4,
+					Text: fmt.Sprintf("%s +%d", aName, attr.AttrValue),
 				})
 			}
 			sub := fmt.Sprintf("技能：%s", skillDesc)
@@ -3743,13 +3641,14 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 				}
 			}
 			txt := wName
+			if resType != "" {
+				txt = fmt.Sprintf("%s（%s）", wName, resType)
+			}
 			if lj.ResonanceLevel > 0 {
-				txt = fmt.Sprintf("%s · 共鸣 %s", wName, protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel))
+				txt = fmt.Sprintf("%s · 共鸣 %s", txt, protocol.FormatMagicWeaponResonanceLevel(lj.ResonanceLevel))
 			}
 			lingJuePills = append(lingJuePills, web.CultivationAttrPill{
-				Text:       txt,
-				Color:      "purple",
-				ColorLabel: resType,
+				Text: txt,
 			})
 		}
 
@@ -3767,8 +3666,7 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 					valText = fmt.Sprintf("%s +%d", aName, ra.Value)
 				}
 				resonancePills = append(resonancePills, web.CultivationAttrPill{
-					Text:  valText,
-					Color: "gold",
+					Text: valText,
 				})
 			}
 		}
@@ -3784,10 +3682,10 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 			stoneBadge = fmt.Sprintf("Lv.%d", rw.StoneLevel)
 		}
 		stonePills := []web.CultivationAttrPill{
-			{Text: fmt.Sprintf("副法宝一属性 %d%%", sub1AttrPct), Color: func() string { if sub1AttrPct >= 100 { return "gold" }; if sub1AttrPct > 0 { return "green" }; return "muted" }(), IsMax: sub1AttrPct >= 100},
-			{Text: fmt.Sprintf("副法宝一技能 %s", fmtSkillTier(sub1SkillLv)), Color: func() string { if sub1SkillLv >= 5 { return "gold" }; if sub1SkillLv > 0 { return "blue" }; return "muted" }(), IsMax: sub1SkillLv >= 5},
-			{Text: fmt.Sprintf("副法宝二属性 %d%%", sub2AttrPct), Color: func() string { if sub2AttrPct >= 100 { return "gold" }; if sub2AttrPct > 0 { return "green" }; return "muted" }(), IsMax: sub2AttrPct >= 100},
-			{Text: fmt.Sprintf("副法宝二技能 %s", fmtSkillTier(sub2SkillLv)), Color: func() string { if sub2SkillLv >= 5 { return "gold" }; if sub2SkillLv > 0 { return "blue" }; return "muted" }(), IsMax: sub2SkillLv >= 5},
+			{Text: fmt.Sprintf("副法宝一属性 %d%%", sub1AttrPct), Color: func() string { if sub1AttrPct <= 0 { return "muted" }; return "" }(), IsMax: sub1AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝一技能 %s", fmtSkillTier(sub1SkillLv)), Color: func() string { if sub1SkillLv <= 0 { return "muted" }; return "" }(), IsMax: sub1SkillLv >= 5},
+			{Text: fmt.Sprintf("副法宝二属性 %d%%", sub2AttrPct), Color: func() string { if sub2AttrPct <= 0 { return "muted" }; return "" }(), IsMax: sub2AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝二技能 %s", fmtSkillTier(sub2SkillLv)), Color: func() string { if sub2SkillLv <= 0 { return "muted" }; return "" }(), IsMax: sub2SkillLv >= 5},
 		}
 
 		subSections := []web.CultivationSubSection{
@@ -3963,8 +3861,7 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 				}
 			}
 			extraMaterials = append(extraMaterials, web.CultivationAttrPill{
-				Text:  fmt.Sprintf("%s ×%d", itemName, mat.ItemNum),
-				Color: "purple",
+				Text: fmt.Sprintf("%s ×%d", itemName, mat.ItemNum),
 			})
 			totalEssence += mat.ItemNum
 		}
@@ -4007,9 +3904,7 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 		esNum := essenceByProp[d.PropertyID]
 		baseAttrs = append(baseAttrs, fmt.Sprintf("%s之精华 ×%d", elem, esNum))
 		essencePills = append(essencePills, web.CultivationAttrPill{
-			Text:       fmt.Sprintf("%s之精华 ×%d", elem, esNum),
-			Color:      fiveElemPillColor(d.PropertyID),
-			ColorLabel: elem,
+			Text: fmt.Sprintf("%s之精华 ×%d", elem, esNum),
 		})
 
 		// 潜能胶囊：可用潜能点 + 已加点潜能技能
@@ -4020,7 +3915,6 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 			if detail.QianNengPoint > 0 {
 				qnPills = append(qnPills, web.CultivationAttrPill{
 					Text:       fmt.Sprintf("可用潜能 %d 点", detail.QianNengPoint),
-					Color:      "green",
 					ColorLabel: "可加点",
 				})
 			}
@@ -4031,15 +3925,12 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 				totalSkillLevels += int(sk.SkillLevel)
 				meta := protocol.FiveElementsDiskSkillCatalog[sk.SkillID]
 				lbl, desc := protocol.FormatFiveElementsDiskSkillEffect(sk.SkillID, sk.SkillLevel)
-				col := "blue"
 				colLabel := fmt.Sprintf("Lv.%d/%d", sk.SkillLevel, sk.SkillMaxLevel)
 				if meta.Seq > 10 {
-					col = "orange"
 					colLabel = "绝技"
 				}
 				qnPills = append(qnPills, web.CultivationAttrPill{
 					Text:       lbl,
-					Color:      col,
 					ColorLabel: colLabel,
 					IsMax:      sk.SkillMaxLevel > 0 && sk.SkillLevel >= sk.SkillMaxLevel,
 					Hint:       desc,

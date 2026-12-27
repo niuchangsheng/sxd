@@ -81,13 +81,12 @@ func SealSoulQuality(soulID int32) int {
 	return int((soulID-1)%3) + 1
 }
 
-// SealSoulAttrColorInfo 表示单条封灵属性的官方色阶结果。
-// 官方 SoulType.QualityColor 顺序：
-//   -1=白(未达绿档/基础), 0=绿(#22AC38), 1=蓝(#00AEEF), 2=紫(#FF00FF),
-//   3=金(#FFF100), 4=红(#A40000), 5=橙(#F7941D，橙灵件满属性)。
+// SealSoulAttrColorInfo 表示单条封灵属性的 7 色品质判定结果。
+// 色阶顺序（从低到高，红色为满属性高于橙色）：
+//   -1=白(未达绿档/基础), 0=绿, 1=蓝, 2=紫, 3=金, 4=橙, 5=红（满属性）。
 type SealSoulAttrColorInfo struct {
-	ColorKey   string // "white" | "green" | "blue" | "purple" | "gold" | "red" | "orange"
-	ColorLabel string // "白" | "绿" | "蓝" | "紫" | "金" | "红" | "橙"
+	ColorKey   string // "white" | "green" | "blue" | "purple" | "gold" | "orange" | "red"
+	ColorLabel string // "白" | "绿" | "蓝" | "紫" | "金" | "橙" | "红"
 	QualityIdx int    // -1..5（>=3 计入金色及以上精魄激活条件）
 	IsMax      bool   // 是否达到当前灵件品质该属性的满值
 }
@@ -100,8 +99,8 @@ var sealSoulColorPalette = []struct {
 	{"blue", "蓝"},
 	{"purple", "紫"},
 	{"gold", "金"},
-	{"red", "红"},
 	{"orange", "橙"},
+	{"red", "红"},
 }
 
 // SealSoulAttrColor 按官方 SoulType.getQualityForIDValue / getDataColor 规则判定单条封灵属性颜色。
