@@ -188,6 +188,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 		modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
 	}
 	modules = append(modules, c.collectMagicWeaponRoleOnly(ctx, sess, targetPRID))
+	modules = append(modules, c.collectHorseSkill(ctx, sess, targetPRID, isMain))
 	modules = append(modules, c.collectFateList(ctx, sess, targetPRID))
 	modules = append(modules, c.collectDujie(ctx, sess, targetPRID))
 	modules = append(modules, c.collectElixirRecord(ctx, sess, targetPRID))
@@ -1743,6 +1744,289 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 // 成仙（103/0 earch_goblin_level + roletype.Type）、成神（103/0 to_god_level + roletype.Type）、
 // 成圣（103/8 部位与技能 + roletype.Type）、天罡进展（103/0 tian_gang_level）、
 // 法相信息（403/0 佛/魔状态、佛灯、魔气与属性）。
+// collectHorseSkill 展示单角色「灵蕴」（338/0 + 338/3）：
+// 等级、灵蕴加成（武力/绝技/法术/先攻）、技能等级、灵蕴坐骑（1~5星一阶/二阶/极限）、灵蕴技能；
+// 主角页额外展示全队加成（team_addon_list + 坐骑总星级加成百分比）。
+func (c *RoleDetailController) collectHorseSkill(ctx context.Context, sess *client.RoleSession, playerRoleID int32, isMain bool) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildHorseSkillRoleListPacket(), protocol.ActionIDHorseSkillRoleList)
+	if !ok {
+		return notOpenCard("horse_skill", "灵蕴", "inner", "338/0 坐骑灵蕴暂未开放或无回包")
+	}
+	rl, err := protocol.ParseHorseSkillRoleListResponse(resp.Payload)
+	if err != nil || rl == nil {
+		return notOpenCard("horse_skill", "灵蕴", "inner", "灵蕴数据解析失败")
+	}
+
+	var roleEntry *protocol.HorseSkillRoleEntry
+	for i := range rl.Roles {
+		if rl.Roles[i].PlayerRoleID == playerRoleID {
+			e := rl.Roles[i]
+			roleEntry = &e
+			break
+		}
+	}
+	if roleEntry == nil || roleEntry.HorseStoneID <= 0 {
+		// 主角即使未装备灵蕴石，若存在全队加成仍可展示
+		if isMain && len(rl.TeamAddons) > 0 {
+			var teamPills []web.CultivationAttrPill
+			for _, ad := range rl.TeamAddons {
+				if ad.Value <= 0 {
+					continue
+				}
+				hint := "所有阵上角色生效"
+				if rl.TotalStarCountAddPercent > 0 {
+					starBonus := int32(math.Ceil(float64(ad.Value) * float64(rl.TotalStarCountAddPercent) / float64(100+rl.TotalStarCountAddPercent)))
+					hint = fmt.Sprintf("所有阵上角色生效（含星级加成 +%d）", starBonus)
+				}
+				teamPills = append(teamPills, web.CultivationAttrPill{
+					Text: fmt.Sprintf("%s +%d", protocol.HorseSkillWarAttrName(ad.WarAttrTypeID), ad.Value),
+					Hint: hint,
+				})
+			}
+			return web.CultivationModuleCard{
+				Key:    "horse_skill",
+				Name:   "灵蕴",
+				Group:  "inner",
+				Status: "ok",
+				Badge:  "未装备灵蕴",
+				Metrics: []web.CultivationMetric{
+					{Label: "灵蕴等级", Value: "未装备", Tone: "muted"},
+					{Label: "坐骑总星级", Value: fmt.Sprintf("%d 星", rl.TotalStarCount), Tone: "accent"},
+				},
+				SubSections: []web.CultivationSubSection{
+					{
+						Title: "全队加成",
+						Badge: fmt.Sprintf("总星级 %d星 · +%d%%", rl.TotalStarCount, rl.TotalStarCountAddPercent),
+						Pills: teamPills,
+					},
+				},
+			}
+		}
+		return notOpenCard("horse_skill", "灵蕴", "inner", "当前角色暂未装备灵蕴")
+	}
+
+	stoneID := roleEntry.HorseStoneID
+	stoneLv := roleEntry.HorseStoneLevel
+
+	var upInfo *protocol.HorseSkillUpLevelInfoResponse
+	if uResp, uOK := c.callReadOnly(ctx, sess, protocol.BuildHorseSkillUpLevelInfoPacket(stoneID), protocol.ActionIDHorseSkillUpLevelInfo); uOK {
+		if ui, uErr := protocol.ParseHorseSkillUpLevelInfoResponse(uResp.Payload); uErr == nil && ui != nil {
+			upInfo = ui
+			if ui.HorseStoneLevel > 0 {
+				stoneLv = ui.HorseStoneLevel
+			}
+		}
+	}
+
+	inAdvance := upInfo != nil && len(upInfo.AdvanceItemList) > 0
+	lv1, lv2, limitStars := protocol.HorseSkillLevelSummary(stoneLv, inAdvance)
+	skillLvText := fmt.Sprintf("一阶 Lv.%d", lv1)
+	if lv2 > 0 {
+		skillLvText = fmt.Sprintf("一阶 Lv.%d · 二阶 Lv.%d", lv1, lv2)
+	}
+	if limitStars > 0 {
+		skillLvText = fmt.Sprintf("Lv.%d · 极限 1~%d星 Lv.6", lv2, limitStars)
+	}
+
+	lvHint := ""
+	if stoneLv >= protocol.MaxHorseSkillStoneLevel {
+		lvHint = "灵蕴已满级"
+	} else if upInfo != nil && upInfo.UpLevelNeedExp > 0 {
+		lvHint = fmt.Sprintf("经验 %d / %d", upInfo.NowExp, upInfo.UpLevelNeedExp)
+	}
+
+	// 1. 灵蕴加成（HorseSkillType.Stones[stoneLv]）
+	var subSections []web.CultivationSubSection
+	if stMeta, okS := protocol.HorseSkillStonesByLevel[stoneLv]; okS {
+		var bonusPills []web.CultivationAttrPill
+		if stMeta.Strength > 0 {
+			bonusPills = append(bonusPills, web.CultivationAttrPill{Text: fmt.Sprintf("武力 +%d", stMeta.Strength)})
+		}
+		if stMeta.Agile > 0 {
+			bonusPills = append(bonusPills, web.CultivationAttrPill{Text: fmt.Sprintf("绝技 +%d", stMeta.Agile)})
+		}
+		if stMeta.Intellect > 0 {
+			bonusPills = append(bonusPills, web.CultivationAttrPill{Text: fmt.Sprintf("法术 +%d", stMeta.Intellect)})
+		}
+		if stMeta.FirstAttack > 0 {
+			bonusPills = append(bonusPills, web.CultivationAttrPill{Text: fmt.Sprintf("先攻 +%d", stMeta.FirstAttack)})
+		}
+		if len(bonusPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "灵蕴加成",
+				Pills: bonusPills,
+			})
+		}
+	}
+
+	// 2. 主角页显示全队加成（338/0 team_addon_list）
+	if isMain && len(rl.TeamAddons) > 0 {
+		var teamPills []web.CultivationAttrPill
+		for _, ad := range rl.TeamAddons {
+			if ad.Value <= 0 {
+				continue
+			}
+			hint := "所有阵上角色生效"
+			if rl.TotalStarCountAddPercent > 0 {
+				starBonus := int32(math.Ceil(float64(ad.Value) * float64(rl.TotalStarCountAddPercent) / float64(100+rl.TotalStarCountAddPercent)))
+				hint = fmt.Sprintf("所有阵上角色生效（含星级加成 +%d）", starBonus)
+			}
+			teamPills = append(teamPills, web.CultivationAttrPill{
+				Text: fmt.Sprintf("%s +%d", protocol.HorseSkillWarAttrName(ad.WarAttrTypeID), ad.Value),
+				Hint: hint,
+			})
+		}
+		if len(teamPills) > 0 {
+			teamBadge := ""
+			if rl.TotalStarCount > 0 {
+				teamBadge = fmt.Sprintf("坐骑总星级 %d星 · 额外 +%d%%", rl.TotalStarCount, rl.TotalStarCountAddPercent)
+			}
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "全队加成",
+				Badge: teamBadge,
+				Pills: teamPills,
+			})
+		}
+	}
+
+	// 3. 灵蕴坐骑 & 灵蕴技能（按 1~5 星槽位整齐展示）
+	mountCount := 0
+	skillCount := 0
+	var items []web.CultivationItem
+
+	formatHorseSkillPill := func(prefix string, skillID int32) web.CultivationAttrPill {
+		if meta, okM := protocol.HorseSkillsByID[skillID]; okM {
+			return web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%s · %s Lv.%d", prefix, meta.Name, meta.SkillLevel),
+				IsMax: meta.SkillLevel >= 6,
+				Hint:  meta.Desc,
+			}
+		}
+		return web.CultivationAttrPill{
+			Text: fmt.Sprintf("%s · 技能 #%d", prefix, skillID),
+		}
+	}
+
+	if upInfo != nil && len(upInfo.HorseList) > 0 {
+		slots := append([]protocol.HorseSkillStarSlot(nil), upInfo.HorseList...)
+		sort.Slice(slots, func(i, j int) bool {
+			return slots[i].Star < slots[j].Star
+		})
+		for _, sl := range slots {
+			var mounts []string
+			if sl.HorseItemID > 0 {
+				mountCount++
+				nm, _ := c.itemName(sl.HorseItemID)
+				mounts = append(mounts, "一阶："+nm)
+			} else {
+				mounts = append(mounts, "一阶：未装配")
+			}
+			advNeedLv := int8(20 + (sl.Star-1)*5)
+			if sl.HorseItemID2 > 0 {
+				mountCount++
+				nm, _ := c.itemName(sl.HorseItemID2)
+				mounts = append(mounts, "二阶："+nm)
+			} else if stoneLv >= advNeedLv {
+				mounts = append(mounts, "二阶：未装配")
+			}
+			limNeedLv := int8(45 + (sl.Star-1)*5)
+			if sl.HorseItemIDForLimit > 0 {
+				mountCount++
+				nm, _ := c.itemName(sl.HorseItemIDForLimit)
+				mounts = append(mounts, "极限："+nm)
+			} else if stoneLv >= limNeedLv {
+				mounts = append(mounts, "极限：未装配")
+			}
+
+			var skPills []web.CultivationAttrPill
+			if sl.SkillID > 0 {
+				pill := formatHorseSkillPill("一阶", sl.SkillID)
+				if sl.HorseItemID > 0 {
+					skillCount++
+				} else {
+					pill.Text += "（未装坐骑）"
+					pill.Color = "muted"
+				}
+				skPills = append(skPills, pill)
+			}
+			if sl.SkillID2 > 0 {
+				pill := formatHorseSkillPill("二阶", sl.SkillID2)
+				if sl.HorseItemID2 > 0 {
+					skillCount++
+				} else {
+					pill.Text += "（未装坐骑）"
+					pill.Color = "muted"
+				}
+				skPills = append(skPills, pill)
+			}
+
+			badge := "未装配"
+			tone := "muted"
+			if sl.HorseItemIDForLimit > 0 {
+				badge = "极限 Lv.6"
+				tone = "accent"
+			} else if len(skPills) > 0 {
+				badge = fmt.Sprintf("%d 技能生效", len(skPills))
+				tone = "ok"
+			} else if sl.HorseItemID > 0 {
+				badge = "已装备坐骑"
+				tone = "warn"
+			}
+
+			items = append(items, web.CultivationItem{
+				Title:              fmt.Sprintf("%d星灵蕴槽", sl.Star),
+				Badge:              badge,
+				BaseAttrsLabel:     "灵蕴坐骑",
+				BaseAttrs:          mounts,
+				AttrPillsLabel:     "灵蕴技能",
+				AttrPills:          skPills,
+				AttrPillsEmptyHint: "暂未激活灵蕴技能",
+				Tone:               tone,
+			})
+		}
+	} else {
+		// 回退：若 338/3 无回包，直接展示 338/0 返回的技能列表
+		var skPills []web.CultivationAttrPill
+		for _, sb := range roleEntry.Skills1 {
+			if sb.SkillID > 0 {
+				skillCount++
+				skPills = append(skPills, formatHorseSkillPill("一阶", sb.SkillID))
+			}
+		}
+		for _, sb := range roleEntry.Skills2 {
+			if sb.SkillID > 0 {
+				skillCount++
+				skPills = append(skPills, formatHorseSkillPill("二阶", sb.SkillID))
+			}
+		}
+		if len(skPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "灵蕴技能",
+				Badge: fmt.Sprintf("%d 个", len(skPills)),
+				Pills: skPills,
+			})
+		}
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "灵蕴等级", Value: fmt.Sprintf("Lv.%d", stoneLv), Hint: lvHint, Tone: "accent"},
+		{Label: "技能等级", Value: skillLvText, Tone: "ok"},
+		{Label: "灵蕴坐骑", Value: fmt.Sprintf("%d 只", mountCount)},
+		{Label: "灵蕴技能", Value: fmt.Sprintf("%d 个", skillCount), Tone: "warn"},
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "horse_skill",
+		Name:        "灵蕴",
+		Group:       "inner",
+		Status:      "ok",
+		Badge:       fmt.Sprintf("Lv.%d", stoneLv),
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
+	}
+}
+
 func (c *RoleDetailController) collectPartnerAscend(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32, detail *web.RoleDetailSnapshot) web.CultivationModuleCard {
 	var fpEntry *protocol.FurnacePartnerEntry
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFurnacePartnerInfoPacket(), protocol.ActionIDFurnacePartnerInfo); ok {
