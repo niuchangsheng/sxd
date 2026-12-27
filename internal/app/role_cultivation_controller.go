@@ -193,12 +193,11 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectElixirRecord(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
-	// 三、进阶与元神 (advanced · 100% 纯单角色): 伙伴飞升（仅伙伴）、觉醒元神
+	// 三、进阶 (advanced · 仅伙伴): 伙伴飞升（成仙/成神/成圣/天罡/法相）
 	// ═══════════════════════════════════════════════════════════════
 	if !isMain {
 		modules = append(modules, c.collectPartnerAscend(ctx, sess, targetPRID, targetGameRoleID, detailSnap))
 	}
-	modules = append(modules, c.collectAwakeSoulRoleOnly(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
 	// 四、主角专属 (main_exclusive): 仅选中主角时拉取并展示
@@ -206,7 +205,6 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	if isMain {
 		modules = append(modules, c.collectMainRoleSaint(ctx, sess))
 		modules = append(modules, c.collectMainRoleFaXiang(ctx, sess))
-		modules = append(modules, c.collectMainRoleRebirth(ctx, sess))
 	}
 
 	snap := &web.RoleCultivationSnapshot{
@@ -275,6 +273,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectSpecialEffectTeam(ctx, sess),
 
 		// B. 队伍穿戴分配 (team_assign): 横向查看全队谁佩戴了什么资源
+		c.collectJuYuanTeamAssign(ctx, sess, partners),
 		c.collectBloodlineTeamAssign(ctx, sess, partners),
 		c.collectGoldenDanTeamAssign(ctx, sess, partners),
 		c.collectMagicWeapon(ctx, sess, mainPRID, charName),
@@ -4290,6 +4289,111 @@ func (c *RoleDetailController) collectSpecialEffectTeam(ctx context.Context, ses
 }
 
 // collectBloodlineTeamAssign 全队血脉穿戴分配总览（116/0）。
+// collectJuYuanTeamAssign 全队系统「聚元」（247/0 Mod_Juyuan_Base.get_info）：
+// 展示每枚聚元精魄等级（如十三阶精魄）、武力/绝技/法术/生命数值加成（含元气炼化额外加成）、装备伙伴。
+func (c *RoleDetailController) collectJuYuanTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildJuYuanGetInfoPacket(), protocol.ActionIDJuYuanGetInfo)
+	if !ok {
+		return notOpenCard("juyuan_assign", "聚元", "team_assign", "247/0 聚元面板未开放或无回包")
+	}
+	info, err := protocol.ParseJuYuanGetInfoResponse(resp.Payload)
+	if err != nil || info == nil {
+		return notOpenCard("juyuan_assign", "聚元", "team_assign", "聚元数据解析失败")
+	}
+	if len(info.Spirits) == 0 {
+		return notOpenCard("juyuan_assign", "聚元", "team_assign", "当前暂无聚元精魄")
+	}
+
+	partnerNames := make(map[int32]string, len(partners)+len(info.Roles))
+	for _, p := range partners {
+		if p.PlayerRoleID > 0 && p.Name != "" {
+			partnerNames[p.PlayerRoleID] = p.Name
+		}
+	}
+	for _, r := range info.Roles {
+		if r.PlayerRoleID > 0 && partnerNames[r.PlayerRoleID] == "" && r.RoleID > 0 {
+			partnerNames[r.PlayerRoleID] = c.roleTypeName(int32(r.RoleID))
+		}
+	}
+
+	spirits := append([]protocol.JuYuanSpiritEntry(nil), info.Spirits...)
+	sort.Slice(spirits, func(i, j int) bool {
+		ei := spirits[i].PlayerRoleID > 0
+		ej := spirits[j].PlayerRoleID > 0
+		if ei != ej {
+			return ei
+		}
+		if spirits[i].Level != spirits[j].Level {
+			return spirits[i].Level > spirits[j].Level
+		}
+		return spirits[i].ID < spirits[j].ID
+	})
+
+	equippedCnt := 0
+	var maxLevel int8
+	var items []web.CultivationItem
+	for _, sp := range spirits {
+		if sp.Level > maxLevel {
+			maxLevel = sp.Level
+		}
+		stageName := protocol.JuYuanStageName(sp.Level)
+		wearer := "未装备"
+		tone := "muted"
+		if sp.PlayerRoleID > 0 {
+			equippedCnt++
+			tone = "ok"
+			if nm := partnerNames[sp.PlayerRoleID]; nm != "" {
+				wearer = "装备伙伴：" + nm
+			} else {
+				wearer = fmt.Sprintf("装备伙伴：#%d", sp.PlayerRoleID)
+			}
+		}
+
+		rate := sp.TotalAddRate()
+		effHP := sp.EffectiveHealthPlus()
+		badge := "未装备"
+		if sp.PlayerRoleID > 0 {
+			badge = "已装备"
+		}
+		if rate > 0 {
+			badge = fmt.Sprintf("元气 +%d%%", rate)
+		}
+
+		baseAttrs := []string{
+			protocol.FormatJuYuanBonus("武力", sp.WuLiPlus, rate),
+			protocol.FormatJuYuanBonus("绝技", sp.JueJiPlus, rate),
+			protocol.FormatJuYuanBonus("法术", sp.FaShuPlus, rate),
+			protocol.FormatJuYuanBonus("生命", effHP, rate),
+		}
+
+		items = append(items, web.CultivationItem{
+			Title:          stageName,
+			Subtitle:       wearer,
+			Badge:          badge,
+			BaseAttrsLabel: "数值加成",
+			BaseAttrs:      baseAttrs,
+			Tone:           tone,
+		})
+	}
+
+	maxStageName := protocol.JuYuanStageName(maxLevel)
+	metrics := []web.CultivationMetric{
+		{Label: "精魄数量", Value: fmt.Sprintf("%d 枚", len(spirits)), Tone: "ok"},
+		{Label: "已装备", Value: fmt.Sprintf("%d / %d", equippedCnt, len(spirits)), Tone: "accent"},
+		{Label: "最高阶位", Value: maxStageName, Tone: "warn"},
+	}
+
+	return web.CultivationModuleCard{
+		Key:     "juyuan_assign",
+		Name:    "聚元",
+		Group:   "team_assign",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("%d 枚 · 最高 %s", len(spirits), maxStageName),
+		Metrics: metrics,
+		Items:   items,
+	}
+}
+
 func (c *RoleDetailController) collectBloodlineTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000)
 	if !ok {
