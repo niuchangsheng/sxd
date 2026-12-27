@@ -183,6 +183,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectBloodlineRoleOnly(ctx, sess, targetPRID, targetGameRoleID, isMain))
 	if isMain {
 		modules = append(modules, c.collectBecomeImmortalMainRole(ctx, sess, detailSnap))
+		modules = append(modules, c.collectXiuZhenMainRole(ctx, sess))
 	} else {
 		modules = append(modules, c.collectGoldenDanRoleOnly(ctx, sess, targetPRID, targetGameRoleID))
 	}
@@ -3160,8 +3161,7 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 }
 
 // collectBecomeImmortalMainRole 展示主角「百炼成仙」（替代金丹，伙伴无此系统）：
-// 境界（如「凌霄上仙5星」）、属性加成（134/0 + 134/8）、炼魂法则（746/1：几重及几层、法则总提升）、
-// 修真境界（552/1 + 552/4：当前修真阶段、修真之力、修真魂魄 如 5372/6500）。
+// 境界（如「凌霄上仙5星」）、属性加成（134/0 + 134/8）、炼魂法则（746/1：几重及几层、法则总提升）。
 func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context, sess *client.RoleSession, detail *web.RoleDetailSnapshot) web.CultivationModuleCard {
 	level := int32(0)
 	if detail != nil && detail.BecomeImmortalLevel > 0 {
@@ -3190,23 +3190,7 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 		}
 	}
 
-	var xiuZhen *protocol.XiuZhenMainPanel
-	var xiuZhenStep int32
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenGetStepPacket(), protocol.ActionIDXiuZhenGetStep); ok {
-		if st, err := protocol.ParseXiuZhenGetStepResponse(resp.Payload); err == nil && st > 0 {
-			xiuZhenStep = st
-		}
-	}
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenMainPanelPacket(), protocol.ActionIDXiuZhenMainPanel); ok {
-		if xz, err := protocol.ParseXiuZhenMainPanelResponse(resp.Payload); err == nil && xz != nil && xz.Result == 0 {
-			xiuZhen = xz
-			if xiuZhenStep <= 0 && xz.CurStepID > 0 {
-				xiuZhenStep = xz.CurStepID
-			}
-		}
-	}
-
-	if level <= 0 && law == nil && xiuZhen == nil {
+	if level <= 0 && law == nil {
 		return notOpenCard("become_immortal", "百炼成仙", "inner", "134/0 百炼成仙暂未开启")
 	}
 
@@ -3262,52 +3246,9 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 		})
 	}
 
-	// 3. 修真境界（552/1 + 552/4）
-	xzStageVal := "未开启"
-	xzSoulVal := "-"
-	if xiuZhen != nil || xiuZhenStep > 0 {
-		pts := int32(0)
-		if xiuZhen != nil {
-			pts = xiuZhen.Points
-		}
-		curStep, nextNeed, nextName := protocol.XiuZhenStepByPoints(xiuZhenStep, pts)
-		if curStep != nil {
-			xzStageVal = curStep.Name
-		} else {
-			xzStageVal = "凡人"
-		}
-		if nextNeed > 0 {
-			xzSoulVal = fmt.Sprintf("%d / %d", pts, nextNeed)
-		} else {
-			xzSoulVal = fmt.Sprintf("%d", pts)
-		}
-		var xzPills []web.CultivationAttrPill
-		if curStep != nil {
-			xzPills = append(xzPills,
-				web.CultivationAttrPill{Text: fmt.Sprintf("阶位赛主角攻防 +%d%%", curStep.EffectRate1)},
-				web.CultivationAttrPill{Text: fmt.Sprintf("副本战斗全属性 +%d%%", curStep.EffectRate2)},
-				web.CultivationAttrPill{Text: fmt.Sprintf("小型赛事队伍生命 +%d%%", curStep.EffectRate3)},
-				web.CultivationAttrPill{Text: fmt.Sprintf("巅峰赛事队伍先攻 +%d%%", curStep.EffectRate4)},
-			)
-		}
-		xzBadge := "已满阶"
-		if nextName != "" && nextNeed > 0 {
-			xzBadge = "下阶：" + nextName
-		}
-		if len(xzPills) > 0 {
-			subSections = append(subSections, web.CultivationSubSection{
-				Title: "修真之力",
-				Badge: xzBadge,
-				Pills: xzPills,
-			})
-		}
-	}
-
 	metrics := []web.CultivationMetric{
 		{Label: "成仙境界", Value: realmTitle, Tone: "accent"},
 		{Label: "炼魂法则", Value: lawMetricVal, Hint: func() string { if law != nil { return fmt.Sprintf("总提升 +%d%%", law.TotalAttribute) }; return "" }(), Tone: "ok"},
-		{Label: "修真阶段", Value: xzStageVal, Tone: "warn"},
-		{Label: "修真魂魄", Value: xzSoulVal},
 	}
 
 	return web.CultivationModuleCard{
@@ -3316,6 +3257,74 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 		Group:       "inner",
 		Status:      "ok",
 		Badge:       realmTitle,
+		Metrics:     metrics,
+		SubSections: subSections,
+	}
+}
+
+// collectXiuZhenMainRole 独立展示主角「修真境界」（552/1 + 552/4）：
+// 当前修真阶段、修真魂魄进度与下阶目标、修真之力 4 项加成。
+func (c *RoleDetailController) collectXiuZhenMainRole(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	var xiuZhen *protocol.XiuZhenMainPanel
+	var xiuZhenStep int32
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenGetStepPacket(), protocol.ActionIDXiuZhenGetStep); ok {
+		if st, err := protocol.ParseXiuZhenGetStepResponse(resp.Payload); err == nil && st > 0 {
+			xiuZhenStep = st
+		}
+	}
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildXiuZhenMainPanelPacket(), protocol.ActionIDXiuZhenMainPanel); ok {
+		if xz, err := protocol.ParseXiuZhenMainPanelResponse(resp.Payload); err == nil && xz != nil && xz.Result == 0 {
+			xiuZhen = xz
+			if xiuZhenStep <= 0 && xz.CurStepID > 0 {
+				xiuZhenStep = xz.CurStepID
+			}
+		}
+	}
+	if xiuZhen == nil && xiuZhenStep <= 0 {
+		return notOpenCard("xiuzhen_realm", "修真境界", "inner", "552/1 修真境界暂未开启")
+	}
+
+	pts := int32(0)
+	if xiuZhen != nil {
+		pts = xiuZhen.Points
+	}
+	curStep, nextNeed, nextName := protocol.XiuZhenStepByPoints(xiuZhenStep, pts)
+	xzStageVal := "凡人"
+	if curStep != nil {
+		xzStageVal = curStep.Name
+	}
+	xzSoulVal := fmt.Sprintf("%d", pts)
+	if nextNeed > 0 {
+		xzSoulVal = fmt.Sprintf("%d / %d", pts, nextNeed)
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "修真阶段", Value: xzStageVal, Tone: "accent"},
+		{Label: "修真魂魄", Value: xzSoulVal, Tone: "ok"},
+	}
+	if nextName != "" && nextNeed > 0 {
+		metrics = append(metrics, web.CultivationMetric{Label: "下一阶段", Value: nextName, Tone: "warn"})
+	}
+
+	var subSections []web.CultivationSubSection
+	if curStep != nil {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "修真之力",
+			Pills: []web.CultivationAttrPill{
+				{Text: fmt.Sprintf("阶位赛主角攻防 +%d%%", curStep.EffectRate1)},
+				{Text: fmt.Sprintf("副本战斗全属性 +%d%%", curStep.EffectRate2)},
+				{Text: fmt.Sprintf("小型赛事队伍生命 +%d%%", curStep.EffectRate3)},
+				{Text: fmt.Sprintf("巅峰赛事队伍先攻 +%d%%", curStep.EffectRate4)},
+			},
+		})
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "xiuzhen_realm",
+		Name:        "修真境界",
+		Group:       "inner",
+		Status:      "ok",
+		Badge:       xzStageVal,
 		Metrics:     metrics,
 		SubSections: subSections,
 	}
