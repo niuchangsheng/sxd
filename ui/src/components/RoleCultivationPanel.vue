@@ -262,7 +262,8 @@ function itemGridClass(m: CultivationModuleCard): string {
   return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
 }
 
-function itemBaseAttrGridClass(attrs?: string[]): string {
+function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
+  if (moduleKey === 'bloodline') return 'grid-cols-1'
   const list = attrs || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'
@@ -748,7 +749,7 @@ watch(
                   >
                     {{ it.base_attrs_label }}
                   </span>
-                  <div class="grid gap-1.5" :class="itemBaseAttrGridClass(it.base_attrs)">
+                  <div class="grid gap-1.5" :class="itemBaseAttrGridClass(it.base_attrs, m.key)">
                     <span
                       v-for="(ba, bIdx) in it.base_attrs"
                       :key="`${m.key}-it-${idx}-ba-${bIdx}`"

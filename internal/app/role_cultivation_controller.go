@@ -4209,14 +4209,15 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 			})
 		}
 
-		// Items: 资质分配 + 成长率（一阶、二阶）清晰分层展示
+		// Items: 资质分配 | 一阶成长率 | 二阶成长率（三卡并排，每卡四象属性竖向排版）
 		totalPts := cur.QingLongPoint + cur.BaiHuPoint + cur.ZhuQuePoint + cur.XuanWuPoint
+		rate1Sum := float64(cur.QingLongRate+cur.BaiHuRate+cur.ZhuQueRate+cur.XuanWuRate) / 100.0
+		rate2Sum := float64(cur.QingLongRate2+cur.BaiHuRate2+cur.ZhuQueRate2+cur.XuanWuRate2) / 100.0
 		items := []web.CultivationItem{
 			{
-				Title:          "资质分配",
-				Subtitle:       fmt.Sprintf("剩余 %d 点", cur.Potential),
-				Badge:          fmt.Sprintf("共 %d 点", totalPts+cur.Potential),
-				BaseAttrsLabel: "四象资质",
+				Title:    "资质分配",
+				Subtitle: fmt.Sprintf("剩余 %d 点", cur.Potential),
+				Badge:    fmt.Sprintf("共 %d 点", totalPts+cur.Potential),
 				BaseAttrs: []string{
 					fmt.Sprintf("青龙 %d", cur.QingLongPoint),
 					fmt.Sprintf("白虎 %d", cur.BaiHuPoint),
@@ -4227,21 +4228,27 @@ func (c *RoleDetailController) collectBloodlineRoleOnly(ctx context.Context, ses
 				Quality: 4,
 			},
 			{
-				Title:          "成长率",
-				Detail:         fmt.Sprintf("总计：青龙 %.2f · 白虎 %.2f · 朱雀 %.2f · 玄武 %.2f", float64(cur.QingLongRate+cur.QingLongRate2)/100.0, float64(cur.BaiHuRate+cur.BaiHuRate2)/100.0, float64(cur.ZhuQueRate+cur.ZhuQueRate2)/100.0, float64(cur.XuanWuRate+cur.XuanWuRate2)/100.0),
-				BaseAttrsLabel: "一阶成长率",
+				Title:    "一阶成长率",
+				Subtitle: "四象一阶成长",
+				Badge:    fmt.Sprintf("合计 %.2f", rate1Sum),
 				BaseAttrs: []string{
 					fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate)/100.0),
 					fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate)/100.0),
 					fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate)/100.0),
 					fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate)/100.0),
 				},
-				AttrPillsLabel: "二阶成长率",
-				AttrPills: []web.CultivationAttrPill{
-					{Text: fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate2)/100.0)},
-					{Text: fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate2)/100.0)},
-					{Text: fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate2)/100.0)},
-					{Text: fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate2)/100.0)},
+				Tone:    "ok",
+				Quality: 5,
+			},
+			{
+				Title:    "二阶成长率",
+				Subtitle: "四象二阶成长",
+				Badge:    fmt.Sprintf("合计 %.2f", rate2Sum),
+				BaseAttrs: []string{
+					fmt.Sprintf("青龙 %.2f", float64(cur.QingLongRate2)/100.0),
+					fmt.Sprintf("白虎 %.2f", float64(cur.BaiHuRate2)/100.0),
+					fmt.Sprintf("朱雀 %.2f", float64(cur.ZhuQueRate2)/100.0),
+					fmt.Sprintf("玄武 %.2f", float64(cur.XuanWuRate2)/100.0),
 				},
 				Tone:    "ok",
 				Quality: 5,
