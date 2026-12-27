@@ -250,6 +250,9 @@ function itemGridClass(m: CultivationModuleCard): string {
   const n = visibleItems(m).length
   if (n <= 1) return 'grid-cols-1'
   if (n === 2) return 'grid-cols-1 md:grid-cols-2'
+  if (m.key === 'link_fate') {
+    return 'grid-cols-1'
+  }
   if (m.key === 'seal_soul' || m.key === 'orange_equipment') {
     return 'grid-cols-1 lg:grid-cols-2'
   }
@@ -272,6 +275,7 @@ function itemGridClass(m: CultivationModuleCard): string {
 
 function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
   if (moduleKey === 'bloodline' || moduleKey === 'five_elements_plate' || moduleKey === 'juyuan_assign') return 'grid-cols-1'
+  if (moduleKey === 'link_fate') return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
   const list = attrs || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'
@@ -281,7 +285,8 @@ function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
   return 'grid-cols-2'
 }
 
-function itemPillGridClass(pills?: CultivationAttrPill[]): string {
+function itemPillGridClass(pills?: CultivationAttrPill[], moduleKey?: string): string {
+  if (moduleKey === 'link_fate') return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
   const list = pills || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'
@@ -786,19 +791,20 @@ watch(
                   <div
                     v-if="it.attr_pills && it.attr_pills.length > 0"
                     class="grid gap-1.5"
-                    :class="itemPillGridClass(it.attr_pills)"
+                    :class="itemPillGridClass(it.attr_pills, m.key)"
                   >
                     <div
                       v-for="(pill, aIdx) in it.attr_pills"
                       :key="`${m.key}-it-${idx}-ap-${aIdx}`"
-                      class="flex items-center justify-between gap-1 font-mono-num text-[11px] font-medium px-2 py-1 rounded-md border min-w-0"
+                      class="flex justify-between gap-1 font-mono-num text-[11px] font-medium px-2 py-1 rounded-md border min-w-0"
+                      :class="pill.sub_text ? 'items-start py-1.5' : 'items-center'"
                       :style="attrPillStyle(pill.color)"
                       :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : pill.text)"
                     >
-                      <div class="flex items-center gap-1.5 min-w-0">
+                      <div class="flex items-start gap-1.5 min-w-0">
                         <span
                           v-if="pill.color && pill.color !== 'muted'"
-                          class="w-1.5 h-1.5 rounded-full shrink-0"
+                          class="w-1.5 h-1.5 rounded-full shrink-0 mt-1"
                           :style="{ background: attrPillPalette(pill.color).dot }"
                         />
                         <span
@@ -807,7 +813,16 @@ watch(
                         >
                           {{ pill.color_label }}
                         </span>
-                        <span class="truncate">{{ pill.text }}</span>
+                        <div v-if="pill.sub_text" class="flex flex-col min-w-0">
+                          <span class="leading-snug break-words">{{ pill.text }}</span>
+                          <span
+                            class="text-[10.5px] font-normal leading-snug break-words whitespace-pre-line mt-0.5"
+                            style="color: var(--text-muted)"
+                          >
+                            {{ pill.sub_text }}
+                          </span>
+                        </div>
+                        <span v-else class="truncate">{{ pill.text }}</span>
                       </div>
                       <span
                         v-if="pill.is_max"

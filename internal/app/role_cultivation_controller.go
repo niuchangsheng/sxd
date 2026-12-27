@@ -274,6 +274,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectArmorRefineTeam(ctx, sess, charName, partners),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
+		c.collectLinkFateTeam(ctx, sess, charName, partners),
 		c.collectEudemonsAndGems(ctx, sess),
 
 		// B. 队伍穿戴分配 (team_assign): 横向查看全队谁佩戴了什么资源
@@ -3488,6 +3489,296 @@ func (c *RoleDetailController) collectGongfa(ctx context.Context, sess *client.R
 				Pills:   pills,
 			},
 		},
+	}
+}
+
+// collectLinkFateTeam 全队结缘总览（232/0 Mod_LinkFate_Base.get_link_fate_info）。
+// 展示伏羲仙缘、女娲仙缘、神农仙缘、轩辕仙缘各自的结缘角色、结缘技能、缘石合计属性、缘石技能，以及装备的 5 颗缘石（等级/属性/技能）。
+func (c *RoleDetailController) collectLinkFateTeam(ctx context.Context, sess *client.RoleSession, charName string, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildLinkFateInfoPacket(), protocol.ActionIDLinkFateInfo)
+	if !ok {
+		return notOpenCard("link_fate", "结缘", "team_shared", "232/0 结缘面板未开放")
+	}
+	info, err := protocol.ParseLinkFateInfoResponse(resp.Payload)
+	if err != nil || info == nil {
+		return notOpenCard("link_fate", "结缘", "team_shared", "结缘数据解析失败")
+	}
+
+	partnerByPRID := make(map[int32]web.RolePartnerSummary, len(partners))
+	partnerByGameID := make(map[int32]web.RolePartnerSummary, len(partners))
+	for _, p := range partners {
+		if p.PlayerRoleID > 0 {
+			partnerByPRID[p.PlayerRoleID] = p
+		}
+		if p.GameRoleID > 0 {
+			partnerByGameID[p.GameRoleID] = p
+		}
+	}
+	resolveRoleName := func(r protocol.LinkFateRole) string {
+		if r.PlayerRoleID > 0 {
+			if p, ok := partnerByPRID[r.PlayerRoleID]; ok {
+				if p.IsMain && charName != "" {
+					return charName
+				}
+				if p.Name != "" {
+					return p.Name
+				}
+			}
+		}
+		if protocol.MainRoleIDs[int32(r.RoleID)] && charName != "" {
+			return charName
+		}
+		if r.RoleID > 0 {
+			if p, ok := partnerByGameID[int32(r.RoleID)]; ok {
+				if p.IsMain && charName != "" {
+					return charName
+				}
+				if p.Name != "" {
+					return p.Name
+				}
+			}
+			if nm := c.roleTypeName(int32(r.RoleID)); nm != "" {
+				return nm
+			}
+		}
+		return ""
+	}
+
+	dishByID := make(map[int8]protocol.LinkFateDish, len(info.Dishes))
+	for _, d := range info.Dishes {
+		dishByID[d.DishID] = d
+	}
+
+	dishOrder := []int8{
+		protocol.LinkFateDishFuXi,
+		protocol.LinkFateDishNvWa,
+		protocol.LinkFateDishShenNong,
+		protocol.LinkFateDishXuanYuan,
+	}
+
+	var metrics []web.CultivationMetric
+	var items []web.CultivationItem
+	var sumParts []string
+	activeDishCnt := 0
+
+	for _, did := range dishOrder {
+		dName := protocol.LinkFateDishName(did)
+		dish, exists := dishByID[did]
+
+		// 轩辕仙缘未解封特殊处理
+		if did == protocol.LinkFateDishXuanYuan && info.SpecialLockFlag == protocol.LinkFateLock {
+			metrics = append(metrics, web.CultivationMetric{
+				Label: dName,
+				Value: "未解封",
+				Tone:  "muted",
+			})
+			items = append(items, web.CultivationItem{
+				Title:    dName,
+				Subtitle: "主角特有仙缘",
+				Badge:    "未解封",
+				Detail:   fmt.Sprintf("需消耗 1 个轩辕氏信物解封（当前持有 %d 个）", info.SpecialUnlockTokens),
+				Tone:     "muted",
+			})
+			sumParts = append(sumParts, dName+" 未解封")
+			continue
+		}
+
+		if !exists {
+			dish = protocol.LinkFateDish{DishID: did}
+		}
+
+		// 1. 结缘角色
+		var roleNames []string
+		for _, r := range dish.Roles {
+			if r.PlayerRoleID <= 0 && r.RoleID <= 0 {
+				continue
+			}
+			if nm := resolveRoleName(r); nm != "" {
+				roleNames = append(roleNames, nm)
+			}
+		}
+		pairStr := "未结缘"
+		if len(roleNames) > 0 {
+			pairStr = strings.Join(roleNames, " ⇔ ")
+			activeDishCnt++
+		}
+
+		// 2. 结缘技能
+		mutSkill, mutOK, mutFallback := protocol.ResolveLinkFateActiveMutual(dish)
+		mutLine := ""
+		mutBadge := "未激活"
+		mutTone := "muted"
+		if mutOK {
+			mutBadge = mutSkill.Name
+			mutTone = "ok"
+			mutLine = fmt.Sprintf("结缘技能 · %s：%s", mutSkill.Name, mutSkill.Description)
+		} else if mutFallback.Name != "" {
+			mutLine = fmt.Sprintf("结缘技能 · 未激活（%s可激活 %s：%s）", mutFallback.ConditionDesc, mutFallback.Name, mutFallback.Description)
+		}
+		if dish.AdvancedFlag > 0 {
+			// 已进阶时，一阶 3 级永久激活，并可在一/二阶之间切换
+			otherLevel := int16(0)
+			if dish.AdvancedLevel == 0 {
+				otherLevel = dish.AdvancedFlag
+			}
+			otherTiers := protocol.LinkFateMutualSkillsForDish(did, otherLevel)
+			if len(otherTiers) > 0 {
+				if otherLevel == 0 {
+					mutLine += fmt.Sprintf("\n已进阶（一阶 %s 已永久解锁，当前启用二阶）", otherTiers[0].Name)
+				} else {
+					altDish := dish
+					altDish.AdvancedLevel = otherLevel
+					altName := otherTiers[len(otherTiers)-1].Name
+					if altSkill, altOK, _ := protocol.ResolveLinkFateActiveMutual(altDish); altOK {
+						altName = altSkill.Name
+					}
+					mutLine += fmt.Sprintf("\n已进阶（当前启用一阶，可切换二阶 %s）", altName)
+				}
+			}
+		}
+
+		// 3. 缘石技能（汇总当前装备缘石 + 进阶永久缘石；激励可叠加计数，其余去重）
+		skillOrder := make([]int16, 0, 8)
+		skillCounts := make(map[int16]int)
+		addSkill := func(snID int16) {
+			if snID <= 0 {
+				return
+			}
+			if skillCounts[snID] == 0 {
+				skillOrder = append(skillOrder, snID)
+			}
+			skillCounts[snID]++
+		}
+		for _, s := range dish.EquipStones {
+			if s.PlayerStoneID > 0 {
+				addSkill(s.SupernaturalID)
+			}
+		}
+		for _, s := range dish.AdvancedStones {
+			addSkill(s.SupernaturalID)
+		}
+		var stoneSkillParts []string
+		for _, snID := range skillOrder {
+			if sk, ok := protocol.LookupLinkFateSkill(snID); ok {
+				if snID == protocol.LinkFateSupernaturalJiLi && skillCounts[snID] > 1 {
+					stoneSkillParts = append(stoneSkillParts, fmt.Sprintf("%s×%d（%s）", sk.Name, skillCounts[snID], sk.Description))
+				} else {
+					stoneSkillParts = append(stoneSkillParts, fmt.Sprintf("%s（%s）", sk.Name, sk.Description))
+				}
+			}
+		}
+		skillLine := "缘石技能：暂无"
+		if len(stoneSkillParts) > 0 {
+			skillLine = "缘石技能：" + strings.Join(stoneSkillParts, " · ")
+		}
+
+		detail := mutLine
+		if detail != "" {
+			detail += "\n" + skillLine
+		} else {
+			detail = skillLine
+		}
+
+		// 4. 缘石属性合计（含 强力 / 激励 / 进阶永久缘石）
+		totalAttrs := protocol.CalcLinkFateDishTotalAttrs(dish)
+		baseAttrs := make([]string, 0, len(totalAttrs))
+		for _, a := range totalAttrs {
+			baseAttrs = append(baseAttrs, fmt.Sprintf("%s +%d", a.Label, a.Value))
+		}
+		baseLabel := "缘石属性合计"
+		if len(dish.AdvancedStones) > 0 {
+			baseLabel = fmt.Sprintf("缘石属性合计（含进阶永久 %d 颗）", len(dish.AdvancedStones))
+		}
+
+		// 5. 装备的 5 个缘石（名称、等级、属性、技能）
+		jiliAddon := protocol.CalcLinkFateJiLiAddon(dish)
+		eqStones := make([]protocol.LinkFateStone, 0, len(dish.EquipStones))
+		for _, s := range dish.EquipStones {
+			if s.PlayerStoneID > 0 {
+				eqStones = append(eqStones, s)
+			}
+		}
+		sort.Slice(eqStones, func(i, j int) bool {
+			if eqStones[i].GridID != eqStones[j].GridID {
+				return eqStones[i].GridID < eqStones[j].GridID
+			}
+			return eqStones[i].PlayerStoneID < eqStones[j].PlayerStoneID
+		})
+
+		stonePills := make([]web.CultivationAttrPill, 0, 5)
+		for i := 0; i < 5; i++ {
+			slotName := protocol.LinkFateSlotName(i)
+			if i >= len(eqStones) {
+				stonePills = append(stonePills, web.CultivationAttrPill{
+					Text:    slotName,
+					SubText: "未装备",
+				})
+				continue
+			}
+			st := eqStones[i]
+			stName, _ := c.itemName(int32(st.ItemID))
+			if stName == "" || strings.HasPrefix(stName, "道具 #") {
+				stName = slotName
+			}
+			stAttrs := protocol.CalcLinkFateStoneAttrs(st, jiliAddon)
+			var attrStrs []string
+			for _, a := range stAttrs {
+				attrStrs = append(attrStrs, fmt.Sprintf("%s +%d", a.Label, a.Value))
+			}
+			subLines := make([]string, 0, 2)
+			if len(attrStrs) > 0 {
+				subLines = append(subLines, strings.Join(attrStrs, " · "))
+			}
+			if st.SupernaturalID > 0 {
+				if sk, ok := protocol.LookupLinkFateSkill(st.SupernaturalID); ok {
+					subLines = append(subLines, fmt.Sprintf("技能：%s（%s）", sk.Name, sk.Description))
+				}
+			} else {
+				subLines = append(subLines, "技能：无")
+			}
+			stonePills = append(stonePills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%s Lv.%d", stName, st.Level),
+				SubText: strings.Join(subLines, "\n"),
+			})
+		}
+
+		cardBadge := fmt.Sprintf("%d/5 缘石 · %s", len(eqStones), mutBadge)
+		if dish.AdvancedFlag > 0 {
+			cardBadge = fmt.Sprintf("已进阶 · %s", mutBadge)
+		}
+		metricVal := pairStr
+		if mutOK {
+			metricVal = fmt.Sprintf("%s（%s）", pairStr, mutSkill.Name)
+		}
+		metrics = append(metrics, web.CultivationMetric{
+			Label: dName,
+			Value: metricVal,
+			Tone:  mutTone,
+		})
+		sumParts = append(sumParts, fmt.Sprintf("%s %s", dName, mutBadge))
+
+		items = append(items, web.CultivationItem{
+			Title:          dName,
+			Subtitle:       pairStr,
+			Badge:          cardBadge,
+			Detail:         detail,
+			BaseAttrsLabel: baseLabel,
+			BaseAttrs:      baseAttrs,
+			AttrPillsLabel: fmt.Sprintf("装备缘石（%d / 5）", len(eqStones)),
+			AttrPills:      stonePills,
+			Tone:           mutTone,
+		})
+	}
+
+	return web.CultivationModuleCard{
+		Key:     "link_fate",
+		Name:    "结缘",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("已结缘 %d / 4", activeDishCnt),
+		Summary: strings.Join(sumParts, " · "),
+		Metrics: metrics,
+		Items:   items,
 	}
 }
 
