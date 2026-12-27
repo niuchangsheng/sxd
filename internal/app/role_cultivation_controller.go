@@ -727,24 +727,17 @@ func (c *RoleDetailController) collectSealSoul(ctx context.Context, sess *client
 	metrics := []web.CultivationMetric{
 		{Label: "载体装备", Value: carrierName},
 		{Label: "已镶嵌灵件", Value: fmt.Sprintf("%d 颗 (%d 条属性)", len(souls), totalAttrLines), Tone: "ok"},
-		{Label: "封灵共鸣", Value: resonanceMetricVal, Tone: "accent"},
+		{Label: "属性色阶分布", Value: distText},
 		{Label: "已激活精魄", Value: fmt.Sprintf("%d/9 个", activatedEssences), Tone: func() string {
 			if activatedEssences > 0 {
 				return "ok"
 			}
 			return "muted"
 		}()},
-		{Label: "属性色阶分布", Value: distText},
-	}
-	if resInfo != nil {
-		metrics = append(metrics, web.CultivationMetric{
-			Label: "灵石 / 高级 / 灵晶",
-			Value: fmt.Sprintf("%d / %d / %d", resInfo.LingShiNum, resInfo.HighLingShiNum, resInfo.LingJingNum),
-		})
 	}
 
-	summary := fmt.Sprintf("载体 %s · %d 颗灵件 (%d 条属性: %s) · 共鸣 %s · 已激活精魄 %d/9",
-		carrierName, len(souls), totalAttrLines, distText, resonanceMetricVal, activatedEssences)
+	summary := fmt.Sprintf("载体 %s · %d 颗灵件 (%d 条属性: %s)",
+		carrierName, len(souls), totalAttrLines, distText)
 
 	return web.CultivationModuleCard{
 		Key:         "seal_soul",
@@ -2664,31 +2657,18 @@ func (c *RoleDetailController) collectSantWeaponRoleOnly(ctx context.Context, se
 		},
 	}
 
-	firstAtkVal := "未激活"
-	firstAtkTone := "muted"
-	if starSuite.ActiveFirstAtk > 0 {
-		firstAtkVal = fmt.Sprintf("+%d", starSuite.ActiveFirstAtk)
-		firstAtkTone = "warn"
-	}
-	allAttrVal := "未激活"
-	allAttrTone := "muted"
-	if lingSuite.ActivePercent > 0 {
-		allAttrVal = fmt.Sprintf("+%d%%", lingSuite.ActivePercent)
-		allAttrTone = "ok"
-	}
 	metrics := []web.CultivationMetric{
 		{Label: "当前佩戴", Value: fmt.Sprintf("%d 件", len(roleWeapons)), Tone: "warn"},
 		{Label: "圣器总等级", Value: fmt.Sprintf("%d 级", totalRoleLv), Tone: "accent"},
-		{Label: "星级先攻", Value: firstAtkVal, Tone: firstAtkTone},
-		{Label: "嵌灵全属性", Value: allAttrVal, Tone: allAttrTone},
-	}
-	if totalAccountWeapons >= 36 && antiEffect > 0 {
-		metrics = append(metrics, web.CultivationMetric{
-			Label: "36件抵御", Value: fmt.Sprintf("+%d / +%d", antiEffect, antiProb), Tone: "accent",
-		})
+		{Label: "已嵌灵材", Value: fmt.Sprintf("%d 颗", lingSuite.TotalCount), Tone: func() string {
+			if lingSuite.TotalCount > 0 {
+				return "ok"
+			}
+			return "muted"
+		}()},
 	}
 
-	summary := fmt.Sprintf("佩戴 %d 件圣器（总 %d 级），星级先攻 %s，嵌灵全属性 %s", len(roleWeapons), totalRoleLv, firstAtkVal, allAttrVal)
+	summary := fmt.Sprintf("佩戴 %d 件圣器（总 %d 级），已嵌灵 %d 颗", len(roleWeapons), totalRoleLv, lingSuite.TotalCount)
 	if len(roleWeapons) == 0 {
 		summary = fmt.Sprintf("当前角色尚未佩戴圣器（全号圣器 %d 件，玄铁 %d，炼器精华 %d）", totalAccountWeapons, panel.XuanTie, panel.JingHua)
 	}
