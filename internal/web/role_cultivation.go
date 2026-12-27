@@ -23,6 +23,8 @@ type CultivationAttrPill struct {
 	Color      string `json:"color,omitempty"`       // "white" | "green" | "blue" | "purple" | "gold" | "orange" | "red" | "muted"
 	ColorLabel string `json:"color_label,omitempty"` // "白" | "绿" | "蓝" | "紫" | "金" | "橙" | "红"
 	IsMax      bool   `json:"is_max,omitempty"`      // 是否达到该品质属性满值
+	Highlight  bool   `json:"highlight,omitempty"`   // 当前启用/使用中状态重点突出显示
+	Badge      string `json:"badge,omitempty"`       // 右侧状态徽章（如「使用中」「当前启用」）
 	Hint       string `json:"hint,omitempty"`        // 悬停说明（如精魄色阶占比与上限）
 }
 

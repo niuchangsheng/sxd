@@ -1847,14 +1847,15 @@ func (c *RoleDetailController) collectRoleArtifact(ctx context.Context, sess *cl
 			if !okM || skName == "" {
 				skName = fmt.Sprintf("绝技 #%d", sk.SkillID)
 			}
-			label := skName
+			badge := ""
 			if sk.IsUse > 0 {
-				label += "（当前启用）"
+				badge = "当前启用"
 			}
 			skPills = append(skPills, web.CultivationAttrPill{
-				Text:  label,
-				IsMax: sk.IsUse > 0,
-				Hint:  meta.Desc,
+				Text:      skName,
+				Badge:     badge,
+				Highlight: sk.IsUse > 0,
+				Hint:      meta.Desc,
 			})
 		}
 		if len(skPills) > 0 {
@@ -1881,14 +1882,15 @@ func (c *RoleDetailController) collectRoleArtifact(ctx context.Context, sess *cl
 				}
 			}
 			inUse := sn.IsUse > 0 || (sn.UsePlayerRoleID > 0 && sn.UsePlayerRoleID == playerRoleID)
-			label := snName
+			badge := ""
 			if inUse {
-				label += "（当前启用）"
+				badge = "当前使用"
 			}
 			snPills = append(snPills, web.CultivationAttrPill{
-				Text:  label,
-				IsMax: inUse,
-				Hint:  meta.Desc,
+				Text:      snName,
+				Badge:     badge,
+				Highlight: inUse,
+				Hint:      meta.Desc,
 			})
 		}
 		if len(snPills) > 0 {
@@ -3020,11 +3022,11 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *client.RoleSession, mainPlayerRoleID int32, mainCharName string) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
 	if !ok {
-		return notOpenCard("magic_weapon", "御宝分配", "team_assign", "273/0 法宝面板未开放")
+		return notOpenCard("magic_weapon", "御宝", "team_assign", "273/0 法宝面板未开放")
 	}
 	p, err := protocol.ParseMagicWeaponInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("magic_weapon", "御宝分配", "team_assign", "法宝数据解析失败")
+		return notOpenCard("magic_weapon", "御宝", "team_assign", "法宝数据解析失败")
 	}
 	var items []web.CultivationItem
 	for idx, rw := range p.RoleWeapons {
@@ -3063,7 +3065,7 @@ func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *cli
 	}
 	return web.CultivationModuleCard{
 		Key:     "magic_weapon",
-		Name:    "御宝分配",
+		Name:    "御宝",
 		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("佩戴 %d 件", len(p.RoleWeapons)),
@@ -4495,8 +4497,10 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 						usedName = sName
 						activeCnt++
 						skillPills = append(skillPills, web.CultivationAttrPill{
-							Text: sName + " · 使用中",
-							Hint: desc,
+							Text:      sName,
+							Badge:     "使用中",
+							Highlight: true,
+							Hint:      desc,
 						})
 					} else if s.IsActive {
 						activeCnt++
@@ -5748,17 +5752,21 @@ func (c *RoleDetailController) collectAwakeTeam(ctx context.Context, sess *clien
 		isActive := ef.IsActive == protocol.AwakeFlagYes
 		isUse := ef.IsUse == protocol.AwakeFlagYes
 		state := "未激活"
+		efBadge := ""
 		if isUse {
 			usedEffectName = eName
-			state = "当前启用 · " + meta.Desc
+			state = meta.Desc
+			efBadge = "当前启用"
 		} else if isActive {
 			state = "已激活 · " + meta.Desc
 		} else if meta.Desc != "" {
 			state = "未激活 · " + meta.Desc
 		}
 		effectPills = append(effectPills, web.CultivationAttrPill{
-			Text:    "额外效果 · " + eName,
-			SubText: state,
+			Text:      "额外效果 · " + eName,
+			SubText:   state,
+			Badge:     efBadge,
+			Highlight: isUse,
 		})
 	}
 	secondPills = append(secondPills, effectPills...)
@@ -6760,11 +6768,11 @@ func (c *RoleDetailController) collectJuYuanTeamAssign(ctx context.Context, sess
 func (c *RoleDetailController) collectBloodlineTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildBloodlineInfoPacket(sess.LastActionID()), 0x00740000)
 	if !ok {
-		return notOpenCard("bloodline_assign", "血脉分配", "team_assign", "116/0 血脉面板未开放或无回包")
+		return notOpenCard("bloodline_assign", "血脉", "team_assign", "116/0 血脉面板未开放或无回包")
 	}
 	panel, err := protocol.ParseBloodlinePanelFull(resp.Payload)
 	if err != nil || panel == nil {
-		return notOpenCard("bloodline_assign", "血脉分配", "team_assign", "血脉数据解析失败")
+		return notOpenCard("bloodline_assign", "血脉", "team_assign", "血脉数据解析失败")
 	}
 	partnerNames := make(map[int32]string, len(partners))
 	for _, p := range partners {
@@ -6805,7 +6813,7 @@ func (c *RoleDetailController) collectBloodlineTeamAssign(ctx context.Context, s
 	}
 	return web.CultivationModuleCard{
 		Key:     "bloodline_assign",
-		Name:    "血脉分配",
+		Name:    "血脉",
 		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("%d 条 · 最高 Lv.%d", len(items), maxLv),
@@ -6823,11 +6831,11 @@ func (c *RoleDetailController) collectBloodlineTeamAssign(ctx context.Context, s
 func (c *RoleDetailController) collectGoldenDanTeamAssign(ctx context.Context, sess *client.RoleSession, partners []web.RolePartnerSummary) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildGoldenDanListPacket(), protocol.ActionIDGoldenDanList)
 	if !ok {
-		return notOpenCard("golden_dan_assign", "金丹分配", "team_assign", "139/0 金丹面板未开放或暂无金丹")
+		return notOpenCard("golden_dan_assign", "金丹", "team_assign", "139/0 金丹面板未开放或暂无金丹")
 	}
 	dans, err := protocol.ParseGoldenDanListResponse(resp.Payload)
 	if err != nil || len(dans) == 0 {
-		return notOpenCard("golden_dan_assign", "金丹分配", "team_assign", "暂无金丹数据")
+		return notOpenCard("golden_dan_assign", "金丹", "team_assign", "暂无金丹数据")
 	}
 	partnerNames := make(map[int32]string, len(partners))
 	for _, p := range partners {
@@ -6867,7 +6875,7 @@ func (c *RoleDetailController) collectGoldenDanTeamAssign(ctx context.Context, s
 	}
 	return web.CultivationModuleCard{
 		Key:     "golden_dan_assign",
-		Name:    "金丹分配",
+		Name:    "金丹",
 		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("共 %d 颗", len(dans)),

@@ -220,12 +220,15 @@ function metricGridClass(n: number, compact = false): string {
   if (n <= 1) return 'grid-cols-1'
   if (n === 2) return 'grid-cols-2'
   if (n === 3) return 'grid-cols-1 sm:grid-cols-3'
-  if (n === 4) return 'grid-cols-2 lg:grid-cols-4'
+  if (n === 4) return 'grid-cols-2 md:grid-cols-4'
   if (n === 5) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
   return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
 }
 
-function subSectionPillGridClass(pills?: CultivationAttrPill[]): string {
+function subSectionPillGridClass(pills?: CultivationAttrPill[], moduleKey?: string, secTitle?: string): string {
+  if (moduleKey === 'armor_refine_team' && secTitle === '初始神甲') {
+    return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+  }
   const list = pills || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'
@@ -256,16 +259,27 @@ function itemGridClass(m: CultivationModuleCard): string {
   if (m.key === 'seal_soul' || m.key === 'orange_equipment') {
     return 'grid-cols-1 lg:grid-cols-2'
   }
-  if (m.key === 'role_magic_weapon' || m.key === 'armor_refine_team') {
+  if (m.key === 'armor_refine_team') {
+    return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+  }
+  if (m.key === 'role_magic_weapon') {
     return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
   }
   if (
     m.key === 'five_elements_plate' ||
     m.key === 'juyuan_assign' ||
     m.key === 'golden_dan_assign' ||
-    m.key === 'soul_abyss'
+    m.key === 'soul_abyss' ||
+    m.key === 'horse_skill'
   ) {
     return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+  }
+  if (
+    m.key === 'artifact' ||
+    m.key === 'bloodline_assign' ||
+    m.key === 'magic_weapon'
+  ) {
+    return 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6'
   }
   if (n === 3) {
     return 'grid-cols-1 lg:grid-cols-3'
@@ -274,7 +288,7 @@ function itemGridClass(m: CultivationModuleCard): string {
 }
 
 function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
-  if (moduleKey === 'bloodline' || moduleKey === 'five_elements_plate' || moduleKey === 'juyuan_assign') return 'grid-cols-1'
+  if (moduleKey === 'bloodline' || moduleKey === 'five_elements_plate' || moduleKey === 'juyuan_assign' || moduleKey === 'horse_skill' || moduleKey === 'artifact') return 'grid-cols-1'
   if (moduleKey === 'link_fate') return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
   const list = attrs || []
   const n = list.length
@@ -286,6 +300,7 @@ function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
 }
 
 function itemPillGridClass(pills?: CultivationAttrPill[], moduleKey?: string): string {
+  if (moduleKey === 'horse_skill') return 'grid-cols-1'
   if (moduleKey === 'link_fate') return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
   const list = pills || []
   const n = list.length
@@ -670,35 +685,69 @@ watch(
                 <div
                   v-if="sec.pills && sec.pills.length > 0"
                   class="grid gap-1.5"
-                  :class="subSectionPillGridClass(sec.pills)"
+                  :class="subSectionPillGridClass(sec.pills, m.key, sec.title)"
                 >
                   <div
                     v-for="(pill, pIdx) in sec.pills"
                     :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
                     class="flex justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
                     :class="pill.sub_text ? 'items-start' : 'items-center'"
-                    :style="attrPillStyle(pill.color)"
+                    :style="
+                      pill.highlight
+                        ? {
+                            background: 'color-mix(in srgb, var(--accent) 13%, var(--bg-surface))',
+                            borderColor: 'var(--accent)',
+                            borderLeftWidth: '3px',
+                            boxShadow: '0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent)',
+                            color: 'var(--text-primary)',
+                          }
+                        : attrPillStyle(pill.color)
+                    "
                     :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
                   >
-                    <div class="flex items-center gap-1.5 min-w-0">
+                    <div class="flex gap-1.5 min-w-0" :class="pill.sub_text ? 'items-start' : 'items-center'">
                       <span
-                        v-if="pill.color && pill.color !== 'muted'"
+                        v-if="pill.highlight"
+                        class="w-2 h-2 rounded-full shrink-0"
+                        :class="pill.sub_text ? 'mt-1' : ''"
+                        style="background: var(--accent)"
+                      />
+                      <span
+                        v-else-if="pill.color && pill.color !== 'muted'"
                         class="w-1.5 h-1.5 rounded-full shrink-0"
+                        :class="pill.sub_text ? 'mt-1' : ''"
                         :style="{ background: attrPillPalette(pill.color).dot }"
                       />
                       <div class="flex flex-col min-w-0">
-                        <span class="leading-snug break-words">{{ pill.text }}</span>
+                        <span
+                          class="leading-snug break-words"
+                          :class="pill.highlight ? 'font-bold' : ''"
+                          :style="pill.highlight ? { color: 'var(--accent)' } : undefined"
+                        >
+                          {{ pill.text }}
+                        </span>
                         <span
                           v-if="pill.sub_text"
                           class="text-[11px] font-normal leading-snug break-words whitespace-pre-line mt-0.5"
-                          style="color: var(--text-muted)"
+                          :style="{ color: pill.highlight ? 'var(--text-primary)' : 'var(--text-muted)' }"
                         >
                           {{ pill.sub_text }}
                         </span>
                       </div>
                     </div>
                     <span
-                      v-if="pill.is_max"
+                      v-if="pill.badge"
+                      class="text-[10px] px-1.5 py-0.5 rounded font-semibold shrink-0"
+                      :style="
+                        pill.highlight
+                          ? { background: 'var(--accent)', color: '#ffffff' }
+                          : { background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
+                      "
+                    >
+                      {{ pill.badge }}
+                    </span>
+                    <span
+                      v-else-if="pill.is_max"
                       class="text-[9.5px] px-1 py-0.2 rounded font-semibold shrink-0"
                       :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
                     >

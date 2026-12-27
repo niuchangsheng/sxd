@@ -751,6 +751,8 @@ export interface CultivationAttrPill {
   color?: 'white' | 'green' | 'blue' | 'purple' | 'gold' | 'orange' | 'red' | 'muted' | string
   color_label?: string
   is_max?: boolean
+  highlight?: boolean
+  badge?: string
   hint?: string
 }
 
