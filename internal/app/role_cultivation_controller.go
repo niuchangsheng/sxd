@@ -267,7 +267,6 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 	modules := []web.CultivationModuleCard{
 		// A. 全队共享养成 (team_shared): 账号级生效，不随切换伙伴改变
 		c.collectDragonBallAndPet(ctx, sess, ps.PlayerID),
-		c.collectResearchAndMagicArray(ctx, sess, ps.PlayerID),
 		c.collectFiveElementsDiskTeam(ctx, sess, charName, partners),
 		c.collectTianShuTeam(ctx, sess),
 		c.collectAwakeTeam(ctx, sess),
@@ -275,9 +274,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectArmorRefineTeam(ctx, sess),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
-		c.collectMounts(ctx, sess),
 		c.collectEudemonsAndGems(ctx, sess),
-		c.collectSpecialEffectTeam(ctx, sess),
 
 		// B. 队伍穿戴分配 (team_assign): 横向查看全队谁佩戴了什么资源
 		c.collectJuYuanTeamAssign(ctx, sess, partners),
@@ -2998,11 +2995,11 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *client.RoleSession, mainPlayerRoleID int32, mainCharName string) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildMagicWeaponInfoPacket(), protocol.ActionIDMagicWeaponInfo)
 	if !ok {
-		return notOpenCard("magic_weapon", "法宝与御宝分配", "team_assign", "273/0 法宝面板未开放")
+		return notOpenCard("magic_weapon", "御宝分配", "team_assign", "273/0 法宝面板未开放")
 	}
 	p, err := protocol.ParseMagicWeaponInfoResponse(resp.Payload)
 	if err != nil {
-		return notOpenCard("magic_weapon", "法宝与御宝分配", "team_assign", "法宝数据解析失败")
+		return notOpenCard("magic_weapon", "御宝分配", "team_assign", "法宝数据解析失败")
 	}
 	var items []web.CultivationItem
 	for idx, rw := range p.RoleWeapons {
@@ -3041,7 +3038,7 @@ func (c *RoleDetailController) collectMagicWeapon(ctx context.Context, sess *cli
 	}
 	return web.CultivationModuleCard{
 		Key:     "magic_weapon",
-		Name:    "法宝与御宝分配",
+		Name:    "御宝分配",
 		Group:   "team_assign",
 		Status:  "ok",
 		Badge:   fmt.Sprintf("佩戴 %d 件", len(p.RoleWeapons)),
