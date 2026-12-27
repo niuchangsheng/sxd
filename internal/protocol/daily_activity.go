@@ -66,6 +66,10 @@ func (t DailyActivityTask) RemainingActive() int {
 
 // DailyActivityPanel 表示每日活跃度面板。
 type DailyActivityPanel struct {
+	// SportsRank 竞技场排名 (标量 0)
+	SportsRank int32
+	// CombatPower 角色总战力 (标量 1, Mod_Player_Base.get_game_assistant_info combat)
+	CombatPower int64
 	// Tasks 全部任务进度 (含周常)
 	Tasks []DailyActivityTask
 }
@@ -109,10 +113,16 @@ func (p *DailyActivityPanel) RemainingTimesFor(taskID int32) int {
 // ParseGameAssistantInfo 解析每日活跃度面板回包。
 func ParseGameAssistantInfo(payload []byte) (*DailyActivityPanel, error) {
 	r := NewReader(payload)
+	var sportsRank int32
+	var combatPower int64
 	for i := 0; i < GameAssistantScalarCount; i++ {
 		var err error
 		switch i {
-		case 1, 3:
+		case 0:
+			sportsRank, err = r.ReadInt32()
+		case 1:
+			combatPower, err = r.ReadInt64()
+		case 3:
 			_, err = r.ReadInt64()
 		default:
 			_, err = r.ReadInt32()
@@ -154,7 +164,7 @@ func ParseGameAssistantInfo(payload []byte) (*DailyActivityPanel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DailyActivityPanel{Tasks: tasks}, nil
+	return &DailyActivityPanel{SportsRank: sportsRank, CombatPower: combatPower, Tasks: tasks}, nil
 }
 
 // BuildGameAssistantInfoPacket 构造每日活跃度面板查询封包 (0x0000002A)。

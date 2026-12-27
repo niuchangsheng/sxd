@@ -186,12 +186,29 @@ const ingotDeltaTone = computed(() => {
       <span>挂机已停止 · 已断开游戏连接并暂停自动重连，现在可以安全手动上号游玩；玩完点「恢复挂机」即可续挂。</span>
     </div>
 
-    <!-- 核心资产网格 -->
+    <!-- 核心资产网格（4 列齐平：战力 / 元宝 / 铜钱 / 体力） -->
     <div
       v-if="role.assets"
-      class="grid grid-cols-3 gap-2.5 p-3 rounded-lg border"
+      class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-lg border"
       style="background: var(--bg-elevated); border-color: var(--border)"
     >
+      <div class="min-w-0">
+        <div class="text-[11px]" style="color: var(--text-muted)">战力</div>
+        <div
+          class="mt-0.5 font-mono-num text-[17px] font-bold truncate"
+          :style="{ color: role.assets.combat_power ? 'var(--accent)' : 'var(--text-muted)' }"
+          :title="role.assets.combat_power ? formatNumber(role.assets.combat_power) : '同步中'"
+        >
+          {{
+            role.assets.combat_power
+              ? role.assets.combat_power >= 1e9
+                ? formatCoins(role.assets.combat_power)
+                : formatNumber(role.assets.combat_power)
+              : '—'
+          }}
+        </div>
+      </div>
+
       <div class="min-w-0">
         <div class="text-[11px]" style="color: var(--text-muted)">元宝（0 消耗红线）</div>
         <div class="mt-0.5 flex flex-wrap items-baseline gap-1.5">
@@ -242,7 +259,7 @@ const ingotDeltaTone = computed(() => {
 
       <!-- 角色扩展属性条 -->
       <div
-        class="col-span-3 pt-2.5 mt-0.5 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]"
+        class="col-span-2 sm:col-span-4 pt-2.5 mt-0.5 border-t grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]"
         style="border-color: var(--border)"
       >
         <div class="min-w-0">

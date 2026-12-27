@@ -25,6 +25,7 @@ type PlayerState struct {
 	Ingots       int64 `json:"ingots"`
 	Health       int64 `json:"health"`
 	MaxHealth    int64 `json:"max_health"`
+	CombatPower  int64 `json:"combat_power"`
 	StateSource  int64 `json:"state_source"`
 	BagCapacity  int   `json:"bag_capacity"`
 	BagUsed      int   `json:"bag_used"`

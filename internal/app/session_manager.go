@@ -1,12 +1,14 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/dictionary"
+	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/web"
 )
 
@@ -19,18 +21,57 @@ type managedSession struct {
 // SessionManager 统一管理所有角色会话的运行时观测、重连与网络切换通知。
 // 实现 web.RoleProvider 与 web.RoleController 接口。
 type SessionManager struct {
-	mu             sync.RWMutex
-	entries        []*managedSession
-	byID           map[string]*managedSession
-	dictRepo       dictionary.Repository
-	detailHealthFn func(roleID string) int64
+	mu               sync.RWMutex
+	entries          []*managedSession
+	byID             map[string]*managedSession
+	dictRepo         dictionary.Repository
+	detailHealthFn   func(roleID string) int64
+	combatSyncMu     sync.Mutex
+	combatSyncAt     map[string]time.Time
+	combatSyncActive map[string]bool
 }
 
 // NewSessionManager 创建角色会话管理器。
 func NewSessionManager() *SessionManager {
 	return &SessionManager{
-		byID: make(map[string]*managedSession),
+		byID:             make(map[string]*managedSession),
+		combatSyncAt:     make(map[string]time.Time),
+		combatSyncActive: make(map[string]bool),
 	}
+}
+
+func (m *SessionManager) maybeRefreshCombatPower(roleID string, sess *client.RoleSession, curPower int64) {
+	if sess == nil || sess.State() != client.StateActive || !sess.PlayerStateSynced() {
+		return
+	}
+	now := time.Now()
+	cooldown := 10 * time.Minute
+	if curPower <= 0 {
+		cooldown = 30 * time.Second
+	}
+	m.combatSyncMu.Lock()
+	if m.combatSyncActive[roleID] {
+		m.combatSyncMu.Unlock()
+		return
+	}
+	if last, ok := m.combatSyncAt[roleID]; ok && now.Sub(last) < cooldown {
+		m.combatSyncMu.Unlock()
+		return
+	}
+	m.combatSyncActive[roleID] = true
+	m.combatSyncAt[roleID] = now
+	m.combatSyncMu.Unlock()
+
+	go func() {
+		defer func() {
+			m.combatSyncMu.Lock()
+			delete(m.combatSyncActive, roleID)
+			m.combatSyncMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = sess.Call(ctx, protocol.BuildGameAssistantInfoPacket(), protocol.ActionIDGameAssistantInfo)
+	}()
 }
 
 // Add 注册角色会话及其基础展示信息。
@@ -131,6 +172,7 @@ func (m *SessionManager) ListRoles() []web.RoleInfo {
 				if m.detailHealthFn != nil {
 					detailHealth = m.detailHealthFn(r.RoleID)
 				}
+				m.maybeRefreshCombatPower(r.RoleID, ent.sess, ps.CombatPower)
 				r.Assets = &web.RoleAssets{
 					PlayerID:      ps.PlayerID,
 					Level:         ps.Level,
@@ -140,6 +182,7 @@ func (m *SessionManager) ListRoles() []web.RoleInfo {
 					Health:        ps.Health,
 					MaxHealth:     ps.MaxHealth,
 					DetailHealth:  detailHealth,
+					CombatPower:   ps.CombatPower,
 					Stamina:       ps.Stamina,
 					MaxStamina:    ps.MaxStamina,
 					ExtraStamina:  ps.ExtraStamina,

@@ -21,6 +21,7 @@ export interface RoleAssets {
   health?: number
   max_health?: number
   detail_health?: number
+  combat_power?: number
   stamina: number
   max_stamina: number
   extra_stamina?: number

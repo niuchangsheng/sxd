@@ -62,6 +62,7 @@ type RoleAssets struct {
 	Health          int64  `json:"health,omitempty"`
 	MaxHealth       int64  `json:"max_health,omitempty"`
 	DetailHealth    int64  `json:"detail_health,omitempty"`
+	CombatPower     int64  `json:"combat_power,omitempty"`
 	Stamina         int    `json:"stamina"`
 	MaxStamina      int    `json:"max_stamina"`
 	ExtraStamina    int    `json:"extra_stamina,omitempty"`

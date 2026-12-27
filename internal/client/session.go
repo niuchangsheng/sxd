@@ -777,6 +777,13 @@ func (s *RoleSession) callInternal(ctx context.Context, req *protocol.Packet, re
 				})
 			}
 		}
+		if p.ActionID == protocol.ActionIDGameAssistantInfo {
+			if ga, gErr := protocol.ParseGameAssistantInfo(p.Payload); gErr == nil && ga != nil && ga.CombatPower > 0 {
+				s.UpdatePlayerState(func(ps *PlayerState) {
+					ps.CombatPower = ga.CombatPower
+				})
+			}
+		}
 		return p, nil
 	}
 }

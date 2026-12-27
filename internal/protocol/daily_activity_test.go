@@ -56,3 +56,28 @@ func TestParseGameAssistantInfo_Truncated(t *testing.T) {
 		t.Fatal("expected error for truncated payload")
 	}
 }
+
+func TestParseGameAssistantInfoCombatPower(t *testing.T) {
+	w := protocol.NewWriter()
+	for i := 0; i < protocol.GameAssistantScalarCount; i++ {
+		switch i {
+		case 0:
+			w.WriteInt32(18)
+		case 1:
+			w.WriteInt64(98765432)
+		case 3:
+			w.WriteInt64(0)
+		default:
+			w.WriteInt32(0)
+		}
+	}
+	w.WriteUint16(0)
+	w.WriteUint16(0)
+	panel, err := protocol.ParseGameAssistantInfo(w.Bytes())
+	if err != nil {
+		t.Fatalf("ParseGameAssistantInfo: %v", err)
+	}
+	if panel.SportsRank != 18 || panel.CombatPower != 98765432 {
+		t.Fatalf("got rank=%d power=%d, want 18 / 98765432", panel.SportsRank, panel.CombatPower)
+	}
+}
