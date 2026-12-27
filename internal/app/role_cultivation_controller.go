@@ -1268,7 +1268,6 @@ func (c *RoleDetailController) collectGoldenDan(ctx context.Context, sess *clien
 	metrics := []web.CultivationMetric{
 		{Label: "当前佩戴", Value: fmt.Sprintf("%d 颗", len(worn)), Tone: "warn"},
 		{Label: "全号金丹", Value: fmt.Sprintf("%d 颗", len(dans)), Tone: "ok"},
-		
 	}
 	if roleDanLv > 0 {
 		metrics = append([]web.CultivationMetric{{Label: "金丹等级", Value: fmt.Sprintf("Lv.%d", roleDanLv), Tone: "accent"}}, metrics...)
@@ -1404,8 +1403,13 @@ func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client
 					}
 					var pills []web.CultivationAttrPill
 					pills = append(pills, web.CultivationAttrPill{
-						Text:  fmt.Sprintf("命途生效 %d%%", pct),
-						Color: func() string { if pct <= 0 { return "muted" }; return "" }(),
+						Text: fmt.Sprintf("命途生效 %d%%", pct),
+						Color: func() string {
+							if pct <= 0 {
+								return "muted"
+							}
+							return ""
+						}(),
 						IsMax: pct >= 100,
 					})
 					for _, aText := range gridAttrs {
@@ -1445,11 +1449,11 @@ func (c *RoleDetailController) collectFateList(ctx context.Context, sess *client
 
 	_ = summary
 	return web.CultivationModuleCard{
-		Key:         "fate",
-		Name:        "命格与命途",
-		Group:       "inner",
-		Status:      "ok",
-		Badge:       fmt.Sprintf("%d/%d 槽", len(info.Fates), info.CanWearNumber),
+		Key:    "fate",
+		Name:   "命格与命途",
+		Group:  "inner",
+		Status: "ok",
+		Badge:  fmt.Sprintf("%d/%d 槽", len(info.Fates), info.CanWearNumber),
 		Metrics: []web.CultivationMetric{
 			{Label: "已装备槽位", Value: fmt.Sprintf("%d / %d", len(info.Fates), info.CanWearNumber), Tone: "ok"},
 			{Label: "命格战力", Value: formatCompactNumber(int64(info.FatePower)), Tone: "accent"},
@@ -1905,14 +1909,24 @@ func (c *RoleDetailController) collectRoleArtifact(ctx context.Context, sess *cl
 	var metrics []web.CultivationMetric
 	if isMain {
 		metrics = []web.CultivationMetric{
-			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string { if len(equipped) >= 6 { return "ok" }; return "accent" }()},
+			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string {
+				if len(equipped) >= 6 {
+					return "ok"
+				}
+				return "accent"
+			}()},
 			{Label: "最低品阶", Value: minGradeText, Tone: "accent"},
 			{Label: "已激活绝技", Value: fmt.Sprintf("%d 项", activeSkillCount), Tone: "ok"},
 			{Label: "绝技等级", Value: fmt.Sprintf("%d 阶", skillLv), Tone: "warn"},
 		}
 	} else {
 		metrics = []web.CultivationMetric{
-			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string { if len(equipped) >= 6 { return "ok" }; return "accent" }()},
+			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string {
+				if len(equipped) >= 6 {
+					return "ok"
+				}
+				return "accent"
+			}()},
 			{Label: "最低品阶", Value: minGradeText, Tone: "accent"},
 			{Label: "已激活神通", Value: fmt.Sprintf("%d 项", activeSkillCount), Tone: "ok"},
 			{Label: "神通等级", Value: fmt.Sprintf("%d 级", skillLv), Tone: "warn"},
@@ -3177,17 +3191,227 @@ func (c *RoleDetailController) collectTactics(ctx context.Context, sess *client.
 	if err != nil {
 		return notOpenCard("tactics", "兵法", "team_shared", "兵法解析失败")
 	}
+
+	var deployInfo *protocol.TacticsDeployInfo
+	if dResp, dOK := c.callReadOnly(ctx, sess, protocol.BuildTacticsDeployInfoPacket(), protocol.ActionIDTacticsDeployInfo); dOK {
+		if parsed, dErr := protocol.ParseTacticsDeployInfoResponse(dResp.Payload); dErr == nil && parsed != nil {
+			deployInfo = parsed
+		}
+	}
+
+	lvText := fmt.Sprintf("Lv.%d", p.Level)
+	expText := fmt.Sprintf("%d / %d", p.Exp, p.NextLevelExp)
+	if p.NextLevelExp <= 0 {
+		lvText = fmt.Sprintf("Lv.%d（满级）", p.Level)
+		expText = "已满级"
+	}
+
+	var subSections []web.CultivationSubSection
+	var items []web.CultivationItem
+
+	// 1. 兵法等级加成属性（全队 8 项基础属性，对齐 Mc_TacticsPlusTip）
+	if lvMeta, ok := protocol.LookupTacticsLevelMeta(p.Level); ok {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "兵法加成属性",
+			Badge:   fmt.Sprintf("Lv.%d", p.Level),
+			Summary: "对阵上所有角色生效",
+			Pills: []web.CultivationAttrPill{
+				{Text: fmt.Sprintf("生命 +%d", lvMeta.Health)},
+				{Text: fmt.Sprintf("先攻 +%d", lvMeta.FirstAttack)},
+				{Text: fmt.Sprintf("普攻 +%d", lvMeta.Attack)},
+				{Text: fmt.Sprintf("普防 +%d", lvMeta.Defense)},
+				{Text: fmt.Sprintf("法攻 +%d", lvMeta.MagicAttack)},
+				{Text: fmt.Sprintf("法防 +%d", lvMeta.MagicDefense)},
+				{Text: fmt.Sprintf("绝攻 +%d", lvMeta.StuntAttack)},
+				{Text: fmt.Sprintf("绝防 +%d", lvMeta.StuntDefense)},
+			},
+		})
+	}
+
+	mainDeployName := "未选择"
+	mainEyeText := "未设置"
+	ownCount := 0
+	activityCount := 0
+	allAttPct := int32(0)
+
+	if deployInfo != nil {
+		allAttPct = deployInfo.AllAttAddPercent
+		deployByID := make(map[int16]protocol.TacticsDeployEntry, len(deployInfo.Deploys))
+		for _, d := range deployInfo.Deploys {
+			deployByID[d.DeployID] = d
+			if !d.IsLocked {
+				ownCount++
+				if dm, ok := protocol.LookupTacticsDeployMeta(d.DeployID); ok && dm.UnlockLevel == 0 {
+					activityCount++
+				}
+			}
+		}
+
+		extraPoints := ownCount * protocol.TacticsCollectAddPoint
+		seqPointLimit := protocol.TacticsBasePointLimit + ownCount*protocol.TacticsCollectAddLimit
+
+		// 2. 阵型共鸣加成（对齐 Mc_Tactics.updateCollectAddon）
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "阵型共鸣加成",
+			Badge:   fmt.Sprintf("全属性 +%d%%", allAttPct),
+			Summary: fmt.Sprintf("已解锁 %d 个阵型（含活动阵法 %d 个）· 每 3 个阵型 +3%% 全属性", ownCount, activityCount),
+			Pills: []web.CultivationAttrPill{
+				{Text: fmt.Sprintf("已获得兵法 %d 个", ownCount)},
+				{Text: fmt.Sprintf("额外阵型点数 +%d", extraPoints)},
+				{Text: fmt.Sprintf("顺位点数上限 %d 点", seqPointLimit)},
+				{Text: fmt.Sprintf("全属性加成 +%d%%", allAttPct), SubText: "不含生命"},
+			},
+		})
+
+		formatDeployName := func(deployID int16, grade int32) string {
+			name := fmt.Sprintf("阵法 #%d", deployID)
+			if dm, ok := protocol.LookupTacticsDeployMeta(deployID); ok && dm.Name != "" {
+				name = dm.Name
+			}
+			if grade > 0 {
+				name += "·天"
+			}
+			return name
+		}
+
+		// 3. 主阵法：一手至五手属性 + 阵眼位置 + 阵眼技能
+		if mainD, ok := deployByID[deployInfo.CurDeployID]; ok && deployInfo.CurDeployID > 0 {
+			mainDeployName = formatDeployName(mainD.DeployID, mainD.Grade)
+			mainEyeText = protocol.TacticsEyeSeqName(mainD.EyeSeq)
+
+			adds := append([]protocol.TacticsAdditionEntry(nil), mainD.AdditionList...)
+			sort.Slice(adds, func(i, j int) bool { return adds[i].Seq < adds[j].Seq })
+			if len(adds) > 0 {
+				handPills := make([]web.CultivationAttrPill, 0, len(adds))
+				for _, ad := range adds {
+					seqLabel := protocol.TacticsEyeSeqName(int8(ad.Seq))
+					if int8(ad.Seq) == mainD.EyeSeq && mainD.EyeSeq > 0 {
+						seqLabel += " · 阵眼"
+					}
+					attrStr := protocol.FormatTacticsAddon(ad.ID, ad.AddPoint)
+					handPills = append(handPills, web.CultivationAttrPill{
+						Text:    seqLabel,
+						SubText: fmt.Sprintf("%s\n点数 %d / %d", attrStr, ad.AddPoint, seqPointLimit),
+					})
+				}
+				subSections = append(subSections, web.CultivationSubSection{
+					Title:   fmt.Sprintf("主阵法 · %s（一手至五手属性）", mainDeployName),
+					Badge:   fmt.Sprintf("阵眼：%s · 剩 %d 点", mainEyeText, mainD.PointNum),
+					Summary: "按出手顺位生效的阵法属性与阵眼位置",
+					Pills:   handPills,
+				})
+			}
+
+			// 主阵眼技能卡片
+			skillBadge := "未激活"
+			skillDetail := "暂无阵眼技能说明"
+			skillTone := "muted"
+			if sk, ok := protocol.LookupTacticsEyeSkillMeta(mainD.SkillID); ok {
+				skillBadge = sk.Name
+				skillDetail = sk.Description
+				skillTone = "ok"
+			} else if dm, ok := protocol.LookupTacticsDeployMeta(mainD.DeployID); ok && dm.SkillID > 0 {
+				if sk, ok2 := protocol.LookupTacticsEyeSkillMeta(dm.SkillID); ok2 {
+					skillBadge = sk.Name
+					skillDetail = sk.Description
+					skillTone = "ok"
+				}
+			}
+			if mainD.Grade > 0 {
+				if rw, ok := protocol.LookupTacticsRefinerySkill(mainD.DeployID, 1); ok {
+					skillDetail += fmt.Sprintf("\n天品技能 · %s（已激活）：%s", rw.Name, rw.Desc)
+				}
+			}
+			items = append(items, web.CultivationItem{
+				Title:    fmt.Sprintf("主阵法 · %s", mainDeployName),
+				Subtitle: fmt.Sprintf("阵眼：%s", mainEyeText),
+				Badge:    skillBadge,
+				Detail:   skillDetail,
+				Tone:     skillTone,
+			})
+		}
+
+		// 4. 辅助阵法（辅阵一 / 辅阵二）
+		assists := append([]protocol.TacticsAssistDeployEntry(nil), deployInfo.Assists...)
+		sort.Slice(assists, func(i, j int) bool { return assists[i].GridID < assists[j].GridID })
+		for _, as := range assists {
+			gridName := fmt.Sprintf("辅阵 %d", as.GridID)
+			needAct := 5
+			if as.GridID == 1 {
+				gridName = "辅阵一"
+				needAct = 5
+			} else if as.GridID == 2 {
+				gridName = "辅阵二"
+				needAct = 10
+			}
+			if as.IsLocked {
+				items = append(items, web.CultivationItem{
+					Title:    gridName,
+					Subtitle: fmt.Sprintf("活动阵法 %d / %d", activityCount, needAct),
+					Badge:    "未解锁",
+					Detail:   fmt.Sprintf("获得 %d 个活动阵法可开启%s", needAct, gridName),
+					Tone:     "muted",
+				})
+				continue
+			}
+			if as.DeployID <= 0 {
+				items = append(items, web.CultivationItem{
+					Title:    gridName,
+					Subtitle: "已解锁",
+					Badge:    "未设置",
+					Detail:   "当前未配置辅助阵法",
+					Tone:     "muted",
+				})
+				continue
+			}
+			aDeployID := int16(as.DeployID)
+			aName := formatDeployName(aDeployID, as.Grade)
+			aEye := protocol.TacticsEyeSeqName(as.EyeSeq)
+			aBadge := "辅助阵眼"
+			aDetail := "暂无辅助阵眼技能说明"
+			if dm, ok := protocol.LookupTacticsDeployMeta(aDeployID); ok && dm.AssistSkillID > 0 {
+				if sk, ok2 := protocol.LookupTacticsEyeSkillMeta(dm.AssistSkillID); ok2 {
+					aBadge = sk.Name
+					aDetail = sk.Description
+				}
+			}
+			if as.Grade > 0 {
+				if rw, ok := protocol.LookupTacticsRefinerySkill(aDeployID, 2); ok {
+					aDetail += fmt.Sprintf("\n天品技能 · %s（已激活）：%s", rw.Name, rw.Desc)
+				}
+			}
+			items = append(items, web.CultivationItem{
+				Title:    fmt.Sprintf("%s · %s", gridName, aName),
+				Subtitle: fmt.Sprintf("阵眼：%s", aEye),
+				Badge:    aBadge,
+				Detail:   aDetail,
+				Tone:     "accent",
+			})
+		}
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "兵法等级", Value: lvText, Tone: "accent"},
+		{Label: "升级经验", Value: expText, Tone: "ok"},
+		{Label: "主阵法", Value: mainDeployName, Tone: "ok"},
+		{Label: "主阵眼位置", Value: mainEyeText, Tone: "warn"},
+	}
+
+	badge := fmt.Sprintf("Lv.%d", p.Level)
+	if mainDeployName != "未选择" {
+		badge = fmt.Sprintf("Lv.%d · %s", p.Level, mainDeployName)
+	}
+	summary := fmt.Sprintf("兵法 Lv.%d · 主阵法 %s（阵眼：%s）· 共鸣全属性 +%d%%", p.Level, mainDeployName, mainEyeText, allAttPct)
 	return web.CultivationModuleCard{
-		Key:     "tactics",
-		Name:    "兵法",
-		Group:   "team_shared",
-		Status:  "ok",
-		Badge:   fmt.Sprintf("Lv.%d", p.Level),
-		Summary: fmt.Sprintf("兵法总等级 Lv.%d（当前经验 %d / %d）", p.Level, p.Exp, p.NextLevelExp),
-		Metrics: []web.CultivationMetric{
-			{Label: "兵法等级", Value: fmt.Sprintf("Lv.%d", p.Level), Tone: "accent"},
-			{Label: "升级经验", Value: fmt.Sprintf("%d / %d", p.Exp, p.NextLevelExp), Tone: "ok"},
-		},
+		Key:         "tactics",
+		Name:        "兵法",
+		Group:       "team_shared",
+		Status:      "ok",
+		Badge:       badge,
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 
@@ -3365,11 +3589,9 @@ func (c *RoleDetailController) collectSoulAbyss(ctx context.Context, sess *clien
 	}
 }
 
-
 // ═══════════════════════════════════════════════════════════════════════════
 // 解耦后的纯单角色切片 & 全队共享 / 穿戴分配采集方法
 // ═══════════════════════════════════════════════════════════════════════════
-
 
 // collectMagicArms 展示单角色「神兵」（131/3 Mod_MagicArms_Base.get_magic_arms_info）：
 // 神兵属性（含基础值与冶炼加成）、探索进度（如 太初3阶）、冶炼加成（百分比及 6 档冶炼技能）、魂技详情。
@@ -4389,7 +4611,12 @@ func (c *RoleDetailController) collectBecomeImmortalMainRole(ctx context.Context
 
 	metrics := []web.CultivationMetric{
 		{Label: "成仙境界", Value: realmTitle, Tone: "accent"},
-		{Label: "炼魂法则", Value: lawMetricVal, Hint: func() string { if law != nil { return fmt.Sprintf("总提升 +%d%%", law.TotalAttribute) }; return "" }(), Tone: "ok"},
+		{Label: "炼魂法则", Value: lawMetricVal, Hint: func() string {
+			if law != nil {
+				return fmt.Sprintf("总提升 +%d%%", law.TotalAttribute)
+			}
+			return ""
+		}(), Tone: "ok"},
 	}
 
 	return web.CultivationModuleCard{
@@ -4787,10 +5014,30 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 			stoneBadge = fmt.Sprintf("Lv.%d", rw.StoneLevel)
 		}
 		stonePills := []web.CultivationAttrPill{
-			{Text: fmt.Sprintf("副法宝一属性 %d%%", sub1AttrPct), Color: func() string { if sub1AttrPct <= 0 { return "muted" }; return "" }(), IsMax: sub1AttrPct >= 100},
-			{Text: fmt.Sprintf("副法宝一技能 %s", fmtSkillTier(sub1SkillLv)), Color: func() string { if sub1SkillLv <= 0 { return "muted" }; return "" }(), IsMax: sub1SkillLv >= 5},
-			{Text: fmt.Sprintf("副法宝二属性 %d%%", sub2AttrPct), Color: func() string { if sub2AttrPct <= 0 { return "muted" }; return "" }(), IsMax: sub2AttrPct >= 100},
-			{Text: fmt.Sprintf("副法宝二技能 %s", fmtSkillTier(sub2SkillLv)), Color: func() string { if sub2SkillLv <= 0 { return "muted" }; return "" }(), IsMax: sub2SkillLv >= 5},
+			{Text: fmt.Sprintf("副法宝一属性 %d%%", sub1AttrPct), Color: func() string {
+				if sub1AttrPct <= 0 {
+					return "muted"
+				}
+				return ""
+			}(), IsMax: sub1AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝一技能 %s", fmtSkillTier(sub1SkillLv)), Color: func() string {
+				if sub1SkillLv <= 0 {
+					return "muted"
+				}
+				return ""
+			}(), IsMax: sub1SkillLv >= 5},
+			{Text: fmt.Sprintf("副法宝二属性 %d%%", sub2AttrPct), Color: func() string {
+				if sub2AttrPct <= 0 {
+					return "muted"
+				}
+				return ""
+			}(), IsMax: sub2AttrPct >= 100},
+			{Text: fmt.Sprintf("副法宝二技能 %s", fmtSkillTier(sub2SkillLv)), Color: func() string {
+				if sub2SkillLv <= 0 {
+					return "muted"
+				}
+				return ""
+			}(), IsMax: sub2SkillLv >= 5},
 		}
 
 		subSections := []web.CultivationSubSection{
@@ -4807,7 +5054,12 @@ func (c *RoleDetailController) collectMagicWeaponRoleOnly(ctx context.Context, s
 		}
 
 		metrics := []web.CultivationMetric{
-			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Hint: func() string { if rw.LevelAddition > 0 { return fmt.Sprintf("属性加成 +%d%%", rw.LevelAddition) }; return "" }(), Tone: "accent"},
+			{Label: "御宝等级", Value: fmt.Sprintf("Lv.%d", rw.MagicLevel), Hint: func() string {
+				if rw.LevelAddition > 0 {
+					return fmt.Sprintf("属性加成 +%d%%", rw.LevelAddition)
+				}
+				return ""
+			}(), Tone: "accent"},
 			{Label: "融合石等级", Value: stoneBadge, Tone: "ok"},
 			{Label: "法宝共鸣", Value: resonanceText, Tone: "warn"},
 			{Label: "灵觉法宝", Value: fmt.Sprintf("%d 件", len(activeLingJue))},
@@ -4875,7 +5127,6 @@ func (c *RoleDetailController) collectAwakeSoulRoleOnly(ctx context.Context, ses
 		Metrics: metrics,
 	}
 }
-
 
 // collectMiracleFighters 展示单角色「奇门遁甲」（251/0 奇门一 + 392/0 奇门二）：
 // 以左右并排双卡精简展示奇门一（聚气/破甲）与奇门二（负甲/铁甲）的门阶与技能状态，无重复信息。
@@ -5051,7 +5302,6 @@ func (c *RoleDetailController) collectTianShuTeam(ctx context.Context, sess *cli
 		},
 	}
 }
-
 
 // collectAwakeTeam 全队共享养成「觉醒」（199/0 Mod_Awake_Base.player_skill_book_info）：
 // 展示主角觉醒（觉醒、二次觉醒、觉醒继承）与护法觉醒（启灵/显圣护法、觉醒点、护法神魂）。
@@ -5815,17 +6065,22 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 	}
 
 	return web.CultivationModuleCard{
-		Key:         "five_elements_plate",
-		Name:        "五行圆盘",
-		Group:       "team_shared",
-		Status:      "ok",
-		Badge:       fmt.Sprintf("总 Lv.%d/%d", totalLv, totalMaxLv),
-		Summary:     fmt.Sprintf("五行圆盘：%s（精华共 %d，赋属 %d 名角色，潜能已点 %d 级 / 剩余 %d 点）", strings.Join(sumParts, " · "), totalEssence, totalAssigned, totalSkillLevels, totalQianNengRemain),
+		Key:     "five_elements_plate",
+		Name:    "五行圆盘",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   fmt.Sprintf("总 Lv.%d/%d", totalLv, totalMaxLv),
+		Summary: fmt.Sprintf("五行圆盘：%s（精华共 %d，赋属 %d 名角色，潜能已点 %d 级 / 剩余 %d 点）", strings.Join(sumParts, " · "), totalEssence, totalAssigned, totalSkillLevels, totalQianNengRemain),
 		Metrics: []web.CultivationMetric{
 			{Label: "圆盘总等级", Value: fmt.Sprintf("Lv.%d / %d", totalLv, totalMaxLv), Tone: "accent"},
 			{Label: "五行精华", Value: fmt.Sprintf("%d 个", totalEssence), Tone: "warn"},
 			{Label: "赋属角色", Value: fmt.Sprintf("%d 名", totalAssigned), Tone: "ok"},
-			{Label: "潜能状态", Value: fmt.Sprintf("已点 %d 级 · 剩 %d 点", totalSkillLevels, totalQianNengRemain), Tone: func() string { if totalQianNengRemain > 0 { return "ok" }; return "muted" }()},
+			{Label: "潜能状态", Value: fmt.Sprintf("已点 %d 级 · 剩 %d 点", totalSkillLevels, totalQianNengRemain), Tone: func() string {
+				if totalQianNengRemain > 0 {
+					return "ok"
+				}
+				return "muted"
+			}()},
 		},
 		SubSections: subSections,
 		Items:       items,
@@ -5956,8 +6211,8 @@ func (c *RoleDetailController) collectArmorRefineTeam(ctx context.Context, sess 
 		subSections = append(subSections, web.CultivationSubSection{
 			Title:   "初始神甲",
 			Summary: fmt.Sprintf("阵上角色初始神甲数量 · 最高 %d 片", maxArmor),
-			Badge:    fmt.Sprintf("%d 名角色", len(roleRows)),
-			Pills:    rolePills,
+			Badge:   fmt.Sprintf("%d 名角色", len(roleRows)),
+			Pills:   rolePills,
 		})
 	}
 

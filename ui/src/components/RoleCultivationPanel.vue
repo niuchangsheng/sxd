@@ -743,7 +743,7 @@ watch(
                 <!-- 说明文案（如法宝技能说明、总成长率汇总等） -->
                 <p
                   v-if="it.detail"
-                  class="text-[11.5px] leading-relaxed break-words"
+                  class="text-[11.5px] leading-relaxed break-words whitespace-pre-line"
                   style="color: var(--text-secondary)"
                 >
                   {{ it.detail }}
