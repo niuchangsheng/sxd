@@ -193,9 +193,11 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectElixirRecord(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
-	// 三、进阶与元神 (advanced · 100% 纯单角色): 伙伴升阶/觉醒、觉醒元神
+	// 三、进阶与元神 (advanced · 100% 纯单角色): 伙伴飞升（仅伙伴）、觉醒元神
 	// ═══════════════════════════════════════════════════════════════
-	modules = append(modules, c.collectUpgradeAndAwake(ctx, sess, targetPRID, targetGameRoleID))
+	if !isMain {
+		modules = append(modules, c.collectPartnerAscend(ctx, sess, targetPRID, targetGameRoleID, detailSnap))
+	}
 	modules = append(modules, c.collectAwakeSoulRoleOnly(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
@@ -1735,6 +1737,358 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		},
 		SubSections: subSections,
 		Items:       items,
+	}
+}
+
+// collectPartnerAscend 展示伙伴「伙伴飞升」（仅选择伙伴时展示，主角不展示）：
+// 成仙（103/0 earch_goblin_level + roletype.Type）、成神（103/0 to_god_level + roletype.Type）、
+// 成圣（103/8 部位与技能 + roletype.Type）、天罡进展（103/0 tian_gang_level）、
+// 法相信息（403/0 佛/魔状态、佛灯、魔气与属性）。
+func (c *RoleDetailController) collectPartnerAscend(ctx context.Context, sess *client.RoleSession, playerRoleID, gameRoleID int32, detail *web.RoleDetailSnapshot) web.CultivationModuleCard {
+	var fpEntry *protocol.FurnacePartnerEntry
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildFurnacePartnerInfoPacket(), protocol.ActionIDFurnacePartnerInfo); ok {
+		if list, err := protocol.ParseFurnacePartnerInfoResponse(resp.Payload); err == nil {
+			for i := range list {
+				if list[i].PlayerRoleID == playerRoleID {
+					e := list[i]
+					fpEntry = &e
+					break
+				}
+			}
+		}
+	}
+
+	var sageEntry *protocol.PartnerSageRoleEntry
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSageInfoPacket(), protocol.ActionIDPartnerSageInfo); ok {
+		if info, err := protocol.ParsePartnerSageInfoResponse(resp.Payload); err == nil && info != nil {
+			for i := range info.Roles {
+				if info.Roles[i].PlayerRoleID == playerRoleID {
+					e := info.Roles[i]
+					sageEntry = &e
+					break
+				}
+			}
+		}
+	}
+
+	var fxEntry *protocol.PartnerFaXiangRoleEntry
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerFaXiangInfoPacket(), protocol.ActionIDPartnerFaXiangInfo); ok {
+		if info, err := protocol.ParsePartnerFaXiangInfoResponse(resp.Payload); err == nil && info != nil {
+			for i := range info.Roles {
+				if info.Roles[i].PlayerRoleID == playerRoleID {
+					e := info.Roles[i]
+					fxEntry = &e
+					break
+				}
+			}
+		}
+	}
+
+	// 读取官方字典 roletype.Type（1=仙, 3=神, 4/7/8=圣, 5=佛, 6=魔）校正先天高阶/成就伙伴阶位
+	roleTypeCode := 0
+	if c.dictRepo != nil && gameRoleID > 0 {
+		if rt, err := c.dictRepo.GetRoleType(int(gameRoleID)); err == nil && rt != nil {
+			roleTypeCode = rt.Type
+		}
+	}
+	isTypeImmortal := roleTypeCode == 1 || roleTypeCode == 3 || roleTypeCode == 4 || roleTypeCode == 5 || roleTypeCode == 6 || roleTypeCode == 7 || roleTypeCode == 8
+	isTypeGod := roleTypeCode == 3 || roleTypeCode == 4 || roleTypeCode == 5 || roleTypeCode == 6 || roleTypeCode == 7 || roleTypeCode == 8
+	isTypeSage := roleTypeCode == 4 || roleTypeCode == 5 || roleTypeCode == 6 || roleTypeCode == 7 || roleTypeCode == 8
+	isTypeFo := roleTypeCode == 5
+	isTypeMo := roleTypeCode == 6
+
+	if fpEntry == nil && sageEntry == nil && fxEntry == nil && !isTypeImmortal {
+		return notOpenCard("partner_ascend", "伙伴飞升", "advanced", "该伙伴暂未开启飞升系统")
+	}
+
+	// 1. 成仙进展
+	immortalVal := "未开启"
+	immortalTone := "muted"
+	immortalHint := ""
+	if fpEntry != nil && fpEntry.EarchGoblinLevel >= protocol.MaxPartnerEarchGoblinLevel {
+		immortalVal = fmt.Sprintf("已成仙 (%d/30)", fpEntry.EarchGoblinLevel)
+		immortalTone = "ok"
+		immortalHint = fmt.Sprintf("成仙修炼进度 %d / 30 级", fpEntry.EarchGoblinLevel)
+	} else if fpEntry != nil && fpEntry.EarchGoblinLevel > 0 {
+		immortalVal = fmt.Sprintf("进行中 (%d/30)", fpEntry.EarchGoblinLevel)
+		immortalTone = "accent"
+		immortalHint = fmt.Sprintf("成仙修炼进度 %d / 30 级", fpEntry.EarchGoblinLevel)
+	} else if isTypeImmortal || (sageEntry != nil && sageEntry.IsSaged()) || fxEntry != nil {
+		immortalVal = "已成仙"
+		immortalTone = "ok"
+	}
+
+	// 2. 成神进展
+	godVal := "未开启"
+	godTone := "muted"
+	godHint := ""
+	if fpEntry != nil && fpEntry.ToGodLevel >= 60 {
+		godVal = "已成神 (30/30)"
+		godTone = "ok"
+		godHint = "成神修炼已满级 (30 / 30 级)"
+	} else if fpEntry != nil && fpEntry.ToGodLevel > 30 {
+		cur := fpEntry.ToGodLevel - 30
+		godVal = fmt.Sprintf("进行中 (%d/30)", cur)
+		godTone = "accent"
+		godHint = fmt.Sprintf("成神修炼进度 %d / 30 级", cur)
+	} else if fpEntry != nil && fpEntry.ToGodLevel >= 30 {
+		godVal = fmt.Sprintf("已成神 (%d/30)", fpEntry.ToGodLevel)
+		godTone = "ok"
+	} else if fpEntry != nil && fpEntry.ToGodLevel > 0 {
+		godVal = fmt.Sprintf("进行中 (%d/30)", fpEntry.ToGodLevel)
+		godTone = "accent"
+	} else if isTypeGod || (sageEntry != nil && sageEntry.IsSaged()) || fxEntry != nil {
+		godVal = "已成神"
+		godTone = "ok"
+	} else if fpEntry != nil && fpEntry.IsCanToGod == protocol.FurnacePartnerFlagYes {
+		godVal = "可成神 (0/30)"
+		godTone = "warn"
+	}
+
+	// 3. 成圣进展
+	sageVal := "未开启"
+	sageTone := "muted"
+	var subSections []web.CultivationSubSection
+	if sageEntry != nil {
+		positions := append([]protocol.PartnerSagePosition(nil), sageEntry.Positions...)
+		sort.Slice(positions, func(i, j int) bool {
+			return positions[i].PositionID < positions[j].PositionID
+		})
+		activePos := 0
+		totalPos := len(positions)
+		totalLv := 0
+		var posPills []web.CultivationAttrPill
+		for _, pos := range positions {
+			pName := protocol.PartnerSagePositionNames[pos.PositionID]
+			if pName == "" {
+				pName = fmt.Sprintf("部位#%d", pos.PositionID)
+			}
+			totalLv += int(pos.Level)
+			isMax := pos.Level > 0 && pos.NextNeedStone == 0 && pos.NextNeedYuPai == 0
+			if pos.Level > 0 {
+				activePos++
+				posPills = append(posPills, web.CultivationAttrPill{
+					Text:  fmt.Sprintf("%s Lv.%d", pName, pos.Level),
+					IsMax: isMax,
+					Hint:  fmt.Sprintf("下级需圣石 %d / 黄玉牌 %d", pos.NextNeedStone, pos.NextNeedYuPai),
+				})
+			} else {
+				posPills = append(posPills, web.CultivationAttrPill{
+					Text:  fmt.Sprintf("%s 未激活", pName),
+					Color: "muted",
+					Hint:  fmt.Sprintf("激活需圣石 %d / 黄玉牌 %d", pos.NextNeedStone, pos.NextNeedYuPai),
+				})
+			}
+		}
+		if sageEntry.IsSaged() {
+			sageVal = fmt.Sprintf("已成圣 (%d/%d 部位)", activePos, totalPos)
+			sageTone = "ok"
+		} else if activePos > 0 {
+			sageVal = fmt.Sprintf("进行中 (%d/%d 部位)", activePos, totalPos)
+			sageTone = "accent"
+		} else {
+			sageVal = fmt.Sprintf("可成圣 (0/%d 部位)", totalPos)
+			sageTone = "warn"
+		}
+		if len(posPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "成圣部位进展",
+				Badge: fmt.Sprintf("总等级 Lv.%d", totalLv),
+				Pills: posPills,
+			})
+		}
+		if len(sageEntry.SkillIDs) > 0 {
+			var skPills []web.CultivationAttrPill
+			for _, sid := range sageEntry.SkillIDs {
+				if meta, ok := protocol.PartnerSageSkillsByID[sid]; ok {
+					skPills = append(skPills, web.CultivationAttrPill{
+						Text: meta.Name,
+						Hint: meta.Desc,
+					})
+				} else {
+					skPills = append(skPills, web.CultivationAttrPill{
+						Text: fmt.Sprintf("成圣技能 #%d", sid),
+					})
+				}
+			}
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "成圣解锁技能",
+				Badge: fmt.Sprintf("%d 项", len(skPills)),
+				Pills: skPills,
+			})
+		}
+	} else if isTypeSage || fxEntry != nil {
+		sageVal = "已成圣"
+		sageTone = "ok"
+	} else if fpEntry != nil && fpEntry.IsCanToSage == protocol.FurnacePartnerFlagYes {
+		sageVal = "可成圣"
+		sageTone = "warn"
+	}
+
+	// 4. 天罡进展
+	tgVal := "未开启"
+	tgTone := "muted"
+	tgHint := ""
+	tgLv := int16(0)
+	if fpEntry != nil && fpEntry.TianGangLevel > 0 {
+		tgLv = fpEntry.TianGangLevel
+	} else if detail != nil && detail.ArtifactLevel > 0 {
+		tgLv = int16(detail.ArtifactLevel)
+	}
+	if tgLv > 0 {
+		tgVal = protocol.FormatTianGangLevel(tgLv)
+		if tgLv >= protocol.MaxPartnerTianGangLevel {
+			tgTone = "ok"
+			tgHint = fmt.Sprintf("天罡已满级 (%d / %d 级)", tgLv, protocol.MaxPartnerTianGangLevel)
+		} else {
+			tgTone = "accent"
+			tgHint = fmt.Sprintf("天罡当前 %d / %d 级", tgLv, protocol.MaxPartnerTianGangLevel)
+		}
+	} else if fpEntry != nil && fpEntry.IsOpenTianGang == protocol.FurnacePartnerFlagYes {
+		tgVal = "已开启 (0级)"
+		tgTone = "warn"
+	}
+
+	// 5. 法相信息
+	fxVal := "暂未开放"
+	fxTone := "muted"
+	if fxEntry != nil {
+		meta, hasMeta := protocol.PartnerFaXiangRolesByInitID[fxEntry.InitRoleID]
+		foSteps := protocol.PartnerFaXiangFoSteps
+		moSteps := protocol.PartnerFaXiangMoSteps
+		if hasMeta && meta.IsNewRoleType {
+			foSteps = protocol.PartnerFaXiangFoOldSteps
+			moSteps = protocol.PartnerFaXiangMoOldSteps
+		}
+		maxFo := int8(len(foSteps))
+		maxMo := int8(len(moSteps))
+
+		statusLabel := "未启用"
+		switch fxEntry.CurStatus {
+		case protocol.PartnerFaXiangStatusFo:
+			statusLabel = "佛相"
+			fxTone = "ok"
+		case protocol.PartnerFaXiangStatusMo:
+			statusLabel = "魔相"
+			fxTone = "accent"
+		default:
+			if fxEntry.FoLightNum > 0 || fxEntry.MoGasNum > 0 {
+				statusLabel = "修习中"
+				fxTone = "warn"
+			}
+		}
+		if fxEntry.IsBecomeFo > 0 && fxEntry.IsBecomeMo > 0 {
+			fxVal = statusLabel + " (佛魔双成)"
+		} else if fxEntry.IsBecomeFo > 0 {
+			fxVal = statusLabel + " (已成佛)"
+		} else if fxEntry.IsBecomeMo > 0 {
+			fxVal = statusLabel + " (已成魔)"
+		} else {
+			fxVal = statusLabel
+		}
+
+		// 法相佛/魔双磁贴（横向 2 格对齐）
+		foTitle := "佛相 · 未成佛"
+		if fxEntry.IsBecomeFo > 0 {
+			foTitle = "佛相 · 已成佛"
+			if fxEntry.CurStatus == protocol.PartnerFaXiangStatusFo {
+				foTitle += "（当前启用）"
+			}
+		}
+		foSub := fmt.Sprintf("佛灯 %d/%d", fxEntry.FoLightNum, maxFo)
+		if hasMeta && fxEntry.IsBecomeFo > 0 {
+			if fs := protocol.FormatFaXiangFormAttr(meta.FoAttrID, meta.FoAttrValue); fs != "" {
+				foSub += " · 成佛 " + fs
+			}
+		}
+
+		moTitle := "魔相 · 未成魔"
+		if fxEntry.IsBecomeMo > 0 {
+			moTitle = "魔相 · 已成魔"
+			if fxEntry.CurStatus == protocol.PartnerFaXiangStatusMo {
+				moTitle += "（当前启用）"
+			}
+		}
+		moSub := fmt.Sprintf("魔气 %d/%d", fxEntry.MoGasNum, maxMo)
+		if hasMeta && fxEntry.IsBecomeMo > 0 {
+			if ms := protocol.FormatFaXiangFormAttr(meta.MoAttrID, meta.MoAttrValue); ms != "" {
+				moSub += " · 成魔 " + ms
+			}
+		}
+
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:  "法相进度",
+			Layout: "tiles",
+			Pills: []web.CultivationAttrPill{
+				{Text: foTitle, SubText: foSub},
+				{Text: moTitle, SubText: moSub},
+			},
+		})
+
+		// 已点亮的佛灯/魔气具体属性（10 项严格对齐 2×5 网格）
+		var fxAttrPills []web.CultivationAttrPill
+		for _, st := range foSteps {
+			if fxEntry.FoLightNum >= st.Seq {
+				fxAttrPills = append(fxAttrPills, web.CultivationAttrPill{
+					Text: "佛灯·" + protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue),
+				})
+			}
+		}
+		for _, st := range moSteps {
+			if fxEntry.MoGasNum >= st.Seq {
+				fxAttrPills = append(fxAttrPills, web.CultivationAttrPill{
+					Text: "魔气·" + protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue),
+				})
+			}
+		}
+		if len(fxAttrPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "法相已解锁属性",
+				Badge: fmt.Sprintf("%d 项", len(fxAttrPills)),
+				Pills: fxAttrPills,
+			})
+		}
+	} else if isTypeFo {
+		fxVal = "佛相 (已成佛)"
+		fxTone = "ok"
+	} else if isTypeMo {
+		fxVal = "魔相 (已成魔)"
+		fxTone = "accent"
+	}
+
+	// 顶部徽章取当前最高飞升阶位
+	badge := "已同步"
+	switch {
+	case (fxEntry != nil && fxEntry.CurStatus == protocol.PartnerFaXiangStatusFo) || isTypeFo:
+		badge = "佛相"
+	case (fxEntry != nil && fxEntry.CurStatus == protocol.PartnerFaXiangStatusMo) || isTypeMo:
+		badge = "魔相"
+	case (sageEntry != nil && sageEntry.IsSaged()) || isTypeSage:
+		badge = "已成圣"
+	case godTone == "ok":
+		badge = "已成神"
+	case immortalTone == "ok":
+		badge = "已成仙"
+	case tgLv > 0:
+		badge = "天罡 " + tgVal
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "成仙", Value: immortalVal, Hint: immortalHint, Tone: immortalTone},
+		{Label: "成神", Value: godVal, Hint: godHint, Tone: godTone},
+		{Label: "成圣", Value: sageVal, Tone: sageTone},
+		{Label: "天罡", Value: tgVal, Hint: tgHint, Tone: tgTone},
+		{Label: "法相", Value: fxVal, Tone: fxTone},
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "partner_ascend",
+		Name:        "伙伴飞升",
+		Group:       "advanced",
+		Status:      "ok",
+		Badge:       badge,
+		Metrics:     metrics,
+		SubSections: subSections,
 	}
 }
 
