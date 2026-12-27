@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import { ApiError } from '@/lib/api'
 import ShuilingGiftConfig from '@/components/ShuilingGiftConfig.vue'
 import { formatNumber, formatPlatform, formatRoleState } from '@/lib/format'
 import {
@@ -636,7 +637,14 @@ async function pollQQQrOnce(nodeId: string, accountIndex: number) {
       stopQQPolling()
     }
   } catch (err) {
-    // 单手机切到 QQ 扫码再切回时可能遇到短暂的网络挂起，容忍最多 3 次瞬时失败避免误中断轮询
+    // 若服务端已明确返回业务/HTTP 错误（如授权回调失败），立即终止并呈现真实报错，避免后续轮询把已销毁会话误报为「已过期」
+    if (err instanceof ApiError) {
+      qqStatus.value = 'error'
+      qqStatusMsg.value = err.message || 'QQ 授权换取 Cookie 失败'
+      stopQQPolling()
+      return
+    }
+    // 仅对纯网络抖动（如手机切到 QQ 再切回导致的瞬时挂起）容忍最多 3 次重试
     qqPollErrorStreak++
     if (qqPollErrorStreak >= 3) {
       qqStatus.value = 'error'

@@ -201,9 +201,7 @@ const ingotDeltaTone = computed(() => {
         >
           {{
             role.assets.combat_power
-              ? role.assets.combat_power >= 1e9
-                ? formatCoins(role.assets.combat_power)
-                : formatNumber(role.assets.combat_power)
+              ? formatCoins(role.assets.combat_power)
               : '—'
           }}
         </div>

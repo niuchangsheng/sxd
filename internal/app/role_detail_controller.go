@@ -349,6 +349,19 @@ func buildRoleDetailSnapshot(
 		snap.Partners = partners
 	}
 
+	if snap.IsMainRole {
+		cp := sess.GetPlayerState().CombatPower
+		if cp <= 0 {
+			gaCtx, gaCancel := context.WithTimeout(ctx, 4*time.Second)
+			if gaResp, gaErr := sess.Call(gaCtx, protocol.BuildGameAssistantInfoPacket(), protocol.ActionIDGameAssistantInfo); gaErr == nil && gaResp != nil {
+				if ga, pErr := protocol.ParseGameAssistantInfo(gaResp.Payload); pErr == nil && ga != nil && ga.CombatPower > 0 {
+					cp = ga.CombatPower
+				}
+			}
+			gaCancel()
+		}
+		snap.CombatPower = cp
+	}
 	if matchedRole != nil {
 		snap.PartnerName = strings.TrimSpace(matchedRole.Name)
 		snap.Exp = matchedRole.Exp

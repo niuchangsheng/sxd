@@ -101,6 +101,7 @@ type RoleDetailSnapshot struct {
 	JueJi                int32                   `json:"jueji"`
 	FaShu                int32                   `json:"fashu"`
 	FatePower            int32                   `json:"fate_power"`
+	CombatPower          int64                   `json:"combat_power,omitempty"`
 	ArtifactLevel        int32                   `json:"artifact_level"`
 	ArtifactStage        int32                   `json:"artifact_stage"`
 	IsPass               bool                    `json:"is_pass"`

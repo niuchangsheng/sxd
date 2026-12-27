@@ -1237,6 +1237,7 @@ func (s *Server) handleXindongQQStart(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := qql.StartXindongQQQR(r.Context())
 	if err != nil {
+		slog.Warn("QQ 扫码初始化失败", "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
@@ -1263,6 +1264,7 @@ func (s *Server) handleXindongQQPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := qql.PollXindongQQQR(r.Context(), req.AccountIndex, req.SessionID)
 	if err != nil {
+		slog.Warn("QQ 扫码轮询或授权换取 Cookie 失败", "account_index", req.AccountIndex, "error", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

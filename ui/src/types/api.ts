@@ -516,6 +516,7 @@ export interface RoleDetailSnapshot {
   jueji: number
   fashu: number
   fate_power: number
+  combat_power?: number
   artifact_level: number
   artifact_stage: number
   is_pass: boolean

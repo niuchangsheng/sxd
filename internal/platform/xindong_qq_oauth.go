@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -35,7 +36,9 @@ var (
 	qqPtuiCBRegex      = regexp.MustCompile(`ptuiCB\(([^)]*)\)`)
 	qqSingleQuoteRegex = regexp.MustCompile(`'([^']*)'`)
 	qqOpenAPIChooseRe  = regexp.MustCompile(`name=["']api_choose["'][^>]*value=["'](\d+)["']`)
-	qqJSRedirectRe     = regexp.MustCompile(`(?:location\.href|window\.location(?:\.replace)?)\s*(?:=|\()\s*["'](https?://[^"']+xd\.com/oauth/qq_callback[^"']+)["']`)
+	qqJSRedirectRe     = regexp.MustCompile(`(?:(?:window|top|parent)\.)?location(?:\.href|\.replace)?\s*(?:=|\()\s*["'](https?:\\?/\\?/[^"']+xd\.com\\?/oauth\\?/qq_callback[^"']+)["']`)
+	qqMetaRefreshRe    = regexp.MustCompile(`(?i)url=([^"'\s>]+xd\.com/oauth/qq_callback[^"'\s>]*)`)
+	qqXLoginVersionRe  = regexp.MustCompile(`version:"(\d{8,14})"`)
 )
 
 // QQQRChallenge 表示一次新建的 QQ 互联官方扫码登录会话。
@@ -65,6 +68,7 @@ type qqQRSession struct {
 	state        string
 	openAPI      string
 	loginSig     string
+	jsVer        string
 	qrsig        string
 	createdAt    time.Time
 }
@@ -187,8 +191,12 @@ func (m *XindongQQLoginManager) StartQR(ctx context.Context) (*QQQRChallenge, er
 	if err != nil {
 		return nil, fmt.Errorf("xindong-qq: xlogin failed: %w", err)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp2.Body, 256*1024))
+	xloginBody, _ := io.ReadAll(io.LimitReader(resp2.Body, 256*1024))
 	resp2.Body.Close()
+	jsVer := "202611101637"
+	if vm := qqXLoginVersionRe.FindSubmatch(xloginBody); len(vm) > 1 {
+		jsVer = string(vm[1])
+	}
 
 	// Step 3: 拉取官方 QQ 登录二维码 PNG 与 qrsig Cookie
 	qrU, err := url.Parse(m.qqQRShowURL)
@@ -268,6 +276,7 @@ func (m *XindongQQLoginManager) StartQR(ctx context.Context) (*QQQRChallenge, er
 		state:        state,
 		openAPI:      openAPI,
 		loginSig:     loginSig,
+		jsVer:        jsVer,
 		qrsig:        qrsig,
 		createdAt:    time.Now(),
 	}
@@ -312,7 +321,11 @@ func (m *XindongQQLoginManager) PollQR(ctx context.Context, sessionID string) (*
 	pq.Set("from_ui", "1")
 	pq.Set("ptlang", "2052")
 	pq.Set("action", fmt.Sprintf("0-0-%d", time.Now().UnixMilli()))
-	pq.Set("js_ver", "23111510")
+	jsVer := sess.jsVer
+	if jsVer == "" {
+		jsVer = "202611101637"
+	}
+	pq.Set("js_ver", jsVer)
 	pq.Set("js_type", "1")
 	pq.Set("login_sig", sess.loginSig)
 	pq.Set("pt_uistyle", "40")
@@ -436,9 +449,15 @@ func (m *XindongQQLoginManager) exchangeOAuthForXindongCookie(ctx context.Contex
 	authBodyBytes, _ := io.ReadAll(io.LimitReader(respAuth.Body, 256*1024))
 	respAuth.Body.Close()
 
-	// 若 authorize 返回的是包含 JS 跳转链接的页面而非 302，手动跟随一次回调地址
-	if mm := qqJSRedirectRe.FindStringSubmatch(string(authBodyBytes)); len(mm) > 1 {
-		cbReq, cbErr := http.NewRequestWithContext(ctx, http.MethodGet, mm[1], nil)
+	authBodyStr := string(authBodyBytes)
+	cbURL := ""
+	if mm := qqJSRedirectRe.FindStringSubmatch(authBodyStr); len(mm) > 1 {
+		cbURL = strings.ReplaceAll(mm[1], `\/`, `/`)
+	} else if mm := qqMetaRefreshRe.FindStringSubmatch(authBodyStr); len(mm) > 1 {
+		cbURL = mm[1]
+	}
+	if cbURL != "" {
+		cbReq, cbErr := http.NewRequestWithContext(ctx, http.MethodGet, cbURL, nil)
 		if cbErr == nil {
 			cbReq.Header.Set("User-Agent", qqOAuthUserAgent)
 			cbReq.Header.Set("Referer", m.qqAuthURL)
@@ -449,16 +468,33 @@ func (m *XindongQQLoginManager) exchangeOAuthForXindongCookie(ctx context.Contex
 		}
 	}
 
-	// Step 6: 从隔离 CookieJar 提取 .xd.com 的 A1 / A2 通行证 Cookie
-	xdURL, _ := url.Parse(m.xdCookieHost)
+	// Step 6: 从隔离 CookieJar 提取 .xd.com / www.xd.com 的 A1 / A2 通行证 Cookie
 	cookieMap := make(map[string]string)
-	for _, c := range sess.jar.Cookies(xdURL) {
-		if c.Value != "" {
-			cookieMap[c.Name] = c.Value
+	for _, rawHost := range []string{m.xdCookieHost, "https://xd.com/"} {
+		if u, uErr := url.Parse(rawHost); uErr == nil {
+			for _, c := range sess.jar.Cookies(u) {
+				if c.Value != "" {
+					cookieMap[c.Name] = c.Value
+				}
+			}
 		}
 	}
 	if cookieMap["A1"] == "" || cookieMap["A2"] == "" {
-		return "", fmt.Errorf("xindong-qq: QQ 授权回调未签发完整的心动 A1/A2 Cookie（可能该 QQ 未绑定心动通行证或需首次在网页确认绑定），可改用下方「手工粘贴 Cookie」")
+		finalHost := ""
+		if respAuth != nil && respAuth.Request != nil && respAuth.Request.URL != nil {
+			finalHost = respAuth.Request.URL.Host + respAuth.Request.URL.Path
+		}
+		var names []string
+		for k := range cookieMap {
+			names = append(names, k)
+		}
+		slog.Warn("QQ 扫码 OAuth 回调未获取到完整心动 A1/A2 Cookie",
+			"authorize_status", respAuth.StatusCode,
+			"final_endpoint", finalHost,
+			"had_js_redirect", cbURL != "",
+			"cookie_names", strings.Join(names, ","),
+		)
+		return "", fmt.Errorf("xindong-qq: QQ 授权回调未签发完整的心动 A1/A2 Cookie (status=%d, endpoint=%s, cookies=%s)；可能该 QQ 未绑定心动通行证或需先在网页确认绑定，可改用下方「手工粘贴 Cookie」", respAuth.StatusCode, finalHost, strings.Join(names, ","))
 	}
 
 	parts := []string{

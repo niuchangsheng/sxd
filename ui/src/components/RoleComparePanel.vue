@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { ApiError } from '@/lib/api'
-import { formatNumber } from '@/lib/format'
+import { formatCoins, formatNumber } from '@/lib/format'
 import {
   formatShortTimestamp,
   readCachedRoleDetail,
@@ -419,10 +419,162 @@ const rightSubMeta = computed(() => {
   return t ? `${s.job_name} · Lv.${s.level} · ${t}` : `${s.job_name} · Lv.${s.level}`
 })
 
+function resolveCombatPower(snap: RoleDetailSnapshot | null, roleKey: string): number {
+  if (!snap) return 0
+  if (snap.combat_power && snap.combat_power > 0) return snap.combat_power
+  if (!snap.is_main_role || compareMode.value !== 'roles') return 0
+  const parsed = splitRoleKey(roleKey)
+  if (!parsed) return 0
+  const live = aggregatedRoles.value.find(
+    (r) => r.nodeId === parsed.nodeId && r.role_id === parsed.roleId,
+  )
+  return live?.assets?.combat_power || 0
+}
+
 const comparison = computed(() => {
   if (!activeLeftSnap.value || !activeRightSnap.value) return null
-  return buildRoleComparison(activeLeftSnap.value, activeRightSnap.value)
+  const leftCp = resolveCombatPower(activeLeftSnap.value, leftRoleKey.value)
+  const rightCp = resolveCombatPower(activeRightSnap.value, rightRoleKey.value)
+  const leftSnap = leftCp > 0 && !activeLeftSnap.value.combat_power
+    ? { ...activeLeftSnap.value, combat_power: leftCp }
+    : activeLeftSnap.value
+  const rightSnap = rightCp > 0 && !activeRightSnap.value.combat_power
+    ? { ...activeRightSnap.value, combat_power: rightCp }
+    : activeRightSnap.value
+  return buildRoleComparison(leftSnap, rightSnap)
 })
+
+interface UnifiedOverviewRow {
+  key: string
+  name: string
+  leftDisplay: string
+  rightDisplay: string
+  leftTitle?: string
+  rightTitle?: string
+  badgeText: string
+  pctText?: string
+  tone: 'up' | 'down' | 'warn' | 'same'
+  changed: boolean
+  detail?: string
+}
+
+const expandedOverviewKey = ref<string | null>(null)
+
+const filteredOverviewRows = computed<UnifiedOverviewRow[]>(() => {
+  if (!comparison.value || !activeLeftSnap.value || !activeRightSnap.value) return []
+  const rows: UnifiedOverviewRow[] = []
+  for (const stat of comparison.value.coreStats) {
+    const isPower = stat.key === 'combat_power'
+    const fmt = (v: number) => (isPower ? (v > 0 ? formatCoins(v) : '—') : formatNumber(v))
+    const fmtDelta = () => {
+      if (!isPower) return stat.delta.text
+      if (stat.delta.sign === 'same') return '0'
+      const prefix = stat.delta.sign === 'up' ? '+' : '-'
+      return `${prefix}${formatCoins(Math.abs(stat.delta.delta))}`
+    }
+    rows.push({
+      key: `core-${stat.key}`,
+      name: stat.label,
+      leftDisplay: fmt(stat.leftVal),
+      rightDisplay: fmt(stat.rightVal),
+      leftTitle: formatNumber(stat.leftVal),
+      rightTitle: formatNumber(stat.rightVal),
+      badgeText: fmtDelta(),
+      pctText: stat.delta.pctText,
+      tone: stat.delta.sign,
+      changed: stat.delta.sign !== 'same',
+    })
+  }
+
+  // 当前绝技（技能）
+  const leftStunt = activeLeftSnap.value.stunt
+  const rightStunt = activeRightSnap.value.stunt
+  const stuntDetails: string[] = []
+  if (leftStunt?.description) stuntDetails.push(`${leftHeaderTitle.value}：${leftStunt.description}`)
+  if (rightStunt?.description && rightStunt.description !== leftStunt?.description) {
+    stuntDetails.push(`${rightHeaderTitle.value}：${rightStunt.description}`)
+  }
+  rows.push({
+    key: 'core-stunt',
+    name: '当前绝技',
+    leftDisplay: leftStunt?.name || '未读取',
+    rightDisplay: rightStunt?.name || '未读取',
+    badgeText: comparison.value.stuntSame ? '一致' : '有差异',
+    tone: comparison.value.stuntSame ? 'same' : 'warn',
+    changed: !comparison.value.stuntSame,
+    detail: stuntDetails.join('\n'),
+  })
+
+  // 神通对比（统一表格行）
+  if (comparison.value.supernaturals.length === 0) {
+    rows.push({
+      key: 'core-sn-none',
+      name: '神通',
+      leftDisplay: '未佩戴',
+      rightDisplay: '未佩戴',
+      badgeText: '一致',
+      tone: 'same',
+      changed: false,
+    })
+  } else {
+    for (const sn of comparison.value.supernaturals) {
+      const fmtSn = (info?: { name: string; level?: number }) => {
+        if (!info) return '未佩戴'
+        if (info.level && info.level > 0 && !info.name.includes('级')) return `${info.name} ${info.level}级`
+        return info.name
+      }
+      let badgeText = '一致'
+      let tone: 'up' | 'down' | 'warn' | 'same' = 'same'
+      if (sn.status === 'only_left') {
+        badgeText = compareMode.value === 'roles' ? '仅 A' : '新增'
+        tone = 'up'
+      } else if (sn.status === 'only_right') {
+        badgeText = compareMode.value === 'roles' ? '仅 B' : '已卸下'
+        tone = 'down'
+      } else if (sn.status === 'level_changed') {
+        badgeText = `${sn.levelDelta > 0 ? '+' : ''}${sn.levelDelta}级`
+        tone = sn.levelDelta > 0 ? 'up' : 'down'
+      }
+      rows.push({
+        key: `core-sn-${sn.key}`,
+        name: `神通 · ${sn.name}`,
+        leftDisplay: fmtSn(sn.left),
+        rightDisplay: fmtSn(sn.right),
+        badgeText,
+        tone,
+        changed: sn.status !== 'same',
+        detail: sn.left?.description || sn.right?.description || '',
+      })
+    }
+  }
+
+  const q = searchText.value.trim().toLowerCase()
+  return rows.filter((r) => {
+    if (onlyChanged.value && !r.changed) return false
+    if (q) {
+      return (
+        r.name.toLowerCase().includes(q) ||
+        r.leftDisplay.toLowerCase().includes(q) ||
+        r.rightDisplay.toLowerCase().includes(q) ||
+        (r.detail || '').toLowerCase().includes(q)
+      )
+    }
+    return true
+  })
+})
+
+function overviewToneStyle(tone: 'up' | 'down' | 'warn' | 'same'): Record<string, string> {
+  if (tone === 'up') {
+    return { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
+  }
+  if (tone === 'down') {
+    return { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
+  }
+  if (tone === 'warn') {
+    return { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
+  }
+  return { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-muted)' }
+}
 
 const filteredCategories = computed<AttrCategoryCompareGroup[]>(() => {
   if (!comparison.value) return []
@@ -935,115 +1087,6 @@ function formatSnapTime(iso: string): string {
           </span>
         </div>
 
-        <!-- 核心四维对比卡（武力 / 绝技 / 法术 / 命力） -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div
-            v-for="stat in comparison.coreStats"
-            :key="stat.key"
-            class="p-3 rounded-lg border flex flex-col gap-1.5 min-w-0"
-            style="background: var(--bg-elevated); border-color: var(--border)"
-          >
-            <div class="flex items-center justify-between gap-1.5">
-              <span class="text-[11.5px] font-medium" style="color: var(--text-muted)">{{ stat.label }}</span>
-              <span
-                class="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded border truncate"
-                :style="deltaStyle(stat.delta)"
-              >
-                {{ stat.delta.text }}
-                <template v-if="stat.delta.pctText"> ({{ stat.delta.pctText }})</template>
-              </span>
-            </div>
-            <div
-              class="font-mono-num text-[17px] font-bold truncate"
-              :style="{ color: stat.accent ? 'var(--accent)' : 'var(--text-primary)' }"
-            >
-              {{ formatNumber(stat.leftVal) }}
-            </div>
-            <div class="font-mono-num text-[11px] truncate" style="color: var(--text-muted)">
-              对比 {{ formatNumber(stat.rightVal) }}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 2. 绝技与神通对比 -->
-      <section class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-        <!-- 绝技对比 -->
-        <div class="surface-panel p-4 flex flex-col gap-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <Icon name="zap" :size="15" style="color: var(--warn)" />
-              <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">绝技对比</h3>
-            </div>
-            <span
-              class="text-[11px] font-medium px-2 py-0.5 rounded-full border"
-              :style="
-                comparison.stuntSame
-                  ? { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-muted)' }
-                  : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
-              "
-            >
-              {{ comparison.stuntSame ? '一致' : '有差异' }}
-            </span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-              <div class="text-[10.5px]" style="color: var(--accent)">{{ leftHeaderTitle }}</div>
-              <div class="mt-0.5 text-[13.5px] font-semibold" style="color: var(--text-primary)">
-                {{ activeLeftSnap.stunt?.name || '未读取' }}
-              </div>
-            </div>
-            <div class="p-2.5 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-              <div class="text-[10.5px]" style="color: var(--text-muted)">{{ rightHeaderTitle }}</div>
-              <div class="mt-0.5 text-[13.5px] font-semibold" style="color: var(--text-primary)">
-                {{ activeRightSnap.stunt?.name || '未读取' }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- 神通对比 -->
-        <div class="surface-panel p-4 flex flex-col gap-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <Icon name="sparkles" :size="15" style="color: var(--accent)" />
-              <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">神通对比</h3>
-            </div>
-            <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">
-              {{ activeLeftSnap.supernaturals?.length || 0 }} 项 vs {{ activeRightSnap.supernaturals?.length || 0 }} 项
-            </span>
-          </div>
-
-          <div v-if="comparison.supernaturals.length > 0" class="flex flex-wrap gap-1.5">
-            <span
-              v-for="sn in comparison.supernaturals"
-              :key="sn.key"
-              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[12px]"
-              :style="
-                sn.status === 'only_left' || (sn.status === 'level_changed' && sn.levelDelta > 0)
-                  ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
-                  : sn.status === 'only_right' || (sn.status === 'level_changed' && sn.levelDelta < 0)
-                    ? { background: 'var(--danger-soft)', borderColor: 'var(--danger-border)', color: 'var(--danger)' }
-                    : { background: 'var(--bg-elevated)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
-              "
-            >
-              <span class="font-medium">{{ sn.name }}</span>
-              <span v-if="sn.status === 'only_left'" class="text-[10.5px] font-mono-num">
-                {{ compareMode === 'roles' ? '仅 A' : '新增' }}
-              </span>
-              <span v-else-if="sn.status === 'only_right'" class="text-[10.5px] font-mono-num">
-                {{ compareMode === 'roles' ? '仅 B' : '已卸下' }}
-              </span>
-              <span v-else-if="sn.status === 'level_changed'" class="text-[10.5px] font-mono-num">
-                {{ sn.right?.level || 0 }}级 → {{ sn.left?.level || 0 }}级
-              </span>
-              <span v-else-if="sn.left?.level" class="text-[10.5px] font-mono-num opacity-75">
-                {{ sn.left.level }}级
-              </span>
-            </span>
-          </div>
-          <div v-else class="text-[12px]" style="color: var(--text-muted)">双方均未佩戴神通</div>
-        </div>
       </section>
 
       <!-- 3. 详细属性筛选与排序条 -->
@@ -1103,8 +1146,8 @@ function formatSnapTime(iso: string): string {
         </div>
       </section>
 
-      <!-- 4. 6 大属性组全量对比列表（桌面端对齐表格 + 移动端双行卡片） -->
-      <div v-if="filteredCategories.length === 0" class="surface-panel p-8 text-center text-[13px]" style="color: var(--text-muted)">
+      <!-- 4. 核心总览 + 6 大属性组统一对比表格（桌面端 4 列对齐表格 + 移动端双行卡片） -->
+      <div v-if="filteredOverviewRows.length === 0 && filteredCategories.length === 0" class="surface-panel p-8 text-center text-[13px]" style="color: var(--text-muted)">
         {{
           onlyChanged
             ? '当前对比双方的所有战斗属性完全一致（暂无差异项）；点击上方「仅看有差异」可查看全部属性。'
@@ -1113,6 +1156,134 @@ function formatSnapTime(iso: string): string {
       </div>
 
       <section v-else class="flex flex-col gap-3.5">
+        <!-- 核心总览（战力 / 武力 / 绝技 / 法术 / 命力 / 当前绝技 / 神通，与下方属性表格式完全统一） -->
+        <div
+          v-if="filteredOverviewRows.length > 0"
+          class="surface-panel overflow-hidden flex flex-col"
+        >
+          <div
+            class="px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-b"
+            style="border-color: var(--border); background: var(--bg-subtle)"
+          >
+            <div class="flex items-center gap-2">
+              <span class="w-1.5 h-4 rounded-full" style="background: var(--accent)" />
+              <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">核心总览</h3>
+              <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ filteredOverviewRows.length }} 项</span>
+            </div>
+            <div class="flex items-center gap-2 font-mono-num text-[11px]">
+              <span v-if="filteredOverviewRows.some((r) => r.changed)" style="color: var(--accent)">
+                {{ filteredOverviewRows.filter((r) => r.changed).length }} 项有差异
+              </span>
+              <span v-else style="color: var(--text-muted)">全部一致</span>
+            </div>
+          </div>
+
+          <div
+            class="hidden md:grid grid-cols-[minmax(140px,1.2fr)_1fr_1fr_minmax(150px,1.1fr)] gap-3 px-4 py-2 text-[11px] font-medium border-b"
+            style="border-color: var(--border); color: var(--text-muted)"
+          >
+            <span>属性 / 技能</span>
+            <span class="text-right truncate" style="color: var(--accent)">{{ leftHeaderTitle }}</span>
+            <span class="text-right truncate">{{ rightHeaderTitle }}</span>
+            <span class="text-right">{{ compareMode === 'roles' ? '差值 / 状态 (A − B)' : '变化 (新 − 旧)' }}</span>
+          </div>
+
+          <div class="divide-y" style="border-color: var(--border)">
+            <div
+              v-for="row in filteredOverviewRows"
+              :key="row.key"
+              class="transition-colors"
+              :class="row.detail ? 'cursor-pointer' : ''"
+              :style="expandedOverviewKey === row.key ? { background: 'var(--accent-soft)' } : undefined"
+              @click="row.detail && (expandedOverviewKey = expandedOverviewKey === row.key ? null : row.key)"
+            >
+              <!-- 桌面端 4 列对齐行 -->
+              <div class="hidden md:grid grid-cols-[minmax(140px,1.2fr)_1fr_1fr_minmax(150px,1.1fr)] gap-3 items-center px-4 py-2.5 text-[13px]">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="font-medium truncate" style="color: var(--text-primary)">{{ row.name }}</span>
+                  <Icon v-if="row.detail" name="info" :size="12" class="opacity-40 shrink-0" />
+                </div>
+                <div
+                  class="font-mono-num text-right font-semibold truncate"
+                  :style="{ color: row.tone === 'up' || row.tone === 'warn' ? 'var(--text-primary)' : 'var(--text-secondary)' }"
+                  :title="row.leftTitle || row.leftDisplay"
+                >
+                  {{ row.leftDisplay }}
+                </div>
+                <div
+                  class="font-mono-num text-right truncate"
+                  style="color: var(--text-secondary)"
+                  :title="row.rightTitle || row.rightDisplay"
+                >
+                  {{ row.rightDisplay }}
+                </div>
+                <div class="flex items-center justify-end gap-1.5">
+                  <span
+                    class="font-mono-num text-[12px] font-semibold px-2 py-0.5 rounded-md border"
+                    :style="overviewToneStyle(row.tone)"
+                  >
+                    {{ row.badgeText }}
+                  </span>
+                  <span
+                    v-if="row.pctText"
+                    class="font-mono-num text-[11px]"
+                    :style="{ color: row.tone === 'up' ? 'var(--ok)' : 'var(--danger)' }"
+                  >
+                    {{ row.pctText }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- 移动端紧凑 2 行卡片 -->
+              <div class="md:hidden px-3.5 py-2.5 flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[13px] font-semibold truncate" style="color: var(--text-primary)">
+                    {{ row.name }}
+                  </span>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <span
+                      class="font-mono-num text-[11.5px] font-semibold px-2 py-0.5 rounded-md border"
+                      :style="overviewToneStyle(row.tone)"
+                    >
+                      {{ row.badgeText }}
+                    </span>
+                    <span
+                      v-if="row.pctText"
+                      class="font-mono-num text-[10.5px]"
+                      :style="{ color: row.tone === 'up' ? 'var(--ok)' : 'var(--danger)' }"
+                    >
+                      {{ row.pctText }}
+                    </span>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[12px] font-mono-num">
+                  <div class="flex items-baseline justify-between gap-1 px-2 py-1 rounded" style="background: var(--bg-elevated)">
+                    <span class="text-[10.5px] truncate" style="color: var(--accent)">
+                      {{ compareMode === 'roles' ? 'A' : '新' }}
+                    </span>
+                    <span class="font-semibold truncate" style="color: var(--text-primary)" :title="row.leftTitle || row.leftDisplay">{{ row.leftDisplay }}</span>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-1 px-2 py-1 rounded" style="background: var(--bg-elevated)">
+                    <span class="text-[10.5px] truncate" style="color: var(--text-muted)">
+                      {{ compareMode === 'roles' ? 'B' : '旧' }}
+                    </span>
+                    <span class="truncate" style="color: var(--text-secondary)" :title="row.rightTitle || row.rightDisplay">{{ row.rightDisplay }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 点击展开说明（绝技 / 神通说明） -->
+              <div
+                v-if="expandedOverviewKey === row.key && row.detail"
+                class="px-4 pb-3 pt-1 text-[11.5px] leading-relaxed whitespace-pre-line"
+                style="color: var(--text-secondary)"
+              >
+                {{ row.detail }}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div
           v-for="cat in filteredCategories"
           :key="`CMP-CAT-${cat.id}`"

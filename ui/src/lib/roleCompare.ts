@@ -38,7 +38,7 @@ export interface CompareValueDelta {
 }
 
 export interface CoreStatCompareRow {
-  key: 'wuli' | 'jueji' | 'fashu' | 'fate_power'
+  key: 'combat_power' | 'wuli' | 'jueji' | 'fashu' | 'fate_power'
   label: string
   accent?: boolean
   leftVal: number
@@ -249,6 +249,18 @@ export function buildRoleComparison(
   right: RoleDetailSnapshot,
 ): RoleComparisonResult {
   const coreStats: CoreStatCompareRow[] = [
+    ...(left.combat_power || right.combat_power
+      ? [
+          {
+            key: 'combat_power' as const,
+            label: '战力',
+            accent: true,
+            leftVal: left.combat_power || 0,
+            rightVal: right.combat_power || 0,
+            delta: computeIntDelta(left.combat_power || 0, right.combat_power || 0),
+          },
+        ]
+      : []),
     {
       key: 'wuli',
       label: '武力',
