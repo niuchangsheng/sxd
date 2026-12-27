@@ -270,6 +270,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectResearchAndMagicArray(ctx, sess, ps.PlayerID),
 		c.collectFiveElementsDiskTeam(ctx, sess, charName, partners),
 		c.collectTianShuTeam(ctx, sess),
+		c.collectAwakeTeam(ctx, sess),
 		c.collectArmorRefineTeam(ctx, sess),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
@@ -4941,6 +4942,311 @@ func (c *RoleDetailController) collectTianShuTeam(ctx context.Context, sess *cli
 				Pills: pills,
 			},
 		},
+	}
+}
+
+
+// collectAwakeTeam 全队共享养成「觉醒」（199/0 Mod_Awake_Base.player_skill_book_info）：
+// 展示主角觉醒（觉醒、二次觉醒、觉醒继承）与护法觉醒（启灵/显圣护法、觉醒点、护法神魂）。
+func (c *RoleDetailController) collectAwakeTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildAwakeSkillBookInfoPacket(), protocol.ActionIDAwakeSkillBookInfo)
+	if !ok {
+		return notOpenCard("awake_system", "觉醒", "team_shared", "199/0 觉醒面板未开放或无回包")
+	}
+	info, err := protocol.ParseAwakeSkillBookInfoResponse(resp.Payload)
+	if err != nil || info == nil {
+		return notOpenCard("awake_system", "觉醒", "team_shared", "觉醒数据解析失败")
+	}
+
+	resolveBook := func(b protocol.AwakeEquippedBook) (name string, qual, lv int32) {
+		if meta, okM := protocol.AwakeBookMetaByItemID[int32(b.ItemID)]; okM {
+			name = meta.Name
+			qual = meta.QualityID
+			lv = meta.RequireLevel + int32(len(b.SkillIDs))
+		}
+		if name == "" {
+			nm, q := c.itemName(int32(b.ItemID))
+			name = nm
+			if qual == 0 {
+				qual = int32(q)
+			}
+		}
+		if name == "" {
+			name = fmt.Sprintf("觉醒书 #%d", b.ItemID)
+		}
+		if lv == 0 && b.Level > 0 {
+			lv = int32(b.Level)
+		}
+		return name, qual, lv
+	}
+
+	// 1. 主角觉醒：201..205 为前置「觉醒」（最多 5 槽），206..208 为「二次觉醒」（最多 3 槽）
+	var mainBooks, secondBooks []protocol.AwakeEquippedBook
+	for _, b := range info.EquipSkillBooks {
+		if b.GridID >= 206 {
+			secondBooks = append(secondBooks, b)
+		} else {
+			mainBooks = append(mainBooks, b)
+		}
+	}
+	sort.Slice(mainBooks, func(i, j int) bool { return mainBooks[i].GridID < mainBooks[j].GridID })
+	sort.Slice(secondBooks, func(i, j int) bool { return secondBooks[i].GridID < secondBooks[j].GridID })
+
+	primaryOpen := int(info.OpenGridNumber)
+	if primaryOpen > 5 {
+		primaryOpen = 5
+	}
+	secondaryOpen := int(info.OpenGridNumber) - 5
+	if secondaryOpen < 0 {
+		secondaryOpen = 0
+	}
+
+	roundLabel := func(gridID int16, base int16) string {
+		r := int(gridID - base + 1)
+		if r >= 1 && r <= 12 {
+			return fmt.Sprintf("第%d回合", r)
+		}
+		return fmt.Sprintf("槽位#%d", gridID)
+	}
+
+	mainPills := make([]web.CultivationAttrPill, 0, len(mainBooks))
+	for _, b := range mainBooks {
+		nm, _, lv := resolveBook(b)
+		baseGrid := int16(201)
+		if b.GridID < 100 {
+			baseGrid = 1
+		}
+		sub := roundLabel(b.GridID, baseGrid)
+		if lv > 0 {
+			sub += fmt.Sprintf(" · Lv.%d", lv)
+		}
+		mainPills = append(mainPills, web.CultivationAttrPill{
+			Text:    nm,
+			SubText: sub,
+		})
+	}
+
+	// 二次觉醒：已装配二次觉醒书 + 额外效果（注意：Mod_Awake_Base.YES=0 表示已激活/已启用，NO=1 表示未激活/未启用）
+	secondPills := make([]web.CultivationAttrPill, 0, len(secondBooks)+len(info.ExtraEffects))
+	for _, b := range secondBooks {
+		nm, _, lv := resolveBook(b)
+		sub := roundLabel(b.GridID, 206)
+		if lv > 0 {
+			sub += fmt.Sprintf(" · Lv.%d", lv)
+		}
+		secondPills = append(secondPills, web.CultivationAttrPill{
+			Text:    nm,
+			SubText: sub,
+		})
+	}
+	var usedEffectName string
+	var effectPills []web.CultivationAttrPill
+	for _, ef := range info.ExtraEffects {
+		meta, okM := protocol.AwakeExtraEffectsByID[ef.ExtraEffectID]
+		eName := meta.Name
+		if !okM || eName == "" {
+			eName = fmt.Sprintf("额外效果#%d", ef.ExtraEffectID)
+		}
+		isActive := ef.IsActive == protocol.AwakeFlagYes
+		isUse := ef.IsUse == protocol.AwakeFlagYes
+		state := "未激活"
+		if isUse {
+			usedEffectName = eName
+			state = "当前启用 · " + meta.Desc
+		} else if isActive {
+			state = "已激活 · " + meta.Desc
+		} else if meta.Desc != "" {
+			state = "未激活 · " + meta.Desc
+		}
+		effectPills = append(effectPills, web.CultivationAttrPill{
+			Text:    "额外效果 · " + eName,
+			SubText: state,
+		})
+	}
+	secondPills = append(secondPills, effectPills...)
+
+	secondSummary := fmt.Sprintf("触发概率 %d%% · 已装 %d/%d 槽", info.TriggerProb, len(secondBooks), secondaryOpen)
+	if usedEffectName != "" {
+		secondSummary += " · 当前启用：" + usedEffectName
+	}
+
+	// 2. 觉醒继承（AwakeType.getInheritPower(qualityId, requireLevel)）
+	inheritOpen := info.InheritStatus == protocol.AwakeResultSuccess || info.InheritOpenGridNumber > 0 || len(info.InheritSkillBooks) > 0
+	inheritBooks := append([]protocol.AwakeEquippedBook(nil), info.InheritSkillBooks...)
+	sort.Slice(inheritBooks, func(i, j int) bool { return inheritBooks[i].GridID < inheritBooks[j].GridID })
+	inheritTotalPower := int32(0)
+	inheritPills := make([]web.CultivationAttrPill, 0, len(inheritBooks))
+	for idx, b := range inheritBooks {
+		nm, qual, lv := resolveBook(b)
+		pw := protocol.AwakeInheritPower(qual, lv)
+		inheritTotalPower += pw
+		sub := fmt.Sprintf("槽位 %d", idx+1)
+		if lv > 0 {
+			sub += fmt.Sprintf(" · Lv.%d", lv)
+		}
+		if pw > 0 {
+			sub += fmt.Sprintf(" · 觉醒力 +%d", pw)
+		}
+		inheritPills = append(inheritPills, web.CultivationAttrPill{
+			Text:    nm,
+			SubText: sub,
+		})
+	}
+	inheritLvMeta := protocol.ResolveAwakeInheritLevel(inheritTotalPower)
+	inheritMetricVal := "未开启"
+	inheritMetricTone := ""
+	inheritSummary := "觉醒继承暂未开启"
+	inheritBadge := "未开启"
+	if inheritOpen {
+		inheritMetricVal = fmt.Sprintf("Lv.%d · 觉醒力 %d", inheritLvMeta.Level, inheritTotalPower)
+		inheritMetricTone = "accent"
+		if inheritLvMeta.Level >= 11 {
+			inheritMetricTone = "ok"
+		}
+		inheritBadge = fmt.Sprintf("已装 %d/%d 槽 · Lv.%d", len(inheritBooks), info.InheritOpenGridNumber, inheritLvMeta.Level)
+		inheritSummary = fmt.Sprintf("觉醒力 %d · 继承觉醒数 %d · 全属性 +%d%%", inheritTotalPower, inheritLvMeta.AwakeSkillCount, inheritLvMeta.AttrAdd)
+	}
+
+	// 3. 护法觉醒（护法伙伴 + 护法觉醒技能书 + 护法神魂）
+	roleByGrid := make(map[int32]string, len(info.RoleList))
+	for _, rl := range info.RoleList {
+		if rl.RoleID <= 0 {
+			continue
+		}
+		rn := c.roleTypeName(rl.RoleID)
+		if rn == "" {
+			rn = fmt.Sprintf("伙伴#%d", rl.RoleID)
+		}
+		roleByGrid[rl.GridID] = rn
+	}
+	roleBooks := append([]protocol.AwakeEquippedBook(nil), info.RoleSkillBooks...)
+	sort.Slice(roleBooks, func(i, j int) bool { return roleBooks[i].GridID < roleBooks[j].GridID })
+
+	hufaPills := make([]web.CultivationAttrPill, 0, len(roleBooks))
+	for _, b := range roleBooks {
+		nm, _, lv := resolveBook(b)
+		groupLabel := "护法"
+		roundStr := fmt.Sprintf("槽位#%d", b.GridID)
+		if b.GridID >= 1001 && b.GridID <= 1008 {
+			groupLabel = "启灵护法"
+			roundStr = fmt.Sprintf("第%d回合", b.GridID-1000)
+		} else if b.GridID >= 1009 && b.GridID <= 1016 {
+			groupLabel = "显圣护法"
+			roundStr = fmt.Sprintf("第%d回合", b.GridID-1008)
+		}
+		sub := fmt.Sprintf("%s %s", groupLabel, roundStr)
+		if rn := roleByGrid[int32(b.GridID)]; rn != "" {
+			sub += " · " + rn
+		}
+		if lv > 0 {
+			sub += fmt.Sprintf(" · Lv.%d", lv)
+		}
+		hufaPills = append(hufaPills, web.CultivationAttrPill{
+			Text:    nm,
+			SubText: sub,
+		})
+	}
+	var hufaRoleNames []string
+	seenRole := map[string]bool{}
+	sortedRoles := append([]protocol.AwakeProtectorRoleEntry(nil), info.RoleList...)
+	sort.Slice(sortedRoles, func(i, j int) bool { return sortedRoles[i].GridID < sortedRoles[j].GridID })
+	for _, rl := range sortedRoles {
+		if rl.RoleID <= 0 {
+			continue
+		}
+		rn := c.roleTypeName(rl.RoleID)
+		if rn == "" {
+			rn = fmt.Sprintf("伙伴#%d", rl.RoleID)
+		}
+		if !seenRole[rn] {
+			seenRole[rn] = true
+			hufaRoleNames = append(hufaRoleNames, rn)
+		}
+	}
+
+	soulAdvMeta, hasAdv := protocol.AwakeSoulAdvancedByHeight[info.SoulAdvanced]
+	soulTitle := fmt.Sprintf("Lv.%d", info.SoulLevel)
+	if hasAdv && soulAdvMeta.Name != "" {
+		soulTitle = fmt.Sprintf("%s %d阶 · Lv.%d", soulAdvMeta.Name, info.SoulAdvanced, info.SoulLevel)
+	} else if info.SoulAdvanced > 0 {
+		soulTitle = fmt.Sprintf("%d阶 · Lv.%d", info.SoulAdvanced, info.SoulLevel)
+	}
+	var soulAttrParts []string
+	for _, at := range info.SoulAddAttrs {
+		if at.Value <= 0 {
+			continue
+		}
+		aname := protocol.WarAttrNamesByID[at.AttrID]
+		if aname == "" {
+			aname = fmt.Sprintf("属性#%d", at.AttrID)
+		}
+		soulAttrParts = append(soulAttrParts, fmt.Sprintf("%s +%d", aname, at.Value))
+	}
+
+	hufaSummary := fmt.Sprintf("觉醒点 %d/%d · 神魂 %s", info.AwakePoint, info.AwakePointLimit, soulTitle)
+	if len(hufaRoleNames) > 0 {
+		hufaSummary += " · 护法：" + strings.Join(hufaRoleNames, " / ")
+	}
+	if len(soulAttrParts) > 0 {
+		hufaSummary += " · " + strings.Join(soulAttrParts, " · ")
+	}
+
+	mainMetricVal := fmt.Sprintf("%d / %d 槽", len(mainBooks), primaryOpen)
+	if primaryOpen == 0 {
+		mainMetricVal = fmt.Sprintf("%d 本", len(mainBooks))
+	}
+	secondMetricVal := fmt.Sprintf("%d/%d 槽 · %d%%", len(secondBooks), secondaryOpen, info.TriggerProb)
+	if usedEffectName != "" {
+		secondMetricVal += " · " + usedEffectName
+	}
+	hufaMetricVal := fmt.Sprintf("%d 本 · 觉醒点 %d/%d", len(roleBooks), info.AwakePoint, info.AwakePointLimit)
+
+	subSections := []web.CultivationSubSection{
+		{
+			Title:   "主角觉醒 · 觉醒",
+			Summary: fmt.Sprintf("已装 %d / %d 槽", len(mainBooks), primaryOpen),
+			Badge:   fmt.Sprintf("%d / %d 槽", len(mainBooks), primaryOpen),
+			Pills:   mainPills,
+		},
+		{
+			Title:   "主角觉醒 · 二次觉醒",
+			Summary: secondSummary,
+			Badge:   fmt.Sprintf("%d/%d 槽 · %d%%", len(secondBooks), secondaryOpen, info.TriggerProb),
+			Pills:   secondPills,
+		},
+		{
+			Title:   "主角觉醒 · 觉醒继承",
+			Summary: inheritSummary,
+			Badge:   inheritBadge,
+			Pills:   inheritPills,
+		},
+		{
+			Title:   "护法觉醒",
+			Summary: hufaSummary,
+			Badge:   fmt.Sprintf("已装 %d 本 · %s", len(roleBooks), soulTitle),
+			Pills:   hufaPills,
+		},
+	}
+
+	badge := fmt.Sprintf("主角 %d+%d 本 · 继承 Lv.%d · 护法 %d 本", len(mainBooks), len(secondBooks), inheritLvMeta.Level, len(roleBooks))
+	if !inheritOpen {
+		badge = fmt.Sprintf("主角 %d+%d 本 · 护法 %d 本", len(mainBooks), len(secondBooks), len(roleBooks))
+	}
+
+	return web.CultivationModuleCard{
+		Key:     "awake_system",
+		Name:    "觉醒",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: fmt.Sprintf("主角觉醒 %d/%d 槽、二次觉醒 %d/%d 槽（触发 %d%%）、觉醒继承 %s、护法觉醒 %d 本（觉醒点 %d/%d）", len(mainBooks), primaryOpen, len(secondBooks), secondaryOpen, info.TriggerProb, inheritMetricVal, len(roleBooks), info.AwakePoint, info.AwakePointLimit),
+		Metrics: []web.CultivationMetric{
+			{Label: "主角觉醒", Value: mainMetricVal, Tone: "ok"},
+			{Label: "二次觉醒", Value: secondMetricVal, Tone: "accent"},
+			{Label: "觉醒继承", Value: inheritMetricVal, Tone: inheritMetricTone},
+			{Label: "护法觉醒", Value: hufaMetricVal, Tone: "accent"},
+		},
+		SubSections: subSections,
 	}
 }
 
