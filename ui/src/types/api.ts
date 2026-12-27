@@ -747,6 +747,7 @@ export interface CultivationMetric {
 
 export interface CultivationAttrPill {
   text: string
+  sub_text?: string
   color?: 'white' | 'green' | 'blue' | 'purple' | 'gold' | 'orange' | 'red' | 'muted' | string
   color_label?: string
   is_max?: boolean
@@ -757,6 +758,7 @@ export interface CultivationSubSection {
   title: string
   badge?: string
   summary?: string
+  layout?: 'tiles' | string
   pills?: CultivationAttrPill[]
 }
 

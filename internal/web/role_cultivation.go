@@ -19,6 +19,7 @@ type CultivationMetric struct {
 // CultivationAttrPill 表示带品质色阶的属性/状态胶囊（区分白/绿/蓝/紫/金/橙/红）。
 type CultivationAttrPill struct {
 	Text       string `json:"text"`
+	SubText    string `json:"sub_text,omitempty"`    // 可选第二行拆解文案（如三围总加成的丹药/融合/丹魂拆解）
 	Color      string `json:"color,omitempty"`       // "white" | "green" | "blue" | "purple" | "gold" | "orange" | "red" | "muted"
 	ColorLabel string `json:"color_label,omitempty"` // "白" | "绿" | "蓝" | "紫" | "金" | "橙" | "红"
 	IsMax      bool   `json:"is_max,omitempty"`      // 是否达到该品质属性满值
@@ -30,6 +31,7 @@ type CultivationSubSection struct {
 	Title   string                `json:"title"`
 	Badge   string                `json:"badge,omitempty"`
 	Summary string                `json:"summary,omitempty"`
+	Layout  string                `json:"layout,omitempty"` // "" (默认子区容器) | "tiles" (无外框横向双行磁贴，与顶栏指标对齐)
 	Pills   []CultivationAttrPill `json:"pills,omitempty"`
 }
 

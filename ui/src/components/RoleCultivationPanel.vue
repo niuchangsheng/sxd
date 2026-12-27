@@ -594,64 +594,102 @@ watch(
             </div>
           </div>
 
-          <!-- 结构化子区（统一对齐网格，按内容长度自动分列） -->
+          <!-- 结构化子区（统一对齐网格，按内容长度自动分列；tiles 模式与顶栏指标同款横向对齐） -->
           <div v-if="m.sub_sections && m.sub_sections.length > 0" class="flex flex-col gap-2.5">
-            <div
-              v-for="(sec, sIdx) in m.sub_sections"
-              :key="`${m.key}-sec-${sIdx}`"
-              class="rounded-lg border px-3 py-2.5 flex flex-col gap-2"
-              style="background: var(--bg-subtle); border-color: var(--border)"
-            >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                  <span class="text-[12px] font-semibold shrink-0" style="color: var(--text-primary)">{{ sec.title }}</span>
-                  <span
-                    v-if="sec.summary"
-                    class="text-[11.5px] leading-snug"
-                    style="color: var(--text-secondary)"
-                  >
-                    {{ sec.summary }}
-                  </span>
-                </div>
-                <span
-                  v-if="sec.badge"
-                  class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
-                  :style="toneStyle('accent')"
-                >
-                  {{ sec.badge }}
-                </span>
-              </div>
-
+            <template v-for="(sec, sIdx) in m.sub_sections" :key="`${m.key}-sec-${sIdx}`">
               <div
-                v-if="sec.pills && sec.pills.length > 0"
-                class="grid gap-1.5"
-                :class="subSectionPillGridClass(sec.pills)"
+                v-if="sec.layout === 'tiles' && sec.pills && sec.pills.length > 0"
+                class="grid gap-2"
+                :class="metricGridClass(sec.pills.length, false)"
               >
                 <div
                   v-for="(pill, pIdx) in sec.pills"
-                  :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
-                  class="flex items-center justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
-                  :style="attrPillStyle(pill.color)"
-                  :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
+                  :key="`${m.key}-sec-${sIdx}-tile-${pIdx}`"
+                  class="rounded-lg border px-3 py-2 flex flex-col justify-center min-w-0"
+                  style="background: var(--bg-subtle); border-color: var(--border)"
+                  :title="pill.hint || pill.text"
                 >
-                  <div class="flex items-center gap-1.5 min-w-0">
-                    <span
-                      v-if="pill.color && pill.color !== 'muted'"
-                      class="w-1.5 h-1.5 rounded-full shrink-0"
-                      :style="{ background: attrPillPalette(pill.color).dot }"
-                    />
-                    <span class="leading-snug break-words">{{ pill.text }}</span>
-                  </div>
-                  <span
-                    v-if="pill.is_max"
-                    class="text-[9.5px] px-1 py-0.2 rounded font-semibold shrink-0"
-                    :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
+                  <div
+                    class="font-mono-num text-[13px] font-semibold leading-snug truncate"
+                    style="color: var(--text-primary)"
                   >
-                    满
-                  </span>
+                    {{ pill.text }}
+                  </div>
+                  <div
+                    v-if="pill.sub_text"
+                    class="mt-0.5 font-mono-num text-[11.5px] leading-snug break-words"
+                    style="color: var(--text-secondary)"
+                  >
+                    {{ pill.sub_text }}
+                  </div>
                 </div>
               </div>
-            </div>
+
+              <div
+                v-else
+                class="rounded-lg border px-3 py-2.5 flex flex-col gap-2"
+                style="background: var(--bg-subtle); border-color: var(--border)"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                    <span class="text-[12px] font-semibold shrink-0" style="color: var(--text-primary)">{{ sec.title }}</span>
+                    <span
+                      v-if="sec.summary"
+                      class="text-[11.5px] leading-snug"
+                      style="color: var(--text-secondary)"
+                    >
+                      {{ sec.summary }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="sec.badge"
+                    class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
+                    :style="toneStyle('accent')"
+                  >
+                    {{ sec.badge }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="sec.pills && sec.pills.length > 0"
+                  class="grid gap-1.5"
+                  :class="subSectionPillGridClass(sec.pills)"
+                >
+                  <div
+                    v-for="(pill, pIdx) in sec.pills"
+                    :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
+                    class="flex items-center justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
+                    :style="attrPillStyle(pill.color)"
+                    :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
+                  >
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span
+                        v-if="pill.color && pill.color !== 'muted'"
+                        class="w-1.5 h-1.5 rounded-full shrink-0"
+                        :style="{ background: attrPillPalette(pill.color).dot }"
+                      />
+                      <div class="flex flex-col min-w-0">
+                        <span class="leading-snug break-words">{{ pill.text }}</span>
+                        <span
+                          v-if="pill.sub_text"
+                          class="text-[11px] font-normal leading-snug break-words"
+                          style="color: var(--text-muted)"
+                        >
+                          {{ pill.sub_text }}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      v-if="pill.is_max"
+                      class="text-[9.5px] px-1 py-0.2 rounded font-semibold shrink-0"
+                      :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
+                    >
+                      满
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
 
           <!-- 明细条目网格（按模块类型自动 2 列 / 3 列整齐铺展） -->

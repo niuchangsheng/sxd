@@ -1677,13 +1677,15 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 		catSoulTotal := int32(math.Round(float64(cs.elixirAttr) * float64(cs.soulPctTotal) / 100.0))
 		grand := cs.elixirAttr + cs.fuseAttr + catSoulTotal
 		totalPills = append(totalPills, web.CultivationAttrPill{
-			Text: fmt.Sprintf("%s总加成 +%d（丹药 +%d · 融合 +%d · 丹魂 +%d）", cs.name, grand, cs.elixirAttr, cs.fuseAttr, catSoulTotal),
-			Hint: fmt.Sprintf("%s丹魂累计 +%d%%（丹药基础 +%d × %d%% = +%d）", cs.name, cs.soulPctTotal, cs.elixirAttr, cs.soulPctTotal, catSoulTotal),
+			Text:    fmt.Sprintf("%s总加成 +%d", cs.name, grand),
+			SubText: fmt.Sprintf("丹药 +%d · 融合 +%d · 丹魂 +%d", cs.elixirAttr, cs.fuseAttr, catSoulTotal),
+			Hint:    fmt.Sprintf("%s丹魂累计 +%d%%（丹药基础 +%d × %d%% = +%d）", cs.name, cs.soulPctTotal, cs.elixirAttr, cs.soulPctTotal, catSoulTotal),
 		})
 	}
 	subSections = append(subSections, web.CultivationSubSection{
-		Title: "三围总加成（丹药 / 融合 / 丹魂）",
-		Pills: totalPills,
+		Title:  "三围总加成",
+		Layout: "tiles",
+		Pills:  totalPills,
 	})
 
 	// 克敌技能
