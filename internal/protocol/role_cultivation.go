@@ -1489,13 +1489,32 @@ func ParseSpecialEffectInfoResponse(payload []byte) (*SpecialEffectInfo, error) 
 	return info, nil
 }
 
+type ArmorRefineSkillEntry struct {
+	SkillID                 uint8
+	Level                   uint8
+	RequireArmorRefineLevel uint8
+}
+
+type ArmorRefineRoleEntry struct {
+	RoleID   int32
+	ArmorNum uint8
+}
+
+type ArmorRefineStageEntry struct {
+	StageID  int32
+	IsActive bool
+}
+
 type ArmorRefineInfo struct {
 	Level              uint8
 	SkillCount         int
+	Skills             []ArmorRefineSkillEntry
 	RoleLevels         map[int32]uint8 // keyed by game role_id (not player_role_id)
+	Roles              []ArmorRefineRoleEntry
 	RefineStoneNum     int32
 	NeedRefineStoneNum int32
 	ActiveStageCount   int
+	Stages             []ArmorRefineStageEntry
 }
 
 func BuildArmorRefineInfoPacket() *Packet {
@@ -1514,19 +1533,9 @@ func ParseArmorRefineInfoResponse(payload []byte) (*ArmorRefineInfo, error) {
 		return nil, err
 	}
 	info.SkillCount = int(sc)
+	info.Skills = make([]ArmorRefineSkillEntry, 0, int(sc))
 	for i := 0; i < int(sc); i++ {
-		for j := 0; j < 3; j++ {
-			if _, err = r.ReadUint8(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	rc, err := r.ReadUint16()
-	if err != nil {
-		return nil, err
-	}
-	for i := 0; i < int(rc); i++ {
-		rid, err := r.ReadInt32()
+		skillID, err := r.ReadUint8()
 		if err != nil {
 			return nil, err
 		}
@@ -1534,7 +1543,35 @@ func ParseArmorRefineInfoResponse(payload []byte) (*ArmorRefineInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		info.RoleLevels[rid] = lv
+		reqLv, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		info.Skills = append(info.Skills, ArmorRefineSkillEntry{
+			SkillID:                 skillID,
+			Level:                   lv,
+			RequireArmorRefineLevel: reqLv,
+		})
+	}
+	rc, err := r.ReadUint16()
+	if err != nil {
+		return nil, err
+	}
+	info.Roles = make([]ArmorRefineRoleEntry, 0, int(rc))
+	for i := 0; i < int(rc); i++ {
+		rid, err := r.ReadInt32()
+		if err != nil {
+			return nil, err
+		}
+		armorNum, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		info.RoleLevels[rid] = armorNum
+		info.Roles = append(info.Roles, ArmorRefineRoleEntry{
+			RoleID:   rid,
+			ArmorNum: armorNum,
+		})
 	}
 	if info.RefineStoneNum, err = r.ReadInt32(); err != nil {
 		return nil, err
@@ -1542,19 +1579,26 @@ func ParseArmorRefineInfoResponse(payload []byte) (*ArmorRefineInfo, error) {
 	if info.NeedRefineStoneNum, err = r.ReadInt32(); err != nil {
 		return nil, err
 	}
-	// 可选 6th field: armor_refine_stage_list [[Int stage_id, UByte is_act]]
+	// 可选 6th field: armor_refine_stage_list [[Int armor_refine_stage_id, Byte is_act]] (is_act == 1 表示已激活)
 	if sc2, err := r.ReadUint16(); err == nil {
+		info.Stages = make([]ArmorRefineStageEntry, 0, int(sc2))
 		for i := 0; i < int(sc2); i++ {
-			if _, err := r.ReadInt32(); err != nil {
+			stageID, err := r.ReadInt32()
+			if err != nil {
 				break
 			}
 			isAct, err := r.ReadUint8()
 			if err != nil {
 				break
 			}
-			if isAct > 0 {
+			active := isAct == 1
+			if active {
 				info.ActiveStageCount++
 			}
+			info.Stages = append(info.Stages, ArmorRefineStageEntry{
+				StageID:  stageID,
+				IsActive: active,
+			})
 		}
 	}
 	return info, nil

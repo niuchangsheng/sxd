@@ -271,7 +271,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectTianShuTeam(ctx, sess),
 		c.collectAwakeTeam(ctx, sess),
 		c.collectPartnerSoulTeam(ctx, sess),
-		c.collectArmorRefineTeam(ctx, sess),
+		c.collectArmorRefineTeam(ctx, sess, charName, partners),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
 		c.collectEudemonsAndGems(ctx, sess),
@@ -5832,43 +5832,239 @@ func (c *RoleDetailController) collectFiveElementsDiskTeam(ctx context.Context, 
 	}
 }
 
-// collectArmorRefineTeam 全账号护甲淬炼与玄铁/精华材料总览（512/0 + 280/0）。
-func (c *RoleDetailController) collectArmorRefineTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
-	var metrics []web.CultivationMetric
-	var sumParts []string
-	anyOK := false
-	badge := "已同步"
+// collectArmorRefineTeam 全队神甲精炼总览（512/0 Mod_ArmorRefine_Base.armor_refine_info）。
+// 展示精炼星级、阵上角色初始神甲，以及免伤 / 绝技防御 / 额外血量恢复 / 绝对伤害减免 4 项神甲效果与星阶效果。
+func (c *RoleDetailController) collectArmorRefineTeam(ctx context.Context, sess *client.RoleSession, charName string, partners []web.RolePartnerSummary) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo)
+	if !ok {
+		return notOpenCard("armor_refine_team", "神甲", "team_shared", "512/0 神甲系统未开放")
+	}
+	ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload)
+	if err != nil || ar == nil {
+		return notOpenCard("armor_refine_team", "神甲", "team_shared", "神甲数据解析失败")
+	}
 
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArmorRefineInfoPacket(), protocol.ActionIDArmorRefineInfo); ok {
-		if ar, err := protocol.ParseArmorRefineInfoResponse(resp.Payload); err == nil && ar != nil {
-			anyOK = true
-			badge = fmt.Sprintf("总 Lv.%d", ar.Level)
-			metrics = append(metrics,
-				web.CultivationMetric{Label: "护甲淬炼总等级", Value: fmt.Sprintf("Lv.%d", ar.Level), Tone: "accent"},
-				web.CultivationMetric{Label: "淬炼石", Value: fmt.Sprintf("%d / %d", ar.RefineStoneNum, ar.NeedRefineStoneNum)},
-				web.CultivationMetric{Label: "已淬炼角色", Value: fmt.Sprintf("%d 名", len(ar.RoleLevels)), Tone: "ok"},
-			)
-			sumParts = append(sumParts, fmt.Sprintf("护甲淬炼总 Lv.%d（淬炼石 %d/%d）", ar.Level, ar.RefineStoneNum, ar.NeedRefineStoneNum))
+	partnerByGameRole := make(map[int32]web.RolePartnerSummary, len(partners))
+	for _, p := range partners {
+		if p.GameRoleID > 0 {
+			partnerByGameRole[p.GameRoleID] = p
 		}
 	}
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildSantWeaponInfoPacket(sess.LastActionID()), 0x01180000); ok {
-		if panel, err := protocol.ParseSantWeaponInfoResponse(resp.Payload); err == nil && panel != nil {
-			anyOK = true
-			metrics = append(metrics, web.CultivationMetric{Label: "神兵玄铁 / 精华", Value: fmt.Sprintf("%d / %d", panel.XuanTie, panel.JingHua)})
-			sumParts = append(sumParts, fmt.Sprintf("玄铁 %d · 精华 %d", panel.XuanTie, panel.JingHua))
+
+	// 1. 精炼星级与晶石指标
+	isMaxStar := int(ar.Level) >= protocol.ArmorRefineMaxLevel
+	badge := fmt.Sprintf("精炼 %d 星", ar.Level)
+	starVal := fmt.Sprintf("%d 星 / %d 星", ar.Level, protocol.ArmorRefineMaxLevel)
+	starTone := "accent"
+	if isMaxStar {
+		badge = fmt.Sprintf("%d 星 · 满星", ar.Level)
+		starVal = fmt.Sprintf("%d 星（满星）", ar.Level)
+		starTone = "ok"
+	}
+	stoneVal := fmt.Sprintf("%d / %d", ar.RefineStoneNum, ar.NeedRefineStoneNum)
+	if isMaxStar || ar.NeedRefineStoneNum <= 0 {
+		stoneVal = fmt.Sprintf("%d（已满星）", ar.RefineStoneNum)
+	}
+	stageTotal := len(ar.Stages)
+	if stageTotal == 0 {
+		stageTotal = 3
+	}
+	stageTone := "muted"
+	if ar.ActiveStageCount > 0 {
+		stageTone = "ok"
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "精炼星级", Value: starVal, Tone: starTone},
+		{Label: "神甲晶石", Value: stoneVal},
+		{Label: "星阶激活", Value: fmt.Sprintf("%d / %d 阶", ar.ActiveStageCount, stageTotal), Tone: stageTone},
+	}
+
+	// 2. 初始神甲（阵上角色初始神甲数量）
+	type armorRoleRow struct {
+		name     string
+		armorNum uint8
+		isMain   bool
+		deploy   string
+		roleID   int32
+	}
+	roleRows := make([]armorRoleRow, 0, len(ar.Roles))
+	var maxArmor uint8
+	for _, r := range ar.Roles {
+		if r.ArmorNum > maxArmor {
+			maxArmor = r.ArmorNum
+		}
+		isMain := protocol.MainRoleIDs[r.RoleID]
+		deploy := ""
+		name := ""
+		if p, found := partnerByGameRole[r.RoleID]; found {
+			if p.IsMain {
+				isMain = true
+			}
+			deploy = p.DeployState
+			name = p.Name
+		}
+		if isMain && charName != "" {
+			name = charName
+		}
+		if name == "" {
+			name = c.roleTypeName(r.RoleID)
+		}
+		if name == "" {
+			name = fmt.Sprintf("角色 #%d", r.RoleID)
+		}
+		roleRows = append(roleRows, armorRoleRow{
+			name:     name,
+			armorNum: r.ArmorNum,
+			isMain:   isMain,
+			deploy:   deploy,
+			roleID:   r.RoleID,
+		})
+	}
+	deployOrder := func(s string) int {
+		switch s {
+		case "active":
+			return 0
+		case "replace":
+			return 1
+		default:
+			return 2
 		}
 	}
-	if !anyOK {
-		return notOpenCard("armor_refine_team", "护甲淬炼与圣器材料", "team_shared", "512/0 护甲淬炼未开放")
+	sort.Slice(roleRows, func(i, j int) bool {
+		if roleRows[i].isMain != roleRows[j].isMain {
+			return roleRows[i].isMain
+		}
+		di, dj := deployOrder(roleRows[i].deploy), deployOrder(roleRows[j].deploy)
+		if di != dj {
+			return di < dj
+		}
+		if roleRows[i].armorNum != roleRows[j].armorNum {
+			return roleRows[i].armorNum > roleRows[j].armorNum
+		}
+		return roleRows[i].roleID < roleRows[j].roleID
+	})
+
+	var subSections []web.CultivationSubSection
+	if len(roleRows) > 0 {
+		rolePills := make([]web.CultivationAttrPill, 0, len(roleRows))
+		for _, rr := range roleRows {
+			rolePills = append(rolePills, web.CultivationAttrPill{
+				Text: fmt.Sprintf("%s · %d 片", rr.name, rr.armorNum),
+			})
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "初始神甲",
+			Summary: fmt.Sprintf("阵上角色初始神甲数量 · 最高 %d 片", maxArmor),
+			Badge:    fmt.Sprintf("%d 名角色", len(roleRows)),
+			Pills:    rolePills,
+		})
 	}
+
+	// 3. 星阶效果（一阶 / 二阶 / 三阶，若有下发则一并展示）
+	if len(ar.Stages) > 0 {
+		stages := append([]protocol.ArmorRefineStageEntry(nil), ar.Stages...)
+		sort.Slice(stages, func(i, j int) bool { return stages[i].StageID < stages[j].StageID })
+		stagePills := make([]web.CultivationAttrPill, 0, len(stages))
+		for _, st := range stages {
+			meta, ok := protocol.LookupArmorRefineStage(st.StageID)
+			stName := fmt.Sprintf("%d阶效果", st.StageID)
+			desc := ""
+			if ok {
+				stName = meta.Name
+				desc = meta.Desc
+			}
+			status := "未激活"
+			if st.IsActive {
+				status = "已激活"
+			} else if ok {
+				desc = fmt.Sprintf("%s（需 %d 星 + %d 晶石）", desc, meta.RequireArmorRefineLevel, meta.RequireRefineStoneNum)
+			}
+			stagePills = append(stagePills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%s · %s", stName, status),
+				SubText: desc,
+			})
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "星阶效果",
+			Badge: fmt.Sprintf("已激活 %d / %d 阶", ar.ActiveStageCount, len(stages)),
+			Pills: stagePills,
+		})
+	}
+
+	// 4. 4 项神甲属性（免伤 / 绝技防御 / 额外血量恢复 / 绝对伤害减免）
+	skillByID := make(map[uint8]protocol.ArmorRefineSkillEntry, len(ar.Skills))
+	for _, sk := range ar.Skills {
+		skillByID[sk.SkillID] = sk
+	}
+	var items []web.CultivationItem
+	var skillSummaries []string
+	for _, skillID := range []uint8{1, 2, 3, 4} {
+		sk := skillByID[skillID]
+		name := protocol.ArmorRefineSkillName(skillID)
+		if name == "" {
+			name = fmt.Sprintf("技能 #%d", skillID)
+		}
+		itemBadge := "未解锁"
+		subtitle := ""
+		tone := "muted"
+		detail := ""
+		if sk.Level > 0 {
+			itemBadge = fmt.Sprintf("%d / %d 级", sk.Level, protocol.ArmorRefineSkillMaxLevel)
+			if int(sk.Level) >= protocol.ArmorRefineSkillMaxLevel {
+				tone = "ok"
+				subtitle = "已满级"
+			} else {
+				tone = "accent"
+				var nextReq uint8
+				if nextMeta, ok := protocol.LookupArmorRefineSkillLevel(skillID, sk.Level+1); ok {
+					nextReq = nextMeta.RequireArmorRefineLevel
+				}
+				if nextReq > 0 {
+					subtitle = fmt.Sprintf("下级需 %d 星", nextReq)
+				}
+			}
+			if curMeta, ok := protocol.LookupArmorRefineSkillLevel(skillID, sk.Level); ok {
+				detail = curMeta.Desc
+			}
+			skillSummaries = append(skillSummaries, fmt.Sprintf("%s %d级", name, sk.Level))
+		} else {
+			reqLv := sk.RequireArmorRefineLevel
+			lv1Desc := ""
+			if m1, ok := protocol.LookupArmorRefineSkillLevel(skillID, 1); ok {
+				if reqLv == 0 {
+					reqLv = m1.RequireArmorRefineLevel
+				}
+				lv1Desc = m1.Desc
+			}
+			if reqLv > 0 {
+				subtitle = fmt.Sprintf("需 %d 星解锁", reqLv)
+			}
+			if lv1Desc != "" {
+				detail = fmt.Sprintf("精炼至 %d 星激活：%s", reqLv, lv1Desc)
+			}
+			skillSummaries = append(skillSummaries, fmt.Sprintf("%s 未解锁", name))
+		}
+		items = append(items, web.CultivationItem{
+			Title:    name,
+			Subtitle: subtitle,
+			Badge:    itemBadge,
+			Detail:   detail,
+			Tone:     tone,
+		})
+	}
+
+	summary := fmt.Sprintf("精炼 %d/%d 星 · 初始神甲 %d 名角色 · %s", ar.Level, protocol.ArmorRefineMaxLevel, len(roleRows), strings.Join(skillSummaries, " · "))
 	return web.CultivationModuleCard{
-		Key:     "armor_refine_team",
-		Name:    "护甲淬炼与圣器材料",
-		Group:   "team_shared",
-		Status:  "ok",
-		Badge:   badge,
-		Summary: strings.Join(sumParts, " · "),
-		Metrics: metrics,
+		Key:         "armor_refine_team",
+		Name:        "神甲",
+		Group:       "team_shared",
+		Status:      "ok",
+		Badge:       badge,
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
 	}
 }
 
