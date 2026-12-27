@@ -13,6 +13,7 @@ import {
 import { getClientForNode } from '@/stores/nodes'
 import { pushToast } from '@/stores/toast'
 import type {
+  CultivationAttrPill,
   CultivationItem,
   CultivationModuleCard,
   RoleCultivationSnapshot,
@@ -58,6 +59,15 @@ const TEAM_GROUPS = [
   { id: 'team_assign', label: '队伍穿戴分配', dot: '#D97706' },
 ] as const
 
+const QUALITY_BORDER_MODULES = new Set([
+  'equipment',
+  'seal_soul',
+  'orange_equipment',
+  'sant_weapon',
+  'role_magic_weapon',
+  'fate',
+])
+
 const activePartners = computed<RolePartnerSummary[]>(() => {
   if (cultSnap.value?.partners && cultSnap.value.partners.length > 0) {
     return cultSnap.value.partners
@@ -75,7 +85,7 @@ const allModules = computed<CultivationModuleCard[]>(() => {
 const activeModules = computed(() => allModules.value.filter((m) => m.status === 'ok'))
 const unopenedModules = computed(() => allModules.value.filter((m) => m.status !== 'ok'))
 
-// 封灵属性 7 色阶配色（白 / 绿 / 蓝 / 紫 / 金 / 橙 / 红），兼顾深浅双主题可读性
+// 封灵属性 7 色阶 & 橙装精魄色阶配色，其余模块保持中性统一风格
 function attrPillPalette(color?: string): { bg: string; border: string; text: string; dot: string } {
   switch (color) {
     case 'white':
@@ -153,10 +163,23 @@ function attrPillStyle(color?: string) {
   }
 }
 
-const groupedActiveModules = computed(() => {
+function isCompactModule(m: CultivationModuleCard): boolean {
+  return !(m.sub_sections && m.sub_sections.length > 0) && !(m.items && m.items.length > 0)
+}
+
+interface ModuleGroupSection {
+  id: string
+  label: string
+  dot: string
+  total: number
+  richModules: CultivationModuleCard[]
+  compactModules: CultivationModuleCard[]
+}
+
+const groupedActiveModules = computed<ModuleGroupSection[]>(() => {
   const defs = props.mode === 'cultivation' ? CULT_GROUPS : TEAM_GROUPS
   const knownIds = new Set<string>(defs.map((d) => d.id))
-  const out: Array<{ id: string; label: string; dot: string; modules: CultivationModuleCard[] }> = defs
+  const rawGroups: Array<{ id: string; label: string; dot: string; modules: CultivationModuleCard[] }> = defs
     .map((g) => ({
       ...g,
       modules: activeModules.value.filter((m) => m.group === g.id),
@@ -164,15 +187,97 @@ const groupedActiveModules = computed(() => {
     .filter((g) => g.modules.length > 0)
   const fallback = activeModules.value.filter((m) => !knownIds.has(m.group))
   if (fallback.length > 0) {
-    out.push({
+    rawGroups.push({
       id: 'other',
       label: props.mode === 'team' ? '其他全队系统' : '其他养成',
       dot: 'var(--accent)',
       modules: fallback,
     })
   }
-  return out
+  return rawGroups.map((g) => ({
+    id: g.id,
+    label: g.label,
+    dot: g.dot,
+    total: g.modules.length,
+    richModules: g.modules.filter((m) => !isCompactModule(m)),
+    compactModules: g.modules.filter((m) => isCompactModule(m)),
+  }))
 })
+
+function compactRowGridClass(n: number): string {
+  if (n <= 1) return 'grid-cols-1'
+  if (n === 2) return 'grid-cols-1 md:grid-cols-2'
+  return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+}
+
+function metricGridClass(n: number, compact = false): string {
+  if (compact) {
+    if (n <= 1) return 'grid-cols-1'
+    if (n === 2) return 'grid-cols-2'
+    if (n === 3) return 'grid-cols-3'
+    return 'grid-cols-2'
+  }
+  if (n <= 1) return 'grid-cols-1'
+  if (n === 2) return 'grid-cols-2'
+  if (n === 3) return 'grid-cols-1 sm:grid-cols-3'
+  if (n === 4) return 'grid-cols-2 lg:grid-cols-4'
+  if (n === 5) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+  return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+}
+
+function subSectionPillGridClass(pills?: CultivationAttrPill[]): string {
+  const list = pills || []
+  const n = list.length
+  if (n <= 1) return 'grid-cols-1'
+  const maxLen = Math.max(...list.map((p) => (p.text || '').length))
+  if (maxLen > 38) return 'grid-cols-1'
+  if (maxLen > 18) {
+    if (n === 2) return 'grid-cols-1 md:grid-cols-2'
+    if (n === 3) return 'grid-cols-1 md:grid-cols-3'
+    if (n === 4) return 'grid-cols-1 md:grid-cols-2'
+    return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+  }
+  if (n === 2) return 'grid-cols-2'
+  if (n === 3) return 'grid-cols-1 sm:grid-cols-3'
+  if (n === 4) return 'grid-cols-2 lg:grid-cols-4'
+  if (n === 5) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+  if (n === 6 || n === 9) return 'grid-cols-2 sm:grid-cols-3'
+  if (n === 7 || n === 8 || n === 12) return 'grid-cols-2 lg:grid-cols-4'
+  return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+}
+
+function itemGridClass(m: CultivationModuleCard): string {
+  const n = visibleItems(m).length
+  if (n <= 1) return 'grid-cols-1'
+  if (n === 2) return 'grid-cols-1 md:grid-cols-2'
+  if (m.key === 'seal_soul' || m.key === 'orange_equipment') {
+    return 'grid-cols-1 lg:grid-cols-2'
+  }
+  if (n === 3 || m.key === 'role_magic_weapon') {
+    return 'grid-cols-1 lg:grid-cols-3'
+  }
+  return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3'
+}
+
+function itemBaseAttrGridClass(attrs?: string[]): string {
+  const list = attrs || []
+  const n = list.length
+  if (n <= 1) return 'grid-cols-1'
+  const maxLen = Math.max(...list.map((a) => a.length))
+  if (maxLen > 24) return 'grid-cols-1'
+  if (n === 3 && maxLen <= 14) return 'grid-cols-3'
+  return 'grid-cols-2'
+}
+
+function itemPillGridClass(pills?: CultivationAttrPill[]): string {
+  const list = pills || []
+  const n = list.length
+  if (n <= 1) return 'grid-cols-1'
+  const maxLen = Math.max(...list.map((p) => (p.text || '').length + (p.color_label ? p.color_label.length + 1 : 0)))
+  if (maxLen > 26) return 'grid-cols-1'
+  if (n === 3 && maxLen <= 14) return 'grid-cols-3'
+  return 'grid-cols-2'
+}
 
 const cacheBadgeLabel = computed(() => {
   const cs = cacheStatus.value
@@ -222,8 +327,8 @@ function deployBadgeStyle(state: string, isMain: boolean): Record<string, string
 
 function visibleItems(m: CultivationModuleCard): CultivationItem[] {
   const list = m.items || []
-  if (expandedItemsMap[m.key] || list.length <= 6) return list
-  return list.slice(0, 6)
+  if (expandedItemsMap[m.key] || list.length <= 9) return list
+  return list.slice(0, 9)
 }
 
 async function fetchData(forceRefresh = false) {
@@ -281,7 +386,7 @@ async function fetchData(forceRefresh = false) {
         staleFallback: false,
       }
       if (forceRefresh) {
-        pushToast(`已刷新「${snap.partner_name}」全量养成状态（缓存 1 天）`, 'ok', 2800)
+        pushToast(`已刷新「${snap.partner_name}」角色养成（缓存 1 天）`, 'ok', 2800)
       }
     } else {
       const snap = await client.getRoleTeamSystems(roleId, forceRefresh)
@@ -294,7 +399,7 @@ async function fetchData(forceRefresh = false) {
         staleFallback: false,
       }
       if (forceRefresh) {
-        pushToast(`已刷新「${snap.character_name}」全队共享系统（缓存 1 天）`, 'ok', 2800)
+        pushToast(`已刷新「${snap.character_name}」全队系统（缓存 1 天）`, 'ok', 2800)
       }
     }
   } catch (err) {
@@ -316,7 +421,7 @@ watch(
 </script>
 
 <template>
-  <div class="flex flex-col gap-3.5">
+  <div class="flex flex-col gap-5">
     <!-- 顶部操作与角色切换条 -->
     <section class="surface-panel p-3.5 flex flex-col gap-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2.5">
@@ -418,51 +523,331 @@ watch(
       </p>
     </div>
 
-    <!-- 分组模块卡片网格 -->
+    <!-- 分组模块区域：明细型模块全宽铺展（零留白），概览型模块紧凑并排对齐 -->
     <template v-for="grp in groupedActiveModules" :key="grp.id">
-      <div class="flex flex-col gap-2.5">
-        <div class="flex items-center gap-2 px-1">
-          <span class="w-2 h-2 rounded-full" :style="{ background: grp.dot }" />
-          <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">{{ grp.label }}</h3>
-          <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ grp.modules.length }} 项</span>
+      <section class="flex flex-col gap-3">
+        <div class="flex items-center gap-2 px-0.5">
+          <span class="w-2 h-2 rounded-full shrink-0" :style="{ background: grp.dot }" />
+          <h3 class="text-[13.5px] font-semibold tracking-tight" style="color: var(--text-primary)">
+            {{ grp.label }}
+          </h3>
+          <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ grp.total }} 项</span>
         </div>
 
-        <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        <!-- 1. 全宽明细型模块卡片（独立占满整行，内部严格按列对齐，绝不出现拉伸大空白） -->
+        <article
+          v-for="m in grp.richModules"
+          :id="`cult-card-${m.key}`"
+          :key="m.key"
+          class="surface-panel p-4 flex flex-col gap-3.5"
+        >
+          <!-- 卡片标题行 -->
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b" style="border-color: var(--border)">
+            <div class="flex flex-wrap items-center gap-2 min-w-0">
+              <h4 class="font-semibold text-[14.5px] tracking-tight" style="color: var(--text-primary)">{{ m.name }}</h4>
+              <span
+                v-if="m.badge"
+                class="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md border"
+                :style="toneStyle('accent')"
+              >
+                {{ m.badge }}
+              </span>
+            </div>
+            <p
+              v-if="m.summary"
+              class="text-[12px] leading-snug"
+              style="color: var(--text-muted)"
+            >
+              {{ m.summary }}
+            </p>
+          </div>
+
+          <!-- 顶栏指标瓷砖（按数量自适应精确列数，零孤格） -->
+          <div
+            v-if="m.metrics && m.metrics.length > 0"
+            class="grid gap-2"
+            :class="metricGridClass(m.metrics.length, false)"
+          >
+            <div
+              v-for="(mt, idx) in m.metrics"
+              :key="`${m.key}-mt-${idx}`"
+              class="rounded-lg border px-3 py-2 flex flex-col justify-center"
+              style="background: var(--bg-subtle); border-color: var(--border)"
+              :title="mt.hint || mt.value"
+            >
+              <div class="text-[11px] truncate" style="color: var(--text-muted)">{{ mt.label }}</div>
+              <div
+                class="mt-0.5 font-mono-num text-[13.5px] font-semibold truncate"
+                :style="{
+                  color:
+                    mt.tone === 'accent'
+                      ? 'var(--accent)'
+                      : mt.tone === 'ok'
+                        ? 'var(--ok)'
+                        : mt.tone === 'warn'
+                          ? 'var(--warn)'
+                          : 'var(--text-primary)',
+                }"
+              >
+                {{ mt.value }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 结构化子区（统一对齐网格，按内容长度自动分列） -->
+          <div v-if="m.sub_sections && m.sub_sections.length > 0" class="flex flex-col gap-2.5">
+            <div
+              v-for="(sec, sIdx) in m.sub_sections"
+              :key="`${m.key}-sec-${sIdx}`"
+              class="rounded-lg border px-3 py-2.5 flex flex-col gap-2"
+              style="background: var(--bg-subtle); border-color: var(--border)"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                  <span class="text-[12px] font-semibold shrink-0" style="color: var(--text-primary)">{{ sec.title }}</span>
+                  <span
+                    v-if="sec.summary"
+                    class="text-[11.5px] leading-snug"
+                    style="color: var(--text-secondary)"
+                  >
+                    {{ sec.summary }}
+                  </span>
+                </div>
+                <span
+                  v-if="sec.badge"
+                  class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
+                  :style="toneStyle('accent')"
+                >
+                  {{ sec.badge }}
+                </span>
+              </div>
+
+              <div
+                v-if="sec.pills && sec.pills.length > 0"
+                class="grid gap-1.5"
+                :class="subSectionPillGridClass(sec.pills)"
+              >
+                <div
+                  v-for="(pill, pIdx) in sec.pills"
+                  :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
+                  class="flex items-center justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
+                  :style="attrPillStyle(pill.color)"
+                  :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
+                >
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span
+                      v-if="pill.color && pill.color !== 'muted'"
+                      class="w-1.5 h-1.5 rounded-full shrink-0"
+                      :style="{ background: attrPillPalette(pill.color).dot }"
+                    />
+                    <span class="leading-snug break-words">{{ pill.text }}</span>
+                  </div>
+                  <span
+                    v-if="pill.is_max"
+                    class="text-[9.5px] px-1 py-0.2 rounded font-semibold shrink-0"
+                    :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
+                  >
+                    满
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 明细条目网格（按模块类型自动 2 列 / 3 列整齐铺展） -->
+          <div v-if="m.items && m.items.length > 0" class="flex flex-col gap-2">
+            <div class="grid gap-2.5" :class="itemGridClass(m)">
+              <div
+                v-for="(it, idx) in visibleItems(m)"
+                :key="`${m.key}-it-${idx}`"
+                class="rounded-lg border p-3 flex flex-col gap-2 min-w-0"
+                :style="{
+                  background: 'var(--bg-elevated)',
+                  borderColor: 'var(--border)',
+                  borderLeftWidth: QUALITY_BORDER_MODULES.has(m.key) && it.quality && it.quality >= 2 ? '3px' : '1px',
+                  borderLeftColor: QUALITY_BORDER_MODULES.has(m.key) && it.quality && it.quality >= 2 ? qualityAccent(it.quality) : 'var(--border)',
+                }"
+              >
+                <!-- 条目头部 -->
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+                    <span class="text-[13px] font-semibold leading-tight" style="color: var(--text-primary)">{{ it.title }}</span>
+                    <span
+                      v-if="it.subtitle"
+                      class="text-[11px] px-1.5 py-0.2 rounded"
+                      style="background: var(--bg-subtle); color: var(--text-muted)"
+                    >
+                      {{ it.subtitle }}
+                    </span>
+                  </div>
+                  <span
+                    v-if="it.badge"
+                    class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
+                    :style="toneStyle(it.tone || 'muted')"
+                  >
+                    {{ it.badge }}
+                  </span>
+                </div>
+
+                <!-- 说明文案（如法宝技能说明、总成长率汇总等） -->
+                <p
+                  v-if="it.detail"
+                  class="text-[11.5px] leading-relaxed break-words"
+                  style="color: var(--text-secondary)"
+                >
+                  {{ it.detail }}
+                </p>
+
+                <!-- 装备/养成基础属性（严格网格对齐） -->
+                <div v-if="it.base_attrs && it.base_attrs.length > 0" class="flex flex-col gap-1">
+                  <span
+                    v-if="it.base_attrs_label"
+                    class="text-[10.5px] font-medium"
+                    style="color: var(--text-muted)"
+                  >
+                    {{ it.base_attrs_label }}
+                  </span>
+                  <div class="grid gap-1.5" :class="itemBaseAttrGridClass(it.base_attrs)">
+                    <span
+                      v-for="(ba, bIdx) in it.base_attrs"
+                      :key="`${m.key}-it-${idx}-ba-${bIdx}`"
+                      class="font-mono-num text-[11px] px-2 py-1 rounded-md border truncate"
+                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
+                      :title="ba"
+                    >
+                      {{ ba }}
+                    </span>
+                  </div>
+                </div>
+
+                <!-- 精魄 / 封灵 / 嵌灵 / 灌魔 / 潜能 等结构化属性（严格网格对齐） -->
+                <div
+                  v-if="(it.attr_pills && it.attr_pills.length > 0) || it.attr_pills_empty_hint"
+                  class="flex flex-col gap-1"
+                >
+                  <span
+                    v-if="it.attr_pills_label"
+                    class="text-[10.5px] font-medium"
+                    style="color: var(--text-muted)"
+                  >
+                    {{ it.attr_pills_label }}
+                  </span>
+                  <div
+                    v-if="it.attr_pills && it.attr_pills.length > 0"
+                    class="grid gap-1.5"
+                    :class="itemPillGridClass(it.attr_pills)"
+                  >
+                    <div
+                      v-for="(pill, aIdx) in it.attr_pills"
+                      :key="`${m.key}-it-${idx}-ap-${aIdx}`"
+                      class="flex items-center justify-between gap-1 font-mono-num text-[11px] font-medium px-2 py-1 rounded-md border min-w-0"
+                      :style="attrPillStyle(pill.color)"
+                      :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : pill.text)"
+                    >
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span
+                          v-if="pill.color && pill.color !== 'muted'"
+                          class="w-1.5 h-1.5 rounded-full shrink-0"
+                          :style="{ background: attrPillPalette(pill.color).dot }"
+                        />
+                        <span
+                          v-if="pill.color_label"
+                          class="text-[10px] font-semibold opacity-85 shrink-0"
+                        >
+                          {{ pill.color_label }}
+                        </span>
+                        <span class="truncate">{{ pill.text }}</span>
+                      </div>
+                      <span
+                        v-if="pill.is_max"
+                        class="text-[9.5px] px-1 rounded font-semibold shrink-0"
+                        :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
+                      >
+                        满
+                      </span>
+                    </div>
+                  </div>
+                  <span
+                    v-else-if="it.attr_pills_empty_hint"
+                    class="text-[11px] px-2.5 py-1 rounded-md border self-start"
+                    style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-muted)"
+                  >
+                    {{ it.attr_pills_empty_hint }}
+                  </span>
+                </div>
+
+                <!-- 兼容无分层时的纯属性列表 -->
+                <div
+                  v-else-if="!(it.base_attrs && it.base_attrs.length > 0) && it.attrs && it.attrs.length > 0"
+                  class="grid grid-cols-2 gap-1.5"
+                >
+                  <span
+                    v-for="(attr, aIdx) in it.attrs"
+                    :key="`${m.key}-it-${idx}-a-${aIdx}`"
+                    class="font-mono-num text-[11px] px-2 py-1 rounded-md border truncate"
+                    style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
+                    :title="attr"
+                  >
+                    {{ attr }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              v-if="m.items.length > 9"
+              type="button"
+              class="self-start text-[12px] font-medium px-2.5 py-1 rounded-md border cursor-pointer transition-colors hover:bg-[var(--bg-subtle)]"
+              style="border-color: var(--border); color: var(--accent)"
+              @click="expandedItemsMap[m.key] = !expandedItemsMap[m.key]"
+            >
+              {{ expandedItemsMap[m.key] ? '收起部分条目' : `展开全部 ${m.items.length} 条明细` }}
+            </button>
+          </div>
+        </article>
+
+        <!-- 2. 紧凑概览型模块条（无子区与明细的轻量卡片，同高并排，零多余留白） -->
+        <div
+          v-if="grp.compactModules.length > 0"
+          class="grid gap-3"
+          :class="compactRowGridClass(grp.compactModules.length)"
+        >
           <article
-            v-for="m in grp.modules"
+            v-for="m in grp.compactModules"
             :id="`cult-card-${m.key}`"
             :key="m.key"
             class="surface-panel p-4 flex flex-col gap-3"
           >
-            <!-- 卡片头部 -->
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h4 class="font-semibold text-[14px]" style="color: var(--text-primary)">{{ m.name }}</h4>
-                  <span
-                    v-if="m.badge"
-                    class="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-full border"
-                    :style="toneStyle('accent')"
-                  >
-                    {{ m.badge }}
-                  </span>
-                </div>
-                <p class="mt-1 text-[12px] leading-relaxed" style="color: var(--text-secondary)">
-                  {{ m.summary }}
-                </p>
-              </div>
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="font-semibold text-[14px] tracking-tight" style="color: var(--text-primary)">{{ m.name }}</h4>
+              <span
+                v-if="m.badge"
+                class="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0"
+                :style="toneStyle('accent')"
+              >
+                {{ m.badge }}
+              </span>
             </div>
 
-            <!-- 指标瓷砖 -->
+            <p
+              v-if="m.summary"
+              class="text-[12px] leading-snug"
+              style="color: var(--text-secondary)"
+            >
+              {{ m.summary }}
+            </p>
+
             <div
               v-if="m.metrics && m.metrics.length > 0"
-              class="grid grid-cols-2 sm:grid-cols-3 gap-2"
+              class="grid gap-2"
+              :class="metricGridClass(m.metrics.length, grp.compactModules.length > 1)"
             >
               <div
                 v-for="(mt, idx) in m.metrics"
-                :key="`${m.key}-mt-${idx}`"
-                class="rounded-lg border px-2.5 py-2"
+                :key="`${m.key}-cmt-${idx}`"
+                class="rounded-lg border px-2.5 py-2 flex flex-col justify-center"
                 style="background: var(--bg-subtle); border-color: var(--border)"
+                :title="mt.hint || mt.value"
               >
                 <div class="text-[10.5px] truncate" style="color: var(--text-muted)">{{ mt.label }}</div>
                 <div
@@ -477,203 +862,14 @@ watch(
                             ? 'var(--warn)'
                             : 'var(--text-primary)',
                   }"
-                  :title="mt.value"
                 >
                   {{ mt.value }}
                 </div>
               </div>
             </div>
-
-            <!-- 结构化子区（如封灵共鸣、已激活精魄状态） -->
-            <div v-if="m.sub_sections && m.sub_sections.length > 0" class="flex flex-col gap-2">
-              <div
-                v-for="(sec, sIdx) in m.sub_sections"
-                :key="`${m.key}-sec-${sIdx}`"
-                class="rounded-lg border px-3 py-2.5 space-y-1.5"
-                style="background: var(--bg-subtle); border-color: var(--border)"
-              >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="text-[12px] font-semibold" style="color: var(--text-primary)">{{ sec.title }}</span>
-                    <span
-                      v-if="sec.summary"
-                      class="text-[11px] truncate hidden sm:inline"
-                      style="color: var(--text-muted)"
-                      :title="sec.summary"
-                    >
-                      {{ sec.summary }}
-                    </span>
-                  </div>
-                  <span
-                    v-if="sec.badge"
-                    class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
-                    :style="toneStyle('accent')"
-                  >
-                    {{ sec.badge }}
-                  </span>
-                </div>
-                <div v-if="sec.pills && sec.pills.length > 0" class="flex flex-wrap gap-1.5">
-                  <span
-                    v-for="(pill, pIdx) in sec.pills"
-                    :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
-                    class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
-                    :style="attrPillStyle(pill.color)"
-                    :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
-                  >
-                    <span
-                      v-if="pill.color && pill.color !== 'muted'"
-                      class="w-1.5 h-1.5 rounded-full shrink-0"
-                      :style="{ background: attrPillPalette(pill.color).dot }"
-                    />
-                    <span>{{ pill.text }}</span>
-                    <span
-                      v-if="pill.is_max"
-                      class="text-[9.5px] px-1 rounded font-semibold"
-                      :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
-                    >
-                      满
-                    </span>
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <!-- 明细条目列表 -->
-            <div v-if="m.items && m.items.length > 0" class="flex flex-col gap-1.5">
-              <div
-                v-for="(it, idx) in visibleItems(m)"
-                :key="`${m.key}-it-${idx}`"
-                class="rounded-lg border px-3 py-2 flex items-start justify-between gap-2.5"
-                :style="{
-                  background: 'var(--bg-elevated)',
-                  borderColor: 'var(--border)',
-                  borderLeftWidth: it.quality && it.quality >= 2 ? '3px' : '1px',
-                  borderLeftColor: it.quality && it.quality >= 2 ? qualityAccent(it.quality) : 'var(--border)',
-                }"
-              >
-                <div class="min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="text-[12.5px] font-medium" style="color: var(--text-primary)">{{ it.title }}</span>
-                    <span
-                      v-if="it.subtitle"
-                      class="text-[11px] px-1.5 py-0.2 rounded"
-                      style="background: var(--bg-subtle); color: var(--text-muted)"
-                    >
-                      {{ it.subtitle }}
-                    </span>
-                  </div>
-                  <!-- 装备自身基础属性（与精魄/洗练属性分层展示） -->
-                  <div v-if="it.base_attrs && it.base_attrs.length > 0" class="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    <span
-                      v-if="it.base_attrs_label"
-                      class="text-[10.5px] font-medium shrink-0"
-                      style="color: var(--text-muted)"
-                    >
-                      {{ it.base_attrs_label }}
-                    </span>
-                    <span
-                      v-for="(ba, bIdx) in it.base_attrs"
-                      :key="`${m.key}-it-${idx}-ba-${bIdx}`"
-                      class="font-mono-num text-[11px] px-2 py-0.5 rounded-md border"
-                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
-                    >
-                      {{ ba }}
-                    </span>
-                  </div>
-
-                  <!-- 带色阶的精魄 / 封灵属性 -->
-                  <div
-                    v-if="(it.attr_pills && it.attr_pills.length > 0) || it.attr_pills_empty_hint"
-                    class="mt-1.5 flex flex-wrap items-center gap-1.5"
-                  >
-                    <span
-                      v-if="it.attr_pills_label"
-                      class="text-[10.5px] font-medium shrink-0"
-                      style="color: var(--text-muted)"
-                    >
-                      {{ it.attr_pills_label }}
-                    </span>
-                    <template v-if="it.attr_pills && it.attr_pills.length > 0">
-                      <span
-                        v-for="(pill, aIdx) in it.attr_pills"
-                        :key="`${m.key}-it-${idx}-ap-${aIdx}`"
-                        class="inline-flex items-center gap-1.5 font-mono-num text-[11px] font-medium px-2 py-0.5 rounded-md border"
-                        :style="attrPillStyle(pill.color)"
-                        :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色属性${pill.is_max ? '（满值）' : ''}` : undefined)"
-                      >
-                        <span
-                          v-if="pill.color && pill.color !== 'muted'"
-                          class="w-1.5 h-1.5 rounded-full shrink-0"
-                          :style="{ background: attrPillPalette(pill.color).dot }"
-                        />
-                        <span
-                          v-if="pill.color_label"
-                          class="text-[10px] font-semibold opacity-90"
-                        >
-                          {{ pill.color_label }}
-                        </span>
-                        <span>{{ pill.text }}</span>
-                        <span
-                          v-if="pill.is_max"
-                          class="text-[9.5px] px-1 rounded font-semibold"
-                          :style="{ background: pill.color && pill.color !== 'muted' ? 'rgba(255,255,255,0.14)' : 'var(--bg-subtle)' }"
-                        >
-                          满
-                        </span>
-                      </span>
-                    </template>
-                    <span
-                      v-else-if="it.attr_pills_empty_hint"
-                      class="text-[11px] px-2 py-0.5 rounded-md border"
-                      style="background: var(--bg-subtle); border-color: var(--border); color: var(--text-muted)"
-                    >
-                      {{ it.attr_pills_empty_hint }}
-                    </span>
-                  </div>
-
-                  <div
-                    v-else-if="!(it.base_attrs && it.base_attrs.length > 0) && it.attrs && it.attrs.length > 0"
-                    class="mt-1.5 flex flex-wrap gap-1.5"
-                  >
-                    <span
-                      v-for="(attr, aIdx) in it.attrs"
-                      :key="`${m.key}-it-${idx}-a-${aIdx}`"
-                      class="font-mono-num text-[11px] px-2 py-0.5 rounded-md border"
-                      style="background: var(--bg-surface); border-color: var(--border); color: var(--text-primary)"
-                    >
-                      {{ attr }}
-                    </span>
-                  </div>
-                  <p
-                    v-else-if="!(it.base_attrs && it.base_attrs.length > 0) && it.detail"
-                    class="mt-0.5 text-[11.5px] leading-snug break-words"
-                    style="color: var(--text-secondary)"
-                  >
-                    {{ it.detail }}
-                  </p>
-                </div>
-                <span
-                  v-if="it.badge"
-                  class="font-mono-num text-[11px] font-medium px-2 py-0.5 rounded border shrink-0"
-                  :style="toneStyle(it.tone || 'muted')"
-                >
-                  {{ it.badge }}
-                </span>
-              </div>
-
-              <button
-                v-if="m.items.length > 6"
-                type="button"
-                class="self-start text-[11.5px] font-medium px-2 py-1 rounded cursor-pointer hover:underline"
-                style="color: var(--accent)"
-                @click="expandedItemsMap[m.key] = !expandedItemsMap[m.key]"
-              >
-                {{ expandedItemsMap[m.key] ? '收起多余条目' : `展开全部 ${m.items.length} 条明细` }}
-              </button>
-            </div>
           </article>
         </div>
-      </div>
+      </section>
     </template>
 
     <!-- 底部沉底抽屉：未开放 / 暂无数据模块 -->
