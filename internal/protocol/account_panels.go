@@ -145,10 +145,13 @@ func ParseMagicArrayPanelResponse(payload []byte) (*MagicArrayPanel, error) {
 
 // DragonBall 单颗龙珠进度。
 type DragonBall struct {
-	ItemID int16
-	Level  uint8
-	Exp    int32
-	Grade  int32
+	PlayerDragonBallID int32
+	ItemID             int16
+	Level              uint8
+	ReadLevel          uint8
+	Exp                int32
+	Grade              int32
+	Position           int16
 }
 
 // DragonBallPanel 龙珠面板关键进度。
@@ -180,7 +183,8 @@ func ParseDragonBallListResponse(payload []byte) (*DragonBallPanel, error) {
 	}
 	panel := &DragonBallPanel{Balls: make([]DragonBall, 0, count)}
 	for i := 0; i < int(count); i++ {
-		if _, err := r.ReadInt32(); err != nil { // player_dragonball_id
+		pid, err := r.ReadInt32()
+		if err != nil {
 			return nil, err
 		}
 		itemID, err := r.ReadInt16()
@@ -191,7 +195,8 @@ func ParseDragonBallListResponse(payload []byte) (*DragonBallPanel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadUint8(); err != nil { // read_level
+		readLevel, err := r.ReadUint8()
+		if err != nil {
 			return nil, err
 		}
 		exp, err := r.ReadInt32()
@@ -208,10 +213,19 @@ func ParseDragonBallListResponse(payload []byte) (*DragonBallPanel, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := r.ReadInt16(); err != nil { // position
+		position, err := r.ReadInt16()
+		if err != nil {
 			return nil, err
 		}
-		panel.Balls = append(panel.Balls, DragonBall{ItemID: itemID, Level: level, Exp: exp, Grade: grade})
+		panel.Balls = append(panel.Balls, DragonBall{
+			PlayerDragonBallID: pid,
+			ItemID:             itemID,
+			Level:              level,
+			ReadLevel:          readLevel,
+			Exp:                exp,
+			Grade:              grade,
+			Position:           position,
+		})
 	}
 	if panel.UnlockGrid, err = r.ReadUint8(); err != nil {
 		return nil, err

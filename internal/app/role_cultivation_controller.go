@@ -271,6 +271,7 @@ func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID st
 		c.collectFiveElementsDiskTeam(ctx, sess, charName, partners),
 		c.collectTianShuTeam(ctx, sess),
 		c.collectAwakeTeam(ctx, sess),
+		c.collectPartnerSoulTeam(ctx, sess),
 		c.collectArmorRefineTeam(ctx, sess),
 		c.collectTactics(ctx, sess),
 		c.collectGongfa(ctx, sess),
@@ -2868,43 +2869,126 @@ func (c *RoleDetailController) collectDragonBallAndPet(ctx context.Context, sess
 			}
 		}
 	}
+
+	var panel *protocol.DragonBallPanel
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildDragonBallListPacket(sess.LastActionID()), 0x006F0003); ok {
-		if panel, err := protocol.ParseDragonBallListResponse(resp.Payload); err == nil && panel != nil {
+		if parsed, err := protocol.ParseDragonBallListResponse(resp.Payload); err == nil && parsed != nil {
 			anyOK = true
+			panel = parsed
 			totalBalls = len(panel.Balls)
-			sort.Slice(panel.Balls, func(i, j int) bool { return panel.Balls[i].Level > panel.Balls[j].Level })
-			metrics = append(metrics,
-				web.CultivationMetric{Label: "拥有龙珠", Value: fmt.Sprintf("%d 颗 (%d 槽)", len(panel.Balls), panel.UnlockGrid), Tone: "ok"},
-				web.CultivationMetric{Label: "龙珠/神龙碎片", Value: fmt.Sprintf("%d / %d", panel.LongZhuScrap, panel.ShenLongScrap)},
-			)
-			summaryParts = append(summaryParts, fmt.Sprintf("龙珠 %d 颗（碎片 %d）", len(panel.Balls), panel.LongZhuScrap))
-			for idx, b := range panel.Balls {
-				if idx >= 12 {
-					break
-				}
-				name, qual := c.dragonBallMeta(b.ItemID)
-				detail := fmt.Sprintf("经验 %s", formatCompactNumber(int64(b.Exp)))
-				if b.Grade > 0 {
-					detail = fmt.Sprintf("升阶 %d · %s", b.Grade, detail)
-				}
-				items = append(items, web.CultivationItem{
-					Title:   name,
-					Badge:   fmt.Sprintf("Lv.%d", b.Level),
-					Detail:  detail,
-					Quality: qual,
-				})
-			}
 		}
 	}
+
 	if !anyOK {
 		return notOpenCard("dragonball", "龙珠与神龙", "team_shared", "龙珠与神龙未开放")
 	}
+
+	// 官方 McDragonBallPanel.createGrids 规则（npMaxGrid=16，每回合 2 颗龙珠）：
+	// 第 round 回合（1..8）对应上排槽位 position=round（1..8）与下排槽位 position=round+8（9..16）；
+	// 槽位编号 > panel.UnlockGrid 表示未解封。
+	ballByPos := make(map[int]protocol.DragonBall, 16)
+	unlockGrid := 0
+	if panel != nil {
+		unlockGrid = int(panel.UnlockGrid)
+		for _, b := range panel.Balls {
+			pos := int(b.Position)
+			if pos >= 1 && pos <= 16 {
+				ballByPos[pos] = b
+			}
+		}
+	}
+
+	formatBallLine := func(slotLabel string, b protocol.DragonBall) string {
+		meta, hasMeta := protocol.DragonBallsByID[int32(b.ItemID)]
+		name := meta.Name
+		if !hasMeta || name == "" {
+			name, _ = c.dragonBallMeta(b.ItemID)
+		}
+		if name == "" {
+			name = fmt.Sprintf("龙珠 #%d", b.ItemID)
+		}
+		lv := int(b.Level)
+		if lv <= 0 {
+			lv = 1
+		}
+		line := fmt.Sprintf("%s：%s Lv.%d", slotLabel, name, lv)
+		if b.Grade > 0 {
+			line += fmt.Sprintf("（%d阶）", b.Grade)
+		}
+		if skill := protocol.DragonBallSkillDesc(int32(b.ItemID), lv); skill != "" {
+			line += " — " + skill
+		}
+		return line
+	}
+
+	equippedCount := 0
+	for round := 1; round <= 8; round++ {
+		var lines []string
+		roundEquipped := 0
+		lockedSlots := 0
+
+		for idx, pos := range []int{round, round + 8} {
+			slotLabel := "龙珠一"
+			if idx == 1 {
+				slotLabel = "龙珠二"
+			}
+			if b, ok := ballByPos[pos]; ok {
+				roundEquipped++
+				equippedCount++
+				lines = append(lines, formatBallLine(slotLabel, b))
+			} else if unlockGrid > 0 && pos > unlockGrid {
+				lockedSlots++
+				lines = append(lines, slotLabel+"：未解封")
+			} else if panel == nil {
+				lockedSlots++
+				lines = append(lines, slotLabel+"：未解封")
+			} else {
+				lines = append(lines, slotLabel+"：空槽（未装备）")
+			}
+		}
+
+		badge := fmt.Sprintf("%d/2 已装", roundEquipped)
+		tone := ""
+		if roundEquipped == 2 {
+			badge = "双珠已装"
+			tone = "ok"
+		} else if lockedSlots == 2 {
+			badge = "双槽未解封"
+			tone = "muted"
+		} else if lockedSlots == 1 && roundEquipped == 1 {
+			badge = "1 装 · 1 未解封"
+			tone = "accent"
+		} else if lockedSlots == 1 {
+			badge = "1 槽未解封"
+			tone = "muted"
+		} else if roundEquipped == 1 {
+			tone = "accent"
+		}
+
+		items = append(items, web.CultivationItem{
+			Title:          fmt.Sprintf("第%d回合", round),
+			Badge:          badge,
+			BaseAttrsLabel: "本回合龙珠",
+			BaseAttrs:      lines,
+			Tone:           tone,
+		})
+	}
+
+	if panel != nil {
+		metrics = append(metrics,
+			web.CultivationMetric{Label: "上阵龙珠", Value: fmt.Sprintf("%d / %d 槽", equippedCount, unlockGrid), Tone: "ok"},
+			web.CultivationMetric{Label: "已解封槽位", Value: fmt.Sprintf("%d / 16", unlockGrid), Tone: "accent"},
+			web.CultivationMetric{Label: "龙珠/神龙碎片", Value: fmt.Sprintf("%d / %d", panel.LongZhuScrap, panel.ShenLongScrap)},
+		)
+		summaryParts = append(summaryParts, fmt.Sprintf("8 回合已解封 %d/16 槽，已上阵 %d 颗龙珠（共拥有 %d 颗）", unlockGrid, equippedCount, totalBalls))
+	}
+
 	return web.CultivationModuleCard{
 		Key:     "dragonball",
 		Name:    "龙珠与神龙",
 		Group:   "team_shared",
 		Status:  "ok",
-		Badge:   fmt.Sprintf("%d 颗龙珠", totalBalls),
+		Badge:   fmt.Sprintf("已上阵 %d/%d 槽", equippedCount, unlockGrid),
 		Summary: strings.Join(summaryParts, " · "),
 		Metrics: metrics,
 		Items:   items,
@@ -5245,6 +5329,261 @@ func (c *RoleDetailController) collectAwakeTeam(ctx context.Context, sess *clien
 			{Label: "二次觉醒", Value: secondMetricVal, Tone: "accent"},
 			{Label: "觉醒继承", Value: inheritMetricVal, Tone: inheritMetricTone},
 			{Label: "护法觉醒", Value: hufaMetricVal, Tone: "accent"},
+		},
+		SubSections: subSections,
+	}
+}
+
+// collectPartnerSoulTeam 全队共享养成「附灵」（322/0 轮盘 + 322/4 符石 + 804/5 附灵卦阵）：
+// 展示一阶轮盘、二阶轮盘的附灵角色与符石（等级、效果、技能），以及附灵卦阵的附灵角色与符晶。
+func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
+	var tt *protocol.PartnerSoulTurntableResp
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSoulTurntableInfoPacket(), protocol.ActionIDPartnerSoulTurntableInfo); ok {
+		if parsed, err := protocol.ParsePartnerSoulTurntableInfoResponse(resp.Payload); err == nil && parsed != nil {
+			tt = parsed
+		}
+	}
+	var runes []protocol.PartnerSoulRuneEntry
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSoulPackageInfoPacket(), protocol.ActionIDPartnerSoulPackageInfo); ok {
+		if parsed, err := protocol.ParsePartnerSoulPackageInfoResponse(resp.Payload); err == nil {
+			runes = parsed
+		}
+	}
+	var arr *protocol.PartnerSoulArrayPanelResp
+	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSoulArrayPanelPacket(), protocol.ActionIDPartnerSoulArrayPanel); ok {
+		if parsed, err := protocol.ParsePartnerSoulArrayPanelResponse(resp.Payload); err == nil && parsed != nil && parsed.Result == 0 {
+			arr = parsed
+		}
+	}
+
+	if tt == nil && arr == nil {
+		return notOpenCard("partner_soul", "附灵", "team_shared", "322/0 附灵系统未开放或无回包")
+	}
+
+	runeByGrid := make(map[int32]protocol.PartnerSoulRuneEntry, len(runes))
+	for _, r := range runes {
+		if r.GridID > 0 && r.GridID < 100 {
+			runeByGrid[r.GridID] = r
+		}
+	}
+
+	formatRunePill := func(slotName, roleName string, r protocol.PartnerSoulRuneEntry) web.CultivationAttrPill {
+		rm := protocol.PartnerSoulRunesByID[r.FuShiID]
+		rName := rm.Name
+		if rName == "" {
+			rName = fmt.Sprintf("符石 #%d", r.FuShiID)
+		}
+		lvVal := protocol.PartnerSoulRuneLevelVals[[2]int32{r.FuShiID, r.Level}]
+		eff := protocol.FormatPartnerSoulEffect(rm.AttributeID, lvVal.AttrValue, lvVal.WarValue)
+		skPart := "技能：无"
+		skHint := ""
+		if r.SkillID > 0 {
+			if sk, ok := protocol.PartnerSoulRuneSkillsByID[r.SkillID]; ok && sk.Name != "" {
+				skPart = fmt.Sprintf("技能：%s（%s）", sk.Name, sk.Desc)
+				skHint = sk.Desc
+			} else {
+				skPart = fmt.Sprintf("技能 #%d", r.SkillID)
+			}
+		}
+		sub := skPart
+		if eff != "" {
+			sub = eff + " · " + skPart
+		}
+		title := fmt.Sprintf("%s · %s · %s Lv.%d", slotName, roleName, rName, r.Level)
+		return web.CultivationAttrPill{
+			Text:    title,
+			SubText: sub,
+			Hint:    skHint,
+		}
+	}
+
+	slotByID := make(map[int32]protocol.PartnerSoulTurntableSlot)
+	if tt != nil {
+		for _, s := range tt.Slots {
+			slotByID[int32(s.TurntableID)] = s
+		}
+	}
+
+	buildWheelTier := func(tier int32, ids []int32) (pills []web.CultivationAttrPill, equippedRoles, unlockedSlots, equippedRunes int) {
+		for _, tid := range ids {
+			meta := protocol.PartnerSoulTurnTablesByID[tid]
+			slotName := meta.Name
+			if slotName == "" {
+				slotName = fmt.Sprintf("格位#%d", tid)
+			}
+			s, exists := slotByID[tid]
+			if !exists || s.IsUnlock == 0 {
+				pills = append(pills, web.CultivationAttrPill{
+					Text:    slotName + " · 未解锁",
+					SubText: "该轮盘格位暂未解锁",
+				})
+				continue
+			}
+			unlockedSlots++
+			roleName := "未附灵伙伴"
+			if s.RoleID > 0 {
+				equippedRoles++
+				if rn := c.roleTypeName(s.RoleID); rn != "" {
+					roleName = rn
+				} else {
+					roleName = fmt.Sprintf("伙伴#%d", s.RoleID)
+				}
+			}
+
+			var slotRunes []protocol.PartnerSoulRuneEntry
+			if r1, ok1 := runeByGrid[meta.GridID1]; ok1 {
+				slotRunes = append(slotRunes, r1)
+			}
+			if r2, ok2 := runeByGrid[meta.GridID2]; ok2 {
+				slotRunes = append(slotRunes, r2)
+			}
+			if len(slotRunes) > 0 {
+				equippedRunes += len(slotRunes)
+				for _, r := range slotRunes {
+					pills = append(pills, formatRunePill(slotName, roleName, r))
+				}
+			} else {
+				sub := "暂未装配符石"
+				if s.RoleID > 0 {
+					sub = "暂未装配符石（以 50% 属性释放战法）"
+				}
+				pills = append(pills, web.CultivationAttrPill{
+					Text:    fmt.Sprintf("%s · %s", slotName, roleName),
+					SubText: sub,
+				})
+			}
+		}
+		return
+	}
+
+	tier1Pills, t1Roles, t1Unlocked, t1Runes := buildWheelTier(1, []int32{1, 2, 3, 4, 5})
+	tier2Pills, t2Roles, t2Unlocked, t2Runes := buildWheelTier(2, []int32{6, 7, 8})
+	totalRunes := t1Runes + t2Runes
+
+	// 附灵卦阵 (804/5)
+	var arrayPills []web.CultivationAttrPill
+	arrUnlocked := 0
+	arrRoles := 0
+	arrFuJingCount := 0
+	if arr != nil && len(arr.ArraySlots) > 0 {
+		fjByGrid := make(map[int32][]protocol.PartnerSoulFuJingEntry)
+		for _, fj := range arr.FuJings {
+			if fj.GridID > 0 && fj.GridID < 100 {
+				fjByGrid[fj.GridID] = append(fjByGrid[fj.GridID], fj)
+			}
+		}
+		sortedArr := append([]protocol.PartnerSoulArraySlot(nil), arr.ArraySlots...)
+		sort.Slice(sortedArr, func(i, j int) bool { return sortedArr[i].ArrayID < sortedArr[j].ArrayID })
+
+		for _, s := range sortedArr {
+			gName := protocol.PartnerSoulArrayGridsByID[s.ArrayID]
+			if gName == "" {
+				gName = fmt.Sprintf("卦位#%d", s.ArrayID)
+			}
+			if s.IsUnlock == 0 {
+				continue
+			}
+			arrUnlocked++
+			roleName := "未附灵伙伴"
+			if s.RoleID > 0 {
+				arrRoles++
+				if rn := c.roleTypeName(s.RoleID); rn != "" {
+					roleName = rn
+				} else {
+					roleName = fmt.Sprintf("伙伴#%d", s.RoleID)
+				}
+			}
+			fjs := fjByGrid[s.ArrayID]
+			if len(fjs) > 0 {
+				arrFuJingCount += len(fjs)
+				for _, fj := range fjs {
+					fm := protocol.PartnerSoulFuJingsByID[fj.FuJingID]
+					fName := fm.Name
+					if fName == "" {
+						fName = fmt.Sprintf("符晶 #%d", fj.FuJingID)
+					}
+					lvVal := protocol.PartnerSoulFuJingLevelVals[[2]int32{fj.FuJingID, fj.Level}]
+					eff := protocol.FormatPartnerSoulEffect(fm.AttributeID, lvVal.AttrValue, lvVal.WarValue)
+					var skParts []string
+					var skDescs []string
+					for _, sp := range [][2]int32{{fj.SkillID1, fj.SkillLevel1}, {fj.SkillID2, fj.SkillLevel2}} {
+						if sp[0] <= 0 {
+							continue
+						}
+						if sl, ok := protocol.PartnerSoulArraySkillLevels[[2]int32{sp[0], sp[1]}]; ok && sl.Describe != "" {
+							skParts = append(skParts, sl.Describe)
+							skDescs = append(skDescs, sl.Describe)
+						} else if sn := protocol.PartnerSoulArraySkillsByID[sp[0]]; sn != "" {
+							skParts = append(skParts, fmt.Sprintf("%s %d级", sn, sp[1]))
+						}
+					}
+					sub := eff
+					if len(skParts) > 0 {
+						if sub != "" {
+							sub += " · "
+						}
+						sub += strings.Join(skParts, " / ")
+					}
+					arrayPills = append(arrayPills, web.CultivationAttrPill{
+						Text:    fmt.Sprintf("%s · %s · %s Lv.%d", gName, roleName, fName, fj.Level),
+						SubText: sub,
+						Hint:    strings.Join(skDescs, "；"),
+					})
+				}
+			} else {
+				arrayPills = append(arrayPills, web.CultivationAttrPill{
+					Text:    fmt.Sprintf("%s · %s", gName, roleName),
+					SubText: "暂未装配符晶",
+				})
+			}
+		}
+	}
+
+	arrMetricVal := "未开启"
+	arrMetricTone := ""
+	arrSummary := "附灵卦阵暂未开启或未解锁槽位"
+	arrBadge := "未开启"
+	if arrUnlocked > 0 {
+		arrMetricVal = fmt.Sprintf("附灵 %d/%d · 符晶 %d", arrRoles, arrUnlocked, arrFuJingCount)
+		arrMetricTone = "accent"
+		arrSummary = fmt.Sprintf("已解锁 %d 卦位，附灵 %d 位伙伴，已装 %d 颗符晶", arrUnlocked, arrRoles, arrFuJingCount)
+		arrBadge = fmt.Sprintf("已解 %d 格 · 符晶 %d", arrUnlocked, arrFuJingCount)
+	}
+
+	subSections := []web.CultivationSubSection{
+		{
+			Title:   "附灵轮盘 · 一阶轮盘",
+			Summary: fmt.Sprintf("已解锁 %d/5 格 · 附灵 %d 位伙伴 · 符石 %d 颗", t1Unlocked, t1Roles, t1Runes),
+			Badge:   fmt.Sprintf("%d/5 格 · %d 符石", t1Roles, t1Runes),
+			Pills:   tier1Pills,
+		},
+		{
+			Title:   "附灵轮盘 · 二阶轮盘",
+			Summary: fmt.Sprintf("已解锁 %d/3 格 · 附灵 %d 位伙伴 · 符石 %d 颗", t2Unlocked, t2Roles, t2Runes),
+			Badge:   fmt.Sprintf("%d/3 格 · %d 符石", t2Roles, t2Runes),
+			Pills:   tier2Pills,
+		},
+		{
+			Title:   "附灵卦阵",
+			Summary: arrSummary,
+			Badge:   arrBadge,
+			Pills:   arrayPills,
+		},
+	}
+
+	badge := fmt.Sprintf("一阶 %d/5 · 二阶 %d/3 · 卦阵 %d", t1Roles, t2Roles, arrRoles)
+	return web.CultivationModuleCard{
+		Key:     "partner_soul",
+		Name:    "附灵",
+		Group:   "team_shared",
+		Status:  "ok",
+		Badge:   badge,
+		Summary: fmt.Sprintf("一阶轮盘 %d/5（符石 %d）、二阶轮盘 %d/3（符石 %d）、附灵卦阵 %s", t1Roles, t1Runes, t2Roles, t2Runes, arrMetricVal),
+		Metrics: []web.CultivationMetric{
+			{Label: "一阶轮盘", Value: fmt.Sprintf("%d / %d 格", t1Roles, t1Unlocked), Tone: "ok"},
+			{Label: "二阶轮盘", Value: fmt.Sprintf("%d / %d 格", t2Roles, t2Unlocked), Tone: "accent"},
+			{Label: "已装符石", Value: fmt.Sprintf("%d 颗", totalRunes)},
+			{Label: "附灵卦阵", Value: arrMetricVal, Tone: arrMetricTone},
 		},
 		SubSections: subSections,
 	}
