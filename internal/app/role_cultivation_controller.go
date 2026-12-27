@@ -4819,7 +4819,7 @@ func (c *RoleDetailController) collectAwakeSoulRoleOnly(ctx context.Context, ses
 
 
 // collectMiracleFighters 展示单角色「奇门遁甲」（251/0 奇门一 + 392/0 奇门二）：
-// 展示奇门一（聚气/破甲阶数与效果）和奇门二（负甲/铁甲阶数与效果）的当前状态。
+// 以左右并排双卡精简展示奇门一（聚气/破甲）与奇门二（负甲/铁甲）的门阶与技能状态，无重复信息。
 func (c *RoleDetailController) collectMiracleFighters(ctx context.Context, sess *client.RoleSession, playerRoleID int32) web.CultivationModuleCard {
 	var e1, e2 *protocol.MiracleFighterDanEntry
 	if resp1, ok1 := c.callReadOnly(ctx, sess, protocol.BuildMiracleFightersInfoPacket(protocol.ActionIDMiracleFightersInfo), protocol.ActionIDMiracleFightersInfo); ok1 {
@@ -4836,97 +4836,64 @@ func (c *RoleDetailController) collectMiracleFighters(ctx context.Context, sess 
 		return notOpenCard("miracle_fighters", "奇门遁甲", "inner", "当前角色暂未佩戴奇门遁甲")
 	}
 
-	buildTier := func(tier int, title string, entry *protocol.MiracleFighterDanEntry, s1Base, s2Base string) (metricVal, metricTone, badgeShort string, sub web.CultivationSubSection) {
+	buildItem := func(tier int, title string, entry *protocol.MiracleFighterDanEntry, s1Base, s2Base string) (item web.CultivationItem, lvTag string) {
 		if entry == nil {
-			return "未佩戴", "", "", web.CultivationSubSection{
-				Title:   title,
-				Summary: "当前角色暂未佩戴" + title,
-				Badge:   "未佩戴",
-			}
+			return web.CultivationItem{
+				Title:  title,
+				Badge:  "未佩戴",
+				Detail: "暂未佩戴" + title,
+				Tone:   "muted",
+			}, ""
 		}
 		st := protocol.ResolveMiracleStatus(tier, entry.MiracleLevel)
-		var pills []web.CultivationAttrPill
-		s1Label := s1Base + "（未解锁）"
-		s1Desc := "该门达到 8 级解锁"
+		s1Line := s1Base + "：未解锁（8级解锁）"
 		if st.Stunt1Name != "" {
-			s1Label = st.Stunt1Name
-			s1Desc = st.Stunt1Desc
+			s1Line = fmt.Sprintf("%s：%s", st.Stunt1Name, st.Stunt1Desc)
 		}
-		s2Label := s2Base + "（未解锁）"
-		s2Desc := "该门达到 16 级解锁"
+		s2Line := s2Base + "：未解锁（16级解锁）"
 		if st.Stunt2Name != "" {
-			s2Label = st.Stunt2Name
-			s2Desc = st.Stunt2Desc
+			s2Line = fmt.Sprintf("%s：%s", st.Stunt2Name, st.Stunt2Desc)
 		}
-		pills = append(pills,
-			web.CultivationAttrPill{Text: s1Label, SubText: s1Desc},
-			web.CultivationAttrPill{Text: s2Label, SubText: s2Desc},
-		)
-
-		var parts []string
-		if st.Stunt1Name != "" {
-			parts = append(parts, st.Stunt1Name)
-		}
-		if st.Stunt2Name != "" {
-			parts = append(parts, st.Stunt2Name)
-		}
-		if len(parts) > 0 {
-			metricVal = strings.Join(parts, " · ")
-			badgeShort = metricVal
-		} else {
-			metricVal = fmt.Sprintf("Lv.%d / 128", entry.MiracleLevel)
-			badgeShort = metricVal
-		}
-
-		if entry.MiracleLevel >= 128 {
-			metricTone = "ok"
-		} else if entry.MiracleLevel > 0 {
-			metricTone = "accent"
-		}
-
-		subBadge := fmt.Sprintf("Lv.%d / 128", entry.MiracleLevel)
+		subBadge := fmt.Sprintf("Lv.%d/128", entry.MiracleLevel)
 		if st.DoorName != "" {
 			subBadge = fmt.Sprintf("%s %d/16 · Lv.%d/128", st.DoorName, st.SubLevel, entry.MiracleLevel)
 		}
-		return metricVal, metricTone, badgeShort, web.CultivationSubSection{
-			Title: title,
-			Badge: subBadge,
-			Pills: pills,
+		tone := "accent"
+		if entry.MiracleLevel >= 128 {
+			tone = "ok"
 		}
+		return web.CultivationItem{
+			Title:     title,
+			Badge:     subBadge,
+			BaseAttrs: []string{s1Line, s2Line},
+			Tone:      tone,
+		}, fmt.Sprintf("Lv.%d", entry.MiracleLevel)
 	}
 
-	m1Val, m1Tone, b1, sub1 := buildTier(1, "奇门一", e1, "聚气", "破甲")
-	m2Val, m2Tone, b2, sub2 := buildTier(2, "奇门二", e2, "负甲", "铁甲")
+	it1, lv1 := buildItem(1, "奇门一", e1, "聚气", "破甲")
+	it2, lv2 := buildItem(2, "奇门二", e2, "负甲", "铁甲")
 
 	var badgeParts []string
-	if b1 != "" {
-		badgeParts = append(badgeParts, "一:"+b1)
+	if lv1 != "" {
+		badgeParts = append(badgeParts, "一 "+lv1)
 	}
-	if b2 != "" {
-		badgeParts = append(badgeParts, "二:"+b2)
+	if lv2 != "" {
+		badgeParts = append(badgeParts, "二 "+lv2)
 	}
-	badge := strings.Join(badgeParts, " | ")
-	if badge == "" {
-		badge = "已佩戴"
+	badge := strings.Join(badgeParts, " · ")
+	if e1 != nil && e2 != nil && e1.MiracleLevel >= 128 && e2.MiracleLevel >= 128 {
+		badge = "双满级 Lv.128"
 	}
-
-	summary := fmt.Sprintf("奇门一：%s；奇门二：%s", m1Val, m2Val)
 
 	return web.CultivationModuleCard{
-		Key:     "miracle_fighters",
-		Name:    "奇门遁甲",
-		Group:   "inner",
-		Status:  "ok",
-		Badge:   badge,
-		Summary: summary,
-		Metrics: []web.CultivationMetric{
-			{Label: "奇门一", Value: m1Val, Tone: m1Tone},
-			{Label: "奇门二", Value: m2Val, Tone: m2Tone},
-		},
-		SubSections: []web.CultivationSubSection{sub1, sub2},
+		Key:    "miracle_fighters",
+		Name:   "奇门遁甲",
+		Group:  "inner",
+		Status: "ok",
+		Badge:  badge,
+		Items:  []web.CultivationItem{it1, it2},
 	}
 }
-
 
 // collectTianShuTeam 全队共享养成「天书」（243/0 Mod_TianShu_Base.get_info）：
 // 展示天书、仓颉书、佛像之书、魔像之书的当前等级与开放/激活状态。
