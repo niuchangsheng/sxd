@@ -316,61 +316,59 @@ watch(
     </div>
 
     <template v-if="snapshot">
-      <!-- 顶部基础货币与总览统计条 -->
-      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-        <div class="surface-panel p-3.5 min-w-0">
-          <div class="text-[11px]" style="color: var(--text-muted)">铜钱</div>
-          <div
-            class="mt-1 font-mono-num text-[17px] font-bold truncate"
+      <!-- 顶部基础货币与总览统计条（紧凑单排） -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div class="surface-panel px-3 py-2 min-w-0 flex items-baseline justify-between gap-2">
+          <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">铜钱</span>
+          <span
+            class="font-mono-num text-[15px] font-bold truncate"
             style="color: var(--text-primary)"
             :title="formatNumber(snapshot.wallet.coins)"
           >
             {{ formatCoins(snapshot.wallet.coins) }}
-          </div>
+          </span>
         </div>
 
-        <div class="surface-panel p-3.5 min-w-0">
-          <div class="text-[11px]" style="color: var(--text-muted)">元宝（0 消耗红线）</div>
-          <div class="mt-1 font-mono-num text-[17px] font-bold truncate" style="color: var(--text-primary)">
+        <div class="surface-panel px-3 py-2 min-w-0 flex items-baseline justify-between gap-2">
+          <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">元宝</span>
+          <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--text-primary)" title="严守 0 元宝红线">
             {{ formatNumber(snapshot.wallet.ingots) }}
-          </div>
+          </span>
         </div>
 
-        <div class="surface-panel p-3.5 min-w-0">
-          <div class="text-[11px]" style="color: var(--text-muted)">体力</div>
-          <div class="mt-1 font-mono-num text-[17px] font-bold truncate" style="color: var(--text-primary)">
+        <div class="surface-panel px-3 py-2 min-w-0 flex items-baseline justify-between gap-2">
+          <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">体力</span>
+          <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--text-primary)">
             {{ snapshot.wallet.stamina }}/{{ snapshot.wallet.max_stamina || 300 }}
-            <span v-if="snapshot.wallet.extra_stamina > 0" class="text-[12.5px]" style="color: var(--accent)">
+            <span v-if="snapshot.wallet.extra_stamina > 0" class="text-[11.5px]" style="color: var(--accent)">
               +{{ snapshot.wallet.extra_stamina }}
             </span>
-          </div>
+          </span>
         </div>
 
-        <div class="surface-panel p-3.5 min-w-0">
-          <div class="text-[11px]" style="color: var(--text-muted)">已开放资源项</div>
-          <div class="mt-1 font-mono-num text-[17px] font-bold" style="color: var(--ok)">
-            {{ snapshot.open_count }}
-            <span class="text-[12px] font-normal" style="color: var(--text-muted)">/ {{ snapshot.total_count }}</span>
-          </div>
+        <div class="surface-panel px-3 py-2 min-w-0 flex items-baseline justify-between gap-2">
+          <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">已开放</span>
+          <span class="font-mono-num text-[15px] font-bold" style="color: var(--ok)">
+            {{ snapshot.open_count }}<span class="text-[11px] font-normal" style="color: var(--text-muted)">/{{ snapshot.total_count }}</span>
+          </span>
         </div>
 
-        <div class="surface-panel p-3.5 min-w-0 col-span-2 sm:col-span-1">
-          <div class="text-[11px]" style="color: var(--text-muted)">当前有库存资源</div>
-          <div class="mt-1 font-mono-num text-[17px] font-bold" style="color: var(--accent)">
-            {{ snapshot.owned_count }}
-            <span class="text-[12px] font-normal" style="color: var(--text-muted)">种</span>
-          </div>
+        <div class="surface-panel px-3 py-2 min-w-0 col-span-2 sm:col-span-1 flex items-baseline justify-between gap-2">
+          <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">有库存</span>
+          <span class="font-mono-num text-[15px] font-bold" style="color: var(--accent)">
+            {{ snapshot.owned_count }}<span class="text-[11px] font-normal ml-0.5" style="color: var(--text-muted)">种</span>
+          </span>
         </div>
       </section>
 
       <!-- 官方 3 大资源分类页签 + 快捷筛选与搜索 -->
-      <section class="surface-panel p-3.5 flex flex-col gap-3">
-        <div class="flex flex-wrap items-center gap-1.5">
+      <section class="surface-panel p-3 flex flex-col gap-2.5">
+        <div class="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-0.5">
           <button
             v-for="tab in categoryTabs"
             :key="tab.type"
             type="button"
-            class="min-h-[34px] px-3 py-1.5 rounded-lg border text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
             :style="
               activeCategory === tab.type
                 ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
@@ -445,16 +443,16 @@ watch(
         </div>
       </section>
 
-      <!-- 资源卡片网格 -->
+      <!-- 资源卡片网格（高密度紧凑条目，点击展开编号与完整说明） -->
       <section
         v-if="filteredItems.length > 0"
-        class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5"
+        class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2"
       >
         <button
           v-for="item in filteredItems"
           :key="item.item_id"
           type="button"
-          class="text-left p-3 rounded-xl border transition-colors cursor-pointer flex flex-col gap-1.5 min-w-0 relative overflow-hidden"
+          class="text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer flex flex-col gap-1 min-w-0 relative overflow-hidden"
           :style="
             expandedItemId === item.item_id
               ? {
@@ -474,52 +472,47 @@ watch(
           :title="item.description || item.unlock_hint || item.name"
           @click="toggleExpand(item)"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0 flex-1">
-              <div class="text-[13.5px] font-semibold truncate" style="color: var(--text-primary)">
+          <div class="flex items-center justify-between gap-2 min-w-0">
+            <div class="min-w-0 flex-1 flex items-center gap-1.5">
+              <span class="text-[12.5px] font-semibold truncate" style="color: var(--text-primary)">
                 {{ item.name }}
-              </div>
-              <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px]" style="color: var(--text-muted)">
-                <span class="font-mono-num">#{{ item.item_id }}</span>
-                <span>·</span>
-                <span>{{ item.category_name }}</span>
-              </div>
-            </div>
-
-            <div class="text-right shrink-0">
-              <div
-                class="font-mono-num text-[16px] font-bold leading-tight"
-                :style="{ color: item.quantity > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
-              >
-                {{ formatNumber(item.quantity) }}
-              </div>
+              </span>
               <span
-                class="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded border leading-none"
-                :style="
-                  item.is_fun_open
-                    ? { background: 'var(--ok-soft)', borderColor: 'var(--ok-border)', color: 'var(--ok)' }
-                    : { background: 'var(--warn-soft)', borderColor: 'var(--warn-border)', color: 'var(--warn)' }
-                "
+                v-if="!item.is_fun_open"
+                class="shrink-0 text-[9.5px] px-1 py-0.5 rounded border leading-none"
+                style="background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn)"
               >
-                {{ item.is_fun_open ? '已开放' : '未开放' }}
+                未开放
               </span>
             </div>
+            <span
+              class="font-mono-num text-[14px] font-bold leading-tight shrink-0"
+              :style="{ color: item.quantity > 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
+            >
+              {{ formatNumber(item.quantity) }}
+            </span>
           </div>
 
-          <!-- 未开放直接展示开启条件；点击展开展示完整道具说明 -->
           <div
             v-if="!item.is_fun_open && item.unlock_hint"
-            class="text-[11px] leading-snug pt-1 border-t"
-            style="border-color: var(--border); color: var(--warn)"
+            class="text-[10.5px] leading-snug truncate"
+            style="color: var(--warn)"
           >
             {{ item.unlock_hint }}
           </div>
 
           <div
             v-if="expandedItemId === item.item_id"
-            class="pt-1.5 mt-0.5 border-t flex flex-col gap-1 text-[11.5px] leading-relaxed"
+            class="pt-1.5 mt-0.5 border-t flex flex-col gap-1 text-[11px] leading-relaxed"
             style="border-color: var(--border); color: var(--text-secondary)"
           >
+            <div class="flex items-center gap-1.5 text-[10.5px]" style="color: var(--text-muted)">
+              <span class="font-mono-num">#{{ item.item_id }}</span>
+              <span>·</span>
+              <span>{{ item.category_name }}</span>
+              <span>·</span>
+              <span>{{ item.is_fun_open ? '已开放' : '未开放' }}</span>
+            </div>
             <p v-if="item.description">{{ item.description }}</p>
             <p v-if="item.is_fun_open && item.unlock_hint" style="color: var(--text-muted)">
               系统说明：{{ item.unlock_hint }}

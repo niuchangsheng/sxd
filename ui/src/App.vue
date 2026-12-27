@@ -214,7 +214,7 @@ onUnmounted(() => {
       </header>
 
       <!-- 主内容区 -->
-      <main class="flex-1 w-full max-w-[1440px] mx-auto px-3.5 sm:px-5 lg:px-6 py-4 pb-24 lg:pb-8">
+      <main class="flex-1 w-full max-w-[1440px] mx-auto px-2.5 sm:px-5 lg:px-6 py-3 sm:py-4 pb-[calc(4.75rem+env(safe-area-inset-bottom))] lg:pb-8">
         <!-- 当前节点 401 鉴权快捷引导条 -->
         <div
           v-if="activeNode.status === 'unauthorized'"
@@ -261,12 +261,12 @@ onUnmounted(() => {
           v-for="item in navItems"
           :key="`mob-${item.id}`"
           type="button"
-          class="flex flex-col items-center justify-center gap-0.5 min-h-[44px] text-[10.5px] font-medium cursor-pointer"
+          class="flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-0.5 text-[10px] font-medium cursor-pointer active:scale-95 transition-transform"
           :style="{ color: currentTab === item.id ? 'var(--accent)' : 'var(--text-muted)' }"
           @click="handleNavigate(item.id)"
         >
           <Icon :name="item.icon" :size="17" />
-          <span>{{ item.shortLabel }}</span>
+          <span class="truncate max-w-full">{{ item.shortLabel }}</span>
         </button>
       </div>
     </nav>

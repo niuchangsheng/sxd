@@ -45,6 +45,26 @@ const cacheStatus = ref<{
 } | null>(null)
 
 const expandedItemsMap = reactive<Record<string, boolean>>({})
+const expandedPillHints = reactive<Record<string, boolean>>({})
+
+function pillHasExtraHint(pill: CultivationAttrPill): boolean {
+  const hint = (pill.hint || '').trim()
+  if (!hint) return false
+  if (hint === (pill.text || '').trim() || hint === (pill.sub_text || '').trim()) return false
+  return true
+}
+
+function togglePillHint(key: string, pill: CultivationAttrPill) {
+  if (!pillHasExtraHint(pill)) return
+  expandedPillHints[key] = !expandedPillHints[key]
+}
+
+function scrollToModule(key: string) {
+  const el = document.getElementById(`cult-card-${key}`)
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+}
 const unopenedExpanded = ref(false)
 
 const CULT_GROUPS = [
@@ -229,6 +249,28 @@ function subSectionPillGridClass(pills?: CultivationAttrPill[], moduleKey?: stri
   if (moduleKey === 'armor_refine_team' && secTitle === '初始神甲') {
     return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
   }
+  if (moduleKey === 'tian_shu' || moduleKey === 'gongfa') {
+    return 'grid-cols-2 lg:grid-cols-4'
+  }
+  if (moduleKey === 'tactics') {
+    if (secTitle && secTitle.includes('一手至五手')) {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+    }
+    return 'grid-cols-2 lg:grid-cols-4'
+  }
+  if (moduleKey === 'awake_system') {
+    if (secTitle === '主角觉醒 · 觉醒') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+    }
+    return 'grid-cols-1 md:grid-cols-3'
+  }
+  if (moduleKey === 'partner_soul') {
+    if (secTitle === '附灵轮盘 · 一阶轮盘') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+    }
+    const n = (pills || []).length
+    return n <= 3 ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+  }
   if (moduleKey === 'eudemons') {
     if (secTitle === '寒水经脉' || secTitle === '赤炎经脉' || secTitle === '苍翠经脉') {
       return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
@@ -276,6 +318,9 @@ function itemGridClass(m: CultivationModuleCard): string {
   if (n === 2) return 'grid-cols-1 md:grid-cols-2'
   if (m.key === 'link_fate') {
     return 'grid-cols-1'
+  }
+  if (m.key === 'dragonball') {
+    return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
   }
   if (m.key === 'seal_soul' || m.key === 'orange_equipment') {
     return 'grid-cols-1 lg:grid-cols-2'
@@ -474,9 +519,9 @@ watch(
 </script>
 
 <template>
-  <div class="flex flex-col gap-5">
+  <div class="flex flex-col gap-4">
     <!-- 顶部操作与角色切换条 -->
-    <section class="surface-panel p-3.5 flex flex-col gap-2.5">
+    <section class="surface-panel p-3 flex flex-col gap-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2.5">
         <span class="font-semibold text-[14px]" style="color: var(--text-primary)">
           {{
@@ -513,17 +558,17 @@ watch(
         </div>
       </div>
 
-      <!-- 角色养成模式：主角与伙伴切换条 -->
+      <!-- 角色养成模式：主角与伙伴切换条（手机端单行横滑，桌面端自动折行） -->
       <div
         v-if="mode === 'cultivation' && activePartners.length > 1"
-        class="pt-2.5 border-t flex flex-wrap items-center gap-1.5"
+        class="pt-2 border-t flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-0.5"
         style="border-color: var(--border)"
       >
         <button
           v-for="p in activePartners"
           :key="p.player_role_id"
           type="button"
-          class="min-h-[30px] px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+          class="shrink-0 min-h-[30px] px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
           :style="
             (cultSnap ? p.player_role_id === cultSnap.selected_player_role_id : (playerRoleId === 0 ? p.is_main : p.player_role_id === playerRoleId))
               ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
@@ -539,6 +584,25 @@ watch(
           </span>
           <span>{{ p.name }}</span>
           <span class="font-mono-num text-[11px] opacity-70">Lv.{{ p.level }}</span>
+        </button>
+      </div>
+
+      <!-- 快捷模块跳转目录（手机端单行横滑，桌面端紧凑铺展） -->
+      <div
+        v-if="activeModules.length >= 4"
+        class="pt-2 border-t flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1.5 pb-0.5"
+        style="border-color: var(--border)"
+      >
+        <span class="text-[11px] font-medium shrink-0 mr-0.5" style="color: var(--text-muted)">直达</span>
+        <button
+          v-for="mod in activeModules"
+          :key="`jump-${mod.key}`"
+          type="button"
+          class="shrink-0 min-h-[26px] px-2 py-0.5 rounded-md border text-[11.5px] font-medium cursor-pointer transition-colors hover:bg-[var(--bg-subtle)]"
+          style="background: var(--bg-elevated); border-color: var(--border); color: var(--text-secondary)"
+          @click="scrollToModule(mod.key)"
+        >
+          {{ mod.name }}
         </button>
       </div>
     </section>
@@ -592,7 +656,7 @@ watch(
           v-for="m in grp.richModules"
           :id="`cult-card-${m.key}`"
           :key="m.key"
-          class="surface-panel p-4 flex flex-col gap-3.5"
+          class="surface-panel p-3 sm:p-3.5 flex flex-col gap-2.5 scroll-mt-20"
         >
           <!-- 卡片标题行 -->
           <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b" style="border-color: var(--border)">
@@ -711,8 +775,8 @@ watch(
                   <div
                     v-for="(pill, pIdx) in sec.pills"
                     :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
-                    class="flex justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
-                    :class="pill.sub_text ? 'items-start' : 'items-center'"
+                    class="flex justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0 transition-colors"
+                    :class="[pill.sub_text || expandedPillHints[`${m.key}-${sIdx}-${pIdx}`] ? 'items-start' : 'items-center', pillHasExtraHint(pill) ? 'cursor-pointer' : '']"
                     :style="
                       pill.highlight
                         ? {
@@ -725,21 +789,22 @@ watch(
                         : attrPillStyle(pill.color)
                     "
                     :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
+                    @click="togglePillHint(`${m.key}-${sIdx}-${pIdx}`, pill)"
                   >
-                    <div class="flex gap-1.5 min-w-0" :class="pill.sub_text ? 'items-start' : 'items-center'">
+                    <div class="flex gap-1.5 min-w-0 flex-1" :class="pill.sub_text || expandedPillHints[`${m.key}-${sIdx}-${pIdx}`] ? 'items-start' : 'items-center'">
                       <span
                         v-if="pill.highlight"
                         class="w-2 h-2 rounded-full shrink-0"
-                        :class="pill.sub_text ? 'mt-1' : ''"
+                        :class="pill.sub_text || expandedPillHints[`${m.key}-${sIdx}-${pIdx}`] ? 'mt-1' : ''"
                         style="background: var(--accent)"
                       />
                       <span
                         v-else-if="pill.color && pill.color !== 'muted'"
                         class="w-1.5 h-1.5 rounded-full shrink-0"
-                        :class="pill.sub_text ? 'mt-1' : ''"
+                        :class="pill.sub_text || expandedPillHints[`${m.key}-${sIdx}-${pIdx}`] ? 'mt-1' : ''"
                         :style="{ background: attrPillPalette(pill.color).dot }"
                       />
-                      <div class="flex flex-col min-w-0">
+                      <div class="flex flex-col min-w-0 flex-1">
                         <span
                           class="leading-snug break-words"
                           :class="pill.highlight ? 'font-bold' : ''"
@@ -753,6 +818,13 @@ watch(
                           :style="{ color: pill.highlight ? 'var(--text-primary)' : 'var(--text-muted)' }"
                         >
                           {{ pill.sub_text }}
+                        </span>
+                        <span
+                          v-if="expandedPillHints[`${m.key}-${sIdx}-${pIdx}`] && pill.hint"
+                          class="text-[11px] font-normal leading-relaxed break-words whitespace-pre-line mt-1 pt-1 border-t"
+                          style="border-color: var(--border); color: var(--text-secondary)"
+                        >
+                          {{ pill.hint }}
                         </span>
                       </div>
                     </div>
@@ -952,7 +1024,7 @@ watch(
             v-for="m in grp.compactModules"
             :id="`cult-card-${m.key}`"
             :key="m.key"
-            class="surface-panel p-4 flex flex-col gap-3"
+            class="surface-panel p-3 sm:p-3.5 flex flex-col gap-2.5 scroll-mt-20"
           >
             <div class="flex items-center justify-between gap-2">
               <h4 class="font-semibold text-[14px] tracking-tight" style="color: var(--text-primary)">{{ m.name }}</h4>

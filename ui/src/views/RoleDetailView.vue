@@ -300,15 +300,15 @@ watch(
 <template>
   <div class="flex flex-col gap-4">
     <!-- 顶部视图模式切换（单人详情 ⇄ 属性对比） -->
-    <section class="surface-panel p-3.5 flex flex-col gap-3">
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+    <section class="surface-panel p-3 flex flex-col gap-2.5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div
-          class="inline-flex flex-wrap rounded-lg border p-0.5 self-start"
+          class="grid grid-cols-4 sm:inline-flex rounded-lg border p-0.5 w-full sm:w-auto sm:self-start"
           style="background: var(--bg-subtle); border-color: var(--border)"
         >
           <button
             type="button"
-            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="min-h-[32px] px-1.5 sm:px-3 rounded-md text-[11.5px] sm:text-[12.5px] font-medium cursor-pointer inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors"
             :style="
               viewMode === 'detail'
                 ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
@@ -316,12 +316,12 @@ watch(
             "
             @click="viewMode = 'detail'"
           >
-            <Icon name="hero" :size="14" />
-            <span>详细属性</span>
+            <Icon name="hero" :size="13" class="hidden sm:inline" />
+            <span class="truncate">详细属性</span>
           </button>
           <button
             type="button"
-            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="min-h-[32px] px-1.5 sm:px-3 rounded-md text-[11.5px] sm:text-[12.5px] font-medium cursor-pointer inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors"
             :style="
               viewMode === 'cultivation'
                 ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
@@ -329,12 +329,12 @@ watch(
             "
             @click="viewMode = 'cultivation'"
           >
-            <Icon name="sparkles" :size="14" />
-            <span>角色养成</span>
+            <Icon name="sparkles" :size="13" class="hidden sm:inline" />
+            <span class="truncate">角色养成</span>
           </button>
           <button
             type="button"
-            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="min-h-[32px] px-1.5 sm:px-3 rounded-md text-[11.5px] sm:text-[12.5px] font-medium cursor-pointer inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors"
             :style="
               viewMode === 'team'
                 ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
@@ -342,12 +342,12 @@ watch(
             "
             @click="viewMode = 'team'"
           >
-            <Icon name="layers" :size="14" />
-            <span>全队系统</span>
+            <Icon name="layers" :size="13" class="hidden sm:inline" />
+            <span class="truncate">全队系统</span>
           </button>
           <button
             type="button"
-            class="min-h-[34px] px-3 rounded-md text-[12.5px] font-medium cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="min-h-[32px] px-1.5 sm:px-3 rounded-md text-[11.5px] sm:text-[12.5px] font-medium cursor-pointer inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-colors"
             :style="
               viewMode === 'compare'
                 ? { background: 'var(--bg-surface)', color: 'var(--accent)' }
@@ -355,8 +355,8 @@ watch(
             "
             @click="viewMode = 'compare'"
           >
-            <Icon name="compare" :size="14" />
-            <span>属性对比</span>
+            <Icon name="compare" :size="13" class="hidden sm:inline" />
+            <span class="truncate">属性对比</span>
           </button>
         </div>
 
@@ -479,19 +479,19 @@ watch(
 
     <template v-if="detail">
       <!-- 伙伴/主角切换栏（默认主角，支持查看全部伙伴） -->
-      <section v-if="detail.partners && detail.partners.length > 1" class="surface-panel p-3 flex flex-col gap-2">
+      <section v-if="detail.partners && detail.partners.length > 1" class="surface-panel p-2.5 sm:p-3 flex flex-col gap-2">
         <div class="flex items-center justify-between gap-2">
           <span class="text-[12px] font-semibold" style="color: var(--text-secondary)">
             主角与伙伴切换（共 {{ detail.partners.length }} 位）
           </span>
-          <span class="text-[11px]" style="color: var(--text-muted)">点击任意角色可查看其完整绝技、神通与 6 大属性组</span>
+          <span class="hidden sm:inline text-[11px]" style="color: var(--text-muted)">点击任意角色可查看其完整绝技、神通与 6 大属性组</span>
         </div>
-        <div class="flex flex-wrap gap-1.5">
+        <div class="flex flex-nowrap overflow-x-auto sm:flex-wrap gap-1.5 pb-0.5">
           <button
             v-for="p in detail.partners"
             :key="p.player_role_id"
             type="button"
-            class="px-2.5 py-1.5 rounded-lg border text-[12px] cursor-pointer inline-flex items-center gap-1.5 transition-colors"
+            class="shrink-0 px-2.5 py-1 rounded-lg border text-[12px] cursor-pointer inline-flex items-center gap-1.5 transition-colors"
             :style="
               p.player_role_id === detail.selected_player_role_id
                 ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)', fontWeight: '600' }
@@ -512,7 +512,7 @@ watch(
       </section>
 
       <!-- 角色档案与三围核心横幅 -->
-      <section class="surface-panel p-4 flex flex-col gap-4">
+      <section class="surface-panel p-3 sm:p-3.5 flex flex-col gap-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-2">
@@ -596,39 +596,39 @@ watch(
           </div>
         </div>
 
-        <!-- 三围 + 命力 4 格 -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div class="p-3 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-            <div class="text-[11px]" style="color: var(--text-muted)">武力</div>
-            <div class="mt-0.5 font-mono-num text-[18px] font-bold" style="color: var(--text-primary)">
+        <!-- 三围 + 命力 4 格（紧凑水平排版） -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div class="px-2.5 py-2 rounded-lg border flex items-baseline justify-between gap-2 min-w-0" style="background: var(--bg-elevated); border-color: var(--border)">
+            <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">武力</span>
+            <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--text-primary)">
               {{ formatNumber(detail.wuli) }}
-            </div>
+            </span>
           </div>
-          <div class="p-3 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-            <div class="text-[11px]" style="color: var(--text-muted)">绝技</div>
-            <div class="mt-0.5 font-mono-num text-[18px] font-bold" style="color: var(--text-primary)">
+          <div class="px-2.5 py-2 rounded-lg border flex items-baseline justify-between gap-2 min-w-0" style="background: var(--bg-elevated); border-color: var(--border)">
+            <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">绝技</span>
+            <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--text-primary)">
               {{ formatNumber(detail.jueji) }}
-            </div>
+            </span>
           </div>
-          <div class="p-3 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-            <div class="text-[11px]" style="color: var(--text-muted)">法术</div>
-            <div class="mt-0.5 font-mono-num text-[18px] font-bold" style="color: var(--text-primary)">
+          <div class="px-2.5 py-2 rounded-lg border flex items-baseline justify-between gap-2 min-w-0" style="background: var(--bg-elevated); border-color: var(--border)">
+            <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">法术</span>
+            <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--text-primary)">
               {{ formatNumber(detail.fashu) }}
-            </div>
+            </span>
           </div>
-          <div class="p-3 rounded-lg border" style="background: var(--bg-elevated); border-color: var(--border)">
-            <div class="text-[11px]" style="color: var(--text-muted)">命力</div>
-            <div class="mt-0.5 font-mono-num text-[18px] font-bold" style="color: var(--accent)">
+          <div class="px-2.5 py-2 rounded-lg border flex items-baseline justify-between gap-2 min-w-0" style="background: var(--bg-elevated); border-color: var(--border)">
+            <span class="text-[11.5px] shrink-0" style="color: var(--text-muted)">命力</span>
+            <span class="font-mono-num text-[15px] font-bold truncate" style="color: var(--accent)">
               {{ formatNumber(detail.fate_power) }}
-            </div>
+            </span>
           </div>
         </div>
       </section>
 
-      <!-- 绝技与神通核心展示区（直接对应游戏内详细属性页面） -->
-      <section class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+      <!-- 绝技与神通核心展示区（紧凑双栏） -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <!-- 当前绝技 -->
-        <div class="surface-panel p-4 flex flex-col gap-2.5">
+        <div class="surface-panel p-3 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span
@@ -646,7 +646,7 @@ watch(
 
           <div
             v-if="detail.stunt"
-            class="p-3.5 rounded-lg border flex flex-col gap-1.5"
+            class="p-2.5 rounded-lg border flex flex-col gap-1"
             style="background: var(--bg-elevated); border-color: var(--border)"
           >
             <div class="text-[15px] font-bold" style="color: var(--text-primary)">
@@ -666,7 +666,7 @@ watch(
         </div>
 
         <!-- 已佩戴神通 -->
-        <div class="surface-panel p-4 flex flex-col gap-2.5">
+        <div class="surface-panel p-3 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span
@@ -686,7 +686,7 @@ watch(
             <div
               v-for="sn in detail.supernaturals"
               :key="sn.id"
-              class="p-3 rounded-lg border flex flex-col gap-1"
+              class="p-2.5 rounded-lg border flex flex-col gap-1"
               style="background: var(--bg-elevated); border-color: var(--border)"
             >
               <div class="flex items-center justify-between gap-2">
@@ -767,31 +767,31 @@ watch(
         </div>
       </section>
 
-      <!-- 核心 4 大属性分组（基础 / 攻击概率 / 防御概率 / 成圣） -->
-      <section class="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+      <!-- 核心 4 大属性分组（基础满宽 4 列；攻击/防御/成圣 3 列齐平，高密度横排数值条） -->
+      <section class="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <div
           v-for="cat in coreCategories"
           :key="cat.id"
-          class="surface-panel p-4 flex flex-col gap-3"
-          :class="cat.id === 1 ? 'xl:col-span-2' : ''"
+          class="surface-panel p-3 flex flex-col gap-2"
+          :class="cat.id === 1 ? 'lg:col-span-3' : ''"
         >
-          <div class="flex items-center justify-between gap-2 pb-2 border-b" style="border-color: var(--border)">
+          <div class="flex items-center justify-between gap-2 pb-1.5 border-b" style="border-color: var(--border)">
             <div class="flex items-center gap-2">
-              <span class="w-1.5 h-4 rounded-full" :style="{ background: categoryTone(cat.id) }" />
-              <h3 class="text-[14px] font-semibold" style="color: var(--text-primary)">{{ cat.name }}</h3>
+              <span class="w-1.5 h-3.5 rounded-full" :style="{ background: categoryTone(cat.id) }" />
+              <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">{{ cat.name }}</h3>
             </div>
             <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ cat.attrs.length }} 项</span>
           </div>
 
           <div
-            class="grid gap-2.5"
-            :class="cat.id === 1 ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2'"
+            class="grid gap-1.5"
+            :class="cat.id === 1 ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2'"
           >
             <button
               v-for="attr in cat.attrs"
               :key="attr.attr_id"
               type="button"
-              class="text-left p-3 rounded-lg border transition-colors cursor-pointer flex flex-col gap-1 min-w-0"
+              class="text-left px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer flex flex-col gap-0.5 min-w-0"
               :style="
                 expandedAttrId === attr.attr_id
                   ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)' }
@@ -800,35 +800,27 @@ watch(
               :title="attr.desc || attr.name"
               @click="toggleAttrDesc(attr)"
             >
-              <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-baseline justify-between gap-2 min-w-0">
                 <span class="text-[12px] font-medium truncate" style="color: var(--text-secondary)">
                   {{ attr.name }}
                 </span>
-                <Icon
-                  v-if="attr.desc"
-                  name="info"
-                  :size="12"
-                  class="opacity-50 shrink-0"
-                  style="color: var(--text-muted)"
-                />
-              </div>
-
-              <div
-                class="font-mono-num text-[17px] font-bold truncate"
-                :style="{ color: attr.total_val !== 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
-              >
-                {{ formatStatDisplay(attr.total_text, attr.add_type) }}
+                <span
+                  class="font-mono-num text-[13.5px] font-bold shrink-0"
+                  :style="{ color: attr.total_val !== 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
+                >
+                  {{ formatStatDisplay(attr.total_text, attr.add_type) }}
+                </span>
               </div>
 
               <div
                 v-if="showBreakdown"
-                class="font-mono-num text-[11px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+                class="font-mono-num text-[10.5px] flex items-center justify-between gap-1.5"
                 style="color: var(--text-muted)"
               >
-                <span>基础 {{ formatStatDisplay(attr.base_text, attr.add_type) }}</span>
+                <span class="truncate">基础 {{ formatStatDisplay(attr.base_text, attr.add_type) }}</span>
                 <span
                   v-if="attr.extra_val !== 0"
-                  class="font-medium"
+                  class="font-medium shrink-0"
                   :style="{ color: attr.extra_val > 0 ? 'var(--ok)' : 'var(--danger)' }"
                 >
                   {{ formatStatDisplay(attr.extra_text, attr.add_type) }}
@@ -837,7 +829,7 @@ watch(
 
               <p
                 v-if="expandedAttrId === attr.attr_id && attr.desc"
-                class="mt-1 pt-1.5 border-t text-[11.5px] leading-relaxed"
+                class="mt-1 pt-1 border-t text-[11px] leading-relaxed"
                 style="border-color: var(--border); color: var(--text-secondary)"
               >
                 {{ attr.desc }}
@@ -847,65 +839,58 @@ watch(
         </div>
       </section>
 
-      <!-- 扩展 2 大属性分组（特殊属性 16 项 / 额外属性 13+ 项） -->
-      <section class="flex flex-col gap-3.5">
+      <!-- 扩展 2 大属性分组（特殊属性 / 额外属性，紧凑高密度 5 列） -->
+      <section class="flex flex-col gap-3">
         <div
           v-for="cat in extendedCategories"
           :key="cat.id"
-          class="surface-panel p-4 flex flex-col gap-3"
+          class="surface-panel p-3 flex flex-col gap-2"
         >
-          <div class="flex items-center justify-between gap-2 pb-2 border-b" style="border-color: var(--border)">
+          <div class="flex items-center justify-between gap-2 pb-1.5 border-b" style="border-color: var(--border)">
             <div class="flex items-center gap-2">
-              <span class="w-1.5 h-4 rounded-full" :style="{ background: categoryTone(cat.id) }" />
-              <h3 class="text-[14px] font-semibold" style="color: var(--text-primary)">{{ cat.name }}</h3>
+              <span class="w-1.5 h-3.5 rounded-full" :style="{ background: categoryTone(cat.id) }" />
+              <h3 class="text-[13.5px] font-semibold" style="color: var(--text-primary)">{{ cat.name }}</h3>
             </div>
             <span class="font-mono-num text-[11px]" style="color: var(--text-muted)">{{ cat.attrs.length }} 项</span>
           </div>
 
-          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-1.5">
             <button
               v-for="attr in cat.attrs"
               :key="attr.attr_id"
               type="button"
-              class="text-left p-2.5 rounded-lg border transition-colors cursor-pointer flex flex-col gap-1 min-w-0"
+              class="text-left px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer flex flex-col gap-0.5 min-w-0"
               :style="
                 expandedAttrId === attr.attr_id
                   ? { background: 'var(--accent-soft)', borderColor: 'var(--accent)' }
                   : attr.total_val !== 0
                     ? { background: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }
-                    : { background: 'var(--bg-elevated)', borderColor: 'var(--border)', opacity: '0.78' }
+                    : { background: 'var(--bg-elevated)', borderColor: 'var(--border)', opacity: '0.74' }
               "
               :title="attr.desc || attr.name"
               @click="toggleAttrDesc(attr)"
             >
-              <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-baseline justify-between gap-2 min-w-0">
                 <span class="text-[12px] font-medium truncate" style="color: var(--text-secondary)">
                   {{ attr.name }}
                 </span>
-                <Icon
-                  v-if="attr.desc"
-                  name="info"
-                  :size="12"
-                  class="opacity-50 shrink-0"
-                  style="color: var(--text-muted)"
-                />
-              </div>
-
-              <div
-                class="font-mono-num text-[15px] font-semibold truncate"
-                :style="{ color: attr.total_val !== 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
-              >
-                {{ formatStatDisplay(attr.total_text, attr.add_type) }}
+                <span
+                  class="font-mono-num text-[13px] font-semibold shrink-0"
+                  :style="{ color: attr.total_val !== 0 ? 'var(--text-primary)' : 'var(--text-muted)' }"
+                >
+                  {{ formatStatDisplay(attr.total_text, attr.add_type) }}
+                </span>
               </div>
 
               <div
                 v-if="showBreakdown && (attr.base_val !== 0 || attr.extra_val !== 0)"
-                class="font-mono-num text-[10.5px] flex flex-wrap items-center gap-x-1.5"
+                class="font-mono-num text-[10px] flex items-center justify-between gap-1.5"
                 style="color: var(--text-muted)"
               >
-                <span>基础 {{ formatStatDisplay(attr.base_text, attr.add_type) }}</span>
+                <span class="truncate">基础 {{ formatStatDisplay(attr.base_text, attr.add_type) }}</span>
                 <span
                   v-if="attr.extra_val !== 0"
+                  class="shrink-0"
                   :style="{ color: attr.extra_val > 0 ? 'var(--ok)' : 'var(--danger)' }"
                 >
                   {{ formatStatDisplay(attr.extra_text, attr.add_type) }}
@@ -914,7 +899,7 @@ watch(
 
               <p
                 v-if="expandedAttrId === attr.attr_id && attr.desc"
-                class="mt-1 pt-1.5 border-t text-[11px] leading-relaxed"
+                class="mt-1 pt-1 border-t text-[11px] leading-relaxed"
                 style="border-color: var(--border); color: var(--text-secondary)"
               >
                 {{ attr.desc }}
