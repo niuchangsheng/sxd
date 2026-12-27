@@ -3894,7 +3894,7 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 
 	// 补充 168/11 已激活的五行属性百分比加成阶位（金/木/水/火/土一阶/二阶）
 	// 官方参数：主角传 0（FiveElementsView），伙伴仙石传 player_stone_id（FiveElementsPackView）。
-	activeAdditions := 0
+	var elemBonusPills []web.CultivationAttrPill
 	if isMain || stoneID > 0 {
 		addTargetID := int32(0)
 		if !isMain {
@@ -3907,11 +3907,11 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 					if !e.IsActive {
 						continue
 					}
-					activeAdditions++
 					if meta, okM := protocol.FiveElementAttrAdditionCatalog[e.AdditionID]; okM {
-						addPropPills = append(addPropPills, web.CultivationAttrPill{
-							Text: fmt.Sprintf("%s（%s）", meta.Name, meta.BonusSummary),
-							Hint: fmt.Sprintf("%s · 需求 Lv.%d", meta.Name, meta.NeedLevel),
+						elemBonusPills = append(elemBonusPills, web.CultivationAttrPill{
+							Text:    meta.Name,
+							SubText: meta.BonusSummary,
+							Hint:    fmt.Sprintf("%s（%s）· 需求 Lv.%d", meta.Name, meta.BonusSummary, meta.NeedLevel),
 						})
 					}
 				}
@@ -3996,20 +3996,23 @@ func (c *RoleDetailController) collectFiveElementsRoleOnly(ctx context.Context, 
 		})
 	}
 	if len(addPropPills) > 0 {
-		addBadge := fmt.Sprintf("%d 项", len(addPropPills))
-		if activeAdditions > 0 {
-			addBadge = fmt.Sprintf("含 %d 阶百分比加成", activeAdditions)
-		}
 		subSections = append(subSections, web.CultivationSubSection{
 			Title: "加成属性",
-			Badge: addBadge,
+			Badge: fmt.Sprintf("%d 项", len(addPropPills)),
 			Pills: addPropPills,
 		})
-	} else {
+	} else if len(elemBonusPills) == 0 {
 		subSections = append(subSections, web.CultivationSubSection{
 			Title: "加成属性",
 			Badge: "暂无",
 			Pills: []web.CultivationAttrPill{{Text: "当前无额外加成属性", Color: "muted"}},
+		})
+	}
+	if len(elemBonusPills) > 0 {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title: "五行加成",
+			Badge: fmt.Sprintf("%d 项", len(elemBonusPills)),
+			Pills: elemBonusPills,
 		})
 	}
 	_ = skillSummary
