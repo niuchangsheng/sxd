@@ -175,6 +175,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectSealSoul(ctx, sess, targetPRID))
 	modules = append(modules, c.collectOrangeEquipment(ctx, sess, targetPRID))
 	modules = append(modules, c.collectSantWeaponRoleOnly(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
+	modules = append(modules, c.collectRoleArtifact(ctx, sess, targetPRID, isMain))
 
 	// ═══════════════════════════════════════════════════════════════
 	// 二、内修与灵宝 (inner · 100% 纯单角色): 五行之灵、血脉、金丹、法宝/御宝、命格、渡劫、丹药
@@ -1747,6 +1748,192 @@ func (c *RoleDetailController) collectElixirRecord(ctx context.Context, sess *cl
 // collectHorseSkill 展示单角色「灵蕴」（338/0 + 338/3）：
 // 等级、灵蕴加成（武力/绝技/法术/先攻）、技能等级、灵蕴坐骑（1~5星一阶/二阶/极限）、灵蕴技能；
 // 主角页额外展示全队加成（team_addon_list + 坐骑总星级加成百分比）。
+// collectRoleArtifact 展示单角色「神器」（380/0 Mod_Artifact_Base.get_artifact_info）：
+// 装备详情（每件神器的名字、品阶、属性）、主角激活的绝技、伙伴激活的神通。
+func (c *RoleDetailController) collectRoleArtifact(ctx context.Context, sess *client.RoleSession, playerRoleID int32, isMain bool) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildArtifactGetInfoPacket(), protocol.ActionIDArtifactGetInfo)
+	if !ok {
+		return notOpenCard("artifact", "神器", "equip", "380/0 神器面板未开放或无回包")
+	}
+	info, err := protocol.ParseArtifactGetInfoResponse(resp.Payload)
+	if err != nil || info == nil {
+		return notOpenCard("artifact", "神器", "equip", "神器数据解析失败")
+	}
+
+	var roleEntry *protocol.ArtifactRoleEntry
+	for i := range info.Roles {
+		if info.Roles[i].PlayerRoleID == playerRoleID {
+			e := info.Roles[i]
+			roleEntry = &e
+			break
+		}
+	}
+
+	var equipped []protocol.ArtifactItemEntry
+	for _, a := range info.Artifacts {
+		if a.PlayerRoleID == playerRoleID {
+			equipped = append(equipped, a)
+		}
+	}
+
+	if roleEntry == nil && len(equipped) == 0 {
+		return notOpenCard("artifact", "神器", "equip", "当前角色暂未装备神器")
+	}
+
+	sort.Slice(equipped, func(i, j int) bool {
+		gi := protocol.ArtifactBaseByID[equipped[i].ArtifactID].Grid
+		gj := protocol.ArtifactBaseByID[equipped[j].ArtifactID].Grid
+		if gi != gj {
+			return gi < gj
+		}
+		return equipped[i].ArtifactID < equipped[j].ArtifactID
+	})
+
+	minLevel := int32(0)
+	var items []web.CultivationItem
+	for _, a := range equipped {
+		if minLevel == 0 || a.Level < minLevel {
+			minLevel = a.Level
+		}
+		baseMeta := protocol.ArtifactBaseByID[a.ArtifactID]
+		name := baseMeta.Name
+		if name == "" && a.ItemID > 0 {
+			name, _ = c.itemName(a.ItemID)
+		}
+		if name == "" {
+			name = fmt.Sprintf("神器 #%d", a.ArtifactID)
+		}
+		grade := protocol.ArtifactGradeName(a.Level)
+		attrs := protocol.FormatArtifactActiveAttrs(a.ArtifactID, a.Level)
+
+		tone := "warn"
+		if a.Level >= 5 {
+			tone = "accent"
+		} else if a.Level >= 3 {
+			tone = "ok"
+		}
+		items = append(items, web.CultivationItem{
+			Title:          name,
+			Badge:          grade,
+			BaseAttrsLabel: "神器属性",
+			BaseAttrs:      attrs,
+			Tone:           tone,
+		})
+	}
+
+	var subSections []web.CultivationSubSection
+	skillLv := int32(0)
+	if roleEntry != nil {
+		skillLv = roleEntry.SkillLevel
+	}
+
+	activeSkillCount := 0
+	if isMain && roleEntry != nil {
+		var skPills []web.CultivationAttrPill
+		for _, sk := range roleEntry.SkillList {
+			if sk.IsActive <= 0 {
+				continue
+			}
+			activeSkillCount++
+			meta, okM := protocol.ArtifactMainStuntsByID[sk.SkillID]
+			skName := meta.Name
+			if !okM || skName == "" {
+				skName = fmt.Sprintf("绝技 #%d", sk.SkillID)
+			}
+			label := skName
+			if sk.IsUse > 0 {
+				label += "（当前启用）"
+			}
+			skPills = append(skPills, web.CultivationAttrPill{
+				Text:  label,
+				IsMax: sk.IsUse > 0,
+				Hint:  meta.Desc,
+			})
+		}
+		if len(skPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "已激活绝技",
+				Badge: fmt.Sprintf("%d 项 · %d 阶", len(skPills), skillLv),
+				Pills: skPills,
+			})
+		}
+	} else if !isMain && roleEntry != nil {
+		var snPills []web.CultivationAttrPill
+		for _, sn := range roleEntry.SupernaturalList {
+			if sn.IsActive <= 0 {
+				continue
+			}
+			activeSkillCount++
+			meta, okM := protocol.SuperNaturalByID[sn.SupernaturalID]
+			snName := meta.Name
+			if !okM || snName == "" {
+				if tn := protocol.SuperNaturalTypeNameByID[sn.SupernaturalTypeID]; tn != "" {
+					snName = tn
+				} else {
+					snName = fmt.Sprintf("神通 #%d", sn.SupernaturalID)
+				}
+			}
+			inUse := sn.IsUse > 0 || (sn.UsePlayerRoleID > 0 && sn.UsePlayerRoleID == playerRoleID)
+			label := snName
+			if inUse {
+				label += "（当前启用）"
+			}
+			snPills = append(snPills, web.CultivationAttrPill{
+				Text:  label,
+				IsMax: inUse,
+				Hint:  meta.Desc,
+			})
+		}
+		if len(snPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title: "已激活神通",
+				Badge: fmt.Sprintf("%d 项 · %d 级", len(snPills), skillLv),
+				Pills: snPills,
+			})
+		}
+	}
+
+	minGradeText := "未集齐"
+	if len(equipped) >= 6 && minLevel > 0 {
+		minGradeText = protocol.ArtifactGradeName(minLevel)
+	} else if minLevel > 0 {
+		minGradeText = protocol.ArtifactGradeName(minLevel)
+	}
+
+	var metrics []web.CultivationMetric
+	if isMain {
+		metrics = []web.CultivationMetric{
+			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string { if len(equipped) >= 6 { return "ok" }; return "accent" }()},
+			{Label: "最低品阶", Value: minGradeText, Tone: "accent"},
+			{Label: "已激活绝技", Value: fmt.Sprintf("%d 项", activeSkillCount), Tone: "ok"},
+			{Label: "绝技等级", Value: fmt.Sprintf("%d 阶", skillLv), Tone: "warn"},
+		}
+	} else {
+		metrics = []web.CultivationMetric{
+			{Label: "已佩戴神器", Value: fmt.Sprintf("%d / 6 件", len(equipped)), Tone: func() string { if len(equipped) >= 6 { return "ok" }; return "accent" }()},
+			{Label: "最低品阶", Value: minGradeText, Tone: "accent"},
+			{Label: "已激活神通", Value: fmt.Sprintf("%d 项", activeSkillCount), Tone: "ok"},
+			{Label: "神通等级", Value: fmt.Sprintf("%d 级", skillLv), Tone: "warn"},
+		}
+	}
+
+	badge := fmt.Sprintf("佩戴 %d/6 件", len(equipped))
+	if len(equipped) >= 6 && minLevel > 0 {
+		badge = fmt.Sprintf("佩戴 6/6 · %s", protocol.ArtifactGradeName(minLevel))
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "artifact",
+		Name:        "神器",
+		Group:       "equip",
+		Status:      "ok",
+		Badge:       badge,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
+	}
+}
+
 func (c *RoleDetailController) collectHorseSkill(ctx context.Context, sess *client.RoleSession, playerRoleID int32, isMain bool) web.CultivationModuleCard {
 	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildHorseSkillRoleListPacket(), protocol.ActionIDHorseSkillRoleList)
 	if !ok {
