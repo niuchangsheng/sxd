@@ -45,7 +45,7 @@ type StarPictureGainAwardItem struct {
 type StarPictureInfo struct {
 	// HasDivination 已占星次数
 	HasDivination int32
-	// FreeDivination 剩余免费占星次数
+	// FreeDivination 当日免费占星总额度（工作日=1，周末/幸运日=2，占星后不递减）
 	FreeDivination int32
 	// IngotDivination 剩余元宝占星次数 (自动化永不使用)
 	IngotDivination int32

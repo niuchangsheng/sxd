@@ -1697,16 +1697,17 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 			_ = protocol.WritePacket(conn, protocol.NewPacket(protocol.ActionIDWuFaFieldInfo, w.Bytes()))
 
 		case protocol.ActionIDStarPictureInfo:
-			// 法力星图面板: 2 次免费占星 + 2 次元宝占星。
+			// 法力星图面板: 当日免费总额度 2 次 (has_divination=2-starPictureMockFree)，模拟周末/幸运日。
 			_ = protocol.WritePacket(conn, protocol.BuildStarPictureInfoResultPacket(protocol.StarPictureInfo{
-				FreeDivination:  starPictureMockFree,
+				HasDivination:   2 - starPictureMockFree,
+				FreeDivination:  2,
 				IngotDivination: 2,
 				ChipCount:       30,
 				CurDeployLevel:  1,
 			}))
 
 		case protocol.ActionIDStarPictureDivination:
-			// 免费占星: 只有 free 次数 > 0 才成功，绝不回落到元宝档。
+			// 免费占星: 只有剩余免费次数 > 0 才成功，绝不回落到元宝档。
 			code := protocol.StarPictureResultSuccess
 			if starPictureMockFree > 0 {
 				starPictureMockFree--
