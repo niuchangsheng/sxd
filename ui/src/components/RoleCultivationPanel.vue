@@ -229,6 +229,27 @@ function subSectionPillGridClass(pills?: CultivationAttrPill[], moduleKey?: stri
   if (moduleKey === 'armor_refine_team' && secTitle === '初始神甲') {
     return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
   }
+  if (moduleKey === 'eudemons') {
+    if (secTitle === '寒水经脉' || secTitle === '赤炎经脉' || secTitle === '苍翠经脉') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+    }
+    if (secTitle === '灵枢宝位') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
+    }
+    if (secTitle === '幻兽绝技') {
+      return 'grid-cols-1 md:grid-cols-3'
+    }
+    if (secTitle === '幻兽被动') {
+      const n = (pills || []).length
+      return n <= 3 ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+    }
+    if (secTitle === '属性总览') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+    }
+    if (secTitle === '灵枢共鸣') {
+      return 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+    }
+  }
   const list = pills || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'

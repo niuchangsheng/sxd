@@ -3785,69 +3785,492 @@ func (c *RoleDetailController) collectLinkFateTeam(ctx context.Context, sess *cl
 }
 
 func (c *RoleDetailController) collectEudemonsAndGems(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
-	var metrics []web.CultivationMetric
-	var items []web.CultivationItem
-	var summaryParts []string
-	anyOK := false
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildEudemonsPanelPacket(), protocol.ActionIDEudemonsPanel)
+	if !ok {
+		return notOpenCard("eudemons", "山海幻兽", "team_shared", "693/0 山海幻兽未开放")
+	}
+	ep, err := protocol.ParseEudemonsPanelResult(resp.Payload)
+	if err != nil || ep == nil || ep.Result != protocol.EudemonsResultSuccess {
+		return notOpenCard("eudemons", "山海幻兽", "team_shared", "693/0 山海幻兽未开放")
+	}
 
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildEudemonsPanelPacket(), protocol.ActionIDEudemonsPanel); ok {
-		if ep, err := protocol.ParseEudemonsPanelResult(resp.Payload); err == nil && ep != nil {
-			anyOK = true
-			activeMeridians := 0
-			for _, m := range ep.Meridians {
-				if m.IsActive > 0 {
-					activeMeridians++
+	// 693/1 已解锁皮肤（含对应 gem_id 的 +5% 属性加成）
+	skinBonusCount := make(map[int32]int)
+	if sResp, sOK := c.callReadOnly(ctx, sess, protocol.BuildEudemonsSkinsPacket(), protocol.ActionIDEudemonsSkins); sOK {
+		if skins, sErr := protocol.ParseEudemonsSkinsResponse(sResp.Payload); sErr == nil {
+			for _, sk := range skins {
+				if sk.GemID > 0 {
+					skinBonusCount[sk.GemID]++
 				}
 			}
-			metrics = append(metrics,
-				web.CultivationMetric{Label: "幻兽经脉", Value: fmt.Sprintf("%d / %d 条激活", activeMeridians, len(ep.Meridians)), Tone: "accent"},
-				web.CultivationMetric{Label: "镶嵌宝石总阶", Value: fmt.Sprintf("%d 阶", ep.StoneMaxLevel), Tone: "ok"},
-			)
-			summaryParts = append(summaryParts, fmt.Sprintf("经脉 %d/%d 激活 · 镶嵌总阶 %d", activeMeridians, len(ep.Meridians), ep.StoneMaxLevel))
 		}
 	}
-	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPhantomGemBagPanelPacket(), protocol.ActionIDPhantomGemBagPanel); ok {
-		if gems, err := protocol.ParsePhantomGemBagPanelResponse(resp.Payload); err == nil {
-			anyOK = true
-			inlaid, idle := 0, 0
-			stepCount := make(map[int32]int)
-			for _, g := range gems {
-				if g.MeridiansID > 0 {
-					inlaid++
-				} else {
-					idle++
+
+	// 880/0 & 880/1 灵枢宝位
+	var sp *protocol.EudemonsStonePanel
+	stoneOpen := false
+	if oResp, oOK := c.callReadOnly(ctx, sess, protocol.BuildEudemonsStoneFuncOpenPacket(), protocol.ActionIDEudemonsStoneFuncOpen); oOK {
+		if opened, oErr := protocol.ParseEudemonsStoneFuncOpenResponse(oResp.Payload); oErr == nil && opened {
+			stoneOpen = true
+		}
+	}
+	if stoneOpen {
+		if pResp, pOK := c.callReadOnly(ctx, sess, protocol.BuildEudemonsStonePanelPacket(), protocol.ActionIDEudemonsStonePanel); pOK {
+			if parsed, pErr := protocol.ParseEudemonsStonePanelResponse(pResp.Payload); pErr == nil && parsed != nil && parsed.Result == protocol.EudemonsResultSuccess {
+				sp = parsed
+			}
+		}
+	}
+
+	// 整理三条常规经脉（寒水 / 赤炎 / 苍翠）
+	meridianByID := make(map[int32]protocol.EudemonsMeridian, len(ep.Meridians))
+	for _, m := range ep.Meridians {
+		meridianByID[m.ID] = m
+	}
+
+	var subSections []web.CultivationSubSection
+	activeMeridians := 0
+	totalInlaidGems := 0
+	type gemAttrKey struct {
+		attrID   int32
+		attrType int32
+	}
+	// gemID -> attrID -> attr (保持官方 EudemonsData.attribute 按 gem_id 汇总口径)
+	gemTotals := make(map[int32]map[gemAttrKey]int32)
+	gemAttrOrder := make(map[int32][]gemAttrKey)
+	gemCounts := make(map[int32]int)
+
+	for _, meta := range protocol.EudemonsMeridiansMeta {
+		m, exists := meridianByID[meta.ID]
+		if !exists || m.IsActive == 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title:   meta.Name,
+				Summary: fmt.Sprintf("未激活（需宝石总阶 %d 阶解锁，当前 %d/%d 阶）", meta.UnlockLevel, ep.StoneMaxLevel, meta.UnlockLevel),
+				Badge:   "未激活",
+			})
+			continue
+		}
+		activeMeridians++
+		byGrid := make(map[int32]protocol.EudemonsGemSlot, len(m.GemSlots))
+		meridianStep := int32(0)
+		for _, g := range m.GemSlots {
+			byGrid[g.GridID] = g
+			meridianStep += g.GemStep
+			totalInlaidGems++
+			gemCounts[g.GemID]++
+			for _, a := range protocol.PhantomGemStepAttrs[[2]int32{g.GemID, g.GemStep}] {
+				if gemTotals[g.GemID] == nil {
+					gemTotals[g.GemID] = make(map[gemAttrKey]int32)
 				}
-				stepCount[g.StepID]++
+				k := gemAttrKey{attrID: a.AttrID, attrType: a.AttrType}
+				if _, seen := gemTotals[g.GemID][k]; !seen {
+					gemAttrOrder[g.GemID] = append(gemAttrOrder[g.GemID], k)
+				}
+				gemTotals[g.GemID][k] += a.AttrVal
 			}
-			metrics = append(metrics,
-				web.CultivationMetric{Label: "镶嵌 / 闲置宝石", Value: fmt.Sprintf("%d / %d 颗", inlaid, idle)},
-			)
-			var steps []int32
-			for st := range stepCount {
-				steps = append(steps, st)
-			}
-			sort.Slice(steps, func(i, j int) bool { return steps[i] > steps[j] })
-			for _, st := range steps {
-				items = append(items, web.CultivationItem{
-					Title: fmt.Sprintf("%d 阶幻兽宝石", st),
-					Badge: fmt.Sprintf("%d 颗", stepCount[st]),
-					Tone:  "ok",
+		}
+
+		maxGrid := meta.Grid
+		if maxGrid <= 0 {
+			maxGrid = 8
+		}
+		pills := make([]web.CultivationAttrPill, 0, maxGrid)
+		for grid := int32(1); grid <= maxGrid; grid++ {
+			g, ok := byGrid[grid]
+			if !ok {
+				pills = append(pills, web.CultivationAttrPill{
+					Text:  fmt.Sprintf("%d号位 · 未镶嵌", grid),
+					Color: "muted",
 				})
+				continue
+			}
+			gemName := protocol.PhantomGemNames[g.GemID]
+			if gemName == "" {
+				gemName = fmt.Sprintf("宝石#%d", g.GemID)
+			}
+			attrs := protocol.PhantomGemStepAttrs[[2]int32{g.GemID, g.GemStep}]
+			attrStrs := make([]string, 0, len(attrs))
+			for _, a := range attrs {
+				attrStrs = append(attrStrs, protocol.FormatPhantomGemAttr(a))
+			}
+			subTxt := strings.Join(attrStrs, " · ")
+			pills = append(pills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%d号位 · %s %d阶", grid, gemName, g.GemStep),
+				SubText: subTxt,
+				Hint:    fmt.Sprintf("%s %d号位：%s %d阶（%s）", meta.Name, grid, gemName, g.GemStep, subTxt),
+			})
+		}
+
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   meta.Name,
+			Summary: fmt.Sprintf("已激活 · 已镶嵌 %d/%d 颗 · 共 %d 阶", len(m.GemSlots), maxGrid, meridianStep),
+			Badge:   fmt.Sprintf("%d/%d 颗 · %d 阶", len(m.GemSlots), maxGrid, meridianStep),
+			Pills:   pills,
+		})
+	}
+
+	// 灵枢宝位（魄金 / 魂木 / 志水 / 神火 / 意土 5 条并排）
+	totalStoneInlaid := 0
+	totalStoneStep := ep.TotalStoneStep
+	if sp != nil {
+		totalStoneStep = sp.TotalStep
+		stoneMeridianByID := make(map[int32]protocol.EudemonsStoneMeridian, len(sp.Meridians))
+		for _, sm := range sp.Meridians {
+			stoneMeridianByID[sm.ID] = sm
+		}
+		stonePills := make([]web.CultivationAttrPill, 0, len(protocol.EudemonsStoneMeridiansMeta))
+		for _, smMeta := range protocol.EudemonsStoneMeridiansMeta {
+			sm := stoneMeridianByID[smMeta.ID]
+			slots := append([]protocol.EudemonsStoneSlot(nil), sm.StoneSlots...)
+			sort.Slice(slots, func(i, j int) bool { return slots[i].GridID < slots[j].GridID })
+			totalStoneInlaid += len(slots)
+			if len(slots) == 0 {
+				stonePills = append(stonePills, web.CultivationAttrPill{
+					Text:    smMeta.Name,
+					SubText: "未镶嵌灵玉",
+					Color:   "muted",
+				})
+				continue
+			}
+			var lines []string
+			var hints []string
+			mStep := int32(0)
+			for _, st := range slots {
+				mStep += st.Step
+				tm, ok := protocol.EudemonsStoneTypesMeta[st.StoneID]
+				stName := tm.Name
+				if !ok || stName == "" {
+					stName = fmt.Sprintf("灵玉#%d", st.StoneID)
+				}
+				attrStr := fmt.Sprintf("%s +%d", protocol.WarAttributeName(tm.AttrID), st.AttrValue)
+				line := fmt.Sprintf("%s %d阶 · %s", stName, st.Step, attrStr)
+				hint := fmt.Sprintf("%d号位 %s %d阶：%s", st.GridID, stName, st.Step, attrStr)
+				if st.SkillLevel > 0 && tm.SkillID > 0 {
+					skName, skDesc := protocol.FormatEudemonsStoneSkillDesc(tm.SkillID, st.SkillLevel)
+					line += fmt.Sprintf(" · %sLv.%d", skName, st.SkillLevel)
+					if skDesc != "" {
+						hint += fmt.Sprintf("（%sLv.%d：%s）", skName, st.SkillLevel, skDesc)
+					}
+				}
+				lines = append(lines, line)
+				hints = append(hints, hint)
+			}
+			stonePills = append(stonePills, web.CultivationAttrPill{
+				Text:    smMeta.Name,
+				Badge:   fmt.Sprintf("%d颗·%d阶", len(slots), mStep),
+				SubText: strings.Join(lines, "\n"),
+				Hint:    strings.Join(hints, "\n"),
+			})
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "灵枢宝位",
+			Summary: fmt.Sprintf("已开启 · 已镶嵌 %d 颗灵玉 · 总阶 %d 阶", totalStoneInlaid, totalStoneStep),
+			Badge:   fmt.Sprintf("%d 颗 · %d 阶", totalStoneInlaid, totalStoneStep),
+			Pills:   stonePills,
+		})
+	} else {
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "灵枢宝位",
+			Summary: "未开启",
+			Badge:   "未开启",
+		})
+	}
+
+	// 幻兽绝技
+	beastStep, beastNext := protocol.ResolveEudemonsSkillStep(ep.StoneMaxLevel, protocol.EudemonsBeastSkillSteps)
+	beastByGrid := make(map[int32]int32, len(ep.BeastSkill))
+	maxBeastGrid := int32(3)
+	for _, pair := range ep.BeastSkill {
+		itemID, gridID := pair[0], pair[1]
+		if gridID > 0 {
+			beastByGrid[gridID] = itemID
+			if gridID > maxBeastGrid {
+				maxBeastGrid = gridID
 			}
 		}
 	}
-	if !anyOK {
-		return notOpenCard("eudemons", "山海幻兽与宝石", "team_shared", "693/0 山海幻兽未开放")
+	beastPills := make([]web.CultivationAttrPill, 0, maxBeastGrid)
+	equippedBeastSpecial := 0
+	for g := int32(1); g <= maxBeastGrid; g++ {
+		itemID, has := beastByGrid[g]
+		if !has {
+			beastPills = append(beastPills, web.CultivationAttrPill{
+				Text:  fmt.Sprintf("%d号位 · 未装备", g),
+				Color: "muted",
+			})
+			continue
+		}
+		if itemID > 0 {
+			equippedBeastSpecial++
+		}
+		meta, ok := protocol.EudemonsBeastSkillMeta[[2]int32{itemID, beastStep}]
+		if !ok {
+			meta = protocol.EudemonsBeastSkillMeta[[2]int32{itemID, 1}]
+		}
+		skName := meta.Name
+		if skName == "" {
+			if itemID == 0 {
+				skName = fmt.Sprintf("幻兽普攻%d阶", beastStep)
+			} else {
+				skName = fmt.Sprintf("绝技#%d", itemID)
+			}
+		}
+		pill := web.CultivationAttrPill{
+			Text:    fmt.Sprintf("%d号位 · %s", g, skName),
+			SubText: meta.Desc,
+			Hint:    meta.Desc,
+		}
+		if itemID > 0 {
+			pill.Highlight = true
+			pill.Badge = "已装备"
+		} else {
+			pill.Badge = "默认"
+		}
+		beastPills = append(beastPills, pill)
 	}
+	beastSummary := fmt.Sprintf("当前 %d 阶（已满阶）", beastStep)
+	if beastNext > 0 {
+		beastSummary = fmt.Sprintf("当前 %d 阶 · 宝石总阶达 %d 阶升至 %d 阶（%d/%d）", beastStep, beastNext, beastStep+1, ep.StoneMaxLevel, beastNext)
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title:   "幻兽绝技",
+		Summary: beastSummary,
+		Badge:   fmt.Sprintf("%d 阶 · 绝技 %d/%d", beastStep, equippedBeastSpecial, maxBeastGrid),
+		Pills:   beastPills,
+	})
+
+	// 幻兽被动
+	passiveStep, passiveNext := protocol.ResolveEudemonsSkillStep(ep.StoneMaxLevel, protocol.EudemonsPassiveSkillSteps)
+	extraPassiveUnlocked := totalStoneStep >= protocol.EudemonsStonePassiveUnlockStep
+	passiveByGrid := make(map[int32]int32, len(ep.PassiveSkill))
+	maxPassiveGrid := int32(4)
+	for _, pair := range ep.PassiveSkill {
+		itemID, gridID := pair[0], pair[1]
+		if gridID > 0 {
+			passiveByGrid[gridID] = itemID
+			if gridID > maxPassiveGrid {
+				maxPassiveGrid = gridID
+			}
+		}
+	}
+	passivePills := make([]web.CultivationAttrPill, 0, maxPassiveGrid)
+	equippedPassive := 0
+	for g := int32(1); g <= maxPassiveGrid; g++ {
+		itemID := passiveByGrid[g]
+		if itemID > 0 {
+			equippedPassive++
+			meta, ok := protocol.EudemonsPassiveSkillMeta[[2]int32{itemID, passiveStep}]
+			if !ok {
+				meta = protocol.EudemonsPassiveSkillMeta[[2]int32{itemID, 1}]
+			}
+			skName := meta.Name
+			if skName == "" {
+				skName = fmt.Sprintf("被动#%d", itemID)
+			}
+			passivePills = append(passivePills, web.CultivationAttrPill{
+				Text:      fmt.Sprintf("%d号位 · %s", g, skName),
+				SubText:   meta.Desc,
+				Hint:      meta.Desc,
+				Highlight: true,
+				Badge:     "已装备",
+			})
+			continue
+		}
+		if g == 4 && !extraPassiveUnlocked {
+			passivePills = append(passivePills, web.CultivationAttrPill{
+				Text:    "4号位（额外槽） · 未解锁",
+				SubText: fmt.Sprintf("需灵玉总阶 %d 阶解锁（当前 %d/%d 阶）", protocol.EudemonsStonePassiveUnlockStep, totalStoneStep, protocol.EudemonsStonePassiveUnlockStep),
+				Color:   "muted",
+			})
+			continue
+		}
+		passivePills = append(passivePills, web.CultivationAttrPill{
+			Text:  fmt.Sprintf("%d号位 · 未装备", g),
+			Color: "muted",
+		})
+	}
+	passiveSummary := fmt.Sprintf("当前 %d 阶（已满阶）", passiveStep)
+	if passiveNext > 0 {
+		passiveSummary = fmt.Sprintf("当前 %d 阶 · 宝石总阶达 %d 阶升至 %d 阶（%d/%d）", passiveStep, passiveNext, passiveStep+1, ep.StoneMaxLevel, passiveNext)
+	}
+	if extraPassiveUnlocked {
+		passiveSummary += " · 额外被动槽已解锁"
+	} else {
+		passiveSummary += fmt.Sprintf(" · 额外槽灵玉 %d/%d 阶", totalStoneStep, protocol.EudemonsStonePassiveUnlockStep)
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title:   "幻兽被动",
+		Summary: passiveSummary,
+		Badge:   fmt.Sprintf("%d 阶 · 已装 %d 项", passiveStep, equippedPassive),
+		Pills:   passivePills,
+	})
+
+	// 属性总览（常规宝石汇总 + 皮肤 +5% 增益 + 灵枢灵玉总属性/技能）
+	var overviewPills []web.CultivationAttrPill
+	var boostedGems []string
+	var gemIDs []int32
+	for gid := range gemTotals {
+		gemIDs = append(gemIDs, gid)
+	}
+	sort.Slice(gemIDs, func(i, j int) bool { return gemIDs[i] < gemIDs[j] })
+	for _, gid := range gemIDs {
+		gName := protocol.PhantomGemNames[gid]
+		if gName == "" {
+			gName = fmt.Sprintf("宝石#%d", gid)
+		}
+		boostCnt := skinBonusCount[gid]
+		if boostCnt > 0 {
+			boostedGems = append(boostedGems, fmt.Sprintf("%s +%d%%", gName, boostCnt*5))
+		}
+		var attrTexts []string
+		for _, k := range gemAttrOrder[gid] {
+			val := protocol.ApplySkinGemBonus(gemTotals[gid][k], boostCnt)
+			attrTexts = append(attrTexts, protocol.FormatPhantomGemAttr(protocol.PhantomGemAttr{
+				AttrID:   k.attrID,
+				AttrType: k.attrType,
+				AttrVal:  val,
+			}))
+		}
+		sub := fmt.Sprintf("%s ×%d", gName, gemCounts[gid])
+		if boostCnt > 0 {
+			sub += fmt.Sprintf(" · 皮肤+%d%%", boostCnt*5)
+		}
+		overviewPills = append(overviewPills, web.CultivationAttrPill{
+			Text:    strings.Join(attrTexts, " · "),
+			SubText: sub,
+			Hint:    fmt.Sprintf("%s（%s）：%s", gName, sub, strings.Join(attrTexts, "，")),
+		})
+	}
+
+	// 追加灵枢宝位总属性与技能
+	if sp != nil {
+		taList := append([]protocol.EudemonsStoneTotalAttr(nil), sp.TotalAttrList...)
+		sort.Slice(taList, func(i, j int) bool { return taList[i].StoneID < taList[j].StoneID })
+		for _, ta := range taList {
+			if ta.TotalAttrValue <= 0 && ta.TotalSkillLevel <= 0 {
+				continue
+			}
+			tm, ok := protocol.EudemonsStoneTypesMeta[ta.StoneID]
+			stName := tm.Name
+			if !ok || stName == "" {
+				stName = fmt.Sprintf("灵玉#%d", ta.StoneID)
+			}
+			attrStr := fmt.Sprintf("%s +%d", protocol.WarAttributeName(tm.AttrID), ta.TotalAttrValue)
+			sub := fmt.Sprintf("灵枢 · %s", stName)
+			hint := fmt.Sprintf("灵枢 %s：%s", stName, attrStr)
+			if ta.TotalSkillLevel > 0 && tm.SkillID > 0 {
+				skName, skDesc := protocol.FormatEudemonsStoneSkillDesc(tm.SkillID, ta.TotalSkillLevel)
+				sub += fmt.Sprintf(" · %s Lv.%d", skName, ta.TotalSkillLevel)
+				if skDesc != "" {
+					hint += fmt.Sprintf("\n%s Lv.%d：%s", skName, ta.TotalSkillLevel, skDesc)
+				}
+			}
+			overviewPills = append(overviewPills, web.CultivationAttrPill{
+				Text:    attrStr,
+				SubText: sub,
+				Hint:    hint,
+			})
+		}
+	}
+
+	overviewSummary := fmt.Sprintf("来自 %d 颗经脉宝石", totalInlaidGems)
+	if sp != nil && totalStoneInlaid > 0 {
+		overviewSummary += fmt.Sprintf(" + %d 颗灵枢灵玉", totalStoneInlaid)
+	}
+	if len(boostedGems) > 0 {
+		overviewSummary += " · 皮肤加成：" + strings.Join(boostedGems, "、")
+	}
+	if len(overviewPills) == 0 {
+		overviewPills = []web.CultivationAttrPill{{Text: "暂未镶嵌宝石或灵玉", Color: "muted"}}
+	}
+	subSections = append(subSections, web.CultivationSubSection{
+		Title:   "属性总览",
+		Summary: overviewSummary,
+		Badge:   fmt.Sprintf("%d 项", len(overviewPills)),
+		Pills:   overviewPills,
+	})
+
+	// 灵枢共鸣效果（仅在有激活或进度时展示）
+	if sp != nil && len(sp.EffectList) > 0 {
+		efList := append([]protocol.EudemonsStoneEffectEntry(nil), sp.EffectList...)
+		sort.Slice(efList, func(i, j int) bool { return efList[i].EffectTypeID < efList[j].EffectTypeID })
+		var efPills []web.CultivationAttrPill
+		activeEfCnt := 0
+		for _, ef := range efList {
+			cur, next := protocol.LookupEudemonsStoneEffect(ef.EffectTypeID, ef.EffectID)
+			if cur == nil {
+				continue
+			}
+			isActive := ef.Level >= cur.StoneStep
+			if isActive {
+				activeEfCnt++
+			}
+			if !isActive && ef.Level == 0 {
+				continue
+			}
+			pill := web.CultivationAttrPill{
+				Text: cur.Name,
+				Hint: cur.Desc,
+			}
+			if isActive {
+				pill.Highlight = true
+				pill.SubText = cur.Desc
+				pill.Badge = fmt.Sprintf("已激活·%d阶", ef.Level)
+				if next != nil {
+					pill.Hint += fmt.Sprintf("\n下一阶 %s：需 %d 阶（当前 %d/%d）", next.Name, next.StoneStep, ef.Level, next.StoneStep)
+				}
+			} else {
+				pill.SubText = fmt.Sprintf("未激活 · 需对应灵玉 %d 阶（悬停查看效果）", cur.StoneStep)
+				pill.Badge = fmt.Sprintf("%d/%d阶", ef.Level, cur.StoneStep)
+				pill.Color = "muted"
+			}
+			efPills = append(efPills, pill)
+		}
+		if len(efPills) > 0 {
+			subSections = append(subSections, web.CultivationSubSection{
+				Title:   "灵枢共鸣",
+				Summary: fmt.Sprintf("已激活 %d 项灵玉共鸣效果", activeEfCnt),
+				Badge:   fmt.Sprintf("%d 项激活", activeEfCnt),
+				Pills:   efPills,
+			})
+		}
+	}
+
+	skinName := protocol.EudemonsSkinNames[ep.SkinID]
+	if skinName == "" {
+		skinName = fmt.Sprintf("皮肤#%d", ep.SkinID)
+	}
+	stoneVal := "未开启"
+	stoneTone := ""
+	if sp != nil {
+		stoneVal = fmt.Sprintf("%d 阶（%d 颗）", totalStoneStep, totalStoneInlaid)
+		stoneTone = "ok"
+	}
+	metrics := []web.CultivationMetric{
+		{Label: "经脉激活", Value: fmt.Sprintf("%d / %d 条（%d 颗）", activeMeridians, len(protocol.EudemonsMeridiansMeta), totalInlaidGems), Tone: "accent"},
+		{Label: "宝石总阶数", Value: fmt.Sprintf("%d 阶", ep.StoneMaxLevel), Tone: "ok"},
+		{Label: "灵枢宝位", Value: stoneVal, Tone: stoneTone},
+		{Label: "当前幻兽", Value: skinName},
+	}
+
+	badge := fmt.Sprintf("宝石 %d 阶", ep.StoneMaxLevel)
+	if sp != nil {
+		badge = fmt.Sprintf("宝石 %d 阶 · 灵玉 %d 阶", ep.StoneMaxLevel, totalStoneStep)
+	}
+	summary := fmt.Sprintf("经脉 %d/%d 激活（镶嵌 %d 颗） · 绝技 %d 阶 · 被动 %d 阶", activeMeridians, len(protocol.EudemonsMeridiansMeta), totalInlaidGems, beastStep, passiveStep)
+	if sp != nil {
+		summary += fmt.Sprintf(" · 灵枢灵玉 %d 颗（%d 阶）", totalStoneInlaid, totalStoneStep)
+	}
+
 	return web.CultivationModuleCard{
-		Key:     "eudemons",
-		Name:    "山海幻兽与宝石",
-		Group:   "team_shared",
-		Status:  "ok",
-		Badge:   "已开放",
-		Summary: strings.Join(summaryParts, " · "),
-		Metrics: metrics,
-		Items:   items,
+		Key:         "eudemons",
+		Name:        "山海幻兽",
+		Group:       "team_shared",
+		Status:      "ok",
+		Badge:       badge,
+		Summary:     summary,
+		Metrics:     metrics,
+		SubSections: subSections,
 	}
 }
 
