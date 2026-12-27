@@ -5358,7 +5358,7 @@ func (c *RoleDetailController) collectAwakeTeam(ctx context.Context, sess *clien
 }
 
 // collectPartnerSoulTeam 全队共享养成「附灵」（322/0 轮盘 + 322/4 符石 + 804/5 附灵卦阵）：
-// 展示一阶轮盘、二阶轮盘的附灵角色与符石（等级、效果、技能），以及附灵卦阵的附灵角色与符晶。
+// 一阶轮盘 5 格并排、二阶轮盘 3 格并排，每格展示 1 位附灵伙伴及其佩戴的全部符石（等级、效果、技能），以及附灵卦阵。
 func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess *client.RoleSession) web.CultivationModuleCard {
 	var tt *protocol.PartnerSoulTurntableResp
 	if resp, ok := c.callReadOnly(ctx, sess, protocol.BuildPartnerSoulTurntableInfoPacket(), protocol.ActionIDPartnerSoulTurntableInfo); ok {
@@ -5390,7 +5390,7 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 		}
 	}
 
-	formatRunePill := func(slotName, roleName string, r protocol.PartnerSoulRuneEntry) web.CultivationAttrPill {
+	formatRuneLines := func(idx int, total int, r protocol.PartnerSoulRuneEntry) (block string, hint string) {
 		rm := protocol.PartnerSoulRunesByID[r.FuShiID]
 		rName := rm.Name
 		if rName == "" {
@@ -5398,26 +5398,29 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 		}
 		lvVal := protocol.PartnerSoulRuneLevelVals[[2]int32{r.FuShiID, r.Level}]
 		eff := protocol.FormatPartnerSoulEffect(rm.AttributeID, lvVal.AttrValue, lvVal.WarValue)
-		skPart := "技能：无"
-		skHint := ""
+
+		skLabel := "无技能"
 		if r.SkillID > 0 {
 			if sk, ok := protocol.PartnerSoulRuneSkillsByID[r.SkillID]; ok && sk.Name != "" {
-				skPart = fmt.Sprintf("技能：%s（%s）", sk.Name, sk.Desc)
-				skHint = sk.Desc
+				skLabel = sk.Name
+				hint = fmt.Sprintf("%s Lv.%d · %s：%s", rName, r.Level, sk.Name, sk.Desc)
 			} else {
-				skPart = fmt.Sprintf("技能 #%d", r.SkillID)
+				skLabel = fmt.Sprintf("技能#%d", r.SkillID)
 			}
 		}
-		sub := skPart
+		prefix := ""
+		if total > 1 {
+			if idx == 0 {
+				prefix = "① "
+			} else {
+				prefix = "② "
+			}
+		}
+		line1 := fmt.Sprintf("%s%s Lv.%d · %s", prefix, rName, r.Level, skLabel)
 		if eff != "" {
-			sub = eff + " · " + skPart
+			return line1 + "\n" + eff, hint
 		}
-		title := fmt.Sprintf("%s · %s · %s Lv.%d", slotName, roleName, rName, r.Level)
-		return web.CultivationAttrPill{
-			Text:    title,
-			SubText: sub,
-			Hint:    skHint,
-		}
+		return line1, hint
 	}
 
 	slotByID := make(map[int32]protocol.PartnerSoulTurntableSlot)
@@ -5427,7 +5430,7 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 		}
 	}
 
-	buildWheelTier := func(tier int32, ids []int32) (pills []web.CultivationAttrPill, equippedRoles, unlockedSlots, equippedRunes int) {
+	buildWheelTier := func(ids []int32) (pills []web.CultivationAttrPill, equippedRoles, unlockedSlots, equippedRunes int) {
 		for _, tid := range ids {
 			meta := protocol.PartnerSoulTurnTablesByID[tid]
 			slotName := meta.Name
@@ -5438,12 +5441,13 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 			if !exists || s.IsUnlock == 0 {
 				pills = append(pills, web.CultivationAttrPill{
 					Text:    slotName + " · 未解锁",
-					SubText: "该轮盘格位暂未解锁",
+					SubText: "暂未解锁",
+					Color:   "muted",
 				})
 				continue
 			}
 			unlockedSlots++
-			roleName := "未附灵伙伴"
+			roleName := "空槽"
 			if s.RoleID > 0 {
 				equippedRoles++
 				if rn := c.roleTypeName(s.RoleID); rn != "" {
@@ -5460,27 +5464,33 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 			if r2, ok2 := runeByGrid[meta.GridID2]; ok2 {
 				slotRunes = append(slotRunes, r2)
 			}
+			var subLines []string
+			var hints []string
 			if len(slotRunes) > 0 {
 				equippedRunes += len(slotRunes)
-				for _, r := range slotRunes {
-					pills = append(pills, formatRunePill(slotName, roleName, r))
+				for idx, r := range slotRunes {
+					blk, ht := formatRuneLines(idx, len(slotRunes), r)
+					subLines = append(subLines, blk)
+					if ht != "" {
+						hints = append(hints, ht)
+					}
 				}
+			} else if s.RoleID > 0 {
+				subLines = append(subLines, "暂未装配符石（50% 战法属性）")
 			} else {
-				sub := "暂未装配符石"
-				if s.RoleID > 0 {
-					sub = "暂未装配符石（以 50% 属性释放战法）"
-				}
-				pills = append(pills, web.CultivationAttrPill{
-					Text:    fmt.Sprintf("%s · %s", slotName, roleName),
-					SubText: sub,
-				})
+				subLines = append(subLines, "暂未附灵伙伴")
 			}
+			pills = append(pills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%s · %s", slotName, roleName),
+				SubText: strings.Join(subLines, "\n"),
+				Hint:    strings.Join(hints, "；"),
+			})
 		}
 		return
 	}
 
-	tier1Pills, t1Roles, t1Unlocked, t1Runes := buildWheelTier(1, []int32{1, 2, 3, 4, 5})
-	tier2Pills, t2Roles, t2Unlocked, t2Runes := buildWheelTier(2, []int32{6, 7, 8})
+	tier1Pills, t1Roles, t1Unlocked, t1Runes := buildWheelTier([]int32{1, 2, 3, 4, 5})
+	tier2Pills, t2Roles, t2Unlocked, t2Runes := buildWheelTier([]int32{6, 7, 8})
 	totalRunes := t1Runes + t2Runes
 
 	// 附灵卦阵 (804/5)
@@ -5499,15 +5509,15 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 		sort.Slice(sortedArr, func(i, j int) bool { return sortedArr[i].ArrayID < sortedArr[j].ArrayID })
 
 		for _, s := range sortedArr {
-			gName := protocol.PartnerSoulArrayGridsByID[s.ArrayID]
-			if gName == "" {
-				gName = fmt.Sprintf("卦位#%d", s.ArrayID)
-			}
 			if s.IsUnlock == 0 {
 				continue
 			}
 			arrUnlocked++
-			roleName := "未附灵伙伴"
+			gName := protocol.PartnerSoulArrayGridsByID[s.ArrayID]
+			if gName == "" {
+				gName = fmt.Sprintf("卦位#%d", s.ArrayID)
+			}
+			roleName := "空槽"
 			if s.RoleID > 0 {
 				arrRoles++
 				if rn := c.roleTypeName(s.RoleID); rn != "" {
@@ -5517,6 +5527,8 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 				}
 			}
 			fjs := fjByGrid[s.ArrayID]
+			var subLines []string
+			var hints []string
 			if len(fjs) > 0 {
 				arrFuJingCount += len(fjs)
 				for _, fj := range fjs {
@@ -5527,38 +5539,36 @@ func (c *RoleDetailController) collectPartnerSoulTeam(ctx context.Context, sess 
 					}
 					lvVal := protocol.PartnerSoulFuJingLevelVals[[2]int32{fj.FuJingID, fj.Level}]
 					eff := protocol.FormatPartnerSoulEffect(fm.AttributeID, lvVal.AttrValue, lvVal.WarValue)
-					var skParts []string
-					var skDescs []string
+					var skNames []string
 					for _, sp := range [][2]int32{{fj.SkillID1, fj.SkillLevel1}, {fj.SkillID2, fj.SkillLevel2}} {
 						if sp[0] <= 0 {
 							continue
 						}
+						if sn := protocol.PartnerSoulArraySkillsByID[sp[0]]; sn != "" {
+							skNames = append(skNames, fmt.Sprintf("%s%d级", sn, sp[1]))
+						}
 						if sl, ok := protocol.PartnerSoulArraySkillLevels[[2]int32{sp[0], sp[1]}]; ok && sl.Describe != "" {
-							skParts = append(skParts, sl.Describe)
-							skDescs = append(skDescs, sl.Describe)
-						} else if sn := protocol.PartnerSoulArraySkillsByID[sp[0]]; sn != "" {
-							skParts = append(skParts, fmt.Sprintf("%s %d级", sn, sp[1]))
+							hints = append(hints, sl.Describe)
 						}
 					}
-					sub := eff
-					if len(skParts) > 0 {
-						if sub != "" {
-							sub += " · "
-						}
-						sub += strings.Join(skParts, " / ")
+					line1 := fmt.Sprintf("%s Lv.%d", fName, fj.Level)
+					if len(skNames) > 0 {
+						line1 += " · " + strings.Join(skNames, "/")
 					}
-					arrayPills = append(arrayPills, web.CultivationAttrPill{
-						Text:    fmt.Sprintf("%s · %s · %s Lv.%d", gName, roleName, fName, fj.Level),
-						SubText: sub,
-						Hint:    strings.Join(skDescs, "；"),
-					})
+					if eff != "" {
+						subLines = append(subLines, line1+"\n"+eff)
+					} else {
+						subLines = append(subLines, line1)
+					}
 				}
 			} else {
-				arrayPills = append(arrayPills, web.CultivationAttrPill{
-					Text:    fmt.Sprintf("%s · %s", gName, roleName),
-					SubText: "暂未装配符晶",
-				})
+				subLines = append(subLines, "暂未装配符晶")
 			}
+			arrayPills = append(arrayPills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%s · %s", gName, roleName),
+				SubText: strings.Join(subLines, "\n"),
+				Hint:    strings.Join(hints, "；"),
+			})
 		}
 	}
 

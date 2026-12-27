@@ -662,7 +662,8 @@ watch(
                   <div
                     v-for="(pill, pIdx) in sec.pills"
                     :key="`${m.key}-sec-${sIdx}-p-${pIdx}`"
-                    class="flex items-center justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
+                    class="flex justify-between gap-1.5 font-mono-num text-[11.5px] font-medium px-2.5 py-1.5 rounded-md border min-w-0"
+                    :class="pill.sub_text ? 'items-start' : 'items-center'"
                     :style="attrPillStyle(pill.color)"
                     :title="pill.hint || (pill.color && pill.color !== 'muted' && pill.color_label ? `${pill.color_label}色${pill.is_max ? ' · 满' : ''}` : undefined)"
                   >
@@ -676,7 +677,7 @@ watch(
                         <span class="leading-snug break-words">{{ pill.text }}</span>
                         <span
                           v-if="pill.sub_text"
-                          class="text-[11px] font-normal leading-snug break-words"
+                          class="text-[11px] font-normal leading-snug break-words whitespace-pre-line mt-0.5"
                           style="color: var(--text-muted)"
                         >
                           {{ pill.sub_text }}
