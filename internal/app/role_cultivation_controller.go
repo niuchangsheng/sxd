@@ -2423,6 +2423,7 @@ func (c *RoleDetailController) collectPartnerAscend(ctx context.Context, sess *c
 
 	// 5. 法相信息
 	fxVal := "暂未开放"
+	var fxItems []web.CultivationItem
 	fxTone := "muted"
 	if fxEntry != nil {
 		meta, hasMeta := protocol.PartnerFaXiangRolesByInitID[fxEntry.InitRoleID]
@@ -2459,67 +2460,75 @@ func (c *RoleDetailController) collectPartnerAscend(ctx context.Context, sess *c
 			fxVal = statusLabel
 		}
 
-		// 法相佛/魔双磁贴（横向 2 格对齐）
+		// 佛相 / 魔相并排双卡：每张卡内置对应已解锁的成佛/成魔加成与佛灯/魔气属性
 		foTitle := "佛相 · 未成佛"
+		foTone := "muted"
 		if fxEntry.IsBecomeFo > 0 {
 			foTitle = "佛相 · 已成佛"
+			foTone = "ok"
 			if fxEntry.CurStatus == protocol.PartnerFaXiangStatusFo {
 				foTitle += "（当前启用）"
 			}
+		} else if fxEntry.FoLightNum > 0 {
+			foTone = "warn"
 		}
-		foSub := fmt.Sprintf("佛灯 %d/%d", fxEntry.FoLightNum, maxFo)
+		var foAttrs []string
 		if hasMeta && fxEntry.IsBecomeFo > 0 {
 			if fs := protocol.FormatFaXiangFormAttr(meta.FoAttrID, meta.FoAttrValue); fs != "" {
-				foSub += " · 成佛 " + fs
+				foAttrs = append(foAttrs, "成佛 · "+fs)
 			}
+		}
+		for _, st := range foSteps {
+			if fxEntry.FoLightNum >= st.Seq {
+				foAttrs = append(foAttrs, protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue))
+			}
+		}
+		foItem := web.CultivationItem{
+			Title:          foTitle,
+			Badge:          fmt.Sprintf("佛灯 %d/%d", fxEntry.FoLightNum, maxFo),
+			BaseAttrsLabel: "已解锁属性",
+			BaseAttrs:      foAttrs,
+			Tone:           foTone,
+		}
+		if len(foAttrs) == 0 {
+			foItem.BaseAttrsLabel = ""
+			foItem.Detail = "暂未解锁佛灯属性"
 		}
 
 		moTitle := "魔相 · 未成魔"
+		moTone := "muted"
 		if fxEntry.IsBecomeMo > 0 {
 			moTitle = "魔相 · 已成魔"
+			moTone = "accent"
 			if fxEntry.CurStatus == protocol.PartnerFaXiangStatusMo {
 				moTitle += "（当前启用）"
 			}
+		} else if fxEntry.MoGasNum > 0 {
+			moTone = "warn"
 		}
-		moSub := fmt.Sprintf("魔气 %d/%d", fxEntry.MoGasNum, maxMo)
+		var moAttrs []string
 		if hasMeta && fxEntry.IsBecomeMo > 0 {
 			if ms := protocol.FormatFaXiangFormAttr(meta.MoAttrID, meta.MoAttrValue); ms != "" {
-				moSub += " · 成魔 " + ms
-			}
-		}
-
-		subSections = append(subSections, web.CultivationSubSection{
-			Title:  "法相进度",
-			Layout: "tiles",
-			Pills: []web.CultivationAttrPill{
-				{Text: foTitle, SubText: foSub},
-				{Text: moTitle, SubText: moSub},
-			},
-		})
-
-		// 已点亮的佛灯/魔气具体属性（10 项严格对齐 2×5 网格）
-		var fxAttrPills []web.CultivationAttrPill
-		for _, st := range foSteps {
-			if fxEntry.FoLightNum >= st.Seq {
-				fxAttrPills = append(fxAttrPills, web.CultivationAttrPill{
-					Text: "佛灯·" + protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue),
-				})
+				moAttrs = append(moAttrs, "成魔 · "+ms)
 			}
 		}
 		for _, st := range moSteps {
 			if fxEntry.MoGasNum >= st.Seq {
-				fxAttrPills = append(fxAttrPills, web.CultivationAttrPill{
-					Text: "魔气·" + protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue),
-				})
+				moAttrs = append(moAttrs, protocol.FormatFaXiangStepAttr(st.AttrID, st.AttrValue))
 			}
 		}
-		if len(fxAttrPills) > 0 {
-			subSections = append(subSections, web.CultivationSubSection{
-				Title: "法相已解锁属性",
-				Badge: fmt.Sprintf("%d 项", len(fxAttrPills)),
-				Pills: fxAttrPills,
-			})
+		moItem := web.CultivationItem{
+			Title:          moTitle,
+			Badge:          fmt.Sprintf("魔气 %d/%d", fxEntry.MoGasNum, maxMo),
+			BaseAttrsLabel: "已解锁属性",
+			BaseAttrs:      moAttrs,
+			Tone:           moTone,
 		}
+		if len(moAttrs) == 0 {
+			moItem.BaseAttrsLabel = ""
+			moItem.Detail = "暂未解锁魔气属性"
+		}
+		fxItems = []web.CultivationItem{foItem, moItem}
 	} else if isTypeFo {
 		fxVal = "佛相 (已成佛)"
 		fxTone = "ok"
@@ -2561,6 +2570,7 @@ func (c *RoleDetailController) collectPartnerAscend(ctx context.Context, sess *c
 		Badge:       badge,
 		Metrics:     metrics,
 		SubSections: subSections,
+		Items:       fxItems,
 	}
 }
 
