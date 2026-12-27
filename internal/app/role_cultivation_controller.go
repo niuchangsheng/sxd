@@ -5133,18 +5133,38 @@ func (c *RoleDetailController) collectAwakeTeam(ctx context.Context, sess *clien
 		})
 	}
 
-	// 二次觉醒：已装配二次觉醒书 + 额外效果（注意：Mod_Awake_Base.YES=0 表示已激活/已启用，NO=1 表示未激活/未启用）
-	secondPills := make([]web.CultivationAttrPill, 0, len(secondBooks)+len(info.ExtraEffects))
+	// 二次觉醒：固定展示 3 个二次觉醒书槽位（206/207/208，空槽显示未装备）+ 3 条额外效果（共 6 项，整齐 2×3 网格）
+	secondByGrid := make(map[int16]protocol.AwakeEquippedBook, len(secondBooks))
 	for _, b := range secondBooks {
-		nm, _, lv := resolveBook(b)
-		sub := roundLabel(b.GridID, 206)
-		if lv > 0 {
-			sub += fmt.Sprintf(" · Lv.%d", lv)
+		secondByGrid[b.GridID] = b
+	}
+	secondPills := make([]web.CultivationAttrPill, 0, 3+len(info.ExtraEffects))
+	for slotIdx := 0; slotIdx < 3; slotIdx++ {
+		gid := int16(206 + slotIdx)
+		roundStr := fmt.Sprintf("第%d回合", 6+slotIdx)
+		if b, okB := secondByGrid[gid]; okB {
+			nm, _, lv := resolveBook(b)
+			sub := roundStr
+			if lv > 0 {
+				sub += fmt.Sprintf(" · Lv.%d", lv)
+			}
+			secondPills = append(secondPills, web.CultivationAttrPill{
+				Text:    nm,
+				SubText: sub,
+			})
+		} else if slotIdx < secondaryOpen {
+			secondPills = append(secondPills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("二次觉醒槽 %d · 未装备", slotIdx+1),
+				SubText: roundStr + " · 可装备顶级或终极觉醒书",
+				Color:   "muted",
+			})
+		} else {
+			secondPills = append(secondPills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("二次觉醒槽 %d · 未解锁", slotIdx+1),
+				SubText: roundStr + " · 暂未解锁",
+				Color:   "muted",
+			})
 		}
-		secondPills = append(secondPills, web.CultivationAttrPill{
-			Text:    nm,
-			SubText: sub,
-		})
 	}
 	var usedEffectName string
 	var effectPills []web.CultivationAttrPill
