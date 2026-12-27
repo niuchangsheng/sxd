@@ -22,9 +22,9 @@ import "fmt"
 const (
 	ActionIDMagicWeaponInfo      uint32 = 0x01110000 // 273/0
 	ActionIDMagicWeaponResonance uint32 = 0x0111001A // 273/26
-	ActionIDPlayerMountList uint32 = 0x00540001 // 84/1
-	ActionIDResearchAddList uint32 = 0x00070004 // 7/4
-	ActionIDSoulAbyssPanel  uint32 = 0x02670000 // 615/0
+	ActionIDPlayerMountList      uint32 = 0x00540001 // 84/1
+	ActionIDResearchAddList      uint32 = 0x00070004 // 7/4
+	ActionIDSoulAbyssPanel       uint32 = 0x02670000 // 615/0
 )
 
 // ---- 1. 法宝 / 灵宝 (273/0) ----
@@ -91,14 +91,14 @@ func ParseMagicWeaponResonanceResponse(payload []byte) (*MagicWeaponResonanceInf
 }
 
 type MagicWeaponPanel struct {
-	RoleWeapons      []MagicWeaponEquipSummary
-	BigNum           int32
-	SmallNum         int32
-	CurFloor         int32
-	PackWeaponCount  int
-	UnlockNum        int32
-	PartnerMinLevel  int32
-	GuanMoFuNum      int32
+	RoleWeapons     []MagicWeaponEquipSummary
+	BigNum          int32
+	SmallNum        int32
+	CurFloor        int32
+	PackWeaponCount int
+	UnlockNum       int32
+	PartnerMinLevel int32
+	GuanMoFuNum     int32
 }
 
 func BuildMagicWeaponInfoPacket() *Packet {
@@ -444,27 +444,43 @@ func FiveElementName(propID int) string {
 	}
 }
 
-
 // ---- 5. 功法主面板 (657/1) ----
 
 type GongfaEntry struct {
-	ID    int32
-	Level int32
-	Grade int32
+	ID         int32
+	Level      int32
+	Grade      int32
+	Score      int32
+	CanJuanNum int32
+	ShowFlag   uint8
+	HaveFlag   uint8 // 1 = 已获得
+	TargetFlag uint8
 }
 
 type GongfaMainPanel struct {
-	IsOpen  uint8
-	Score   int32
-	Entries []GongfaEntry
+	IsOpen      uint8 // result (0 = SUCCESS)
+	TitleID     int32 // 阶段 ID -> GongFaTitleName (如 18 -> 逍遥修士·八阶)
+	Score       int32 // 功法总评分 (total_score)
+	PointNum    int32
+	StoneNum    int32
+	PlayerLevel int32
+	SkyStage    int32
+	LikeNum     int32
+	Entries     []GongfaEntry
 }
 
 func BuildGongfaMainPanelPacket() *Packet {
 	return NewPacketWithAutoPrevAct(ActionIDGongfaMainPanel, nil)
 }
 
-// ParseGongfaMainPanelResponse 解析 657/1:
-// [UByte, Int*7, [[Int*8, Byte*3]], [Int]]
+// ParseGongfaMainPanelResponse 解析 657/1 (GongFaData.main_panel):
+// [UByte result, Int title_id, Int total_score, Int point_num, Int stone_num,
+//
+//	Int player_level, Int sky_stage, Int like_num,
+//	[[Int gongfa_id, Int level, Int grade, Int score, Int canjuan_num,
+//	  Int effect_val, Int effect_num, Int effect_limit,
+//	  Byte show_flag, Byte have_flag, Byte target_flag]],
+//	[Int milestone_id]]
 func ParseGongfaMainPanelResponse(payload []byte) (*GongfaMainPanel, error) {
 	r := NewReader(DecompressPayloadIfNeeded(payload))
 	p := &GongfaMainPanel{}
@@ -476,22 +492,46 @@ func ParseGongfaMainPanelResponse(payload []byte) (*GongfaMainPanel, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Score = hdr[0]
+	p.TitleID = hdr[0]
+	p.Score = hdr[1]
+	p.PointNum = hdr[2]
+	p.StoneNum = hdr[3]
+	p.PlayerLevel = hdr[4]
+	p.SkyStage = hdr[5]
+	p.LikeNum = hdr[6]
+
 	cnt, err := r.ReadUint16()
 	if err != nil {
 		return nil, err
 	}
+	p.Entries = make([]GongfaEntry, 0, int(cnt))
 	for i := 0; i < int(cnt); i++ {
 		vals, err := readInt32s(r, 8)
 		if err != nil {
 			return nil, err
 		}
-		for j := 0; j < 3; j++ {
-			if _, err = r.ReadUint8(); err != nil {
-				return nil, err
-			}
+		showFlag, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
 		}
-		p.Entries = append(p.Entries, GongfaEntry{ID: vals[0], Level: vals[1], Grade: vals[2]})
+		haveFlag, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		targetFlag, err := r.ReadUint8()
+		if err != nil {
+			return nil, err
+		}
+		p.Entries = append(p.Entries, GongfaEntry{
+			ID:         vals[0],
+			Level:      vals[1],
+			Grade:      vals[2],
+			Score:      vals[3],
+			CanJuanNum: vals[4],
+			ShowFlag:   showFlag,
+			HaveFlag:   haveFlag,
+			TargetFlag: targetFlag,
+		})
 	}
 	return p, nil
 }

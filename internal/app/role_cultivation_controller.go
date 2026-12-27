@@ -3424,40 +3424,70 @@ func (c *RoleDetailController) collectGongfa(ctx context.Context, sess *client.R
 	if err != nil {
 		return notOpenCard("gongfa", "功法", "team_shared", "功法数据解析失败")
 	}
-	var items []web.CultivationItem
-	var totalLv int32
-	activeCnt := 0
+
+	stageName := protocol.GongFaTitleName(p.TitleID)
+
+	// 按官方 GongFaData.main_panel 规则统计 4 个品阶的已获得数与总个数
+	ownedByQ := make(map[uint8]int, 4)
+	totalByQ := make(map[uint8]int, 4)
+	totalOwned := 0
+	totalMax := 0
 	for _, g := range p.Entries {
-		if g.Level <= 0 && g.Grade <= 0 {
+		q, known := protocol.LookupGongFaQuality(g.ID)
+		if !known {
 			continue
 		}
-		activeCnt++
-		totalLv += g.Level
-		if len(items) < 12 {
-			gName := protocol.GongFaNames[g.ID]
-			if gName == "" {
-				gName = fmt.Sprintf("功法 #%d", g.ID)
-			}
-			items = append(items, web.CultivationItem{
-				Title: gName,
-				Badge: fmt.Sprintf("%d 阶 Lv.%d", g.Grade, g.Level),
-				Tone:  "ok",
-			})
+		totalByQ[q]++
+		totalMax++
+		if g.HaveFlag == 1 {
+			ownedByQ[q]++
+			totalOwned++
 		}
 	}
+
+	qualities := []uint8{
+		protocol.GongFaQualityGreatDao,
+		protocol.GongFaQualityOrthodox,
+		protocol.GongFaQualitySide,
+		protocol.GongFaQualityNormal,
+	}
+	pills := make([]web.CultivationAttrPill, 0, len(qualities))
+	var sumParts []string
+	for _, q := range qualities {
+		qName := protocol.GongFaQualityName(q)
+		own := ownedByQ[q]
+		tot := totalByQ[q]
+		pct := 0
+		if tot > 0 {
+			pct = own * 100 / tot
+		}
+		pills = append(pills, web.CultivationAttrPill{
+			Text:    fmt.Sprintf("%s功法", qName),
+			SubText: fmt.Sprintf("%d / %d（%d%%）", own, tot, pct),
+		})
+		sumParts = append(sumParts, fmt.Sprintf("%s %d/%d", qName, own, tot))
+	}
+
 	return web.CultivationModuleCard{
 		Key:     "gongfa",
 		Name:    "功法",
 		Group:   "team_shared",
 		Status:  "ok",
-		Badge:   fmt.Sprintf("已修 %d 本", activeCnt),
-		Summary: fmt.Sprintf("已修炼 %d 本功法（总等级 %d，评分 %d）", activeCnt, totalLv, p.Score),
+		Badge:   stageName,
+		Summary: fmt.Sprintf("%s · 功法评分 %d · %s", stageName, p.Score, strings.Join(sumParts, " · ")),
 		Metrics: []web.CultivationMetric{
-			{Label: "已修炼功法", Value: fmt.Sprintf("%d 本", activeCnt), Tone: "ok"},
-			{Label: "功法总等级", Value: fmt.Sprintf("Lv.%d", totalLv), Tone: "accent"},
-			{Label: "功法评分", Value: fmt.Sprintf("%d", p.Score)},
+			{Label: "功法阶段", Value: stageName, Tone: "accent"},
+			{Label: "功法评分", Value: fmt.Sprintf("%d", p.Score), Tone: "ok"},
+			{Label: "已收集总数", Value: fmt.Sprintf("%d / %d", totalOwned, totalMax), Tone: "warn"},
 		},
-		Items: items,
+		SubSections: []web.CultivationSubSection{
+			{
+				Title:   "各品阶功法收集",
+				Badge:   fmt.Sprintf("%d / %d 本", totalOwned, totalMax),
+				Summary: "大道 / 正宗 / 旁门 / 普通（已获得 / 总数）",
+				Pills:   pills,
+			},
+		},
 	}
 }
 
