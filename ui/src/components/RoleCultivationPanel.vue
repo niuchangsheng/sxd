@@ -256,7 +256,7 @@ function itemGridClass(m: CultivationModuleCard): string {
   if (m.key === 'role_magic_weapon') {
     return 'grid-cols-1 md:grid-cols-2 xl:grid-cols-4'
   }
-  if (m.key === 'five_elements_plate') {
+  if (m.key === 'five_elements_plate' || m.key === 'juyuan_assign') {
     return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
   }
   if (n === 3) {
@@ -266,7 +266,7 @@ function itemGridClass(m: CultivationModuleCard): string {
 }
 
 function itemBaseAttrGridClass(attrs?: string[], moduleKey?: string): string {
-  if (moduleKey === 'bloodline' || moduleKey === 'five_elements_plate') return 'grid-cols-1'
+  if (moduleKey === 'bloodline' || moduleKey === 'five_elements_plate' || moduleKey === 'juyuan_assign') return 'grid-cols-1'
   const list = attrs || []
   const n = list.length
   if (n <= 1) return 'grid-cols-1'
