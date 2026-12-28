@@ -188,6 +188,7 @@ export interface ShopItemInfo {
     | 'shanhai_stone'
     | 'arena_exploit'
     | 'union_contribute'
+    | 'qizhong_canxiang'
     | 'ingot'
     | 'free'
     | string

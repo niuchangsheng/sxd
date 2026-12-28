@@ -53,6 +53,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "shuiling_invitation", Name: "水灵邀约赠礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "水灵邀约 (Mod 676) 按配置顺序赠送指定非元宝道具提升水灵好感度（支持多道具顺延与保留线控制，达目标好感自动停手，永不消耗元宝）", DefaultOn: true},
 		{ID: "festival_messenger", Name: "节日商店领礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "节日使者/节日商店 (Mod 266) 节日期间自动免费领取节日神秘大礼包与已达标惊喜礼包（永不购买元宝折扣商品）", DefaultOn: true},
 		{ID: "new_year_coming_cracker", Name: "辞旧迎新·点燃爆竹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "辞旧迎新 (Mod 726) 活动期间按每日活跃度领取燃红火把、自动点燃爆竹并领取积分奖励（优先补全已揭晓多格奖励，永不消耗元宝）", DefaultOn: true},
+		{ID: "tomb_artifacts", Name: "诸法器冢", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "诸法器冢 (Mod 801) 每日免费寻器或招灵（仅消耗每日免费次数，可配置寻器/招灵卡池，绝不消耗寻缘诀或元宝）", DefaultOn: true},
 		{ID: "anniversary_sign_in", Name: "周年签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周年签到/新年签到 (Mod 603) 支持抽屉可视化选定 4 档自选奖励与累签碎片并开启，开启后每日自动免费签到并领取累签奖励（永不元宝补签）", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
@@ -173,6 +174,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "bailian", Name: "百炼乾坤一/二", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "百炼乾坤一 (272) 与二 (320)：可扫荡时一键扫荡，不可扫荡或未满百层时逐层挑战推进 (不消耗元宝)", DefaultOn: true},
 		{ID: "era_creation", Name: "纪元造化秘境", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "先探索再挑战事件并领取战斗奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "endless_expedition", Name: "无尽洞天", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前层挑战，层数推进后继续；不买通行证/奖励", DefaultOn: true},
+		{ID: "zhufa_expedition", Name: "诸法洞天挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "诸法洞天/远征洞天 (Mod 797 Actions 1-14) 支持优先斩杀或正常挑战闯关，并自动领取关卡宝箱与进度首通奖励（0 元宝）", DefaultOn: true},
 		{ID: "era_lunhui_album", Name: "轮回图录奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "纪元秘藏轮回图录 5 个页签的未领取任务奖励", DefaultOn: true},
 		{ID: "st_union_ritual", Name: "仙盟上香与魔神挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "跨服仙盟上香(铜钱档) + 魔神挑战(不买券)", DefaultOn: true},
 		{ID: "land_contract", Name: "灵契之地挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每日 5 次挑战，不购买次数", DefaultOn: true},
@@ -223,6 +225,8 @@ type RegistryFactory struct {
 	anniversarySignInCfg daily.AnniversarySignInConfig
 	threeWorldCfg        config.ThreeWorldConfig
 	weekendPracticeCfg   config.WeekendPracticeConfig
+	tombArtifactsCfg     daily.TombArtifactsConfig
+	zhufaExpeditionCfg   social.ZhufaExpeditionConfig
 	coinOnly             bool
 }
 
@@ -356,6 +360,16 @@ func (f *RegistryFactory) SetThreeWorldConfig(cfg config.ThreeWorldConfig) {
 // SetWeekendPracticeConfig 设置周末修炼自选伙伴配置。
 func (f *RegistryFactory) SetWeekendPracticeConfig(cfg config.WeekendPracticeConfig) {
 	f.weekendPracticeCfg = cfg
+}
+
+// SetTombArtifactsConfig 设置诸法器冢每日免费寻器/招灵策略配置 (Mod 801)。
+func (f *RegistryFactory) SetTombArtifactsConfig(cfg daily.TombArtifactsConfig) {
+	f.tombArtifactsCfg = cfg
+}
+
+// SetZhufaExpeditionConfig 设置诸法洞天挑战策略配置 (Mod 797)。
+func (f *RegistryFactory) SetZhufaExpeditionConfig(cfg social.ZhufaExpeditionConfig) {
+	f.zhufaExpeditionCfg = cfg
 }
 
 // SetShopConfig 设置通用商店自动购买配置。
@@ -510,6 +524,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewFestivalMessengerRoutine()
 	case "new_year_coming_cracker":
 		return daily.NewNewYearComingCrackerRoutine()
+	case "tomb_artifacts":
+		return daily.NewTombArtifactsRoutine(f.tombArtifactsCfg)
 	case "anniversary_sign_in":
 		cfg := f.anniversarySignInCfg
 		if cfg.DictRepo == nil {
@@ -708,6 +724,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return minigame.NewBaiLianRoutine()
 	case "endless_expedition":
 		return social.NewEndlessExpeditionRoutine()
+	case "zhufa_expedition":
+		return social.NewZhufaExpeditionRoutine(f.zhufaExpeditionCfg)
 	case "era_lunhui_album":
 		return social.NewEraLunHuiAlbumRoutine()
 	case "st_union_ritual":

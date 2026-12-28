@@ -1197,3 +1197,123 @@ func runLinlangPavilionShop(
 	}
 	return nil
 }
+
+
+// ---------------------------------------------------------------------------
+// 8. 器冢商店（Mod 801/13-14, 主服协议, 货币=器冢残香, 0 元宝）
+// ---------------------------------------------------------------------------
+func runTombArtifactsShop(
+	ctx context.Context,
+	s *client.RoleSession,
+	call shopCallFn,
+	items []int32,
+	allowQizhongCanxiang bool,
+	st *daoyuanShopRunState,
+) error {
+	var targets []protocol.TombArtifactsShopGood
+	for _, id := range items {
+		if g, ok := protocol.GetTombArtifactsShopGoodByItemID(id); ok {
+			targets = append(targets, g)
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	if !allowQizhongCanxiang {
+		for _, g := range targets {
+			st.skippedByCurrency++
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "skipped",
+				fmt.Sprintf("未开启器冢残香开关跳过（需 %d 器冢残香）", g.NeedRes))
+		}
+		return nil
+	}
+
+	resp := call(s, protocol.BuildTombArtifactsShopInfoPacket(), protocol.ActionIDTombArtifactsShopInfo)
+	if resp == nil {
+		slog.Info("器冢商店信息无回包", "role_id", s.RoleID())
+		return nil
+	}
+	info, err := protocol.ParseTombArtifactsShopInfo(resp.Payload)
+	if err != nil {
+		slog.Warn("解析器冢商店信息失败", "role_id", s.RoleID(), "err", err)
+		return nil
+	}
+	if info.Result != protocol.TombArtifactsResultSuccess {
+		slog.Info("器冢商店暂未开放", "role_id", s.RoleID(), "result", info.Result)
+		return nil
+	}
+	st.anyTabResponded = true
+	canXiang := info.CanXiangNum
+	slog.Info("器冢商店列表", "role_id", s.RoleID(), "can_xiang", canXiang, "slots", len(info.Slots))
+
+	for _, g := range targets {
+		left, ok := info.LeftByShopID[g.ShopID]
+		if !ok {
+			left = g.BuyLimit
+		}
+		if left <= 0 {
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "done", fmt.Sprintf("本周期限购已买空（上限 %d）", g.BuyLimit))
+			continue
+		}
+		if g.NeedRes <= 0 {
+			continue
+		}
+		affordable := canXiang / g.NeedRes
+		if affordable <= 0 {
+			st.pendingNoQizhongCanxiang = true
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "blocked",
+				fmt.Sprintf("器冢残香不足（余 %d，需 %d/份，可购 %d）", canXiang, g.NeedRes, left))
+			continue
+		}
+		wantBuy := left
+		if affordable < wantBuy {
+			wantBuy = affordable
+		}
+
+		bResp := call(s, protocol.BuildTombArtifactsBuyShopItemPacket(g.ShopID, wantBuy), protocol.ActionIDTombArtifactsBuyShopItem)
+		if bResp == nil {
+			continue
+		}
+		code, pErr := protocol.ParseTombArtifactsBuyShopItemResult(bResp.Payload)
+		if pErr != nil {
+			continue
+		}
+		switch code {
+		case protocol.TombArtifactsResultSuccess:
+			st.totalBought += int(wantBuy)
+			canXiang -= wantBuy * g.NeedRes
+			if canXiang < 0 {
+				canXiang = 0
+			}
+			slog.Info("器冢商店兑换成功",
+				"role_id", s.RoleID(), "shop_id", g.ShopID, "item_id", g.ItemID,
+				"name", g.ItemName, "buy_times", wantBuy, "cost", wantBuy*g.NeedRes, "left_can_xiang", canXiang)
+			if wantBuy < left {
+				st.pendingNoQizhongCanxiang = true
+				st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "blocked",
+					fmt.Sprintf("本次购入 %d 份（余 %d 份器冢残香不足）", wantBuy, left-wantBuy))
+			} else {
+				st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "done",
+					fmt.Sprintf("本次购入 %d 份（共 %d 个，耗 %d 器冢残香）", wantBuy, wantBuy*g.ItemNum, wantBuy*g.NeedRes))
+			}
+		case protocol.TombArtifactsResultItemPackFull:
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "blocked", "背包已满")
+			scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+				StatusHint: scheduler.StatusWaitingResource,
+				Summary:    fmt.Sprintf("背包已满，器冢商店购买暂停（本次已购 %d 份）", st.totalBought),
+				Items:      st.progressItems,
+			})
+			return scheduler.ErrBagFull
+		case protocol.TombArtifactsResultNotEnoughResource:
+			st.pendingNoQizhongCanxiang = true
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "blocked", "器冢残香不足")
+		case protocol.TombArtifactsResultCountLimit, protocol.TombArtifactsResultTimesLimit, protocol.TombArtifactsResultLimitTimes:
+			st.addItemProgress("器冢商店", g.ItemID, g.ItemName, "done", "限购次数已满")
+		default:
+			slog.Info("器冢商店兑换未成功",
+				"role_id", s.RoleID(), "shop_id", g.ShopID, "item_id", g.ItemID,
+				"code", code, "desc", protocol.TombArtifactsResultDesc(code))
+		}
+	}
+	return nil
+}

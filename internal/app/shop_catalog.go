@@ -223,6 +223,26 @@ func (c *ShopCatalog) SearchShopItems(query string) ([]web.ShopItemInfo, error) 
 		})
 	}
 
+	// 8B. 器冢商店（Mod 801/13-14，20 项，器冢残香，0 元宝）
+	for _, g := range protocol.TombArtifactsShopCatalog {
+		tab := "器冢商店·周限购"
+		if g.LimitType == protocol.TombArtifactsShopLimitMonthly {
+			tab = "器冢商店·月限购"
+		}
+		appendIfMatch(web.ShopItemInfo{
+			ID:         120000 + g.ShopID,
+			ItemID:     g.ItemID,
+			Name:       g.ItemName,
+			Tab:        tab,
+			ItemCount:  g.ItemNum,
+			ItemNum:    g.BuyLimit,
+			IsMaxLimit: true,
+			Price:      g.NeedRes,
+			PriceUnit:  "器冢残香",
+			Currency:   "qizhong_canxiang",
+		})
+	}
+
 	// 9. 仙界竞技场荣誉商店（Mod 214/5-6，13 项，仙界荣誉）
 	for _, g := range protocol.StArenaExploitShopCatalog {
 		appendIfMatch(web.ShopItemInfo{
@@ -373,6 +393,8 @@ func currencyAliases(cur string) string {
 		return "dragon_coin 龙域币 无尽龙域 祝福 幸运日"
 	case "shanhai_stone":
 		return "shanhai_stone 山海石 山海商店"
+	case "qizhong_canxiang":
+		return "qizhong_canxiang 器冢残香 器冢商店 诸法器冢 法器 器灵"
 	case "arena_exploit":
 		return "arena_exploit 仙界荣誉 荣誉 战功 仙界竞技场"
 	case "union_contribute":

@@ -9,6 +9,8 @@ export const INLINE_CONFIG_ROUTINE_IDS = new Set<string>([
   'anniversary_sign_in',
   'three_world',
   'phantom_gem_lottery',
+  'tomb_artifacts',
+  'zhufa_expedition',
   'spirit_pool',
   'treasure_house',
   'master_practice',
@@ -1010,5 +1012,132 @@ export function applyWeekendPracticeConfig(
   const cleaned = asStringList(cfg.partnerNames) ?? []
   doc.setIn([...basePath, 'partner_names'], cleaned)
   doc.setIn([...basePath, 'auto_fallback'], Boolean(cfg.autoFallback))
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+
+// 7. 诸法器冢每日免费寻器/招灵 (scheduler.tomb_artifacts)
+export type TombArtifactsDrawType = 'xun_qi' | 'zhao_ling'
+
+export interface TombArtifactsYamlConfig {
+  drawType: TombArtifactsDrawType
+  inherited: boolean
+}
+
+function normalizeTombDrawType(v: unknown): TombArtifactsDrawType | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (!s) return null
+  if (s === 'zhao_ling' || s === 'zhaoling' || s === '2' || s === '招灵' || s === '召灵' || s === '器灵') {
+    return 'zhao_ling'
+  }
+  if (s === 'xun_qi' || s === 'xunqi' || s === '1' || s === '寻器' || s === '法器') {
+    return 'xun_qi'
+  }
+  return null
+}
+
+export function extractTombArtifactsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): TombArtifactsYamlConfig {
+  const fallback: TombArtifactsYamlConfig = { drawType: 'xun_qi', inherited: Boolean(scopeServerId) }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.tomb_artifacts)
+    const baseDraw = normalizeTombDrawType(g.draw_type) ?? 'xun_qi'
+    if (!scopeServerId) return { drawType: baseDraw, inherited: false }
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovTa = asObj(ov.tomb_artifacts)
+    const ovDraw = normalizeTombDrawType(ovTa.draw_type)
+    return {
+      drawType: ovDraw ?? baseDraw,
+      inherited: ovDraw === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyTombArtifactsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<TombArtifactsYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'tomb_artifacts']
+    : ['scheduler', 'tomb_artifacts']
+  doc.setIn([...basePath, 'draw_type'], normalizeTombDrawType(cfg.drawType) ?? 'xun_qi')
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+// 8. 诸法洞天挑战 (scheduler.zhufa_expedition)
+export type ZhufaExpeditionMode = 'auto' | 'quick_only' | 'challenge_only'
+
+export interface ZhufaExpeditionYamlConfig {
+  mode: ZhufaExpeditionMode
+  claimChest: boolean
+  inherited: boolean
+}
+
+function normalizeZhufaMode(v: unknown): ZhufaExpeditionMode | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (!s) return null
+  if (s === 'quick_only' || s === 'quick' || s === '斩杀' || s === '仅斩杀') return 'quick_only'
+  if (s === 'challenge_only' || s === 'challenge' || s === '正常挑战' || s === '仅挑战') return 'challenge_only'
+  if (s === 'auto' || s === '自动') return 'auto'
+  return null
+}
+
+export function extractZhufaExpeditionConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): ZhufaExpeditionYamlConfig {
+  const fallback: ZhufaExpeditionYamlConfig = {
+    mode: 'auto',
+    claimChest: true,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.zhufa_expedition)
+    const baseMode = normalizeZhufaMode(g.mode) ?? 'auto'
+    const baseChest = typeof g.claim_chest === 'boolean' ? g.claim_chest : true
+    if (!scopeServerId) return { mode: baseMode, claimChest: baseChest, inherited: false }
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovZ = asObj(ov.zhufa_expedition)
+    const ovMode = normalizeZhufaMode(ovZ.mode)
+    const hasOvChest = typeof ovZ.claim_chest === 'boolean'
+    return {
+      mode: ovMode ?? baseMode,
+      claimChest: hasOvChest ? (ovZ.claim_chest as boolean) : baseChest,
+      inherited: ovMode === null && !hasOvChest,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyZhufaExpeditionConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<ZhufaExpeditionYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'zhufa_expedition']
+    : ['scheduler', 'zhufa_expedition']
+  doc.setIn([...basePath, 'mode'], normalizeZhufaMode(cfg.mode) ?? 'auto')
+  doc.setIn([...basePath, 'claim_chest'], Boolean(cfg.claimChest))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

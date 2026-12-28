@@ -19,9 +19,16 @@ func TestShopCatalogIncludesAllTwelveShops(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SearchShopItems empty failed: %v", err)
 	}
-	// 13 限购 + 9 仙盟功勋 + 9 群盟会 + 19 云游 + 9 界渊 + 28 无尽龙域 + 14 山海 + 13 荣誉 + 60 仙盟商店 + 62 琳琅阁 = 236
-	if len(all) != 236 {
-		t.Fatalf("expected 236 static non-db shop items when repo=nil, got %d", len(all))
+	// 13 限购 + 9 仙盟功勋 + 9 群盟会 + 19 云游 + 9 界渊 + 28 无尽龙域 + 14 山海 + 20 器冢商店 + 13 荣誉 + 60 仙盟商店 + 62 琳琅阁 = 256
+	if len(all) != 256 {
+		t.Fatalf("expected 256 static non-db shop items when repo=nil, got %d", len(all))
+	}
+	tombItems, err := cat.SearchShopItems("器冢商店")
+	if err != nil || len(tombItems) != 20 {
+		t.Fatalf("expected 20 器冢商店 items, got %d err=%v", len(tombItems), err)
+	}
+	if tombItems[0].Currency != "qizhong_canxiang" || tombItems[0].IngotOnly {
+		t.Fatalf("unexpected 器冢商店 item[0]: %+v", tombItems[0])
 	}
 
 	// 验证琳琅阁 62 项：42 项铜钱档 + 20 项元宝档强制锁定 ingot_only=true

@@ -177,6 +177,7 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 	modules = append(modules, c.collectSantWeaponRoleOnly(ctx, sess, targetPRID, targetGameRoleID, detailSnap.ArtifactLevel, detailSnap.ArtifactStage))
 	modules = append(modules, c.collectRoleArtifact(ctx, sess, targetPRID, isMain))
 	modules = append(modules, c.collectMagicArms(ctx, sess, targetPRID, detailSnap.JobName))
+	modules = append(modules, c.collectAmagicEquip(ctx, sess, targetPRID))
 
 	// ═══════════════════════════════════════════════════════════════
 	// 二、内修与灵宝 (inner · 100% 纯单角色): 五行之灵、血脉、金丹、法宝/御宝、命格、渡劫、丹药
@@ -7317,4 +7318,241 @@ func (c *RoleDetailController) collectDestinySwordTeam(ctx context.Context, sess
 	card := c.collectDestinySword(ctx, sess, mainPRID)
 	card.Group = "team_assign"
 	return card
+}
+
+
+// collectAmagicEquip 采集角色法器与器灵状态（名称、星级、灵阶、等级、属性、法术）及属性总览 (Mod 796)。
+func (c *RoleDetailController) collectAmagicEquip(
+	ctx context.Context,
+	sess *client.RoleSession,
+	playerRoleID int32,
+) web.CultivationModuleCard {
+	resp, ok := c.callReadOnly(ctx, sess, protocol.BuildAmagicEquipPanelInfoPacket(), protocol.ActionIDAmagicEquipPanelInfo)
+	if !ok || resp == nil {
+		return notOpenCard("amagic_equip", "法器与器灵", "equip", "240级完成万法界任务开启诸法器灵系统")
+	}
+	panel, err := protocol.ParseAmagicEquipPanelInfo(resp.Payload)
+	if err != nil {
+		return notOpenCard("amagic_equip", "法器与器灵", "equip", "法器与器灵面板解析失败")
+	}
+
+	var matchedRole *protocol.AmagicEquipRoleWire
+	for i := range panel.Roles {
+		if panel.Roles[i].PlayerRoleID == playerRoleID {
+			matchedRole = &panel.Roles[i]
+			break
+		}
+	}
+	if matchedRole == nil {
+		return notOpenCard("amagic_equip", "法器与器灵", "equip", "当前角色暂无诸法器灵数据")
+	}
+
+	// 可选拉取 796/1 附魔详情，确认是否存在附魔强化技能
+	var enchantInfo *protocol.AmagicEquipEnchantInfo
+	if len(matchedRole.Equips) > 0 {
+		if infoResp, ok := c.callReadOnly(ctx, sess, protocol.BuildAmagicEquipItemInfoPacket(playerRoleID), protocol.ActionIDAmagicEquipItemInfo); ok && infoResp != nil {
+			if parsed, pErr := protocol.ParseAmagicEquipItemInfo(infoResp.Payload); pErr == nil && parsed != nil {
+				enchantInfo = parsed.Enchant
+			}
+		}
+	}
+
+	summary := protocol.CalcAmagicEquipRoleSummary(*matchedRole, panel.TotalLevels)
+
+	var faqiTotalLv, faqiTotalStep, qilingTotalLv, qilingTotalStep int32
+	for _, tl := range panel.TotalLevels {
+		switch tl.ItemType {
+		case protocol.ItemTypeFaQi:
+			faqiTotalLv = tl.TotalLevel
+			faqiTotalStep = tl.TotalStep
+		case protocol.ItemTypeQiLing:
+			qilingTotalLv = tl.TotalLevel
+			qilingTotalStep = tl.TotalStep
+		}
+	}
+
+	// 拆分为「法器」槽位与「器灵」槽位
+	var faqiEq, qilingEq *protocol.AmagicEquipWeaponWire
+	for i := range matchedRole.Equips {
+		eq := &matchedRole.Equips[i]
+		meta, ok := protocol.LookupAmagicEquipItem(eq.ItemID)
+		if !ok {
+			if faqiEq == nil {
+				faqiEq = eq
+			} else if qilingEq == nil {
+				qilingEq = eq
+			}
+			continue
+		}
+		if meta.ItemType == protocol.ItemTypeFaQi {
+			faqiEq = eq
+		} else if meta.ItemType == protocol.ItemTypeQiLing {
+			qilingEq = eq
+		}
+	}
+
+	buildSlotCard := func(slotName string, eq *protocol.AmagicEquipWeaponWire) web.CultivationItem {
+		if eq == nil {
+			return web.CultivationItem{
+				Title:  slotName + " · 未装备",
+				Badge:  "未装备",
+				Tone:   "muted",
+				Detail: "当前角色暂未装备" + slotName,
+			}
+		}
+		meta, ok := protocol.LookupAmagicEquipItem(eq.ItemID)
+		name := fmt.Sprintf("%s #%d", slotName, eq.ItemID)
+		star := int32(0)
+		if ok {
+			name = meta.Name
+			star = meta.Star
+		}
+		subtitle := fmt.Sprintf("%d星 · %d阶 · Lv.%d", star, eq.Step, eq.Level)
+		if eq.EnchantLevel > 0 || eq.EnchantStage > 0 {
+			subtitle += fmt.Sprintf(" · 附魔 Lv.%d(%d段)", eq.EnchantLevel, eq.EnchantStage)
+		}
+
+		// 属性：等级基础属性 + 附魔属性
+		lvlAttrs := protocol.CalcAmagicEquipLevelAttrs(eq.ItemID, eq.Level)
+		encAttrs := protocol.CalcAmagicEquipEnchantAttrs(eq.ItemID, eq.EnchantLevel, eq.EnchantStage)
+		attrByID := make(map[int32]*protocol.AmagicEquipAttrEntry, len(lvlAttrs)+len(encAttrs))
+		attrOrder := make([]int32, 0, len(lvlAttrs)+len(encAttrs))
+		for _, a := range lvlAttrs {
+			cp := a
+			attrByID[a.AttrID] = &cp
+			attrOrder = append(attrOrder, a.AttrID)
+		}
+		for _, a := range encAttrs {
+			if cur, exists := attrByID[a.AttrID]; exists {
+				cur.Value += a.Value
+			} else {
+				cp := a
+				attrByID[a.AttrID] = &cp
+				attrOrder = append(attrOrder, a.AttrID)
+			}
+		}
+		baseAttrs := make([]string, 0, len(attrOrder))
+		for _, aid := range attrOrder {
+			a := attrByID[aid]
+			baseAttrs = append(baseAttrs, fmt.Sprintf("%s +%s", a.Name, protocol.FormatAmagicEquipAttrValue(a.AddType, a.Value)))
+		}
+
+		// 法术：按灵阶解锁的全部法术（若已开启附魔强化则展示升级版法术）
+		useUpgraded := eq.EnchantLevel > 0 || (enchantInfo != nil && enchantInfo.IsHaveEnchant)
+		allSkills := protocol.CalcAmagicEquipSkills(eq.ItemID, eq.Step, useUpgraded)
+		skillPills := make([]web.CultivationAttrPill, 0, len(allSkills))
+		for _, sk := range allSkills {
+			if !sk.Activated {
+				continue
+			}
+			label := sk.Name
+			if label == "" {
+				label = fmt.Sprintf("法术 #%d", sk.SkillID)
+			}
+			skillPills = append(skillPills, web.CultivationAttrPill{
+				Text:    fmt.Sprintf("%d阶 · %s", sk.Step, label),
+				SubText: sk.Desc,
+			})
+		}
+		if enchantInfo != nil && enchantInfo.IsHaveEnchant && enchantInfo.EnchantItemSkillID > 0 {
+			if esk, ok := protocol.LookupAmagicEquipSkill(enchantInfo.EnchantItemSkillID); ok {
+				skillPills = append(skillPills, web.CultivationAttrPill{
+					Text:      "附魔法术 · " + esk.Name,
+					SubText:   esk.Desc,
+					Badge:     "附魔",
+					Highlight: true,
+				})
+			}
+		}
+
+		return web.CultivationItem{
+			Title:              slotName + " · " + name,
+			Subtitle:           subtitle,
+			Badge:              fmt.Sprintf("%d星 · %d阶 · Lv.%d", star, eq.Step, eq.Level),
+			BaseAttrsLabel:     "属性",
+			BaseAttrs:          baseAttrs,
+			AttrPillsLabel:     fmt.Sprintf("法术（已解锁 %d 项）", len(skillPills)),
+			AttrPills:          skillPills,
+			AttrPillsEmptyHint: "暂未解锁法术",
+			Tone:               "accent",
+		}
+	}
+
+	items := []web.CultivationItem{
+		buildSlotCard("法器", faqiEq),
+		buildSlotCard("器灵", qilingEq),
+	}
+
+	equippedCount := 0
+	if faqiEq != nil {
+		equippedCount++
+	}
+	if qilingEq != nil {
+		equippedCount++
+	}
+
+	resText := "未触发"
+	resTone := "muted"
+	if summary.IsResonance {
+		resText = fmt.Sprintf("%s %d阶 (+%d%%)", summary.ResonancePrefix, summary.ResonanceStep, summary.ResonanceAddPct)
+		resTone = "ok"
+	}
+
+	metrics := []web.CultivationMetric{
+		{Label: "已装备", Value: fmt.Sprintf("%d / 2", equippedCount), Tone: "accent"},
+		{Label: "套装共鸣", Value: resText, Tone: resTone},
+		{Label: "法器总等级", Value: fmt.Sprintf("Lv.%d (+%d%%)", faqiTotalLv, summary.FaQiTotalLvAdd), Hint: fmt.Sprintf("全队法器总灵阶 %d", faqiTotalStep)},
+		{Label: "器灵总等级", Value: fmt.Sprintf("Lv.%d (+%d%%)", qilingTotalLv, summary.QiLingTotalLvAdd), Hint: fmt.Sprintf("全队器灵总灵阶 %d", qilingTotalStep)},
+	}
+
+	var subSections []web.CultivationSubSection
+	if len(summary.TotalAttrs) > 0 {
+		attrPills := make([]web.CultivationAttrPill, 0, len(summary.TotalAttrs))
+		for _, a := range summary.TotalAttrs {
+			totalVal := a.Value + a.ExtraValue
+			pill := web.CultivationAttrPill{
+				Text: fmt.Sprintf("%s +%s", a.Name, protocol.FormatAmagicEquipAttrValue(a.AddType, totalVal)),
+			}
+			extraStr := protocol.FormatAmagicEquipAttrValue(a.AddType, a.ExtraValue)
+			if a.ExtraValue > 0.0001 && extraStr != "0" && extraStr != "0%" {
+				pill.SubText = fmt.Sprintf("基础 +%s · 加成 +%s",
+					protocol.FormatAmagicEquipAttrValue(a.AddType, a.Value),
+					extraStr)
+			}
+			attrPills = append(attrPills, pill)
+		}
+		overviewSummary := "当前角色已装备法器与器灵属性合计"
+		if summary.IsResonance {
+			overviewSummary += fmt.Sprintf("（含 %s %d阶共鸣 +%d%% 及总等级加成）", summary.ResonancePrefix, summary.ResonanceStep, summary.ResonanceAddPct)
+		} else if summary.FaQiTotalLvAdd > 0 || summary.QiLingTotalLvAdd > 0 {
+			overviewSummary += "（含全队总等级百分比加成）"
+		}
+		subSections = append(subSections, web.CultivationSubSection{
+			Title:   "属性总览",
+			Badge:   fmt.Sprintf("%d 项", len(attrPills)),
+			Summary: overviewSummary,
+			Pills:   attrPills,
+		})
+	}
+
+	badge := fmt.Sprintf("%d/2 已装备", equippedCount)
+	if summary.IsResonance {
+		badge = fmt.Sprintf("%s共鸣 %d阶", summary.ResonancePrefix, summary.ResonanceStep)
+	}
+	summaryText := fmt.Sprintf("已装备 %d/2（法器与器灵），属性总览 %d 项", equippedCount, len(summary.TotalAttrs))
+	if summary.IsResonance {
+		summaryText = fmt.Sprintf("%s · 共鸣 %s %d阶(+%d%%)", summaryText, summary.ResonancePrefix, summary.ResonanceStep, summary.ResonanceAddPct)
+	}
+
+	return web.CultivationModuleCard{
+		Key:         "amagic_equip",
+		Name:        "法器与器灵",
+		Group:       "equip",
+		Status:      "ok",
+		Badge:       badge,
+		Summary:     summaryText,
+		Metrics:     metrics,
+		SubSections: subSections,
+		Items:       items,
+	}
 }

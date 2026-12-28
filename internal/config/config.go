@@ -161,6 +161,8 @@ type SchedulerConfig struct {
 	AnniversarySignIn    AnniversarySignInConfig     `yaml:"anniversary_sign_in,omitempty"`
 	ThreeWorld           ThreeWorldConfig            `yaml:"three_world"`
 	WeekendPractice      WeekendPracticeConfig       `yaml:"weekend_practice"`
+	TombArtifacts        TombArtifactsConfig         `yaml:"tomb_artifacts,omitempty"`
+	ZhufaExpedition      ZhufaExpeditionConfig       `yaml:"zhufa_expedition,omitempty"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -338,6 +340,20 @@ type OnlineGiftConfig struct {
 	ClaimFunctionEndGifts *bool `yaml:"claim_function_end_gifts"`
 	// MaxClaimsPerGift 单个终结礼包连续领取次数上限 (默认 20)。
 	MaxClaimsPerGift int `yaml:"max_claims_per_gift"`
+}
+
+// TombArtifactsConfig 诸法器冢每日免费抽卡配置 (scheduler.tomb_artifacts, Mod 801)。
+type TombArtifactsConfig struct {
+	// DrawType 目标卡池："xun_qi"(寻器, 默认) 或 "zhao_ling"(招灵)。仅消耗每日免费次数，0 元宝。
+	DrawType string `yaml:"draw_type,omitempty"`
+}
+
+// ZhufaExpeditionConfig 诸法洞天挑战配置 (scheduler.zhufa_expedition, Mod 797 Actions 1..14)。
+type ZhufaExpeditionConfig struct {
+	// Mode 挑战方式："auto"(默认：可斩杀则斩杀，否则正常挑战) / "quick_only"(仅斩杀) / "challenge_only"(仅正常挑战)。
+	Mode string `yaml:"mode,omitempty"`
+	// ClaimChest 是否尝试领取关卡宝箱 (默认 true，体力不足自动跳过，0 元宝)。
+	ClaimChest *bool `yaml:"claim_chest,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。
@@ -1082,6 +1098,7 @@ const (
 	CurrencyShanhaiStone    = "shanhai_stone"    // 山海石（山海商店 Mod 467）
 	CurrencyArenaExploit    = "arena_exploit"    // 仙界荣誉（仙界竞技场荣誉商店 Mod 214）
 	CurrencyUnionContribute = "union_contribute" // 仙盟/圣盟贡献（仙盟商店 Mod 193 + 圣盟商店 Mod 413）
+	CurrencyQizhongCanxiang = "qizhong_canxiang" // 器冢残香（器冢商店 Mod 801）
 )
 
 // NormalizeCurrencyMode 规范化兼容货币模式（大小写不敏感，空值按默认 coin_and_daoyuan）。
@@ -1122,6 +1139,8 @@ func NormalizeCurrencyToken(raw string) (string, error) {
 		return CurrencyArenaExploit, nil
 	case "union_contribute", "contribute", "union_contrib", "gongxian", "仙盟贡献", "圣盟贡献", "贡献":
 		return CurrencyUnionContribute, nil
+	case "qizhong_canxiang", "qizhong", "canxiang", "tomb_artifacts", "器冢残香", "器冢商店", "残香":
+		return CurrencyQizhongCanxiang, nil
 	case "ingot", "yuanbao", "元宝":
 		return "", fmt.Errorf("0 元宝红线：禁止在 allowed_currencies 中启用元宝 (%q)", raw)
 	default:
@@ -1232,4 +1251,9 @@ func (sc SchedulerConfig) AllowArenaExploit() bool {
 // AllowUnionContribute 返回当前调度配置是否允许消耗仙盟/圣盟贡献（仙盟商店与圣盟商店）。
 func (sc SchedulerConfig) AllowUnionContribute() bool {
 	return sc.AllowCurrency(CurrencyUnionContribute)
+}
+
+// AllowQizhongCanxiang 返回当前调度配置是否允许消耗器冢残香（器冢商店 Mod 801）。
+func (sc SchedulerConfig) AllowQizhongCanxiang() bool {
+	return sc.AllowCurrency(CurrencyQizhongCanxiang)
 }

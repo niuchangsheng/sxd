@@ -11,7 +11,11 @@ import type {
   SpiritPoolTarget,
   SpiritPoolYamlConfig,
   TreasureHouseYamlConfig,
+  TombArtifactsDrawType,
+  TombArtifactsYamlConfig,
   TreasureSelectionMode,
+  ZhufaExpeditionMode,
+  ZhufaExpeditionYamlConfig,
 } from '@/lib/routineYaml'
 import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
 
@@ -22,6 +26,8 @@ export type Tier1RoutineId =
   | 'master_practice'
   | 'six_realms'
   | 'pilgrimage'
+  | 'tomb_artifacts'
+  | 'zhufa_expedition'
 
 const props = defineProps<{
   routineId: Tier1RoutineId
@@ -35,6 +41,8 @@ const props = defineProps<{
   masterPracticeConfig: MasterPracticeYamlConfig
   sixRealmsConfig: SixRealmsYamlConfig
   pilgrimageConfig: PilgrimageYamlConfig
+  tombArtifactsConfig: TombArtifactsYamlConfig
+  zhufaExpeditionConfig: ZhufaExpeditionYamlConfig
 }>()
 
 const emit = defineEmits<{
@@ -44,6 +52,8 @@ const emit = defineEmits<{
   'update:masterPracticeConfig': [val: MasterPracticeYamlConfig]
   'update:sixRealmsConfig': [val: SixRealmsYamlConfig]
   'update:pilgrimageConfig': [val: PilgrimageYamlConfig]
+  'update:tombArtifactsConfig': [val: TombArtifactsYamlConfig]
+  'update:zhufaExpeditionConfig': [val: ZhufaExpeditionYamlConfig]
   save: []
 }>()
 
@@ -187,6 +197,19 @@ const SAINT_AREA_MODES: Array<{ id: PilgrimageSaintAreaMode; title: string; desc
   { id: 'allow_fallback', title: '允许回退', desc: '圣域不可用时总是回退仙界/主服' },
 ]
 
+// ── 7. 诸法器冢免费寻器/招灵选项 ────────────────────────────────────────
+const TOMB_DRAW_TYPES: Array<{ id: TombArtifactsDrawType; title: string; desc: string }> = [
+  { id: 'xun_qi', title: '每日免费寻器 (xun_qi)', desc: '默认 · 抽取法器卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
+  { id: 'zhao_ling', title: '每日免费招灵 (zhao_ling)', desc: '抽取器灵卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
+]
+
+// ── 8. 诸法洞天挑战模式选项 ──────────────────────────────────────────────
+const ZHUFA_MODES: Array<{ id: ZhufaExpeditionMode; title: string; desc: string }> = [
+  { id: 'auto', title: '优先斩杀 · 否则正常挑战 (auto)', desc: '默认 · 可斩杀直接秒过，不可斩杀自动发起正常挑战' },
+  { id: 'quick_only', title: '仅斩杀 (quick_only)', desc: '只对可斩杀关卡执行斩杀，不可斩杀时停手' },
+  { id: 'challenge_only', title: '仅正常挑战 (challenge_only)', desc: '跳过斩杀直接走正常战斗挑战流程' },
+]
+
 const isInherited = computed(() => {
   switch (props.routineId) {
     case 'phantom_gem_lottery':
@@ -201,6 +224,10 @@ const isInherited = computed(() => {
       return props.sixRealmsConfig.inherited
     case 'pilgrimage':
       return props.pilgrimageConfig.inherited
+    case 'tomb_artifacts':
+      return props.tombArtifactsConfig.inherited
+    case 'zhufa_expedition':
+      return props.zhufaExpeditionConfig.inherited
   }
 })
 
@@ -218,6 +245,10 @@ const saveButtonLabel = computed(() => {
       return '校验并保存六道轮回配置'
     case 'pilgrimage':
       return '校验并保存西天取经配置'
+    case 'tomb_artifacts':
+      return '校验并保存诸法器冢配置'
+    case 'zhufa_expedition':
+      return '校验并保存诸法洞天配置'
   }
 })
 </script>
@@ -234,6 +265,68 @@ const saveButtonLabel = computed(() => {
       </span>
       <span class="text-[11px]" style="color: var(--ok)">保存后热重载立即生效 · 严守 0 元宝红线</span>
     </div>
+
+    <!-- 7. 诸法器冢每日免费寻器/招灵 -->
+    <template v-if="routineId === 'tomb_artifacts'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        选择每日免费抽取卡池（仅在每日免费次数 &gt; 0 时单抽，绝不消耗寻缘诀或元宝）：
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          v-for="opt in TOMB_DRAW_TYPES"
+          :key="opt.id"
+          type="button"
+          class="p-2.5 rounded-lg border text-left transition-colors cursor-pointer"
+          :style="
+            tombArtifactsConfig.drawType === opt.id
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+          "
+          @click="emit('update:tombArtifactsConfig', { ...tombArtifactsConfig, drawType: opt.id, inherited: false })"
+        >
+          <div class="text-[12.5px] font-semibold">{{ opt.title }}</div>
+          <div class="text-[11px] mt-0.5 opacity-80">{{ opt.desc }}</div>
+        </button>
+      </div>
+    </template>
+
+    <!-- 8. 诸法洞天挑战 -->
+    <template v-if="routineId === 'zhufa_expedition'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        选择诸法洞天（远征洞天）关卡推进方式：
+      </div>
+      <div class="grid grid-cols-1 gap-2">
+        <button
+          v-for="opt in ZHUFA_MODES"
+          :key="opt.id"
+          type="button"
+          class="p-2.5 rounded-lg border text-left transition-colors cursor-pointer"
+          :style="
+            zhufaExpeditionConfig.mode === opt.id
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-subtle)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+          "
+          @click="emit('update:zhufaExpeditionConfig', { ...zhufaExpeditionConfig, mode: opt.id, inherited: false })"
+        >
+          <div class="text-[12.5px] font-semibold">{{ opt.title }}</div>
+          <div class="text-[11px] mt-0.5 opacity-80">{{ opt.desc }}</div>
+        </button>
+      </div>
+      <label class="flex items-center gap-2 text-[12px] pt-1 cursor-pointer" style="color: var(--text-primary)">
+        <input
+          type="checkbox"
+          :checked="zhufaExpeditionConfig.claimChest"
+          @change="
+            emit('update:zhufaExpeditionConfig', {
+              ...zhufaExpeditionConfig,
+              claimChest: ($event.target as HTMLInputElement).checked,
+              inherited: false,
+            })
+          "
+        />
+        <span>通关后自动领取关卡宝箱（消耗体力，体力不足自动跳过，0 元宝）</span>
+      </label>
+    </template>
 
     <!-- 1. 多宝山普通寻宝 -->
     <template v-if="routineId === 'phantom_gem_lottery'">

@@ -276,6 +276,7 @@ func NewRegistryFactory(
 	allowShanhaiStone := sc.AllowShanhaiStone()
 	allowArenaExploit := sc.AllowArenaExploit()
 	allowUnionContribute := sc.AllowUnionContribute()
+	allowQizhongCanxiang := sc.AllowQizhongCanxiang()
 	factory.SetAllowDaoYuan(allowDaoYuan)
 
 	// 13. 通用商店全 12 座商店统一购买配置（严守 0 元宝红线）
@@ -291,6 +292,7 @@ func NewRegistryFactory(
 	shopCfg.AllowShanhaiStone = &allowShanhaiStone
 	shopCfg.AllowArenaExploit = &allowArenaExploit
 	shopCfg.AllowUnionContribute = &allowUnionContribute
+	shopCfg.AllowQizhongCanxiang = &allowQizhongCanxiang
 	shopCfg.CoinOnly = !allowDaoYuan
 	if sc.Shop.Items != nil {
 		shopCfg.Items = append([]int32(nil), sc.Shop.Items...)
@@ -320,6 +322,13 @@ func NewRegistryFactory(
 	factory.SetAnniversarySignInConfig(annivCfg)
 	factory.SetThreeWorldConfig(sc.ThreeWorld)
 	factory.SetWeekendPracticeConfig(sc.WeekendPractice)
+	factory.SetTombArtifactsConfig(daily.TombArtifactsConfig{
+		DrawType: sc.TombArtifacts.DrawType,
+	})
+	factory.SetZhufaExpeditionConfig(social.ZhufaExpeditionConfig{
+		Mode:       sc.ZhufaExpedition.Mode,
+		ClaimChest: sc.ZhufaExpedition.ClaimChest,
+	})
 
 	return factory
 }

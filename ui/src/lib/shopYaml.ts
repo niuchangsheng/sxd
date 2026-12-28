@@ -12,6 +12,7 @@ export type AllowedCurrency =
   | 'shanhai_stone'
   | 'arena_exploit'
   | 'union_contribute'
+  | 'qizhong_canxiang'
 export type CurrencyMode = 'coin_only' | 'coin_and_daoyuan'
 
 export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = [
@@ -26,6 +27,7 @@ export const ALL_ALLOWED_CURRENCIES: AllowedCurrency[] = [
   'shanhai_stone',
   'arena_exploit',
   'union_contribute',
+  'qizhong_canxiang',
 ]
 
 export const CURRENCY_META: Record<
@@ -86,6 +88,11 @@ export const CURRENCY_META: Record<
     label: '仙盟/圣盟贡献',
     shortLabel: '盟贡献',
     desc: '仙盟商店（Mod 193 卡魂）与圣盟商店（Mod 413）',
+  },
+  qizhong_canxiang: {
+    label: '器冢残香',
+    shortLabel: '器冢残香',
+    desc: '器冢商店（Mod 801，周/月限购法器与器灵碎片）',
   },
 }
 
@@ -223,6 +230,14 @@ export function normalizeCurrencyToken(raw: unknown): AllowedCurrency | null {
     case '圣盟贡献':
     case '贡献':
       return 'union_contribute'
+    case 'qizhong_canxiang':
+    case 'qizhong':
+    case 'canxiang':
+    case 'tomb_artifacts':
+    case '器冢残香':
+    case '器冢商店':
+    case '残香':
+      return 'qizhong_canxiang'
     default:
       // 严守 0 元宝红线：任何 ingot / yuanbao 或未知货币一律拒绝
       return null

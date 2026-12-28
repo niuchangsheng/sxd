@@ -54,6 +54,7 @@ scheduler:
   #     - "abyss_score"      : 界渊积分（界渊之战积分商店 Mod 818，9 项，默认关闭）
   #     - "dragon_coin"      : 龙域币（无尽龙域商店 Mod 534，7 祝福 + 21 幸运日，默认关闭）
   #     - "shanhai_stone"    : 山海石（山海商店 Mod 467，14 项，默认关闭）
+  #     - "qizhong_canxiang" : 器冢残香（器冢商店 Mod 801，20 项，默认关闭）
   #     - "arena_exploit"    : 仙界荣誉（仙界竞技场荣誉商店 Mod 214，13 项，默认关闭）
   #     - "union_contribute" : 仙盟/圣盟贡献（仙盟商店 Mod 193 卡魂 + 圣盟商店 Mod 413 动态列表，默认关闭）
   #   若省略 allowed_currencies，自动兼容旧字段 currency_mode ("coin_only" -> [coin]，"coin_and_daoyuan" -> [coin, daoyuan])。
@@ -229,6 +230,8 @@ scheduler:
     weekend_event: true           # 周末狂欢礼 + 水果机 (仅免费次数, 不消耗元宝)
     festival_messenger: true      # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
     new_year_coming_cracker: true # 辞旧迎新·点燃爆竹 (Mod 726, 按活跃度领取燃红火把、自动点燃爆竹并领取积分奖励，不消耗元宝)
+    tomb_artifacts: true          # 诸法器冢 (Mod 801, 每日免费寻器或招灵，0 元宝)
+    zhufa_expedition: true        # 诸法洞天挑战 (Mod 797, 支持斩杀或正常挑战闯关，0 元宝)
     devil_expedition: true        # 魔界远征单人挑战 (双生/魔神/隐仙, 材料达上限不触发, 不买宝箱)
     endless_box: true             # 无尽宝箱 (仅宝箱狂欢周触发, 不买箱子)
     fortune_box: true             # 奇缘宝藏 (免费开箱)

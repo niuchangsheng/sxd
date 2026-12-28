@@ -271,6 +271,11 @@ function subSectionPillGridClass(pills?: CultivationAttrPill[], moduleKey?: stri
     const n = (pills || []).length
     return n <= 3 ? 'grid-cols-1 md:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-5'
   }
+  if (moduleKey === 'amagic_equip') {
+    if (secTitle === '属性总览') {
+      return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+    }
+  }
   if (moduleKey === 'eudemons') {
     if (secTitle === '寒水经脉' || secTitle === '赤炎经脉' || secTitle === '苍翠经脉') {
       return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'

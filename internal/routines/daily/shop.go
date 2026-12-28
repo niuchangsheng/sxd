@@ -58,6 +58,7 @@ type ShopConfig struct {
 	AllowShanhaiStone    *bool // 山海石（山海商店 Mod 467）
 	AllowArenaExploit    *bool // 仙界荣誉（仙界竞技场荣誉商店 Mod 214）
 	AllowUnionContribute *bool // 仙盟/圣盟贡献（仙盟商店 Mod 193 + 圣盟商店 Mod 413）
+	AllowQizhongCanxiang *bool // 器冢残香（器冢商店 Mod 801）
 	// CoinOnly 兼容旧配置字段：为 true 时等价于仅开启金币/铜钱、关闭其余货币。
 	CoinOnly bool
 	// DictRepo 游戏静态数据字典，用于补齐普通商店 item_id 并校验 ingot_price == 0 与货币类型。
@@ -69,7 +70,7 @@ func (c ShopConfig) hasExplicitCurrencyFlags() bool {
 	return c.AllowCoin != nil || c.AllowDaoYuan != nil || c.AllowYellowJade != nil ||
 		c.AllowHonor != nil || c.AllowSixvsixScore != nil ||
 		c.AllowShengHun != nil || c.AllowAbyssScore != nil || c.AllowDragonCoin != nil ||
-		c.AllowShanhaiStone != nil || c.AllowArenaExploit != nil || c.AllowUnionContribute != nil
+		c.AllowShanhaiStone != nil || c.AllowArenaExploit != nil || c.AllowUnionContribute != nil || c.AllowQizhongCanxiang != nil
 }
 
 // AllowsCoin 返回是否允许消耗金币/铜钱购买商店商品。
@@ -156,6 +157,13 @@ func (c ShopConfig) AllowsArenaExploit() bool {
 func (c ShopConfig) AllowsUnionContribute() bool {
 	if c.AllowUnionContribute != nil {
 		return *c.AllowUnionContribute
+	}
+	return false
+}
+
+func (c ShopConfig) AllowsQizhongCanxiang() bool {
+	if c.AllowQizhongCanxiang != nil {
+		return *c.AllowQizhongCanxiang
 	}
 	return false
 }
@@ -258,6 +266,7 @@ type daoyuanShopRunState struct {
 	pendingNoShanhaiStone    bool
 	pendingNoArenaExploit    bool
 	pendingNoUnionContribute bool
+	pendingNoQizhongCanxiang bool
 	minFailedDaoYuan         int32
 	minFailedYellowJade      int32
 	deniedMinVIP             int // >0 表示该 VIP 及以上商店被服务端拒绝，跳过后续高 VIP 页签
@@ -359,6 +368,9 @@ func (st *daoyuanShopRunState) lackList() []string {
 	if st.pendingNoUnionContribute {
 		lacks = append(lacks, "仙盟/圣盟贡献")
 	}
+	if st.pendingNoQizhongCanxiang {
+		lacks = append(lacks, "器冢残香")
+	}
 	return lacks
 }
 
@@ -393,8 +405,9 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 			allowShanhaiStone := cfg.AllowsShanhaiStone()
 			allowArenaExploit := cfg.AllowsArenaExploit()
 			allowUnionContribute := cfg.AllowsUnionContribute()
+			allowQizhongCanxiang := cfg.AllowsQizhongCanxiang()
 			if !allowCoin && !allowDaoYuan && !allowYellowJade && !allowHonor && !allowSixvsixScore &&
-				!allowShengHun && !allowAbyssScore && !allowDragonCoin && !allowShanhaiStone && !allowArenaExploit && !allowUnionContribute {
+				!allowShengHun && !allowAbyssScore && !allowDragonCoin && !allowShanhaiStone && !allowArenaExploit && !allowUnionContribute && !allowQizhongCanxiang {
 				scheduler.ReportCompleted(ctx, "全部非元宝货币开关均已关闭，本轮跳过购买")
 				slog.Info("商店所有货币开关均已关闭，跳过", "role_id", session.RoleID())
 				return nil
@@ -553,6 +566,11 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 
 			// Phase 1B: 云游商店（Mod 516/0-1, 主服协议，无缝复用 coin/daoyuan，严禁元宝）
 			if err := runNewStTravelShop(ctx, session, quickCall, cfg.Items, allowCoin, allowDaoYuan, &sharedState); err != nil {
+				return err
+			}
+
+			// Phase 1C: 器冢商店（Mod 801/13-14, 主服协议，货币=器冢残香，0 元宝）
+			if err := runTombArtifactsShop(ctx, session, quickCall, cfg.Items, allowQizhongCanxiang, &sharedState); err != nil {
 				return err
 			}
 			if sharedState.ingotAbort {
@@ -1292,7 +1310,7 @@ func NewShopRoutine(cfgs ...ShopConfig) scheduler.ActivityRoutine {
 						"allow_sixvsix_score", allowSixvsixScore, "allow_sheng_hun", allowShengHun,
 						"allow_abyss_score", allowAbyssScore, "allow_dragon_coin", allowDragonCoin,
 						"allow_shanhai_stone", allowShanhaiStone, "allow_arena_exploit", allowArenaExploit,
-						"allow_union_contribute", allowUnionContribute)
+						"allow_union_contribute", allowUnionContribute, "allow_qizhong_canxiang", allowQizhongCanxiang)
 				}
 				scheduler.ReportCompleted(ctx, summary, st.progressItems...)
 				return st.totalBought, cooldownUntilShopWindow(st.nextLinlangRefreshAt, summary)
