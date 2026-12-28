@@ -52,6 +52,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 12 座可访问商店 (道缘/VIP、限购商城、云游、琳琅阁、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "shuiling_invitation", Name: "水灵邀约赠礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "水灵邀约 (Mod 676) 按配置顺序赠送指定非元宝道具提升水灵好感度（支持多道具顺延与保留线控制，达目标好感自动停手，永不消耗元宝）", DefaultOn: true},
 		{ID: "festival_messenger", Name: "节日商店领礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "节日使者/节日商店 (Mod 266) 节日期间自动免费领取节日神秘大礼包与已达标惊喜礼包（永不购买元宝折扣商品）", DefaultOn: true},
+		{ID: "new_year_coming_cracker", Name: "辞旧迎新·点燃爆竹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "辞旧迎新 (Mod 726) 活动期间按每日活跃度领取燃红火把、自动点燃爆竹并领取积分奖励（优先补全已揭晓多格奖励，永不消耗元宝）", DefaultOn: true},
 		{ID: "anniversary_sign_in", Name: "周年签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周年签到/新年签到 (Mod 603) 支持抽屉可视化选定 4 档自选奖励与累签碎片并开启，开启后每日自动免费签到并领取累签奖励（永不元宝补签）", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
@@ -507,6 +508,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewShuilingInvitationRoutine(cfg)
 	case "festival_messenger":
 		return daily.NewFestivalMessengerRoutine()
+	case "new_year_coming_cracker":
+		return daily.NewNewYearComingCrackerRoutine()
 	case "anniversary_sign_in":
 		cfg := f.anniversarySignInCfg
 		if cfg.DictRepo == nil {

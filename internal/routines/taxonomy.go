@@ -192,6 +192,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"gourd_realm":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "仙葫芦活动开放期逐日领收益"},
 	"weekend_event":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日全天开放"},
 	"festival_messenger": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "传统节日当天免费领取节日礼包"},
+	"new_year_coming_cracker": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "辞旧迎新活动期间按活跃度领燃红火把、点燃爆竹并领积分奖励"},
 	"devil_expedition":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
 	"endless_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
 	"fortune_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},

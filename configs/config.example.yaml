@@ -228,6 +228,7 @@ scheduler:
     gourd_realm: true             # 仙葫芦收益领取 (Mod 220 活动开放期)
     weekend_event: true           # 周末狂欢礼 + 水果机 (仅免费次数, 不消耗元宝)
     festival_messenger: true      # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
+    new_year_coming_cracker: true # 辞旧迎新·点燃爆竹 (Mod 726, 按活跃度领取燃红火把、自动点燃爆竹并领取积分奖励，不消耗元宝)
     devil_expedition: true        # 魔界远征单人挑战 (双生/魔神/隐仙, 材料达上限不触发, 不买宝箱)
     endless_box: true             # 无尽宝箱 (仅宝箱狂欢周触发, 不买箱子)
     fortune_box: true             # 奇缘宝藏 (免费开箱)
