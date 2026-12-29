@@ -329,6 +329,11 @@ func NewRegistryFactory(
 		Mode:       sc.ZhufaExpedition.Mode,
 		ClaimChest: sc.ZhufaExpedition.ClaimChest,
 	})
+	factory.SetYearVoteConfig(daily.YearVoteConfig{
+		PartnerName:   sc.YearVote.PartnerName,
+		PartnerRoleID: sc.YearVote.PartnerRoleID,
+		DictRepo:      dictRepo,
+	})
 
 	return factory
 }

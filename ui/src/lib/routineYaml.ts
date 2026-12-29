@@ -1141,3 +1141,49 @@ export function applyZhufaExpeditionConfig(
   doc.setIn([...basePath, 'claim_chest'], Boolean(cfg.claimChest))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }
+
+// 9. 年度票选·人气伙伴 (scheduler.year_vote)
+export interface YearVoteYamlConfig {
+  partnerName: string
+  inherited: boolean
+}
+
+export function extractYearVoteConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): YearVoteYamlConfig {
+  const fallback: YearVoteYamlConfig = { partnerName: '玲珑', inherited: Boolean(scopeServerId) }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.year_vote)
+    const baseName = typeof g.partner_name === 'string' && g.partner_name.trim() ? g.partner_name.trim() : '玲珑'
+    if (!scopeServerId) return { partnerName: baseName, inherited: false }
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovYv = asObj(ov.year_vote)
+    const ovName = typeof ovYv.partner_name === 'string' && ovYv.partner_name.trim() ? ovYv.partner_name.trim() : null
+    return {
+      partnerName: ovName ?? baseName,
+      inherited: ovName === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyYearVoteConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<YearVoteYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'year_vote']
+    : ['scheduler', 'year_vote']
+  const name = cfg.partnerName.trim() || '玲珑'
+  doc.setIn([...basePath, 'partner_name'], name)
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}

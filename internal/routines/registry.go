@@ -53,6 +53,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "shuiling_invitation", Name: "水灵邀约赠礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "水灵邀约 (Mod 676) 按配置顺序赠送指定非元宝道具提升水灵好感度（支持多道具顺延与保留线控制，达目标好感自动停手，永不消耗元宝）", DefaultOn: true},
 		{ID: "festival_messenger", Name: "节日商店领礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "节日使者/节日商店 (Mod 266) 节日期间自动免费领取节日神秘大礼包与已达标惊喜礼包（永不购买元宝折扣商品）", DefaultOn: true},
 		{ID: "new_year_coming_cracker", Name: "辞旧迎新·点燃爆竹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "辞旧迎新 (Mod 726) 活动期间按每日活跃度领取燃红火把、自动点燃爆竹并领取积分奖励（优先补全已揭晓多格奖励，永不消耗元宝）", DefaultOn: true},
+		{ID: "year_vote", Name: "年度票选·人气伙伴", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "年度票选 (Mod 725) 活动期间每日将免费人气伙伴票数（每日 2 票）自动投给指定伙伴（默认玲珑）并领取累计投票奖励（永不消耗元宝）", DefaultOn: true},
 		{ID: "tomb_artifacts", Name: "诸法器冢", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "诸法器冢 (Mod 801) 每日免费寻器或招灵（仅消耗每日免费次数，可配置寻器/招灵卡池，绝不消耗寻缘诀或元宝）", DefaultOn: true},
 		{ID: "anniversary_sign_in", Name: "周年签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周年签到/新年签到 (Mod 603) 支持抽屉可视化选定 4 档自选奖励与累签碎片并开启，开启后每日自动免费签到并领取累签奖励（永不元宝补签）", DefaultOn: true},
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
@@ -227,6 +228,7 @@ type RegistryFactory struct {
 	weekendPracticeCfg   config.WeekendPracticeConfig
 	tombArtifactsCfg     daily.TombArtifactsConfig
 	zhufaExpeditionCfg   social.ZhufaExpeditionConfig
+	yearVoteCfg          daily.YearVoteConfig
 	coinOnly             bool
 }
 
@@ -365,6 +367,14 @@ func (f *RegistryFactory) SetWeekendPracticeConfig(cfg config.WeekendPracticeCon
 // SetTombArtifactsConfig 设置诸法器冢每日免费寻器/招灵策略配置 (Mod 801)。
 func (f *RegistryFactory) SetTombArtifactsConfig(cfg daily.TombArtifactsConfig) {
 	f.tombArtifactsCfg = cfg
+}
+
+// SetYearVoteConfig 设置年度票选·人气伙伴投票目标配置 (Mod 725)。
+func (f *RegistryFactory) SetYearVoteConfig(cfg daily.YearVoteConfig) {
+	if cfg.DictRepo == nil {
+		cfg.DictRepo = f.dictRepo
+	}
+	f.yearVoteCfg = cfg
 }
 
 // SetZhufaExpeditionConfig 设置诸法洞天挑战策略配置 (Mod 797)。
@@ -524,6 +534,12 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewFestivalMessengerRoutine()
 	case "new_year_coming_cracker":
 		return daily.NewNewYearComingCrackerRoutine()
+	case "year_vote":
+		cfg := f.yearVoteCfg
+		if cfg.DictRepo == nil {
+			cfg.DictRepo = f.dictRepo
+		}
+		return daily.NewYearVoteRoutine(cfg)
 	case "tomb_artifacts":
 		return daily.NewTombArtifactsRoutine(f.tombArtifactsCfg)
 	case "anniversary_sign_in":

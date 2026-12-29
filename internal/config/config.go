@@ -163,6 +163,7 @@ type SchedulerConfig struct {
 	WeekendPractice      WeekendPracticeConfig       `yaml:"weekend_practice"`
 	TombArtifacts        TombArtifactsConfig         `yaml:"tomb_artifacts,omitempty"`
 	ZhufaExpedition      ZhufaExpeditionConfig       `yaml:"zhufa_expedition,omitempty"`
+	YearVote             YearVoteConfig              `yaml:"year_vote,omitempty"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -354,6 +355,14 @@ type ZhufaExpeditionConfig struct {
 	Mode string `yaml:"mode,omitempty"`
 	// ClaimChest 是否尝试领取关卡宝箱 (默认 true，体力不足自动跳过，0 元宝)。
 	ClaimChest *bool `yaml:"claim_chest,omitempty"`
+}
+
+// YearVoteConfig 年度票选·人气伙伴自动投票配置 (scheduler.year_vote, Mod 725)。
+type YearVoteConfig struct {
+	// PartnerName 目标人气伙伴名称（默认 "玲珑"，支持匹配玲珑及其飞升形态，0 元宝）。
+	PartnerName string `yaml:"partner_name,omitempty"`
+	// PartnerRoleID 可选显式指定候选伙伴 role_id（>0 时优先于 partner_name）。
+	PartnerRoleID int32 `yaml:"partner_role_id,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。

@@ -16,6 +16,7 @@ import type {
   TreasureSelectionMode,
   ZhufaExpeditionMode,
   ZhufaExpeditionYamlConfig,
+  YearVoteYamlConfig,
 } from '@/lib/routineYaml'
 import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
 
@@ -28,6 +29,7 @@ export type Tier1RoutineId =
   | 'pilgrimage'
   | 'tomb_artifacts'
   | 'zhufa_expedition'
+  | 'year_vote'
 
 const props = defineProps<{
   routineId: Tier1RoutineId
@@ -43,6 +45,7 @@ const props = defineProps<{
   pilgrimageConfig: PilgrimageYamlConfig
   tombArtifactsConfig: TombArtifactsYamlConfig
   zhufaExpeditionConfig: ZhufaExpeditionYamlConfig
+  yearVoteConfig: YearVoteYamlConfig
 }>()
 
 const emit = defineEmits<{
@@ -54,6 +57,7 @@ const emit = defineEmits<{
   'update:pilgrimageConfig': [val: PilgrimageYamlConfig]
   'update:tombArtifactsConfig': [val: TombArtifactsYamlConfig]
   'update:zhufaExpeditionConfig': [val: ZhufaExpeditionYamlConfig]
+  'update:yearVoteConfig': [val: YearVoteYamlConfig]
   save: []
 }>()
 
@@ -228,6 +232,8 @@ const isInherited = computed(() => {
       return props.tombArtifactsConfig.inherited
     case 'zhufa_expedition':
       return props.zhufaExpeditionConfig.inherited
+    case 'year_vote':
+      return props.yearVoteConfig.inherited
   }
 })
 
@@ -249,6 +255,8 @@ const saveButtonLabel = computed(() => {
       return '校验并保存诸法器冢配置'
     case 'zhufa_expedition':
       return '校验并保存诸法洞天配置'
+    case 'year_vote':
+      return '校验并保存年度票选配置'
   }
 })
 </script>
@@ -265,6 +273,28 @@ const saveButtonLabel = computed(() => {
       </span>
       <span class="text-[11px]" style="color: var(--ok)">保存后热重载立即生效 · 严守 0 元宝红线</span>
     </div>
+
+    <!-- 9. 年度票选·人气伙伴 -->
+    <template v-if="routineId === 'year_vote'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        活动期间每日自动消耗全部免费票数（每日 2 票）投给指定人气伙伴，并自动领取累计 4/8/12/16/20 票奖励（0 元宝）：
+      </div>
+      <label class="flex flex-col gap-1 text-[11.5px]" style="color: var(--text-secondary)">
+        <span>目标人气伙伴名称（支持简写，例如「玲珑」自动匹配候选中的玲珑/圣玲珑/佛玲珑）</span>
+        <input
+          type="text"
+          :value="yearVoteConfig.partnerName"
+          placeholder="玲珑"
+          class="field-input !min-h-[34px] text-[12px]"
+          @input="
+            emit('update:yearVoteConfig', {
+              ...yearVoteConfig,
+              partnerName: ($event.target as HTMLInputElement).value,
+            })
+          "
+        />
+      </label>
+    </template>
 
     <!-- 7. 诸法器冢每日免费寻器/招灵 -->
     <template v-if="routineId === 'tomb_artifacts'">
