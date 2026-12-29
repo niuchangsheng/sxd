@@ -152,6 +152,18 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 			return cached, nil
 		}
 	}
+	flightKey := fmt.Sprintf("%s:%d", roleID, requestedPlayerRoleID)
+	return c.cultivationFlight.do(ctx, flightKey, func(runCtx context.Context) (*web.RoleCultivationSnapshot, error) {
+		return c.fetchRoleCultivationLive(runCtx, roleID, requestedPlayerRoleID, forceRefresh)
+	})
+}
+
+func (c *RoleDetailController) fetchRoleCultivationLive(ctx context.Context, roleID string, requestedPlayerRoleID int32, forceRefresh bool) (*web.RoleCultivationSnapshot, error) {
+	if !forceRefresh && c.cache != nil {
+		if cached, ok := c.cache.GetCultivation(roleID, requestedPlayerRoleID); ok {
+			return cached, nil
+		}
+	}
 	sess, err := c.lookupActiveSession(roleID)
 	if err != nil {
 		return nil, err
@@ -235,6 +247,18 @@ func (c *RoleDetailController) GetRoleCultivation(ctx context.Context, roleID st
 
 // GetRoleTeamSystems 拉取账号全队共享养成系统快照（龙珠/神龙、法宝、坐骑、奇术/阵法、兵法、功法、山海幻兽、灵结之渊）。
 func (c *RoleDetailController) GetRoleTeamSystems(ctx context.Context, roleID string, forceRefresh bool) (*web.RoleTeamSystemsSnapshot, error) {
+	if !forceRefresh && c.cache != nil {
+		if cached, ok := c.cache.GetTeamSystems(roleID); ok {
+			return cached, nil
+		}
+	}
+	flightKey := roleID
+	return c.teamFlight.do(ctx, flightKey, func(runCtx context.Context) (*web.RoleTeamSystemsSnapshot, error) {
+		return c.fetchRoleTeamSystemsLive(runCtx, roleID, forceRefresh)
+	})
+}
+
+func (c *RoleDetailController) fetchRoleTeamSystemsLive(ctx context.Context, roleID string, forceRefresh bool) (*web.RoleTeamSystemsSnapshot, error) {
 	if !forceRefresh && c.cache != nil {
 		if cached, ok := c.cache.GetTeamSystems(roleID); ok {
 			return cached, nil

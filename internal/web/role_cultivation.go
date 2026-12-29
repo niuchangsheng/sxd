@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // CultivationMetric 表示养成模块卡片中的单项核心指标。
@@ -108,6 +109,7 @@ type RoleCultivationInspector interface {
 }
 
 func (s *Server) handleRoleCultivationGet(w http.ResponseWriter, r *http.Request) {
+	extendInspectorWriteDeadline(w, 45*time.Second)
 	insp := s.getRoleInspector()
 	cult, ok := insp.(RoleCultivationInspector)
 	if !ok || cult == nil {
@@ -134,6 +136,7 @@ func (s *Server) handleRoleCultivationGet(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRoleTeamSystemsGet(w http.ResponseWriter, r *http.Request) {
+	extendInspectorWriteDeadline(w, 45*time.Second)
 	insp := s.getRoleInspector()
 	cult, ok := insp.(RoleCultivationInspector)
 	if !ok || cult == nil {

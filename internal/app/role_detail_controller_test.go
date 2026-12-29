@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,5 +187,125 @@ func TestRoleInspectorCachePersistenceAndTTL(t *testing.T) {
 	}
 	if _, err := c2.GetRoleResources(context.Background(), "s0-test", false); err == nil {
 		t.Fatalf("expected expired resources cache miss")
+	}
+}
+
+
+func TestInspectorSingleflightCoalescesAndIsolatesCallerCancel(t *testing.T) {
+	var flight inspectorSingleflight[string]
+	var calls atomic.Int32
+	release := make(chan struct{})
+	started := make(chan struct{})
+
+	fn := func(runCtx context.Context) (string, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		select {
+		case <-release:
+			return "ok-value", nil
+		case <-runCtx.Done():
+			return "", runCtx.Err()
+		}
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	var err1, err2, err3 error
+	var val2, val3 string
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err1 = flight.do(ctx1, "s0:0", fn)
+	}()
+
+	<-started
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		val2, err2 = flight.do(context.Background(), "s0:0", fn)
+	}()
+	go func() {
+		defer wg.Done()
+		val3, err3 = flight.do(context.Background(), "s0:0", fn)
+	}()
+
+	// 等待并发调用者挂载到同一在途请求后，取消第一个调用者；
+	// 其余共享调用者仍应收到成功结果且只触发 1 次底层调用。
+	time.Sleep(30 * time.Millisecond)
+	cancel1()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if calls.Load() != 1 {
+		t.Fatalf("expected exactly 1 underlying call, got %d", calls.Load())
+	}
+	if err1 != context.Canceled {
+		t.Fatalf("expected caller 1 canceled, got %v", err1)
+	}
+	if err2 != nil || val2 != "ok-value" || err3 != nil || val3 != "ok-value" {
+		t.Fatalf("expected callers 2&3 to succeed, got (%q, %v) and (%q, %v)", val2, err2, val3, err3)
+	}
+}
+
+func TestGetOrFetchRoleListCoalescesAndReusesCache(t *testing.T) {
+	ctrl := NewRoleDetailControllerWithCache(nil, nil, t.TempDir()+"/cache.json", time.Hour)
+	var calls atomic.Int32
+	release := make(chan struct{})
+	started := make(chan struct{})
+
+	fetcher := func(ctx context.Context) (*protocol.RoleListResponse, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return &protocol.RoleListResponse{
+			MainPlayerRoleID: 101,
+			Roles:            []protocol.RoleListEntry{{PlayerRoleID: 101}, {PlayerRoleID: 102}},
+		}, nil
+	}
+
+	var wg sync.WaitGroup
+	var list1, list2 *protocol.RoleListResponse
+	var err1, err2 error
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		list1, _, err1 = ctrl.getOrFetchRoleList(context.Background(), "s0-test", true, fetcher)
+	}()
+	<-started
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		// 模拟 /cultivation 并发触发的 forceRefresh=false 请求
+		list2, _, err2 = ctrl.getOrFetchRoleList(context.Background(), "s0-test", false, fetcher)
+	}()
+
+	time.Sleep(25 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if calls.Load() != 1 {
+		t.Fatalf("expected concurrent forceRefresh=true and false to coalesce into 1 Mod 5/2 call, got %d", calls.Load())
+	}
+	if err1 != nil || err2 != nil || list1 == nil || list2 == nil || list1.MainPlayerRoleID != 101 || list2.MainPlayerRoleID != 101 {
+		t.Fatalf("unexpected concurrent results: list1=%+v err1=%v list2=%+v err2=%v", list1, err1, list2, err2)
+	}
+
+	// 紧接着切换伙伴查看（forceRefresh=false）应直接命中 5 分钟内存 roleList，不发起第二次 Mod 5/2
+	list3, ms3, err3 := ctrl.getOrFetchRoleList(context.Background(), "s0-test", false, fetcher)
+	if err3 != nil || list3 == nil || ms3 != 0 || calls.Load() != 1 {
+		t.Fatalf("expected cached roleList reuse (0ms, 1 total call), got ms=%d calls=%d err=%v", ms3, calls.Load(), err3)
+	}
+
+	// 显式 forceRefresh=true 应触发新的 Mod 5/2
+	list4, _, err4 := ctrl.getOrFetchRoleList(context.Background(), "s0-test", true, fetcher)
+	if err4 != nil || list4 == nil || calls.Load() != 2 {
+		t.Fatalf("expected explicit forceRefresh to invoke fetcher (2 total calls), got calls=%d err=%v", calls.Load(), err4)
 	}
 }

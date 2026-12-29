@@ -196,7 +196,7 @@ export class NodeApiClient {
     return this.request<RoleDetailSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/detail${qs}`,
       {},
-      12000,
+      30000,
     )
   }
 
@@ -218,7 +218,7 @@ export class NodeApiClient {
         method: 'POST',
         body: JSON.stringify(payload),
       },
-      15000,
+      35000,
     )
   }
 
@@ -249,7 +249,7 @@ export class NodeApiClient {
     return this.request<RoleCultivationSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/cultivation${qs}`,
       {},
-      35000,
+      45000,
     )
   }
 
@@ -261,7 +261,7 @@ export class NodeApiClient {
     return this.request<RoleTeamSystemsSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/team-systems${qs}`,
       {},
-      35000,
+      45000,
     )
   }
 
@@ -270,7 +270,7 @@ export class NodeApiClient {
     return this.request<RoleResourcesSnapshot>(
       `/api/v1/roles/${encodeURIComponent(roleID)}/resources${qs}`,
       {},
-      12000,
+      25000,
     )
   }
 

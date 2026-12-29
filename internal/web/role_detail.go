@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var (
@@ -204,7 +205,13 @@ func (s *Server) getRoleInspector() RoleInspector {
 	return s.roleInspector
 }
 
+func extendInspectorWriteDeadline(w http.ResponseWriter, d time.Duration) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Now().Add(d))
+}
+
 func (s *Server) handleRoleDetailGet(w http.ResponseWriter, r *http.Request) {
+	extendInspectorWriteDeadline(w, 45*time.Second)
 	insp := s.getRoleInspector()
 	if insp == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role inspector unavailable"})
@@ -230,6 +237,7 @@ func (s *Server) handleRoleDetailGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRoleResourcesGet(w http.ResponseWriter, r *http.Request) {
+	extendInspectorWriteDeadline(w, 30*time.Second)
 	insp := s.getRoleInspector()
 	if insp == nil {
 		writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "role inspector unavailable"})
@@ -265,6 +273,7 @@ func (s *Server) handleRoleDetailSnapshotsList(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleRoleDetailSnapshotCreate(w http.ResponseWriter, r *http.Request) {
+	extendInspectorWriteDeadline(w, 45*time.Second)
 	insp := s.getRoleInspector()
 	hist, ok := insp.(RoleDetailHistoryController)
 	if !ok || hist == nil {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -29,14 +30,140 @@ func sanitizeGameText(raw string) string {
 	return strings.TrimSpace(cleaned)
 }
 
-const roleInspectorCallTimeout = 6 * time.Second
+const (
+	// 终局高战区服 (如 s0) 的 Mod 5/2 角色列表在服务端计算全队 8 伙伴属性实测耗时 6~8 秒，
+	// 必须给足 12 秒单包超时，避免刚到 6 秒就超时回退 5/14 触发二次等待与丢伙伴摘要。
+	roleInspectorCallTimeout = 12 * time.Second
+	roleListReuseTTL         = 5 * time.Minute
+	inspectorFlightTimeout   = 40 * time.Second
+)
+
+type inspectorFlightCall[T any] struct {
+	done chan struct{}
+	val  T
+	err  error
+}
+
+// inspectorSingleflight 对同一角色同维度的并发只读拉取做在途合并，避免多个 HTTP 请求在单条 TCP 连接上
+// 重复发送 Mod 5/2 等重型查询引发 FIFO 排队放大与超时雪崩。
+type inspectorSingleflight[T any] struct {
+	mu    sync.Mutex
+	calls map[string]*inspectorFlightCall[T]
+}
+
+func (g *inspectorSingleflight[T]) do(ctx context.Context, key string, fn func(context.Context) (T, error)) (T, error) {
+	g.mu.Lock()
+	if g.calls == nil {
+		g.calls = make(map[string]*inspectorFlightCall[T])
+	}
+	if existing, ok := g.calls[key]; ok {
+		g.mu.Unlock()
+		select {
+		case <-existing.done:
+			return existing.val, existing.err
+		case <-ctx.Done():
+			var zero T
+			return zero, ctx.Err()
+		}
+	}
+	call := &inspectorFlightCall[T]{done: make(chan struct{})}
+	g.calls[key] = call
+	g.mu.Unlock()
+
+	go func() {
+		runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inspectorFlightTimeout)
+		defer cancel()
+		call.val, call.err = fn(runCtx)
+		g.mu.Lock()
+		delete(g.calls, key)
+		g.mu.Unlock()
+		close(call.done)
+	}()
+
+	select {
+	case <-call.done:
+		return call.val, call.err
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
+type cachedRoleListEntry struct {
+	list      *protocol.RoleListResponse
+	expiresAt time.Time
+}
 
 // RoleDetailController 实现 web.RoleInspector：提供主角详细属性（Mod 5/2 + 5/20）与资源总览（Mod 556/1）的纯只读实时查询。
 type RoleDetailController struct {
-	sessions *SessionManager
-	dictRepo dictionary.Repository
-	cache    *roleInspectorCache
-	history  *roleDetailHistoryStore
+	sessions          *SessionManager
+	dictRepo          dictionary.Repository
+	cache             *roleInspectorCache
+	history           *roleDetailHistoryStore
+	roleListMu        sync.RWMutex
+	roleListCache     map[string]cachedRoleListEntry
+	roleListFlight    inspectorSingleflight[*protocol.RoleListResponse]
+	detailFlight      inspectorSingleflight[*web.RoleDetailSnapshot]
+	cultivationFlight inspectorSingleflight[*web.RoleCultivationSnapshot]
+	teamFlight        inspectorSingleflight[*web.RoleTeamSystemsSnapshot]
+}
+
+func (c *RoleDetailController) getFreshRoleList(roleID string) *protocol.RoleListResponse {
+	c.roleListMu.RLock()
+	defer c.roleListMu.RUnlock()
+	if c.roleListCache == nil {
+		return nil
+	}
+	e, ok := c.roleListCache[roleID]
+	if !ok || e.list == nil || time.Now().After(e.expiresAt) {
+		return nil
+	}
+	return e.list
+}
+
+func (c *RoleDetailController) putFreshRoleList(roleID string, list *protocol.RoleListResponse) {
+	if list == nil {
+		return
+	}
+	c.roleListMu.Lock()
+	defer c.roleListMu.Unlock()
+	if c.roleListCache == nil {
+		c.roleListCache = make(map[string]cachedRoleListEntry)
+	}
+	c.roleListCache[roleID] = cachedRoleListEntry{
+		list:      list,
+		expiresAt: time.Now().Add(roleListReuseTTL),
+	}
+}
+
+func (c *RoleDetailController) getOrFetchRoleList(
+	ctx context.Context,
+	roleID string,
+	forceRefresh bool,
+	fetcher func(context.Context) (*protocol.RoleListResponse, error),
+) (*protocol.RoleListResponse, int64, error) {
+	if !forceRefresh {
+		if cached := c.getFreshRoleList(roleID); cached != nil {
+			return cached, 0, nil
+		}
+	}
+	t0 := time.Now()
+	list, err := c.roleListFlight.do(ctx, roleID, func(runCtx context.Context) (*protocol.RoleListResponse, error) {
+		if !forceRefresh {
+			if cached := c.getFreshRoleList(roleID); cached != nil {
+				return cached, nil
+			}
+		}
+		got, fetchErr := fetcher(runCtx)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		if got != nil {
+			c.putFreshRoleList(roleID, got)
+		}
+		return got, nil
+	})
+	return list, time.Since(t0).Milliseconds(), err
 }
 
 // NewRoleDetailController 创建角色详细属性与资源总览查询控制器（默认启用 1 天本地磁盘缓存）。
@@ -89,27 +216,54 @@ func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string,
 			return cached, nil
 		}
 	}
+	flightKey := fmt.Sprintf("%s:%d", roleID, requestedPlayerRoleID)
+	return c.detailFlight.do(ctx, flightKey, func(runCtx context.Context) (*web.RoleDetailSnapshot, error) {
+		return c.fetchRoleDetailLive(runCtx, roleID, requestedPlayerRoleID, forceRefresh)
+	})
+}
+
+func (c *RoleDetailController) fetchRoleDetailLive(ctx context.Context, roleID string, requestedPlayerRoleID int32, forceRefresh bool) (*web.RoleDetailSnapshot, error) {
+	if !forceRefresh && c.cache != nil {
+		if cached, ok := c.cache.GetDetail(roleID, requestedPlayerRoleID); ok {
+			if c.history != nil && cached.IsMainRole {
+				c.history.EnsureDailyAuto(roleID, cached)
+			}
+			return cached, nil
+		}
+	}
+	startAt := time.Now()
 	sess, err := c.lookupActiveSession(roleID)
 	if err != nil {
 		return nil, err
 	}
 	ps := sess.GetPlayerState()
 
-	// 1. 拉取角色与伙伴摘要列表 (Mod 5/2)，获取主角 player_role_id、三围、仙盟、竞技排名、成仙重数与伙伴切换列表
+	// 1. 拉取角色与伙伴摘要列表 (Mod 5/2)：
+	//    通过按 roleID 维度的 roleListFlight 合并并发 Mod 5/2（例如前端缓存过期时 /detail?player_role_id=0
+	//    与 /cultivation?player_role_id=101 同毫秒并发），并复用 5 分钟内的内存 roleList。
 	var roleList *protocol.RoleListResponse
+	var mod52Ms int64
 	if ps.PlayerID > 0 {
-		qCtx, cancel := context.WithTimeout(ctx, roleInspectorCallTimeout)
-		resp, callErr := sess.Call(qCtx, protocol.BuildGetRoleListPacket(ps.PlayerID), protocol.ActionIDRoleGetRoleList)
-		cancel()
-		if callErr != nil {
-			slog.Warn("查询角色列表失败 (Mod 5/2)", "role_id", roleID, "player_id", ps.PlayerID, "error", callErr)
-		} else if resp != nil {
+		var callErr error
+		roleList, mod52Ms, callErr = c.getOrFetchRoleList(ctx, roleID, forceRefresh, func(runCtx context.Context) (*protocol.RoleListResponse, error) {
+			qCtx, cancel := context.WithTimeout(runCtx, roleInspectorCallTimeout)
+			defer cancel()
+			resp, err := sess.Call(qCtx, protocol.BuildGetRoleListPacket(ps.PlayerID), protocol.ActionIDRoleGetRoleList)
+			if err != nil {
+				return nil, err
+			}
+			if resp == nil {
+				return nil, nil
+			}
 			parsed, parseErr := protocol.ParseRoleListResponse(resp.Payload)
 			if parseErr != nil {
 				slog.Warn("解析角色列表失败 (Mod 5/2)", "role_id", roleID, "payload_len", len(resp.Payload), "error", parseErr)
-			} else {
-				roleList = parsed
+				return nil, parseErr
 			}
+			return parsed, nil
+		})
+		if callErr != nil {
+			slog.Warn("查询角色列表失败 (Mod 5/2)", "role_id", roleID, "player_id", ps.PlayerID, "elapsed_ms", mod52Ms, "error", callErr)
 		}
 	}
 
@@ -177,6 +331,15 @@ func (c *RoleDetailController) GetRoleDetail(ctx context.Context, roleID string,
 	}
 	if c.history != nil && snap.IsMainRole {
 		c.history.EnsureDailyAuto(roleID, snap)
+	}
+	if totalMs := time.Since(startAt).Milliseconds(); totalMs >= 2000 {
+		slog.Info("角色详细属性实时拉取完成",
+			"role_id", roleID,
+			"player_role_id", targetPRID,
+			"force_refresh", forceRefresh,
+			"mod5_2_ms", mod52Ms,
+			"total_ms", totalMs,
+		)
 	}
 	return snap, nil
 }
