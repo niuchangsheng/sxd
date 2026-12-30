@@ -156,7 +156,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "ask_fairy", Name: "每日问灵", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日免费问灵一次，随机奖励优先选元宝，不消耗元宝", DefaultOn: true},
 		{ID: "golden_touch_stone", Name: "点金石", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "点化金石获取经验/幸运值 (不消耗元宝)", DefaultOn: true},
 		{ID: "forbidden_book", Name: "禁地之书", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "自动探索禁地之书，免费次数用尽后仅用铜钱兑换", DefaultOn: true},
-		{ID: "ice_cave", Name: "一键冰窟探险", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "一键五锤最优路径通关与金币领取", DefaultOn: true},
+		{ID: "ice_cave", Name: "冰窟探宝", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "冰窟探宝 (Mod 393) 自动消耗免费活跃度铁锤，通过 0-1 BFS 寻路绕开铁块破冰通关，并自动用金币兑换冰窟探宝礼包（绝不购买元宝铁锤）", DefaultOn: true},
 		{ID: "lingdao_practice", Name: "悟法领域战令领奖", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "悟法领域战斗通行证 (Mod 711) 一键领取免费战令奖励 (原灵道初解)", DefaultOn: true},
 		{ID: "huanshou_invade", Name: "山海幻兽入侵", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "山海幻兽入侵副本推图与极速扫荡", DefaultOn: true},
 		{ID: "wufa_field", Name: "悟法领域感悟", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "悟法领域属性加成与秘籍感悟抽卡", DefaultOn: true},

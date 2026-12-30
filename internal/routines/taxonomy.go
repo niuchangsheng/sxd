@@ -191,7 +191,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"five_blessings":     {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"treasure_house":     {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "天帝宝库有钥匙自动开启"},
 	"cultivation_card":   {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "任务/铜钱卡包/开包"},
-	"ice_cave":           {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "节日狂欢活动开放期"},
+	"ice_cave":           {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "冰窟探宝活动期间免费铁锤绕铁块破冰通关并用金币兑换礼包"},
 	"gourd_realm":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "仙葫芦活动开放期逐日领收益"},
 	"weekend_event":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日全天开放"},
 	"festival_messenger": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "传统节日当天免费领取节日礼包"},

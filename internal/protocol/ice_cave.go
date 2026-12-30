@@ -116,11 +116,57 @@ func BuildIceCaveInfoPacket() *Packet {
 	return NewPacket(ActionIDIceCaveInfo, nil)
 }
 
+// IceCaveMaxRow / IceCaveMaxCol 官方冰窟探宝棋盘尺寸：4 行 × 7 列（编号 col*10 + row，col=1..7, row=1..4）。
+const (
+	IceCaveMaxRow = 4
+	IceCaveMaxCol = 7
+)
+
+// IceCaveResultName 返回冰窟探宝结果码的可读中文说明。
+func IceCaveResultName(code uint8) string {
+	switch code {
+	case IceCaveResultSuccess:
+		return "成功"
+	case IceCaveResultCompleted:
+		return "今日已通关"
+	case IceCaveResultFuncNotOpen:
+		return "功能未开启"
+	case IceCaveResultNonActivityTime, IceCaveResultNotActivityTime:
+		return "不在活动时间内"
+	case IceCaveResultItemPackFull:
+		return "背包已满"
+	case IceCaveResultAlreadyOpen:
+		return "冰块已敲开"
+	case IceCaveResultLocationForbid:
+		return "该位置不可敲击"
+	case IceCaveResultErrorLocation:
+		return "位置错误"
+	case IceCaveResultNotEnoughActive:
+		return "铁锤/活跃度不足"
+	case IceCaveResultFailure:
+		return "失败"
+	case IceCaveResultNotEnoughIngot:
+		return "元宝不足"
+	case IceCaveResultHammerLimit:
+		return "铁锤次数达上限"
+	case IceCaveResultAlreadyGet:
+		return "礼包已领取"
+	case IceCaveResultGiftLimit:
+		return "礼包兑换次数已达上限"
+	case IceCaveResultNotEnoughGold:
+		return "金币不足"
+	default:
+		return fmt.Sprintf("未知结果码(%d)", code)
+	}
+}
+
 // BuildIceCaveHitPacket 构造敲击冰面封包 (0x01890001)。
-func BuildIceCaveHitPacket(ice, isIron int32) *Packet {
+// 依据官方 spring_carnival/ice_cave_treasure.swf (McIceCaveTreasure.onIceClick)：
+// 第 1 参数为目标 WAIT_OPEN 冰块编号 targetIce，第 2 参数为敲击前角色站位格 standLocation。
+func BuildIceCaveHitPacket(targetIce, standLocation int32) *Packet {
 	w := NewWriter()
-	w.WriteInt32(ice)
-	w.WriteInt32(isIron)
+	w.WriteInt32(targetIce)
+	w.WriteInt32(standLocation)
 	return NewPacket(ActionIDIceCaveHit, w.Bytes())
 }
 

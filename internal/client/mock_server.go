@@ -653,9 +653,10 @@ func runMockGameServerWithBudget(conn net.Conn, budget *MockContextBudget) {
 
 		case protocol.ActionIDIceCaveInfo:
 			_ = protocol.WritePacket(conn, protocol.BuildIceCaveInfoResultPacket(protocol.IceCaveInfo{
-				Slots:       []protocol.IceCaveSlot{{Ice: 1, State: 0, IsIron: 0}},
+				Slots:       []protocol.IceCaveSlot{{Ice: 72, State: protocol.IceCaveResultIsOpen, IsIron: 0}},
+				Location:    72,
 				ActiveNum:   100,
-				ActiveLimit: 10,
+				ActiveLimit: 150,
 				HammerNum:   1,
 			}))
 

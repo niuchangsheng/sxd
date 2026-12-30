@@ -1251,7 +1251,7 @@ func TestIceCaveRoutine_HitSilentDropBacksOff(t *testing.T) {
 		switch pkt.ActionID {
 		case protocol.ActionIDIceCaveInfo:
 			_ = protocol.WritePacket(conn, protocol.BuildIceCaveInfoResultPacket(protocol.IceCaveInfo{
-				Slots:     []protocol.IceCaveSlot{{Ice: 1, State: 0}},
+				Slots:     []protocol.IceCaveSlot{{Ice: 12, State: protocol.IceCaveResultWaitOpen}},
 				HammerNum: 2,
 			}))
 		case protocol.ActionIDIceCaveHit:
