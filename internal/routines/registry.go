@@ -54,6 +54,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "festival_messenger", Name: "节日商店领礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "节日使者/节日商店 (Mod 266) 节日期间自动免费领取节日神秘大礼包与已达标惊喜礼包（永不购买元宝折扣商品）", DefaultOn: true},
 		{ID: "new_year_coming_cracker", Name: "辞旧迎新·点燃爆竹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "辞旧迎新 (Mod 726) 活动期间按每日活跃度领取燃红火把、自动点燃爆竹并领取积分奖励（优先补全已揭晓多格奖励，永不消耗元宝）", DefaultOn: true},
 		{ID: "year_vote", Name: "年度票选·人气伙伴", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "年度票选 (Mod 725) 活动期间每日将免费人气伙伴票数（每日 2 票）自动投给指定伙伴（默认玲珑）并领取累计投票奖励（永不消耗元宝）", DefaultOn: true},
+		{ID: "new_year_badges", Name: "新年徽章", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "新年徽章 (Mod 452) 活动期间按连线优先策略自动消耗徽章点亮 5×5 棋盘，领取横/竖/斜连线奖励及全点亮终极大奖（永不消耗元宝）", DefaultOn: true},
 		{ID: "tomb_artifacts", Name: "诸法器冢", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "诸法器冢 (Mod 801) 每日免费寻器或招灵（仅消耗每日免费次数，可配置寻器/招灵卡池，绝不消耗寻缘诀或元宝）", DefaultOn: true},
 		{ID: "glaze_pavilion", Name: "琉璃宝阁", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "琉璃宝阁 (Mod 799) 每日自动领取活跃度/达标任务琉璃积分、当期免费礼包及累计积分奖励（严守 0 元宝红线，不消耗元宝也不自动兑换商店）", DefaultOn: true},
 		{ID: "anniversary_sign_in", Name: "周年签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周年签到/新年签到 (Mod 603) 支持抽屉可视化选定 4 档自选奖励与累签碎片并开启，开启后每日自动免费签到并领取累签奖励（永不元宝补签）", DefaultOn: true},
@@ -545,6 +546,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewTombArtifactsRoutine(f.tombArtifactsCfg)
 	case "glaze_pavilion":
 		return daily.NewGlazePavilionRoutine()
+	case "new_year_badges":
+		return daily.NewNewYearBadgesRoutine()
 	case "anniversary_sign_in":
 		cfg := f.anniversarySignInCfg
 		if cfg.DictRepo == nil {
