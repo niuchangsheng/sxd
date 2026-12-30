@@ -17,6 +17,7 @@ import type {
   ZhufaExpeditionMode,
   ZhufaExpeditionYamlConfig,
   YearVoteYamlConfig,
+  ClearCloudsYamlConfig,
 } from '@/lib/routineYaml'
 import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
 
@@ -30,6 +31,7 @@ export type Tier1RoutineId =
   | 'tomb_artifacts'
   | 'zhufa_expedition'
   | 'year_vote'
+  | 'clear_clouds'
 
 const props = defineProps<{
   routineId: Tier1RoutineId
@@ -46,6 +48,7 @@ const props = defineProps<{
   tombArtifactsConfig: TombArtifactsYamlConfig
   zhufaExpeditionConfig: ZhufaExpeditionYamlConfig
   yearVoteConfig: YearVoteYamlConfig
+  clearCloudsConfig: ClearCloudsYamlConfig
 }>()
 
 const emit = defineEmits<{
@@ -58,6 +61,7 @@ const emit = defineEmits<{
   'update:tombArtifactsConfig': [val: TombArtifactsYamlConfig]
   'update:zhufaExpeditionConfig': [val: ZhufaExpeditionYamlConfig]
   'update:yearVoteConfig': [val: YearVoteYamlConfig]
+  'update:clearCloudsConfig': [val: ClearCloudsYamlConfig]
   save: []
 }>()
 
@@ -202,6 +206,46 @@ const SAINT_AREA_MODES: Array<{ id: PilgrimageSaintAreaMode; title: string; desc
 ]
 
 // ── 7. 诸法器冢免费寻器/招灵选项 ────────────────────────────────────────
+const CLEAR_CLOUDS_BIG_AWARDS: Array<{ id: number; floor: number; name: string; limit: number }> = [
+  { id: 3, floor: 1, name: '星石×2', limit: 2 },
+  { id: 2, floor: 1, name: '血魂石×2', limit: 2 },
+  { id: 1, floor: 1, name: '元气丹小礼包×1', limit: 99 },
+  { id: 6, floor: 2, name: '神甲晶石×15', limit: 10 },
+  { id: 5, floor: 2, name: '永恒灵宝×1', limit: 5 },
+  { id: 4, floor: 2, name: '五级魔石×1', limit: 5 },
+  { id: 8, floor: 3, name: '幻兽宝石随机包×2', limit: 5 },
+  { id: 7, floor: 3, name: '一品神器包×1', limit: 10 },
+  { id: 9, floor: 4, name: '轮回石×1', limit: 2 },
+  { id: 11, floor: 5, name: '命宫×1', limit: 2 },
+  { id: 10, floor: 5, name: '冥想玄简×2', limit: 2 },
+  { id: 12, floor: 6, name: '修为资源自选包×3', limit: 2 },
+  { id: 14, floor: 7, name: '法器器灵突破包×6', limit: 2 },
+  { id: 13, floor: 7, name: '兽魂×1', limit: 2 },
+  { id: 15, floor: 8, name: '二品神器包×1', limit: 10 },
+  { id: 17, floor: 9, name: '砥剑石×12', limit: 2 },
+  { id: 16, floor: 9, name: '金色缘魂自选包×1', limit: 2 },
+  { id: 19, floor: 10, name: '新高级资源包×1', limit: 1 },
+  { id: 20, floor: 10, name: '至贞元气×30', limit: 2 },
+  { id: 18, floor: 10, name: '古宝随机包×1', limit: 2 },
+  { id: 23, floor: 11, name: '通玄旁门功法自选包×1', limit: 1 },
+  { id: 22, floor: 11, name: '惊鸿灵宝×1', limit: 5 },
+  { id: 21, floor: 11, name: '六级魔石×1', limit: 5 },
+  { id: 24, floor: 12, name: '特殊资源自选包×1', limit: 1 },
+  { id: 25, floor: 12, name: '仙丹礼包×1', limit: 1 },
+  { id: 26, floor: 12, name: '黄泉仙葫×1', limit: 1 },
+]
+
+function toggleClearCloudsAward(id: number) {
+  const cur = [...props.clearCloudsConfig.bigAwardIds]
+  const idx = cur.indexOf(id)
+  if (idx >= 0) {
+    cur.splice(idx, 1)
+  } else {
+    cur.push(id)
+  }
+  emit('update:clearCloudsConfig', { ...props.clearCloudsConfig, bigAwardIds: cur })
+}
+
 const TOMB_DRAW_TYPES: Array<{ id: TombArtifactsDrawType; title: string; desc: string }> = [
   { id: 'xun_qi', title: '每日免费寻器 (xun_qi)', desc: '默认 · 抽取法器卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
   { id: 'zhao_ling', title: '每日免费招灵 (zhao_ling)', desc: '抽取器灵卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
@@ -234,6 +278,8 @@ const isInherited = computed(() => {
       return props.zhufaExpeditionConfig.inherited
     case 'year_vote':
       return props.yearVoteConfig.inherited
+    case 'clear_clouds':
+      return props.clearCloudsConfig.inherited
   }
 })
 
@@ -257,6 +303,8 @@ const saveButtonLabel = computed(() => {
       return '校验并保存诸法洞天配置'
     case 'year_vote':
       return '校验并保存年度票选配置'
+    case 'clear_clouds':
+      return '校验并保存拨云见日配置'
   }
 })
 </script>
@@ -273,6 +321,42 @@ const saveButtonLabel = computed(() => {
       </span>
       <span class="text-[11px]" style="color: var(--ok)">保存后热重载立即生效 · 严守 0 元宝红线</span>
     </div>
+
+    <!-- 10. 拨云见日探云大奖优先级 -->
+    <template v-if="routineId === 'clear_clouds'">
+      <div class="text-[12px]" style="color: var(--text-secondary)">
+        按点击顺序设置优先选择的「探云大奖」（留空时自动优先当前层最高解锁的限量大奖；每日免费领取 600 活跃度 3 枚探云令并自动探索，绝不购买元宝礼包）：
+      </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          v-for="aw in CLEAR_CLOUDS_BIG_AWARDS"
+          :key="aw.id"
+          type="button"
+          class="px-2 py-1 rounded-md border text-[11px] transition-colors cursor-pointer"
+          :style="
+            clearCloudsConfig.bigAwardIds.includes(aw.id)
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+          "
+          @click="toggleClearCloudsAward(aw.id)"
+        >
+          <span v-if="clearCloudsConfig.bigAwardIds.includes(aw.id)" class="font-mono-num font-bold mr-1">
+            #{{ clearCloudsConfig.bigAwardIds.indexOf(aw.id) + 1 }}
+          </span>
+          <span>{{ aw.floor }}层·{{ aw.name }}</span>
+        </button>
+      </div>
+      <div v-if="clearCloudsConfig.bigAwardIds.length > 0" class="flex items-center justify-between text-[11px]" style="color: var(--text-muted)">
+        <span>已选 {{ clearCloudsConfig.bigAwardIds.length }} 项优先大奖（未解锁或已达上限时自动顺延）</span>
+        <button
+          type="button"
+          class="underline cursor-pointer"
+          @click="emit('update:clearCloudsConfig', { ...clearCloudsConfig, bigAwardIds: [] })"
+        >
+          清空（恢复智能默认）
+        </button>
+      </div>
+    </template>
 
     <!-- 9. 年度票选·人气伙伴 -->
     <template v-if="routineId === 'year_vote'">

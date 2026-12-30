@@ -334,6 +334,9 @@ func NewRegistryFactory(
 		PartnerRoleID: sc.YearVote.PartnerRoleID,
 		DictRepo:      dictRepo,
 	})
+	factory.SetClearCloudsConfig(daily.ClearCloudsConfig{
+		BigAwardIDs: sc.ClearClouds.BigAwardIDs,
+	})
 
 	return factory
 }

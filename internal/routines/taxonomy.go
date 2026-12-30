@@ -198,6 +198,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"new_year_coming_cracker": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "辞旧迎新活动期间按活跃度领燃红火把、点燃爆竹并领积分奖励"},
 	"year_vote":               {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "年度票选活动期间每日免费投人气伙伴（默认玲珑）并领累计投票奖励"},
 	"new_year_badges":         {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "新年徽章活动期间按连线优先自动点亮 5×5 徽章格并领终极大奖"},
+	"clear_clouds":            {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "拨云见日活动期间选探云大奖、领600活跃探云令并自动拨云探索"},
 	"devil_expedition":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
 	"endless_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
 	"fortune_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},

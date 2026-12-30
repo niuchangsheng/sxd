@@ -1187,3 +1187,63 @@ export function applyYearVoteConfig(
   doc.setIn([...basePath, 'partner_name'], name)
   return doc.toString({ indent: 2, lineWidth: 120 })
 }
+
+// 10. 拨云见日 (scheduler.clear_clouds)
+export interface ClearCloudsYamlConfig {
+  bigAwardIds: number[]
+  inherited: boolean
+}
+
+function normalizePositiveIntList(v: unknown): number[] | null {
+  if (!Array.isArray(v)) return null
+  const out: number[] = []
+  const seen = new Set<number>()
+  for (const item of v) {
+    const n = Number(item)
+    if (Number.isInteger(n) && n > 0 && !seen.has(n)) {
+      seen.add(n)
+      out.push(n)
+    }
+  }
+  return out
+}
+
+export function extractClearCloudsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): ClearCloudsYamlConfig {
+  const fallback: ClearCloudsYamlConfig = { bigAwardIds: [], inherited: Boolean(scopeServerId) }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.clear_clouds)
+    const baseIds = normalizePositiveIntList(g.big_award_ids) ?? []
+    if (!scopeServerId) return { bigAwardIds: baseIds, inherited: false }
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovCc = asObj(ov.clear_clouds)
+    const ovIds = normalizePositiveIntList(ovCc.big_award_ids)
+    return {
+      bigAwardIds: ovIds ?? baseIds,
+      inherited: ovIds === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyClearCloudsConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<ClearCloudsYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'clear_clouds']
+    : ['scheduler', 'clear_clouds']
+  const ids = normalizePositiveIntList(cfg.bigAwardIds) ?? []
+  doc.setIn([...basePath, 'big_award_ids'], ids)
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}

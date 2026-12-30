@@ -232,6 +232,7 @@ scheduler:
     new_year_coming_cracker: true # 辞旧迎新·点燃爆竹 (Mod 726, 按活跃度领取燃红火把、自动点燃爆竹并领取积分奖励，不消耗元宝)
     year_vote: true               # 年度票选·人气伙伴 (Mod 725, 每日免费 2 票自动投给目标伙伴，默认玲珑，并领取累计投票奖励，0 元宝)
     new_year_badges: true         # 新年徽章 (Mod 452, 活动期间按连线优先自动点亮 5×5 徽章格并领连线奖与终极大奖，0 元宝)
+    clear_clouds: true            # 拨云见日 (Mod 608, 自动选探云大奖、领 600 活跃免费探云令、拨云探索与领累计次数奖，0 元宝)
     tomb_artifacts: true          # 诸法器冢 (Mod 801, 每日免费寻器或招灵，0 元宝)
     glaze_pavilion: true          # 琉璃宝阁 (Mod 799, 每日任务领琉璃积分、当期免费礼包与累计积分奖励，0 元宝)
     zhufa_expedition: true        # 诸法洞天挑战 (Mod 797, 支持斩杀或正常挑战闯关，0 元宝)

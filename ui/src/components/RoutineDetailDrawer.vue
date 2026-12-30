@@ -30,6 +30,7 @@ import {
   applyTombArtifactsConfig,
   applyZhufaExpeditionConfig,
   applyYearVoteConfig,
+  applyClearCloudsConfig,
   applyPilgrimageConfig,
   applySixRealmsConfig,
   applySpiritPoolConfig,
@@ -44,6 +45,7 @@ import {
   extractTombArtifactsConfig,
   extractZhufaExpeditionConfig,
   extractYearVoteConfig,
+  extractClearCloudsConfig,
   extractPilgrimageConfig,
   extractSixRealmsConfig,
   extractSpiritPoolConfig,
@@ -56,6 +58,7 @@ import {
   type TombArtifactsYamlConfig,
   type ZhufaExpeditionYamlConfig,
   type YearVoteYamlConfig,
+  type ClearCloudsYamlConfig,
   type PilgrimageYamlConfig,
   type SixRealmsYamlConfig,
   type SpiritPoolYamlConfig,
@@ -160,6 +163,7 @@ const pglCfg = ref<PhantomGemLotteryYamlConfig>({ mountain: '灵玉', inherited:
 const taCfg = ref<TombArtifactsYamlConfig>({ drawType: 'xun_qi', inherited: false })
 const zfCfg = ref<ZhufaExpeditionYamlConfig>({ mode: 'auto', claimChest: true, inherited: false })
 const yvCfg = ref<YearVoteYamlConfig>({ partnerName: '玲珑', inherited: false })
+const ccCfg = ref<ClearCloudsYamlConfig>({ bigAwardIds: [], inherited: false })
 const spCfg = ref<SpiritPoolYamlConfig>({ refineTarget: 'xuantie', inherited: false })
 const thCfg = ref<TreasureHouseYamlConfig>({
   selectionMode: 'rarity',
@@ -299,6 +303,7 @@ const TIER1_IDS = new Set<Tier1RoutineId>([
   'tomb_artifacts',
   'zhufa_expedition',
   'year_vote',
+  'clear_clouds',
 ])
 
 const activeTier1Id = computed<Tier1RoutineId | null>(() => {
@@ -486,6 +491,8 @@ function syncFieldsFromYaml() {
     zfCfg.value = extractZhufaExpeditionConfig(rawYaml.value, sid)
   } else if (id === 'year_vote') {
     yvCfg.value = extractYearVoteConfig(rawYaml.value, sid)
+  } else if (id === 'clear_clouds') {
+    ccCfg.value = extractClearCloudsConfig(rawYaml.value, sid)
   } else if (id === 'spirit_pool') {
     spCfg.value = extractSpiritPoolConfig(rawYaml.value, sid)
   } else if (id === 'treasure_house') {
@@ -584,6 +591,8 @@ async function saveInlineConfig() {
       nextYaml = applyZhufaExpeditionConfig(rawYaml.value, sid, zfCfg.value)
     } else if (props.routine.id === 'year_vote') {
       nextYaml = applyYearVoteConfig(rawYaml.value, sid, yvCfg.value)
+    } else if (props.routine.id === 'clear_clouds') {
+      nextYaml = applyClearCloudsConfig(rawYaml.value, sid, ccCfg.value)
     } else if (props.routine.id === 'spirit_pool') {
       nextYaml = applySpiritPoolConfig(rawYaml.value, sid, spCfg.value)
     } else if (props.routine.id === 'treasure_house') {
@@ -1213,6 +1222,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   v-model:tomb-artifacts-config="taCfg"
                   v-model:zhufa-expedition-config="zfCfg"
                   v-model:year-vote-config="yvCfg"
+                  v-model:clear-clouds-config="ccCfg"
                   @save="saveInlineConfig"
                 />
               </template>

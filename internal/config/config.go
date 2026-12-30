@@ -164,6 +164,7 @@ type SchedulerConfig struct {
 	TombArtifacts        TombArtifactsConfig         `yaml:"tomb_artifacts,omitempty"`
 	ZhufaExpedition      ZhufaExpeditionConfig       `yaml:"zhufa_expedition,omitempty"`
 	YearVote             YearVoteConfig              `yaml:"year_vote,omitempty"`
+	ClearClouds          ClearCloudsConfig           `yaml:"clear_clouds,omitempty"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -363,6 +364,12 @@ type YearVoteConfig struct {
 	PartnerName string `yaml:"partner_name,omitempty"`
 	// PartnerRoleID 可选显式指定候选伙伴 role_id（>0 时优先于 partner_name）。
 	PartnerRoleID int32 `yaml:"partner_role_id,omitempty"`
+}
+
+// ClearCloudsConfig 拨云见日探云大奖优先级配置 (scheduler.clear_clouds, Mod 608)。
+type ClearCloudsConfig struct {
+	// BigAwardIDs 优先选择的探云大奖 ID 列表（留空则自动优先当前层最高解锁限量大奖，0 元宝）。
+	BigAwardIDs []int32 `yaml:"big_award_ids,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。
