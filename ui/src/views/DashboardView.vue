@@ -258,7 +258,7 @@ function handleSelectNodeCard(nodeId: string) {
 
       <!-- 展开的元宝变动审计表 -->
       <div
-        v-if="showAuditRecords || aggregatedIngotStatus.alertCount > 0"
+        v-if="showAuditRecords"
         class="rounded-lg border overflow-x-auto"
         style="background: var(--bg-surface); border-color: var(--border)"
       >
