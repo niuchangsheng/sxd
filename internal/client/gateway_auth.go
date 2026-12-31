@@ -391,6 +391,15 @@ func DefaultGatewayAuthenticator(s *RoleSession) error {
 				"max_exp", infoRes.MaxExperience,
 				"remaining_exp", remainingExp,
 			)
+			if infoRes.HasIngots {
+				s.cfgMu.RLock()
+				syncCb := s.cfg.OnIngotSync
+				roleID := s.cfg.RoleID
+				s.cfgMu.RUnlock()
+				if syncCb != nil {
+					syncCb(roleID, int64(infoRes.Ingots))
+				}
+			}
 		}
 	}
 

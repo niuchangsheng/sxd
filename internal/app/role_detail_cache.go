@@ -296,6 +296,21 @@ func routineStateFileName(nodeName string) string {
 	return "routine_state_" + string(b) + ".json"
 }
 
+// ingotAuditFileName 返回按节点名隔离的元宝红线审计流水持久化文件名（位于 data/runtime/）。
+func ingotAuditFileName(nodeName string) string {
+	var b []byte
+	for i := 0; i < len(nodeName); i++ {
+		ch := nodeName[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b = append(b, ch)
+		}
+	}
+	if len(b) == 0 {
+		return "ingot_audit.json"
+	}
+	return "ingot_audit_" + string(b) + ".json"
+}
+
 
 func (c *roleInspectorCache) GetCultivation(roleID string, playerRoleID int32) (*web.RoleCultivationSnapshot, bool) {
 	c.mu.RLock()

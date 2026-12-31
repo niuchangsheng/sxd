@@ -273,12 +273,19 @@ func (e *Engine) Start(parentCtx context.Context) error {
 	runCtx, runCancel := context.WithCancel(parentCtx)
 	cfgCtrl.BindRuntime(runCtx, &e.bgWg)
 
-	// 阶段一：纯内存构建启动计划，并挂载 0 元宝红线审计回调
+	// 阶段一：纯内存构建启动计划，并挂载 0 元宝红线持久化审计回调
 	plans := BuildRolePlans(cfg, qaEngine, dictRepo)
 	ingotAudit := webServer.IngotAudit()
+	ingotAuditPath := paths.RuntimeFile(ingotAuditFileName(nodeName))
+	if err := ingotAudit.EnablePersistence(ingotAuditPath); err != nil {
+		slog.Warn("加载元宝红线审计持久化流水失败，将以空状态继续记录", "path", ingotAuditPath, "error", err)
+	}
 	for _, p := range plans {
 		p.Cfg.OnIngotChange = func(roleID string, before, after int64) {
 			ingotAudit.Record(roleID, before, after)
+		}
+		p.Cfg.OnIngotSync = func(roleID string, ingots int64) {
+			ingotAudit.ObserveBalance(roleID, ingots)
 		}
 	}
 	slog.Info("已生成多区服启动计划", "role_count", len(plans))
@@ -369,6 +376,11 @@ func (e *Engine) Stop(ctx context.Context) error {
 		runCancel()
 	}
 	if webServer != nil {
+		if audit := webServer.IngotAudit(); audit != nil {
+			if err := audit.Flush(); err != nil {
+				slog.Warn("保存元宝红线审计流水失败", "error", err)
+			}
+		}
 		_ = webServer.Shutdown(ctx)
 	}
 	if dispatcher != nil {

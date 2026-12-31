@@ -353,7 +353,7 @@ func NewServer(
 	}
 
 	broker := NewEventBroker()
-	audit := NewIngotAuditLog(500, broker)
+	audit := NewIngotAuditLog(defaultIngotAuditMaxRecords, broker)
 	logBuffer.SetOnAppend(func(entry LogEntry) {
 		broker.Publish("log", entry.RoleID, entry)
 	})

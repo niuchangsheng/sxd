@@ -151,6 +151,9 @@ type SessionConfig struct {
 	// OnIngotChange 服务端推送元宝余额变化时触发的审计回调（0 元宝红线实时监控）。
 	// 在释放内部状态锁后同步调用，回调必须非阻塞。
 	OnIngotChange func(roleID string, before, after int64)
+	// OnIngotSync 网关握手完成全量角色资产同步后触发的元宝余额基线回调，
+	// 用于检测跨重启或离线期间发生的元宝余额变动。回调必须非阻塞。
+	OnIngotSync func(roleID string, ingots int64)
 }
 
 // RoleSession 代表与游戏服务器建立的长连接角色会话。
