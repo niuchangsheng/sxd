@@ -1,0 +1,347 @@
+package xianyi
+
+import (
+	"context"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"sxd-pie-ng/internal/client"
+	"sxd-pie-ng/internal/config"
+	"sxd-pie-ng/internal/protocol"
+)
+
+func TestPlanRunGoalAndAIHeuristics(t *testing.T) {
+	if sc := ScoreStrategy(37, 1, true, nil); sc >= 0 {
+		t.Fatalf("expected negative score for trap strategy #37, got %d", sc)
+	}
+	if sc := ScoreStrategy(34, 2, true, nil); sc >= 0 {
+		t.Fatalf("expected negative score for trap strategy #34, got %d", sc)
+	}
+	if sc := ScoreStrategy(16, 1, false, nil); sc < 100 {
+		t.Fatalf("expected high score for Crown strategy #16, got %d", sc)
+	}
+	scUncol := ScoreEnv(3, true, map[int32]bool{})
+	scCol := ScoreEnv(3, true, map[int32]bool{3: true})
+	if scUncol <= scCol {
+		t.Fatalf("expected uncollected env bonus: %d vs %d", scUncol, scCol)
+	}
+	snap := &OutsideSnapshot{
+		Main:                &protocol.DaoZhengMainPanel{WeekScore: 3000, JingJieID: 30},
+		UnfinishedChallenge: map[int32]bool{14: true},
+	}
+	diffs := []int32{1, 10, 20, 25, 27, 30}
+	gClimb := PlanRunGoal(config.XianYiDaoZhengConfig{Mode: "auto"}, snap, diffs, 0)
+	if gClimb.DifficultyID != 30 {
+		t.Fatalf("expected climb to maxDiff 30 on 0 losses, got %+v", gClimb)
+	}
+	gDrop := PlanRunGoal(config.XianYiDaoZhengConfig{Mode: "auto"}, snap, diffs, 1)
+	if gDrop.DifficultyID != 27 {
+		t.Fatalf("expected safe drop to 27 after 1 loss, got %+v", gDrop)
+	}
+	units := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11141, Star: 2, Zone: 0, Pos: 1},
+		{PlayerYiZiID: 2, YiZiID: 11141, Star: 1, Zone: 0, Pos: 2},
+		{PlayerYiZiID: 3, YiZiID: 11157, Star: 2, Zone: 0, Pos: 3},
+		{PlayerYiZiID: 4, YiZiID: 11165, Star: 2, Zone: 0, Pos: 4},
+	}
+	front, assist := SelectBestLineup(units, 3, buildCoreComps()[0])
+	if len(front) != 2 || len(assist) != 1 {
+		t.Fatalf("expected 2 front + 1 assist, got front=%d assist=%d", len(front), len(assist))
+	}
+}
+
+func TestXianYiDaoZhengRoutine_FullGameAndOutsideClaims(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c2.Close()
+
+	var mu sync.Mutex
+	gameStatus := protocol.XianYiStatusSelectDifficulty
+	nowStage := int8(1)
+	nowRound := int8(1)
+	coin := int32(15)
+	hp := int32(100)
+	skillActivated := map[int32]bool{}
+	challengeClaimed := 0
+	collectionClaimed := 0
+	finishedChoice := int8(-1)
+	fights := 0
+	envSelected := int32(0)
+	strategySelected := int32(0)
+	equipsMerged := 0
+	equipsWorn := 0
+
+	buildMainPayload := func() []byte {
+		w := protocol.NewWriter()
+		w.WriteUint8(gameStatus)
+		w.WriteInt32(5)
+		w.WriteInt32(5)
+		w.WriteInt8(nowStage)
+		w.WriteInt8(nowRound)
+		w.WriteUint16(0)
+		w.WriteInt32(hp)
+		w.WriteInt32(100)
+		w.WriteInt32(coin)
+		w.WriteInt8(4)
+		w.WriteInt32(0)
+		w.WriteInt8(4)
+		w.WriteInt8(2)
+		w.WriteInt32(envSelected)
+		w.WriteUint16(0)
+		w.WriteUint16(1)
+		w.WriteInt32(101)
+		w.WriteInt32(11165)
+		w.WriteInt8(2)
+		w.WriteInt8(protocol.XianYiZoneFront)
+		w.WriteInt8(1)
+		w.WriteUint16(0)
+		w.WriteInt32(0)
+		w.WriteInt8(0)
+		w.WriteInt32(0)
+		if equipsMerged == 0 {
+			w.WriteUint16(2)
+			w.WriteInt32(501)
+			w.WriteInt32(11088)
+			w.WriteInt32(502)
+			w.WriteInt32(11088)
+		} else if equipsWorn == 0 {
+			w.WriteUint16(1)
+			w.WriteInt32(503)
+			w.WriteInt32(11093)
+		} else {
+			w.WriteUint16(0)
+		}
+		w.WriteUint16(0)
+		if gameStatus == protocol.XianYiStatusSelectStrategy {
+			w.WriteUint16(2)
+			w.WriteInt32(1)
+			w.WriteInt32(37)
+			w.WriteInt32(0)
+			w.WriteInt8(0)
+			w.WriteInt32(2)
+			w.WriteInt32(16)
+			w.WriteInt32(0)
+			w.WriteInt8(0)
+		} else {
+			w.WriteUint16(0)
+		}
+		w.WriteUint16(0)
+		w.WriteInt32(3)
+		w.WriteInt32(1)
+		w.WriteInt32(0)
+		w.WriteInt32(0)
+		w.WriteUint16(0)
+		w.WriteUint16(0)
+		w.WriteInt32(20)
+		w.WriteInt8(9)
+		w.WriteUint16(0)
+		w.WriteInt32(0)
+		w.WriteInt32(0)
+		w.WriteInt8(1)
+		w.WriteInt32(5)
+		return w.Bytes()
+	}
+
+	go func() {
+		for {
+			pkt, err := protocol.ReadPacket(c2)
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			switch pkt.ActionID {
+			case protocol.ActionIDDaoZhengGetStep:
+				w := protocol.NewWriter()
+				w.WriteInt32(1)
+				w.WriteInt32(1799000000)
+				w.WriteInt32(1)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengMainPanel:
+				w := protocol.NewWriter()
+				w.WriteInt32(1799000000)
+				w.WriteInt32(1799500000)
+				w.WriteInt32(10)
+				w.WriteUint16(0)
+				w.WriteInt32(10000)
+				w.WriteInt32(1799500000)
+				w.WriteInt32(6)
+				w.WriteInt32(5)
+				w.WriteInt32(200)
+				w.WriteInt32(5)
+				w.WriteInt32(5)
+				w.WriteInt32(1)
+				w.WriteUint16(2)
+				w.WriteInt32(1)
+				w.WriteInt32(2)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengGuidePanel:
+				w := protocol.NewWriter()
+				w.WriteInt32(1)
+				w.WriteInt32(1)
+				w.WriteUint16(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengChallengePanel:
+				w := protocol.NewWriter()
+				w.WriteInt32(1799000000)
+				w.WriteUint16(1)
+				w.WriteInt32(1)
+				w.WriteInt32(1)
+				w.WriteUint16(1)
+				w.WriteInt32(1)
+				w.WriteInt32(10)
+				if challengeClaimed > 0 {
+					w.WriteInt32(1)
+				} else {
+					w.WriteInt32(0)
+				}
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengChallengeAward:
+				challengeClaimed++
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.DaoZhengSuccess}))
+			case protocol.ActionIDDaoZhengCollectionInfo:
+				w := protocol.NewWriter()
+				w.WriteUint16(0)
+				w.WriteUint16(0)
+				w.WriteInt32(1)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengCollectionPanel:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt32(1)
+				w.WriteInt32(1)
+				w.WriteInt32(10)
+				if collectionClaimed > 0 {
+					w.WriteInt32(1)
+				} else {
+					w.WriteInt32(0)
+				}
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengCollectionAward:
+				collectionClaimed++
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.DaoZhengSuccess}))
+			case protocol.ActionIDDaoZhengSkillBookPanel:
+				w := protocol.NewWriter()
+				w.WriteUint16(1)
+				w.WriteInt32(1)
+				w.WriteUint16(uint16(len(skillActivated)))
+				for nid := range skillActivated {
+					w.WriteInt32(nid)
+				}
+				rem := int32(40 - len(skillActivated)*20)
+				if rem < 0 {
+					rem = 0
+				}
+				w.WriteInt32(rem)
+				w.WriteInt32(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDDaoZhengSkillBookActive:
+				r := protocol.NewReader(pkt.Payload)
+				nid, _ := r.ReadInt32()
+				skillActivated[nid] = true
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.DaoZhengSuccess}))
+			case protocol.ActionIDXianYiGetDifficultyInfo:
+				w := protocol.NewWriter()
+				w.WriteUint16(2)
+				w.WriteInt32(1)
+				w.WriteInt32(5)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDXianYiAckEnterRound:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.XianYiSuccess}))
+			case protocol.ActionIDXianYiGetStatus:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{gameStatus}))
+			case protocol.ActionIDXianYiSelectDifficulty:
+				gameStatus = protocol.XianYiStatusSelectEnv
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.XianYiSuccess}))
+			case protocol.ActionIDXianYiGetEnv:
+				w := protocol.NewWriter()
+				w.WriteUint16(2)
+				w.WriteInt32(20)
+				w.WriteInt8(0)
+				w.WriteInt32(3)
+				w.WriteInt8(0)
+				w.WriteInt32(1)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDXianYiSelectEnv:
+				r := protocol.NewReader(pkt.Payload)
+				envSelected, _ = r.ReadInt32()
+				gameStatus = protocol.XianYiStatusSelectStrategy
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.XianYiSuccess, 0, 0}))
+			case protocol.ActionIDXianYiMainPanelInfo:
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, buildMainPayload()))
+			case protocol.ActionIDXianYiSelectStrategy:
+				r := protocol.NewReader(pkt.Payload)
+				strategySelected, _ = r.ReadInt32()
+				gameStatus = protocol.XianYiStatusPrepare
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.XianYiSuccess, 0, 0}))
+			case protocol.ActionIDXianYiGetShopInfo:
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.XianYiSuccess)
+				w.WriteUint16(0)
+				w.WriteInt8(0)
+				w.WriteInt8(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDXianYiMergeEquip:
+				equipsMerged++
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.XianYiSuccess)
+				w.WriteInt32(503)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDXianYiEquipItem:
+				equipsWorn++
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.XianYiSuccess)
+				w.WriteInt32(503)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			case protocol.ActionIDXianYiStartChallenge:
+				fights++
+				gameStatus = protocol.XianYiStatusPassChoice
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, []byte{protocol.XianYiSuccess}))
+			case protocol.ActionIDXianYiFinishGame:
+				finishedChoice = int8(pkt.Payload[0])
+				gameStatus = protocol.XianYiStatusSelectDifficulty
+				w := protocol.NewWriter()
+				w.WriteUint8(protocol.XianYiSuccess)
+				w.WriteInt32(6)
+				w.WriteInt32(6)
+				w.WriteInt32(0)
+				_ = protocol.WritePacket(c2, protocol.NewPacket(pkt.ActionID, w.Bytes()))
+			}
+			mu.Unlock()
+		}
+	}()
+
+	sess := client.NewRoleSession(client.SessionConfig{
+		RoleID: "test-xianyi", RoleName: "弈者", ServerAddr: "mock",
+		Dialer: func(ctx context.Context, network, addr string) (net.Conn, error) { return c1, nil },
+	})
+	_ = sess.Start(context.Background())
+	defer sess.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for sess.State() != client.StateActive && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{Mode: "auto", MaxGamesPerRun: 1})
+	if err := r.Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("Execute err: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if envSelected != 3 {
+		t.Fatalf("expected T0 env #3, got %d", envSelected)
+	}
+	if strategySelected != 2 {
+		t.Fatalf("expected Crown strategy #16, got %d", strategySelected)
+	}
+	if equipsMerged != 1 || equipsWorn != 1 {
+		t.Fatalf("expected 1 craft + 1 equip, got merged=%d worn=%d", equipsMerged, equipsWorn)
+	}
+	if fights != 1 || finishedChoice != protocol.XianYiFinishSettle {
+		t.Fatalf("expected 1 fight & settle(0), got fights=%d choice=%d", fights, finishedChoice)
+	}
+	if len(skillActivated) != 2 || challengeClaimed != 1 || collectionClaimed != 1 {
+		t.Fatalf("expected outside automation: skills=%v ch=%d col=%d", skillActivated, challengeClaimed, collectionClaimed)
+	}
+}

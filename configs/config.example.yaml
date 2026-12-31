@@ -198,6 +198,7 @@ scheduler:
     rebirth_land: true            # 轮回净地免费挂机奖励 (不消耗元宝)
     era_rebirth_attr_gift: true   # 修真境界礼包时间道具 (851/4→851/5)
     era_rebirth_level_up: true    # 轮回净地·观自在自动突破升级 (Mod 851/3, 不消耗元宝)
+    xian_yi_dao_zheng: true       # 仙弈道争自走棋全闭环（秘籍加点+全领奖+自动对弈冲境/周分10000，0元宝）
     endless_expedition: true      # 无尽洞天按层挑战 (不买通行证/奖励)
     land_contract: true           # 灵契之地每日 5 次挑战 (不买次数)
     soul_hunt: true               # 灵域猎妖: 按当前关卡免费挑战

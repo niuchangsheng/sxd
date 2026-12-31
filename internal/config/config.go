@@ -166,6 +166,7 @@ type SchedulerConfig struct {
 	YearVote             YearVoteConfig              `yaml:"year_vote,omitempty"`
 	ClearClouds          ClearCloudsConfig           `yaml:"clear_clouds,omitempty"`
 	EraSuperSport        EraSuperSportConfig         `yaml:"era_super_sport,omitempty"`
+	XianYiDaoZheng       XianYiDaoZhengConfig        `yaml:"xian_yi_dao_zheng,omitempty"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -379,6 +380,18 @@ type EraSuperSportConfig struct {
 	Strategy string `yaml:"strategy,omitempty"`
 	// UseFreeRefresh 是否在无合适对手时使用每轮免费刷新次数 (最多 2 次，0 元宝)。默认 true。
 	UseFreeRefresh *bool `yaml:"use_free_refresh,omitempty"`
+}
+
+// XianYiDaoZhengConfig 仙弈道争自走棋全闭环自动化配置 (scheduler.xian_yi_dao_zheng, Mod 892/893, 0 元宝)。
+type XianYiDaoZhengConfig struct {
+	// Mode 目标策略："auto"（默认：周分+冲境+成就/图鉴综合最大化）/ "farm_week"（稳刷周积分）/ "climb"（冲最高难度升境）/ "achievement"（定向收割天缘与图鉴成就）。
+	Mode string `yaml:"mode,omitempty"`
+	// MaxGamesPerRun 单次调度最多连打局数（默认 3；若周分未满 30 分钟后自动续打）。
+	MaxGamesPerRun int `yaml:"max_games_per_run,omitempty"`
+	// TargetWeekScore 目标周积分上限（默认 10000）。
+	TargetWeekScore int `yaml:"target_week_score,omitempty"`
+	// PlayEndless 通关第 3 阶段后是否进入第 4 阶段无尽模式（默认 false 直接结算）。
+	PlayEndless bool `yaml:"play_endless,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。

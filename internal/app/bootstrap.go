@@ -338,6 +338,7 @@ func NewRegistryFactory(
 	factory.SetClearCloudsConfig(daily.ClearCloudsConfig{
 		BigAwardIDs: sc.ClearClouds.BigAwardIDs,
 	})
+	factory.SetXianYiDaoZhengConfig(sc.XianYiDaoZheng)
 	factory.SetEraSuperSportConfig(pvp.EraSuperSportConfig{
 		Strategy:       sc.EraSuperSport.Strategy,
 		UseFreeRefresh: sc.EraSuperSport.UseFreeRefresh,

@@ -15,6 +15,7 @@ import (
 	"sxd-pie-ng/internal/routines/pvp"
 	"sxd-pie-ng/internal/routines/social"
 	"sxd-pie-ng/internal/routines/system"
+	"sxd-pie-ng/internal/routines/xianyi"
 	"sxd-pie-ng/internal/scheduler"
 )
 
@@ -130,6 +131,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "unlimit_challenge", Name: "极限挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "极限挑战每日激活属性加成、连续挑战与宝箱领取 (Mod 169, 不消耗元宝)", DefaultOn: true},
 		{ID: "circle_war", Name: "轮回战场", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "轮回战场一/二 12 阶逐关挑战推进 (Mod 108, 不消耗元宝)", DefaultOn: true},
 		{ID: "immortal_fantasy_pve", Name: "神仙幻境", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "神仙幻境 6 章 59 步自动推进（剧情/对话/拾取/开箱/猜拳/骰子/战斗，Mod 102, 不消耗元宝）", DefaultOn: true},
+		{ID: "xian_yi_dao_zheng", Name: "仙弈道争（自走棋）", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "仙弈道争全闭环自走棋：秘籍自动加点、全外围领奖、经济利息/阵容/装备/站位 AI 决策、冲境与周积分 10000 速满 (Mod 892/893, 0 元宝)", DefaultOn: true},
 		{ID: "beelzebub_trials", Name: "魔王试炼", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍、招募助战镜像、挑战每日魔王试炼并领取道行奖励", DefaultOn: true},
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
@@ -240,6 +242,7 @@ type RegistryFactory struct {
 	yearVoteCfg          daily.YearVoteConfig
 	clearCloudsCfg       daily.ClearCloudsConfig
 	eraSuperSportCfg     pvp.EraSuperSportConfig
+	xianYiCfg            config.XianYiDaoZhengConfig
 	coinOnly             bool
 }
 
@@ -396,6 +399,11 @@ func (f *RegistryFactory) SetClearCloudsConfig(cfg daily.ClearCloudsConfig) {
 // SetEraSuperSportConfig 设置戮仙易位台挑战与免费刷新策略配置 (Mod 876)。
 func (f *RegistryFactory) SetEraSuperSportConfig(cfg pvp.EraSuperSportConfig) {
 	f.eraSuperSportCfg = cfg
+}
+
+// SetXianYiDaoZhengConfig 设置仙弈道争自走棋自动化配置 (Mod 892/893)。
+func (f *RegistryFactory) SetXianYiDaoZhengConfig(cfg config.XianYiDaoZhengConfig) {
+	f.xianYiCfg = cfg
 }
 
 // SetZhufaExpeditionConfig 设置诸法洞天挑战策略配置 (Mod 797)。
@@ -659,6 +667,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewCircleWarRoutine()
 	case "immortal_fantasy_pve":
 		return dungeon.NewImmortalFantasyPveRoutine()
+	case "xian_yi_dao_zheng":
+		return xianyi.NewXianYiDaoZhengRoutine(f.xianYiCfg)
 	case "training_room":
 		return dungeon.NewTrainingRoomRoutine(f.trainingCfg)
 	case "zodiac_challenge":
