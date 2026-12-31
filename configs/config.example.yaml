@@ -195,7 +195,7 @@ scheduler:
     endless_expedition: true      # 无尽洞天按层挑战 (不买通行证/奖励)
     land_contract: true           # 灵契之地每日 5 次挑战 (不买次数)
     soul_hunt: true               # 灵域猎妖: 按当前关卡免费挑战
-    era_super_sport: true         # 纪元竞技场前3名点赞 + 每日免费挑战 (不买次数、0 元宝)
+    era_super_sport: true         # 戮仙易位台 (Mod 876)：周四10:00~周五22:00免费挑战+刷新，展示期前3名点赞 (严禁买次数、0 元宝)
     season_emperor_field: true    # 纪元仙帝秘境挂机收菜、申请修炼与榜首赐福 (0 元宝)
     st_ruins: true                # 仙界废墟免费探索、玉盘合成与上交领奖 (0 元宝)
     sa_trials_claims: true        # 圣域秘境探宝免费开箱与阶段领奖 (严禁元宝重置)

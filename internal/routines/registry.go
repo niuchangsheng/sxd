@@ -143,7 +143,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "abyss_clash", Name: "界渊之战", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "界渊之战三个Boss共5次挑战 (Module 818, 不消耗元宝)", DefaultOn: true},
 		{ID: "war_signup_awards", Name: "跨服与仙盟战免费报名领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "自动巡检圣盟战(开启自动报名)/仙盟战/天下第一帮派战(报名+领奖)/跨服仙界战免费报名及山海遗迹每日免费领奖 (0 元宝)", DefaultOn: true},
 		{ID: "league_daily", Name: "神仙与纪元联赛每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 与纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
-		{ID: "era_super_sport", Name: "纪元竞技场免费挑战与点赞", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "纪元竞技场 (Mod 876) 自动给前3名免费点赞领奖并打完每日免费挑战次数 (严禁购买次数、0 元宝)", DefaultOn: true},
+		{ID: "era_super_sport", Name: "戮仙易位台", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "戮仙易位台 (Mod 876)：每周四10:00~周五22:00智能选对手打完每轮10次免费挑战与2次免费刷新，展示期自动给前3名免费点赞领纪元币 (严禁购买次数、0 元宝)", DefaultOn: true},
 		{ID: "sa_trials_claims", Name: "圣域秘境探宝领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "圣域秘境探宝 (Mod 511) 自动免费开启已解锁宝箱并领取阶段奖 (严禁元宝重置)", DefaultOn: true},
 		{ID: "season_emperor_field", Name: "纪元仙帝秘境挂机", Domain: "pvp", Schedule: scheduler.ScheduleLoop, Description: "纪元仙帝秘境 (Mod 824) 自动收取挂机收益、申请最高级开放秘境修炼与榜首免费赐福 (0 元宝)", DefaultOn: true},
 
@@ -233,6 +233,7 @@ type RegistryFactory struct {
 	zhufaExpeditionCfg   social.ZhufaExpeditionConfig
 	yearVoteCfg          daily.YearVoteConfig
 	clearCloudsCfg       daily.ClearCloudsConfig
+	eraSuperSportCfg     pvp.EraSuperSportConfig
 	coinOnly             bool
 }
 
@@ -384,6 +385,11 @@ func (f *RegistryFactory) SetYearVoteConfig(cfg daily.YearVoteConfig) {
 // SetClearCloudsConfig 设置拨云见日探云大奖自选优先级配置 (Mod 608)。
 func (f *RegistryFactory) SetClearCloudsConfig(cfg daily.ClearCloudsConfig) {
 	f.clearCloudsCfg = cfg
+}
+
+// SetEraSuperSportConfig 设置戮仙易位台挑战与免费刷新策略配置 (Mod 876)。
+func (f *RegistryFactory) SetEraSuperSportConfig(cfg pvp.EraSuperSportConfig) {
+	f.eraSuperSportCfg = cfg
 }
 
 // SetZhufaExpeditionConfig 设置诸法洞天挑战策略配置 (Mod 797)。
@@ -680,7 +686,7 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 	case "league_daily":
 		return pvp.NewLeagueDailyRoutine()
 	case "era_super_sport":
-		return pvp.NewEraSuperSportRoutine()
+		return pvp.NewEraSuperSportRoutine(f.eraSuperSportCfg)
 	case "sa_trials_claims":
 		return pvp.NewSaTrialsClaimsRoutine()
 	case "season_emperor_field":

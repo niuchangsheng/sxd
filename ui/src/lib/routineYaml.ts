@@ -17,6 +17,9 @@ export const INLINE_CONFIG_ROUTINE_IDS = new Set<string>([
   'six_realms',
   'pilgrimage',
   'weekend_practice',
+  'year_vote',
+  'clear_clouds',
+  'era_super_sport',
 ])
 
 export interface DungeonQuestConfigView {
@@ -1245,5 +1248,72 @@ export function applyClearCloudsConfig(
     : ['scheduler', 'clear_clouds']
   const ids = normalizePositiveIntList(cfg.bigAwardIds) ?? []
   doc.setIn([...basePath, 'big_award_ids'], ids)
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+
+// 11. 戮仙易位台 (scheduler.era_super_sport)
+export type EraSuperSportStrategy = 'balanced' | 'safe' | 'climb'
+
+export interface EraSuperSportYamlConfig {
+  strategy: EraSuperSportStrategy
+  useFreeRefresh: boolean
+  inherited: boolean
+}
+
+function normalizeEraSuperSportStrategy(v: unknown): EraSuperSportStrategy | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (s === 'balanced' || s === 'safe' || s === 'climb') return s
+  return null
+}
+
+export function extractEraSuperSportConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): EraSuperSportYamlConfig {
+  const fallback: EraSuperSportYamlConfig = {
+    strategy: 'balanced',
+    useFreeRefresh: true,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.era_super_sport)
+    const baseStrategy = normalizeEraSuperSportStrategy(g.strategy) ?? 'balanced'
+    const baseRefresh = typeof g.use_free_refresh === 'boolean' ? g.use_free_refresh : true
+    if (!scopeServerId) {
+      return { strategy: baseStrategy, useFreeRefresh: baseRefresh, inherited: false }
+    }
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovEs = asObj(ov.era_super_sport)
+    const ovStrategy = normalizeEraSuperSportStrategy(ovEs.strategy)
+    const ovRefresh = typeof ovEs.use_free_refresh === 'boolean' ? ovEs.use_free_refresh : null
+    return {
+      strategy: ovStrategy ?? baseStrategy,
+      useFreeRefresh: ovRefresh ?? baseRefresh,
+      inherited: ovStrategy === null && ovRefresh === null,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyEraSuperSportConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<EraSuperSportYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'era_super_sport']
+    : ['scheduler', 'era_super_sport']
+  const strategy = normalizeEraSuperSportStrategy(cfg.strategy) ?? 'balanced'
+  doc.setIn([...basePath, 'strategy'], strategy)
+  doc.setIn([...basePath, 'use_free_refresh'], Boolean(cfg.useFreeRefresh))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

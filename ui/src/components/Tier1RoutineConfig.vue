@@ -18,6 +18,8 @@ import type {
   ZhufaExpeditionYamlConfig,
   YearVoteYamlConfig,
   ClearCloudsYamlConfig,
+  EraSuperSportStrategy,
+  EraSuperSportYamlConfig,
 } from '@/lib/routineYaml'
 import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
 
@@ -32,6 +34,7 @@ export type Tier1RoutineId =
   | 'zhufa_expedition'
   | 'year_vote'
   | 'clear_clouds'
+  | 'era_super_sport'
 
 const props = defineProps<{
   routineId: Tier1RoutineId
@@ -49,6 +52,7 @@ const props = defineProps<{
   zhufaExpeditionConfig: ZhufaExpeditionYamlConfig
   yearVoteConfig: YearVoteYamlConfig
   clearCloudsConfig: ClearCloudsYamlConfig
+  eraSuperSportConfig: EraSuperSportYamlConfig
 }>()
 
 const emit = defineEmits<{
@@ -62,6 +66,7 @@ const emit = defineEmits<{
   'update:zhufaExpeditionConfig': [val: ZhufaExpeditionYamlConfig]
   'update:yearVoteConfig': [val: YearVoteYamlConfig]
   'update:clearCloudsConfig': [val: ClearCloudsYamlConfig]
+  'update:eraSuperSportConfig': [val: EraSuperSportYamlConfig]
   save: []
 }>()
 
@@ -246,6 +251,13 @@ function toggleClearCloudsAward(id: number) {
   emit('update:clearCloudsConfig', { ...props.clearCloudsConfig, bigAwardIds: cur })
 }
 
+
+const ERA_SUPER_SPORT_STRATEGIES: Array<{ id: EraSuperSportStrategy; title: string; desc: string }> = [
+  { id: 'balanced', title: '稳中冲榜 (balanced)', desc: '默认推荐 · 优先纪元等级不高于自身的对手，明显弱者优先挑高排名加速冲榜' },
+  { id: 'safe', title: '稳健保胜 (safe)', desc: '优先挑纪元等级最低的对手，同等级取排名最靠前，降低翻车率' },
+  { id: 'climb', title: '激进冲榜 (climb)', desc: '直接优先挑战排名最靠前的未战败对手，最大化单场跨名次提升' },
+]
+
 const TOMB_DRAW_TYPES: Array<{ id: TombArtifactsDrawType; title: string; desc: string }> = [
   { id: 'xun_qi', title: '每日免费寻器 (xun_qi)', desc: '默认 · 抽取法器卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
   { id: 'zhao_ling', title: '每日免费招灵 (zhao_ling)', desc: '抽取器灵卡池（仅消耗免费次数，0 寻缘诀 0 元宝）' },
@@ -280,6 +292,8 @@ const isInherited = computed(() => {
       return props.yearVoteConfig.inherited
     case 'clear_clouds':
       return props.clearCloudsConfig.inherited
+    case 'era_super_sport':
+      return props.eraSuperSportConfig.inherited
   }
 })
 
@@ -305,6 +319,8 @@ const saveButtonLabel = computed(() => {
       return '校验并保存年度票选配置'
     case 'clear_clouds':
       return '校验并保存拨云见日配置'
+    case 'era_super_sport':
+      return '校验并保存戮仙易位台配置'
   }
 })
 </script>
@@ -1080,6 +1096,56 @@ const saveButtonLabel = computed(() => {
           </button>
         </div>
       </div>
+    </template>
+
+
+    <!-- ── 戮仙易位台配置 ── -->
+    <template v-else-if="routineId === 'era_super_sport'">
+      <div class="flex flex-col gap-1.5">
+        <div class="text-[12px] font-medium" style="color: var(--text-primary)">易位选对手策略</div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <button
+            v-for="m in ERA_SUPER_SPORT_STRATEGIES"
+            :key="m.id"
+            type="button"
+            class="p-2.5 rounded-lg border text-left transition-colors cursor-pointer"
+            :style="
+              eraSuperSportConfig.strategy === m.id
+                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+            "
+            @click="emit('update:eraSuperSportConfig', { ...eraSuperSportConfig, strategy: m.id })"
+          >
+            <div class="text-[12px] font-semibold">{{ m.title }}</div>
+            <div class="text-[10.5px] mt-0.5 opacity-80">{{ m.desc }}</div>
+          </button>
+        </div>
+      </div>
+
+      <label
+        class="flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer"
+        style="background: var(--bg-surface); border-color: var(--border)"
+      >
+        <input
+          type="checkbox"
+          class="mt-0.5 accent-[var(--accent)]"
+          :checked="eraSuperSportConfig.useFreeRefresh"
+          @change="
+            emit('update:eraSuperSportConfig', {
+              ...eraSuperSportConfig,
+              useFreeRefresh: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[12px] font-medium" style="color: var(--text-primary)">
+            自动使用每轮免费刷新对手（最多 2 次 · 0 元宝）
+          </span>
+          <span class="text-[11px]" style="color: var(--text-secondary)">
+            当当前对手均高于自身纪元等级或均已战败时，自动消耗免费刷新次数换一批对手；绝不调用元宝购买挑战次数。
+          </span>
+        </div>
+      </label>
     </template>
 
     <!-- 统一保存按钮 -->

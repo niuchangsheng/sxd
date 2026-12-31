@@ -8,6 +8,7 @@ import (
 	"sxd-pie-ng/internal/qa"
 	"sxd-pie-ng/internal/routines"
 	"sxd-pie-ng/internal/routines/daily"
+	"sxd-pie-ng/internal/routines/pvp"
 	"sxd-pie-ng/internal/routines/dungeon"
 	"sxd-pie-ng/internal/routines/farming"
 	"sxd-pie-ng/internal/routines/minigame"
@@ -336,6 +337,10 @@ func NewRegistryFactory(
 	})
 	factory.SetClearCloudsConfig(daily.ClearCloudsConfig{
 		BigAwardIDs: sc.ClearClouds.BigAwardIDs,
+	})
+	factory.SetEraSuperSportConfig(pvp.EraSuperSportConfig{
+		Strategy:       sc.EraSuperSport.Strategy,
+		UseFreeRefresh: sc.EraSuperSport.UseFreeRefresh,
 	})
 
 	return factory

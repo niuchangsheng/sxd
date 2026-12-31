@@ -165,6 +165,7 @@ type SchedulerConfig struct {
 	ZhufaExpedition      ZhufaExpeditionConfig       `yaml:"zhufa_expedition,omitempty"`
 	YearVote             YearVoteConfig              `yaml:"year_vote,omitempty"`
 	ClearClouds          ClearCloudsConfig           `yaml:"clear_clouds,omitempty"`
+	EraSuperSport        EraSuperSportConfig         `yaml:"era_super_sport,omitempty"`
 	Expert               map[string]interface{}      `yaml:"expert"`
 }
 
@@ -370,6 +371,14 @@ type YearVoteConfig struct {
 type ClearCloudsConfig struct {
 	// BigAwardIDs 优先选择的探云大奖 ID 列表（留空则自动优先当前层最高解锁限量大奖，0 元宝）。
 	BigAwardIDs []int32 `yaml:"big_award_ids,omitempty"`
+}
+
+// EraSuperSportConfig 戮仙易位台自动化配置 (scheduler.era_super_sport, Mod 876, 0 元宝)。
+type EraSuperSportConfig struct {
+	// Strategy 选对手策略："balanced"（默认稳中冲榜）/ "safe"（稳健保胜）/ "climb"（激进冲榜）。
+	Strategy string `yaml:"strategy,omitempty"`
+	// UseFreeRefresh 是否在无合适对手时使用每轮免费刷新次数 (最多 2 次，0 元宝)。默认 true。
+	UseFreeRefresh *bool `yaml:"use_free_refresh,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。

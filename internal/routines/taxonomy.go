@@ -161,7 +161,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"glaze_pavilion":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "240级万法界琉璃宝阁每日任务领积分、免费礼包与积分奖励"},
 	"land_contract":         {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "每日 5 次免费挑战"},
 	"soul_hunt":             {Category: CategoryEra, Cadence: CadenceWindow, WindowHint: "灵域猎妖开放期间免费挑战"},
-	"era_super_sport":      {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "纪元竞技场前3名点赞 + 每日免费挑战"},
+	"era_super_sport":      {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "周四10:00~周五22:00免费挑战+刷新，展示期前3名点赞"},
 	"season_emperor_field": {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "每小时巡检纪元仙帝秘境挂机收菜与申请修炼"},
 	"st_ruins":             {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "仙界废墟免费探索、玉盘合成与上交领奖"},
 	"sa_trials_claims":     {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "圣域秘境探宝免费开箱与阶段领奖"},
