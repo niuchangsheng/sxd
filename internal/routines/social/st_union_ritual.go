@@ -499,10 +499,10 @@ func NewStUnionRitualRoutine(cfgs ...StUnionRitualConfig) scheduler.ActivityRout
 				}
 				if code == protocol.StUnionTaskNoTicket && buys < maxStUnionTicketBuys &&
 					!stUnionTicketBuyDisabled.Load() && !buyIneffectiveToday() {
-					before := cross.GetPlayerState().Ingots
+					before := session.GetPlayerState().Ingots
 					buyResp := call(protocol.BuildStUnionTaskBuyTicketPacket(),
 						protocol.ActionIDStUnionTaskBuyTicket)
-					after := cross.GetPlayerState().Ingots
+					after := session.GetPlayerState().Ingots
 					if buyResp == nil {
 						slog.Info("仙盟购买挑战券无回包", "role_id", session.RoleID())
 						return nil

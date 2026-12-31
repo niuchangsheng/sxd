@@ -4,6 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"sxd-pie-ng/internal/client"
+	"context"
+	"sxd-pie-ng/internal/scheduler"
+	"time"
 
 	"sxd-pie-ng/internal/config"
 )
@@ -122,5 +126,37 @@ func TestResolveServerAddr(t *testing.T) {
 	}
 	if got := ResolveServerAddr(config.RoleConfig{ServerID: "s9", ServerAddr: "sandbox"}); got != "sandbox" {
 		t.Errorf("unknown sandbox server should stay sandbox, got %q", got)
+	}
+}
+
+
+func TestTickCronOnce_SingleEntryTriggersAcrossDays(t *testing.T) {
+	disp := scheduler.NewDispatcher()
+	rs, err := disp.AddRole("s1-test", nil, scheduler.JitterConfig{})
+	if err != nil {
+		t.Fatalf("AddRole: %v", err)
+	}
+	_ = rs.Register(scheduler.NewBaseRoutine(
+		"daily_sign_in", "daily", scheduler.ScheduleCron, scheduler.PriorityNormal, 24*time.Hour,
+		func(ctx context.Context, _ *client.RoleSession, _ *scheduler.Jitter) error { return nil },
+	))
+
+	cronTimes := map[string][]string{"s1-test": {"00:06"}}
+	lastKey := map[string]string{}
+	loc := time.FixedZone("CST", 8*3600)
+
+	day1a := time.Date(2027, 1, 1, 0, 6, 5, 0, loc)
+	if n := tickCronOnce(day1a, disp, cronTimes, lastKey); n != 1 {
+		t.Fatalf("day1 first tick = %d, want 1", n)
+	}
+	// 同分钟内第二次 tick 必须去重
+	day1b := time.Date(2027, 1, 1, 0, 6, 35, 0, loc)
+	if n := tickCronOnce(day1b, disp, cronTimes, lastKey); n != 0 {
+		t.Fatalf("day1 duplicate tick = %d, want 0", n)
+	}
+	// 跨天次日 00:06 即使仅配置 1 个时间点也必须再次触发
+	day2 := time.Date(2027, 1, 2, 0, 6, 5, 0, loc)
+	if n := tickCronOnce(day2, disp, cronTimes, lastKey); n != 1 {
+		t.Fatalf("day2 tick = %d, want 1 (cross-day dedup bug)", n)
 	}
 }

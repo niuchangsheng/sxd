@@ -34,3 +34,19 @@ func TestNextSoulHuntActivityTime(t *testing.T) {
 		t.Fatalf("expired = %v, want zero", got)
 	}
 }
+
+func TestCapFarEventWake(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2027, 1, 1, 10, 0, 0, 0, loc)
+	// 当日 2 小时后开启：保持精准时刻
+	soon := now.Add(2 * time.Hour)
+	if got := capFarEventWake(soon, now); !got.Equal(soon) {
+		t.Fatalf("soon wake = %v, want %v", got, soon)
+	}
+	// 21 天后开启：封顶至次日 00:05
+	far := now.Add(21 * 24 * time.Hour)
+	want := time.Date(2027, 1, 2, 0, 5, 0, 0, loc)
+	if got := capFarEventWake(far, now); !got.Equal(want) {
+		t.Fatalf("far wake = %v, want %v", got, want)
+	}
+}

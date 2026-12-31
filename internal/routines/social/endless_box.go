@@ -61,19 +61,19 @@ func NewEndlessBoxRoutine() scheduler.ActivityRoutine {
 				slog.Warn("解析无尽宝箱活动面板失败", "role_id", session.RoleID(), "err", aErr)
 				return nil
 			}
-			now := int32(time.Now().Unix())
+			nowTime := time.Now()
+			now := int32(nowTime.Unix())
 			if act.StartTime <= 0 || act.EndTime <= 0 || now < act.StartTime || now > act.EndTime {
-				var wait time.Duration
 				if act.StartTime > now {
-					wait = time.Until(time.Unix(int64(act.StartTime), 0))
+					target := time.Unix(int64(act.StartTime), 0)
+					wakeAt := capFarEventWake(target, nowTime)
 					slog.Info("宝箱狂欢周未开启，等待开启", "role_id", session.RoleID(),
-						"start", act.StartTime, "end", act.EndTime, "wait", wait)
-				} else {
-					wait = 2 * time.Hour
-					slog.Info("宝箱狂欢周已结束", "role_id", session.RoleID(),
-						"start", act.StartTime, "end", act.EndTime)
+						"start", act.StartTime, "end", act.EndTime, "wake_at", wakeAt)
+					return scheduler.NewCooldownUntil(wakeAt, "宝箱狂欢周未开启")
 				}
-				return scheduler.NewCooldown(wait, "宝箱狂欢周未开启")
+				slog.Info("宝箱狂欢周已结束", "role_id", session.RoleID(),
+					"start", act.StartTime, "end", act.EndTime)
+				return scheduler.NewCooldown(2*time.Hour, "宝箱狂欢周未开启")
 			}
 			slog.Info("宝箱狂欢周已开启", "role_id", session.RoleID(),
 				"start", act.StartTime, "end", act.EndTime)

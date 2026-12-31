@@ -906,7 +906,7 @@ func applySchedulerDefaults(sc *SchedulerConfig) {
 
 	if len(sc.CronTimes) == 0 {
 		sc.CronTimes = []string{
-			"00:00", "06:02", "08:02", "12:00", "16:05", "18:01", "20:01", "22:01",
+			"00:06", "06:02", "08:02", "12:00", "16:05", "18:01", "20:01", "22:01",
 		}
 	}
 

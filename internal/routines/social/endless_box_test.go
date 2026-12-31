@@ -97,3 +97,23 @@ func TestEndlessBoxRoutine_PackFull(t *testing.T) {
 		t.Fatalf("背包满应返回 ErrBagFull, got %v", err)
 	}
 }
+
+
+func TestEndlessBoxRoutine_FarStartCappedToDailyReset(t *testing.T) {
+	farStart := int32(time.Now().Add(20 * 24 * time.Hour).Unix())
+	sess := newSocialMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
+		if pkt.ActionID == protocol.ActionIDEndlessBoxActivity {
+			_ = protocol.WritePacket(conn, protocol.BuildEndlessBoxActivityResultPacket(farStart, farStart+7*86400, 0))
+		}
+	})
+	defer sess.Close()
+
+	err := NewEndlessBoxRoutine().Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("expected CooldownError, got %v", err)
+	}
+	if time.Until(cd.Until) > 25*time.Hour {
+		t.Fatalf("far event cooldown must be capped to next daily reset (<=25h), got %v", cd.Until)
+	}
+}

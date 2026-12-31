@@ -54,6 +54,16 @@ func nextSoulHuntActivityTime(panel *protocol.SoulHuntMainPanel, now time.Time) 
 	return times[0]
 }
 
+// capFarEventWake 将跨多日/多周的远期活动唤醒时刻封顶到次日 00:05，
+// 既避免当天高频空转，又能在官方临时提前调整活动排期时按日复查，避免盲睡数周。
+func capFarEventWake(target, now time.Time) time.Time {
+	dailyReset := scheduler.NextDailyReset(now)
+	if target.IsZero() || target.After(dailyReset) {
+		return dailyReset
+	}
+	return target
+}
+
 // NewSoulHuntRoutine 构造灵域猎妖挑战任务。
 func NewSoulHuntRoutine() scheduler.ActivityRoutine {
 	const callTimeout = 10 * time.Second
@@ -150,11 +160,13 @@ func NewSoulHuntRoutine() scheduler.ActivityRoutine {
 					// 本轮的挑战次数用尽时，服务端会静默丢弃 669/3。主面板的
 					// step_pairs 已给出下一轮开放时间；若下一轮在 1 小时以后，
 					// 直接唤醒到开放时间，避免每 10 分钟反复空等与丢包。
-					if next := nextSoulHuntActivityTime(panel, time.Now()); !next.IsZero() &&
-						time.Until(next) > time.Hour {
+					nowTime := time.Now()
+					if next := nextSoulHuntActivityTime(panel, nowTime); !next.IsZero() &&
+						next.Sub(nowTime) > time.Hour {
+						wakeAt := capFarEventWake(next, nowTime)
 						slog.Info("灵域猎妖本轮已结束，按下一轮开放时间唤醒",
-							"role_id", session.RoleID(), "next_open", next)
-						return scheduler.NewCooldownUntil(next, "灵域猎妖本轮已结束")
+							"role_id", session.RoleID(), "next_open", next, "wake_at", wakeAt)
+						return scheduler.NewCooldownUntil(wakeAt, "灵域猎妖本轮已结束")
 					}
 					// 下一轮即将开放时保留 10 分钟短重试；连续 3 次后挂起到次日重置。
 					return scheduler.HandleSilentDropCtx(ctx, session, "soul_hunt", 3,
@@ -185,13 +197,15 @@ func NewSoulHuntRoutine() scheduler.ActivityRoutine {
 				}
 				if code != protocol.SoulHuntSuccess {
 					if code == protocol.SoulHuntNoChallengeTime {
-						if next := nextSoulHuntActivityTime(panel, time.Now()); !next.IsZero() {
+						nowTime := time.Now()
+						if next := nextSoulHuntActivityTime(panel, nowTime); !next.IsZero() {
+							wakeAt := capFarEventWake(next, nowTime)
 							slog.Info("灵域猎妖挑战次数不足，按下一轮开放时间唤醒",
 								"role_id", session.RoleID(), "step", step, "fights", fights,
-								"next_open", next.Format(time.RFC3339))
-							return scheduler.NewCooldownUntil(next, "灵域猎妖挑战次数不足")
+								"next_open", next.Format(time.RFC3339), "wake_at", wakeAt.Format(time.RFC3339))
+							return scheduler.NewCooldownUntil(wakeAt, "灵域猎妖挑战次数不足")
 						}
-						return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()),
+						return scheduler.NewCooldownUntil(scheduler.NextDailyReset(nowTime),
 							"灵域猎妖挑战次数不足，等待次日重置")
 					}
 					slog.Info("灵域猎妖挑战结束", "role_id", session.RoleID(),

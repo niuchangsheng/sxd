@@ -323,38 +323,48 @@ func RunCronTicker(ctx context.Context, dispatcher *scheduler.Dispatcher, cronTi
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 
-	lastTriggerMinute := make(map[string]string, len(cronTimes))
+	lastTriggerKey := make(map[string]string, len(cronTimes))
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-ticker.C:
-			currentMinute := now.Format("15:04")
-			for roleID, times := range cronTimes {
-				if lastTriggerMinute[roleID] == currentMinute {
-					continue
-				}
-				matched := false
-				for _, t := range times {
-					if currentMinute == t {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
-				lastTriggerMinute[roleID] = currentMinute
-				roleSched := dispatcher.GetRole(roleID)
-				if roleSched == nil {
-					continue
-				}
-				triggered := roleSched.TriggerBatch(scheduler.ScheduleCron)
-				slog.Info("触发定点日常重置批量唤醒",
-					"role_id", roleID, "time", currentMinute, "triggered_count", triggered)
-			}
+			tickCronOnce(now, dispatcher, cronTimes, lastTriggerKey)
 		}
 	}
+}
+
+// tickCronOnce 执行一次分钟级 Cron 匹配与批量唤醒。
+// 去重键包含日期 ("2006-01-02 15:04")，确保仅配置单个 cron_times 条目时跨天仍能正常触发。
+func tickCronOnce(now time.Time, dispatcher *scheduler.Dispatcher, cronTimes map[string][]string, lastTriggerKey map[string]string) int {
+	currentMinute := now.Format("15:04")
+	currentKey := now.Format("2006-01-02 15:04")
+	totalTriggered := 0
+	for roleID, times := range cronTimes {
+		if lastTriggerKey[roleID] == currentKey {
+			continue
+		}
+		matched := false
+		for _, t := range times {
+			if currentMinute == t {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		lastTriggerKey[roleID] = currentKey
+		roleSched := dispatcher.GetRole(roleID)
+		if roleSched == nil {
+			continue
+		}
+		triggered := roleSched.TriggerBatch(scheduler.ScheduleCron)
+		totalTriggered += triggered
+		slog.Info("触发定点日常重置批量唤醒",
+			"role_id", roleID, "time", currentMinute, "triggered_count", triggered)
+	}
+	return totalTriggered
 }
 
 // IsXindongPlatform 判断平台标识是否属于心动平台。
