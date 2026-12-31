@@ -12,8 +12,8 @@ import (
 type CompTemplate struct {
 	ID           string
 	Name         string
-	PrimaryBonds map[int32]int // bond_id -> 权重 (1..10)
-	CoreTypes    map[int32]int // YiZiType -> 额外偏好分 (1..30)
+	PrimaryBonds map[int32]int // bond_id -> 权重 (1..14)
+	CoreTypes    map[int32]int // YiZiType -> 额外偏好分
 	LockedGoal   bool          // 成就定向模式不中途切换模板
 	NoAssist     bool          // 大师之路：不上阵辅战角色
 	TargetCost3S int32         // 可选：定向追三星指定费用 (1..5)
@@ -28,18 +28,88 @@ type RunGoal struct {
 	WantEndless      bool
 }
 
-// buildCoreComps 构造经过数据表验证的 3 套 S 级高胜率自适应模板。
+// 装备角色分类常量
+const (
+	equipRoleGeneric = 0
+	equipRoleDPS     = 1 // 主C输出/绝技/暴击/连击装
+	equipRoleTank    = 2 // 前排坦度/护盾/减伤/回血装
+	equipRoleAura    = 3 // 团队光环/易损/虚弱装（唯一效果）
+	equipRoleFill3   = 4 // 七宝妙树（占用全部 3 格装备槽，只能给 0 装备单位）
+)
+
+// classifyEquip 根据官方 ObjEquip 机制划分装备定位。
+func classifyEquip(itemID int32) int {
+	switch itemID {
+	case 11105, 11120: // 七宝妙树 / 金炼·七宝妙树（占3槽）
+		return equipRoleFill3
+	case 11098, 11113, // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾 -> 必给最高血前排！）
+		11099, 11114, // 山河社稷图（单次受伤<=30%/20%+回血）
+		11101, 11116, // 太极符印（减伤+亡语全队盾）
+		11102, 11117, // 八卦仙衣（每回合回血20%/30%+固伤减免）
+		11103, 11118: // 通天神火柱（每回合加生命上限+暴击）
+		return equipRoleTank
+	case 11100, 11115, // 紫金铃（敌方全员2回合虚弱 -12%/-25%伤害，唯一）
+		11104, 11119: // 三宝玉如意（命中挂易损+8%/+20%受击增伤，唯一）
+		return equipRoleAura
+	case 11093, 11108, // 南明离火剑（每回合追加100%/200%普攻）
+		11094, 11109, // 猎魂枪（偷取敌方最高三攻三防）
+		11095, 11110, // 混元金斗（受击叠伤）
+		11096, 11111, // 盘古幡（首击暴击+40%/80%爆伤）
+		11097, 11112, // 飞龙宝杖（绝技+20%/40%+降气势需求）
+		11106, 11121, // 九霄雷符（增伤+绝技叠暴击必杀）
+		11107, 11122: // 崆峒龙印（每回合回气势+绝技连击）
+		return equipRoleDPS
+	default:
+		return equipRoleGeneric
+	}
+}
+
+// isTeamUniqueEquip 判断装备的团队唯一光环（全队穿 1 件即可，避免重复合成/浪费槽位）。
+func isTeamUniqueEquip(itemID int32) bool {
+	switch itemID {
+	case 11098, 11113, 11100, 11115: // 玄黄宝塔、紫金铃
+		return true
+	}
+	return false
+}
+
+// isSelfUniqueEquip 判断装备的单体唯一效果（同一弈子不可重复穿戴 2 件同类装）。
+func isSelfUniqueEquip(itemID int32) bool {
+	switch itemID {
+	case 11093, 11108, 11096, 11111, 11097, 11112, 11098, 11113,
+		11099, 11114, 11100, 11115, 11101, 11116, 11102, 11117,
+		11104, 11119, 11105, 11120, 11107, 11122:
+		return true
+	}
+	return false
+}
+
+// buildCoreComps 构造基于官方 ArrYiZiAttr 实测的高前排强度 4/5 费主C阵容模板。
 func buildCoreComps() []*CompTemplate {
 	return []*CompTemplate{
+		{
+			ID:   "dragon_sword_burst",
+			Name: "龙守御剑强攻",
+			PrimaryBonds: map[int32]int{
+				6:  10, // 龙守 [2/3/4/6] 神龙幻象 Lv.10 橙龙珠（羲和/圣青龙/白虎/小白龙）
+				9:  9,  // 御剑者 [2/4/6] 绝技增伤+暴击无视20%三防（帝俊/干将/伏羲/荆轲/轩辕黄帝/白虎）
+				5:  8,  // 天将 [1..7] 叠三攻/增伤/气势（帝俊/伏羲/盘古/白虎/太白）
+				10: 7,  // 强身者 [2/4/6] 普攻增伤+暴击无视20%三防（姜子牙/盘古/圣青龙）
+				7:  6,  // 禁地守卫 [2/3/4/6] 干将/圣玄武/唐僧/嫦娥 + 如意宝箱滚经济装备
+				11: 5,  // 护卫 [2/4] 仅配 1~2 超级主坦（黑无常/圣玄武/夸父）保前排，不堆多坦拖回合
+			},
+			CoreTypes: map[int32]int{},
+		},
 		{
 			ID:   "tianjiang_yujian",
 			Name: "天将御剑",
 			PrimaryBonds: map[int32]int{
 				5:  10, // 天将 [1..7] 全程平滑无断档
-				9:  7,  // 御剑者 [2/4/6] 绝技增伤+破防
-				12: 5,  // 气修 [2/4/6] 气势加速
-				10: 4,  // 强身者 [2/4/6]
-				6:  3,  // 龙守 [2/3/4/6] 兼顾白虎联动
+				9:  8,  // 御剑者 [2/4/6] 绝技增伤+暴击破防
+				11: 7,  // 护卫 [2/4/6] 补强主战前排防秒杀
+				10: 5,  // 强身者 [2/4/6] 盘古/圣青龙
+				12: 4,  // 气修 [2/4/6]
+				6:  4,  // 龙守 [2/3/4/6]
 			},
 			CoreTypes: map[int32]int{},
 		},
@@ -47,23 +117,11 @@ func buildCoreComps() []*CompTemplate {
 			ID:   "summoner_linglong",
 			Name: "召唤师玲珑",
 			PrimaryBonds: map[int32]int{
-				2:  10, // 召唤师 [2/4/6/8] 免费召唤玲珑+白嫖法宝
+				2:  10, // 召唤师 [2/4/6/8] 免费召唤玲珑+白嫖法宝（姜子牙/荆轲/嫦娥）
+				7:  7,  // 禁地守卫（嫦娥/圣玄武/唐僧/干将）
+				11: 7,  // 护卫（圣玄武/黑无常/夸父保前排）
 				9:  6,  // 御剑者
-				12: 6,  // 气修
-				7:  4,  // 禁地守卫（嫦娥联动如意宝箱）
-				10: 3,  // 强身者
-			},
-			CoreTypes: map[int32]int{},
-		},
-		{
-			ID:   "dragon_forbidden",
-			Name: "龙守禁地",
-			PrimaryBonds: map[int32]int{
-				6:  10, // 龙守 [2/3/4/6] 神龙幻象橙龙珠
-				7:  9,  // 禁地守卫 [2/3/4/6] 如意宝箱爆经济装备
-				10: 5,  // 强身者
-				8:  4,  // 征服者
-				11: 4,  // 护卫
+				10: 5,  // 强身者（姜子牙）
 			},
 			CoreTypes: map[int32]int{},
 		},
@@ -81,8 +139,8 @@ func BuildBondComp(bondID int32) *CompTemplate {
 		Name: "满级天缘·" + bName,
 		PrimaryBonds: map[int32]int{
 			bondID: 14,
-			5:      4, // 天将单挂也有效
-			12:     3, // 气修补频率
+			11:     6, // 护卫稳前排
+			5:      4, // 天将单挂有效
 		},
 		CoreTypes:  map[int32]int{},
 		LockedGoal: true,
@@ -107,14 +165,13 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 		}
 	}
 	if snap != nil && snap.Main != nil && snap.Main.JingJieID > maxDiff {
-		// 仅使用 unlockedDiffs 中确实存在的最高难度
 		if len(unlockedDiffs) == 0 {
 			maxDiff = snap.Main.JingJieID
 		}
 	}
 	pickSafeDiff := func(drop int32) int32 {
 		if drop > protocol.XianYiDiffRewardGapMax-2 {
-			drop = protocol.XianYiDiffRewardGapMax - 2 // 保证在满奖励 10 级窗口内
+			drop = protocol.XianYiDiffRewardGapMax - 2
 		}
 		target := maxDiff - drop
 		if target < 1 {
@@ -138,17 +195,15 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 	}
 
 	cores := buildCoreComps()
-	defaultComp := cores[0] // 天将御剑
+	defaultComp := cores[0] // 龙守护卫强攻（高前排坦度+高费主C）
 
-	// 查找未完成的天缘满级挑战 (type 10..21 -> bond 1..12)
 	pickAchievementComp := func() (*CompTemplate, string) {
 		if snap == nil || len(snap.UnfinishedChallenge) == 0 {
 			return nil, ""
 		}
-		// 优先做最强且最容易满级的天缘（天将5、修者3、神通者4、龙守6、禁地守卫7、召唤师2、御剑9、强身10、气修12、征服8、护卫11、御兽1）
-		bondOrder := []int32{5, 3, 4, 6, 7, 2, 9, 10, 12, 8, 11, 1}
+		bondOrder := []int32{6, 5, 7, 11, 2, 9, 10, 12, 3, 4, 8, 1}
 		for _, bid := range bondOrder {
-			wantType := int32(9) + bid // type 10 = bond 1 .. type 21 = bond 12
+			wantType := int32(9) + bid
 			for mid := range snap.UnfinishedChallenge {
 				if meta, ok := protocol.XianYiChallengeMissions[mid]; ok && meta.Type == wantType {
 					return BuildBondComp(bid), "冲挑战·满级" + protocol.XianYiBonds[bid].Name
@@ -161,81 +216,76 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 	switch mode {
 	case "farm_week":
 		return RunGoal{
-			DifficultyID:     pickSafeDiff(4),
-			Reason:           "稳刷周积分",
+			DifficultyID:     pickSafeDiff(3),
+			Reason:           "稳刷周积分(满额奖励窗口内降3档保S)",
 			Comp:             defaultComp,
-			PreferCollection: true,
-			WantEndless:      cfg.PlayEndless,
+			PreferCollection: false,
 		}
 	case "climb":
 		return RunGoal{
 			DifficultyID:     maxDiff,
-			Reason:           "冲击最高难度升境",
+			Reason:           "全力冲刺最高境界难度",
 			Comp:             defaultComp,
 			PreferCollection: false,
-			WantEndless:      cfg.PlayEndless,
 		}
 	case "achievement":
-		if comp, reason := pickAchievementComp(); comp != nil {
-			return RunGoal{
-				DifficultyID:     pickSafeDiff(5),
-				Reason:           reason,
-				Comp:             comp,
-				PreferCollection: true,
-				WantEndless:      false,
-			}
+		achComp, reason := pickAchievementComp()
+		if achComp == nil {
+			achComp = defaultComp
+			reason = "刷图鉴与剩余成就"
 		}
 		return RunGoal{
-			DifficultyID:     pickSafeDiff(4),
-			Reason:           "图鉴与常规成就收集",
-			Comp:             defaultComp,
+			DifficultyID:     pickSafeDiff(6),
+			Reason:           reason,
+			Comp:             achComp,
 			PreferCollection: true,
-			WantEndless:      cfg.PlayEndless,
 		}
-	default: // "auto": 收益最大化综合调度
+	default: // auto
 		if weekScore < targetWeek {
-			if recentLosses == 0 {
+			if recentLosses > 0 {
 				return RunGoal{
-					DifficultyID:     maxDiff,
-					Reason:           "周积分未满且状态良好，边冲境边拿满周分",
+					DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
+					Reason:           "降档保S评级稳刷周积分与秘籍经验",
 					Comp:             defaultComp,
-					PreferCollection: maxDiff <= 25,
-					WantEndless:      cfg.PlayEndless,
+					PreferCollection: true,
 				}
 			}
 			return RunGoal{
-				DifficultyID:     pickSafeDiff(int32(recentLosses * 3)),
-				Reason:           "降档保S评级稳刷周积分与秘籍经验",
+				DifficultyID:     maxDiff,
+				Reason:           "周积分未满且状态良好，边冲境边拿满周分",
 				Comp:             defaultComp,
 				PreferCollection: true,
-				WantEndless:      false,
 			}
 		}
-		// 周积分已满 10,000：若近期未连续失利且未达最高境，优先冲境；否则转入挑战成就/图鉴收割
-		if maxDiff < 197 && recentLosses < 2 {
+		if snap != nil && (len(snap.CollectedEnvs) < len(protocol.XianYiEnvs) || len(snap.CollectedStrategies) < 70) {
+			return RunGoal{
+				DifficultyID:     pickSafeDiff(4),
+				Reason:           "周分已满，补全环境与策略图鉴奖励",
+				Comp:             defaultComp,
+				PreferCollection: true,
+			}
+		}
+		if recentLosses == 0 {
 			return RunGoal{
 				DifficultyID:     maxDiff,
 				Reason:           "周分已满，冲击更高境界段位",
 				Comp:             defaultComp,
 				PreferCollection: false,
-				WantEndless:      cfg.PlayEndless,
 			}
 		}
-		if comp, reason := pickAchievementComp(); comp != nil {
+		if achComp, reason := pickAchievementComp(); achComp != nil {
 			return RunGoal{
 				DifficultyID:     pickSafeDiff(5),
 				Reason:           reason,
-				Comp:             comp,
+				Comp:             achComp,
 				PreferCollection: true,
-				WantEndless:      false,
 			}
 		}
 		return RunGoal{
-			DifficultyID:     pickSafeDiff(4),
-			Reason:           "刷秘籍经验与图鉴收集",
+			DifficultyID:     pickSafeDiff(3),
+			Reason:           "稳态刷秘籍经验升级",
 			Comp:             defaultComp,
 			PreferCollection: true,
-			WantEndless:      cfg.PlayEndless,
 		}
 	}
 }
@@ -248,8 +298,8 @@ func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int 
 		base = 100
 	case 7: // 定品全彩
 		base = 98
-	case 17: // 七转问道 (7级后每回合+8经验)
-		base = 96
+	case 17: // 七转问道 (7级后每回合+8经验，直通Lv.9/10!)
+		base = 97
 	case 21: // 六胜加冠 (6连胜送神仙冠冕)
 		base = 95
 	case 18: // 积势叠阵 (每回合叠三攻+增伤)
@@ -284,7 +334,7 @@ func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int 
 		base = 72
 	}
 	if preferCollection && (collected == nil || !collected[envID]) {
-		base += 18
+		base += 14
 	}
 	return base
 }
@@ -316,7 +366,7 @@ func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collecte
 	// 官方 quality_id: 1=彩, 2=金, 3=银
 	switch meta.Quality {
 	case 1:
-		score += 40
+		score += 42
 	case 2:
 		score += 26
 	case 3:
@@ -324,10 +374,10 @@ func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collecte
 	}
 	d := meta.Desc
 	if strings.Contains(d, "冠冕") || strings.Contains(d, "人口") {
-		score += 48
+		score += 52
 	}
 	if strings.Contains(d, "金炼") || strings.Contains(d, "法宝") || strings.Contains(d, "灵材") || strings.Contains(d, "弈徽") {
-		score += 24
+		score += 26
 	}
 	// 经济/经验类在阶段 1 收益极高，阶段 3 权重衰减
 	if strings.Contains(d, "利息") || strings.Contains(d, "金币") || strings.Contains(d, "经验") || strings.Contains(d, "免费刷新") || strings.Contains(d, "升级") {
@@ -337,22 +387,22 @@ func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collecte
 		case stage == 2:
 			score += 18
 		default:
-			score += 4
+			score += 2
 		}
 	}
-	// 即时战力类在阶段 2/3 权重上升
-	if strings.Contains(d, "伤害加成") || strings.Contains(d, "伤害减免") || strings.Contains(d, "三攻") || strings.Contains(d, "三防") || strings.Contains(d, "生命") || strings.Contains(d, "升星") || strings.Contains(d, "气势") || strings.Contains(d, "暴击") {
+	// 即时战力/坦度/回血类在阶段 2/3 权重大幅上升
+	if strings.Contains(d, "伤害加成") || strings.Contains(d, "伤害减免") || strings.Contains(d, "三攻") || strings.Contains(d, "三防") || strings.Contains(d, "生命") || strings.Contains(d, "升星") || strings.Contains(d, "气势") || strings.Contains(d, "暴击") || strings.Contains(d, "护盾") {
 		switch {
 		case stage <= 1:
 			score += 18
 		case stage == 2:
-			score += 30
+			score += 34
 		default:
-			score += 44
+			score += 52
 		}
 	}
 	if preferCollection && (collected == nil || !collected[strategyID]) {
-		score += 18
+		score += 12
 	}
 	return score
 }
@@ -367,7 +417,7 @@ func MaybePivotComp(current *CompTemplate, panel *protocol.XianYiMainPanel) *Com
 	bestScore := compAffinity(current, panel)
 	for _, c := range cores {
 		sc := compAffinity(c, panel)
-		if sc > bestScore+6 {
+		if sc > bestScore+8 {
 			bestScore = sc
 			best = c
 		}
@@ -382,7 +432,7 @@ func compAffinity(c *CompTemplate, panel *protocol.XianYiMainPanel) int {
 		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
 			continue
 		}
-		mult := int(u.Star)
+		mult := int(u.Star) * int(meta.Cost)
 		if mult < 1 {
 			mult = 1
 		}
@@ -393,19 +443,51 @@ func compAffinity(c *CompTemplate, panel *protocol.XianYiMainPanel) int {
 		}
 		for _, eq := range u.Equips {
 			if em, ok := protocol.XianYiEquips[eq.ItemID]; ok && em.BondID > 0 {
-				total += c.PrimaryBonds[em.BondID] * 3
+				total += c.PrimaryBonds[em.BondID] * 4
 			}
 		}
 	}
 	for _, b := range panel.Bag {
 		if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.BondID > 0 {
-			total += c.PrimaryBonds[em.BondID] * 3
+			total += c.PrimaryBonds[em.BondID] * 4
 		}
 	}
 	return total
 }
 
-// UnitBuyScore 评估商店某弈子的购买价值（考虑对子/升星、核心羁绊、费用与阶段）。
+// officialUnitStatPower 基于官方 ArrYiZiAttr 实测数值的真实战力模型：
+//   Cost 1..5 基础值 = [100, 174, 245, 426, 600]
+//   Star 1..3 倍率   = [1.0, 1.5, 2.25]（2星 4费=639，2星 5费=900，远超 3星 1费=225！）
+//   前排护卫/主战肉盾额外给坦度系数（黑无常/圣玄武/夸父 实测血量高出同费 40%~55%）
+func officialUnitStatPower(meta protocol.XianYiChampionMeta, star int8) int {
+	costBase := 100
+	switch meta.Cost {
+	case 1:
+		costBase = 100
+	case 2:
+		costBase = 174
+	case 3:
+		costBase = 245
+	case 4:
+		costBase = 426
+	case 5:
+		costBase = 600
+	}
+	starNum := 100
+	switch star {
+	case 2:
+		starNum = 160 // 1.5x 血攻 + 技能阶位跃升
+	case 3:
+		starNum = 250 // 2.25x 血攻 + 满级技能
+	}
+	p := costBase * starNum / 100
+	if meta.LocType == 2 && meta.Cost >= 4 {
+		p = p * 108 / 100 // 4/5 费核心绝伤主C斩杀Boss权重
+	}
+	return p
+}
+
+// UnitBuyScore 评估商店某弈子的购买价值（核心目标：中期稳血过渡，后期全员 2★ 4/5 费主战+核心辅战）。
 func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPanel) int {
 	meta, ok := protocol.XianYiChampions[yiZiID]
 	if !ok {
@@ -415,7 +497,43 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		return -1
 	}
 
-	score := int(meta.Cost) * 6
+	// 按官方属性曲线给基础分：4费/5费天然高优先！
+	score := 0
+	switch meta.Cost {
+	case 1:
+		score = 10
+	case 2:
+		score = 18
+	case 3:
+		score = 32
+	case 4:
+		score = 68
+	case 5:
+		score = 96
+	}
+	// 统计当前已有不同辅战弈子种类，保障 pop>=6 时凑齐 F5/A4 绝不空人口！
+	distinctAssist := 0
+	seenAssist := make(map[int32]bool)
+	for _, u := range panel.Units {
+		if um, ook := protocol.XianYiChampions[u.YiZiID]; ook && um.PosType == 2 && !seenAssist[um.YiZiType] {
+			seenAssist[um.YiZiType] = true
+			distinctAssist++
+		}
+	}
+	needAssist := int(panel.PopMax) - 5
+	if needAssist < 0 {
+		needAssist = 0
+	}
+	if meta.PosType == 2 && needAssist > 0 && distinctAssist < needAssist && !seenAssist[meta.YiZiType] {
+		score += 55 // 缺辅战人口位时优先补强力辅战，避免 6打8 / 8打9！
+	}
+	if meta.PosType == 1 && meta.Cost >= 4 {
+		score += 14
+	}
+	if meta.PosType == 2 && meta.Cost >= 4 {
+		score += 14 // 帝俊/干将/伏羲/嫦娥/梦瑶/祝融 同样是顶级核心！
+	}
+
 	bondHits := 0
 	for _, bid := range meta.Bonds {
 		if w := comp.PrimaryBonds[bid]; w > 0 {
@@ -423,10 +541,10 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 			bondHits++
 		}
 	}
-	// 前期 2 召唤 / 2 禁地守卫 / 2 天将 强力打工加权
+	// 阶段 1 前期强力打工羁绊（2龙守/2天将/2护卫/2召唤/2禁地）
 	if panel.NowStage == 1 {
 		for _, bid := range meta.Bonds {
-			if bid == 5 || bid == 2 || bid == 7 {
+			if bid == 5 || bid == 6 || bid == 11 || bid == 2 || bid == 7 {
 				score += 10
 			}
 		}
@@ -434,10 +552,14 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 
 	// 统计当前已有同名 1星 / 2星数量（用于合成升星）
 	same1, same2, same3 := 0, 0, 0
+	onBoard := false
 	for _, u := range panel.Units {
 		um, ok := protocol.XianYiChampions[u.YiZiID]
 		if !ok || um.YiZiType != meta.YiZiType {
 			continue
+		}
+		if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+			onBoard = true
 		}
 		switch u.Star {
 		case 1:
@@ -451,46 +573,78 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	if same3 > 0 {
 		return -10 // 已有三星不再买
 	}
+
 	if same1 >= 2 && same2 >= 2 {
-		score += 160 // 差一张合三星！
+		// 差一张合三星！高费优先度极高
+		if meta.Cost >= 4 {
+			score += 240
+		} else if meta.Cost == 3 {
+			score += 150
+		} else if panel.NowStage <= 2 {
+			score += 100
+		} else {
+			score += 40
+		}
 	} else if same1 >= 2 {
-		score += 85 // 差一张合二星！
-	} else if same2 >= 2 && bondHits > 0 {
-		score += 55 // 追三星进度
-	} else if same1 == 1 && (bondHits > 0 || panel.NowStage == 1) {
-		score += 28 // 对子潜力
+		// 差一张合二星！
+		if meta.Cost >= 4 {
+			score += 160
+		} else if meta.Cost == 3 {
+			score += 95
+		} else if panel.NowStage <= 2 || onBoard {
+			score += 70
+		} else {
+			score += 20
+		}
+	} else if same1 == 1 {
+		if meta.Cost >= 4 {
+			score += 65 // 4/5 费听牌极高价值！
+		} else if meta.Cost == 3 && (bondHits > 0 || onBoard) {
+			score += 35
+		} else if panel.NowStage == 1 && (bondHits > 0 || meta.PosType == 1) {
+			score += 28
+		}
+	} else if same2 >= 2 && meta.Cost >= 3 && (bondHits > 0 || onBoard) {
+		score += 55
 	}
 
-	// 中后期过滤与阵容完全无关的 1~2 费杂牌
+	// 阶段 2 中后期与阶段 3：严格屏蔽 1~2 费非核心低价值牌（防止塞满备战席 & 浪费经济）
+	if panel.NowStage >= 3 && meta.Cost <= 2 {
+		if !onBoard || same1 < 2 {
+			return 0
+		}
+	}
+	if panel.NowStage == 2 && panel.NowRound >= 5 && meta.Cost == 1 {
+		if !onBoard || same1 < 2 {
+			return 0
+		}
+	}
 	if panel.NowStage >= 2 && bondHits == 0 && meta.Cost <= 2 && same1 < 2 {
 		return 0
 	}
 	return score
 }
 
-// EvaluateBoard 评估一组上阵弈子的综合战力（单卡星级×费用 + 羁绊阶数加成 + 装备加成）。
+// EvaluateBoard 基于官方真实属性倍率评估一组上阵弈子的综合战力。
 func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 	bondCounts := make(map[int32]int32)
 	seenType := make(map[int32]bool)
 	total := 0
+	tankCount := 0
 
 	for _, u := range units {
 		meta, ok := protocol.XianYiChampions[u.YiZiID]
 		if !ok {
 			continue
 		}
-		starMult := 10
-		switch u.Star {
-		case 2:
-			starMult = 22
-		case 3:
-			starMult = 48
-		}
-		total += starMult * (int(meta.Cost) + 2)
-		total += len(u.Equips) * 14
 		if meta.YiZiType == protocol.XianYiTypeLingLong {
-			total += 500 // 玲珑幻象不可下阵
+			total += 1200 // 玲珑幻象不占人口
 			continue
+		}
+		total += officialUnitStatPower(meta, u.Star)
+		total += len(u.Equips) * 55
+		if meta.PosType == 1 && tankPriority(meta) >= 2 {
+			tankCount++
 		}
 		if !seenType[meta.YiZiType] {
 			seenType[meta.YiZiType] = true
@@ -507,6 +661,14 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 		}
 	}
 
+	// 前排最优坦度配比：保留 1~2 名主坦吸收伤害，3 名及以上纯坦则惩罚（避免 3-10 首领 10 回合打不死！）
+	if tankCount >= 1 {
+		total += 150
+	}
+	if tankCount >= 3 {
+		total -= (tankCount - 2) * 180
+	}
+
 	for bid, cnt := range bondCounts {
 		bm, ok := protocol.XianYiBonds[bid]
 		if !ok {
@@ -519,13 +681,16 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 			}
 		}
 		if tier > 0 {
-			w := 12
+			// 羁绊价值随阶数递增，但不得压倒 2星 4/5费与 1星 1费之间 6~14倍的真实数值鸿沟
+			w := 45
 			if comp != nil && comp.PrimaryBonds[bid] > 0 {
-				w += comp.PrimaryBonds[bid] * 3
+				w += comp.PrimaryBonds[bid] * 8
 			}
-			// 满级天缘额外巨大加权
+			if bid == 6 || bid == 11 || bid == 5 || bid == 2 {
+				w += 25 // 龙守/护卫/天将/召唤 实战收益最高
+			}
 			if tier == len(bm.Thresholds) {
-				w += 25
+				w += 60 // 满级天缘质变
 			}
 			total += tier * tier * w
 		}
@@ -533,12 +698,35 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 	return total
 }
 
-// SelectBestLineup 从所有可用弈子中贪心选出满足主战<=6、辅战<=6、总人口<=popMax 且无重名的最优阵容。
+// minRequiredFront 根据当前人口下限保障足够的主战前排数量（防止辅战过多导致主战被秒全灭）。
+func minRequiredFront(popMax int8, availableFront int) int {
+	want := 1
+	switch {
+	case popMax <= 2:
+		want = int(popMax)
+	case popMax <= 4:
+		want = int(popMax) - 1
+	case popMax <= 6:
+		want = 4
+	case popMax <= 8:
+		want = 5
+	default: // 9+ 人口至少 5~6 名主战
+		want = 5
+	}
+	if want > 5 {
+		want = 5
+	}
+	if availableFront < want {
+		return availableFront
+	}
+	return want
+}
+
+// SelectBestLineup 从所有可用弈子中选出满足主战<=5（常规人口硬上限，玲珑幻象额外占位）、辅战<=6、总人口<=popMax、保障前排下限且无重名的最优阵容。
 func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTemplate) (front []protocol.XianYiUnit, assist []protocol.XianYiUnit) {
 	if popMax <= 0 {
 		popMax = 1
 	}
-	// 每种 YiZiType 只保留星级/装备最强的 1 份作为上阵候选（玲珑幻象单独保留不计人口）
 	bestByType := make(map[int32]protocol.XianYiUnit)
 	for _, u := range allUnits {
 		meta, ok := protocol.XianYiChampions[u.YiZiID]
@@ -558,10 +746,13 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 	}
 
 	candidates := make([]protocol.XianYiUnit, 0, len(bestByType))
+	availFront := 0
 	for _, u := range bestByType {
 		candidates = append(candidates, u)
+		if protocol.XianYiChampions[u.YiZiID].PosType != 2 {
+			availFront++
+		}
 	}
-	// 按个体战力降序初排，保证确定性
 	sort.Slice(candidates, func(i, j int) bool {
 		pi, pj := unitIndividualPower(candidates[i]), unitIndividualPower(candidates[j])
 		if pi != pj {
@@ -570,12 +761,16 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 		return candidates[i].PlayerYiZiID < candidates[j].PlayerYiZiID
 	})
 
+	minFront := minRequiredFront(popMax, availFront)
 	selected := make([]protocol.XianYiUnit, 0, int(popMax))
 	used := make(map[int32]bool)
 	frontCnt, assistCnt := 0, 0
 
-	// 保证至少 1 名主战弈子（服务端要求 NO_YI_ZI_IN_FRONT）
 	for int8(len(selected)) < popMax {
+		remSlots := int(popMax) - len(selected)
+		needFront := minFront - frontCnt
+		mustPickFront := needFront >= remSlots
+
 		bestIdx := -1
 		bestVal := -1 << 30
 		for idx, cand := range candidates {
@@ -584,19 +779,18 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 			}
 			meta := protocol.XianYiChampions[cand.YiZiID]
 			if meta.PosType == 2 {
-				if assistCnt >= 6 || (frontCnt == 0 && int8(len(selected)) == popMax-1) {
+				if mustPickFront || assistCnt >= 6 {
 					continue
 				}
 			} else {
-				if frontCnt >= 6 {
+				if frontCnt >= 5 {
 					continue
 				}
 			}
 			trial := append(selected, cand)
 			val := EvaluateBoard(trial, comp)
-			// 确保首名必选主战
 			if frontCnt == 0 && meta.PosType == 1 {
-				val += 200
+				val += 300
 			}
 			if val > bestVal {
 				bestVal = val
@@ -618,7 +812,7 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 		}
 	}
 
-	// 前排护卫/高星肉盾排在前面，脆皮主C排在后面
+	// 前排护卫/高星肉盾排在前面抗伤，脆皮主C排在后排输出
 	sort.Slice(front, func(i, j int) bool {
 		mi := protocol.XianYiChampions[front[i].YiZiID]
 		mj := protocol.XianYiChampions[front[j].YiZiID]
@@ -627,13 +821,18 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 		if ti != tj {
 			return ti > tj
 		}
+		pi := officialUnitStatPower(mi, front[i].Star)
+		pj := officialUnitStatPower(mj, front[j].Star)
+		if pi != pj {
+			return pi > pj
+		}
 		return front[i].PlayerYiZiID < front[j].PlayerYiZiID
 	})
 	return front, assist
 }
 
 func tankPriority(m protocol.XianYiChampionMeta) int {
-	if m.LocType == 3 { // 护卫
+	if m.LocType == 3 { // 专职护卫坦克（黑无常/圣玄武/夸父/金吒/牡丹仙子/西门小吹/何仙姑）
 		return 3
 	}
 	for _, b := range m.Bonds {
@@ -641,7 +840,7 @@ func tankPriority(m protocol.XianYiChampionMeta) int {
 			return 2
 		}
 	}
-	if m.LocType == 1 { // 普伤半肉
+	if m.LocType == 1 { // 普伤半肉战士（盘古/圣青龙/杨戬/小白龙/仙黄天化）
 		return 1
 	}
 	return 0 // 绝伤后排主C
@@ -652,10 +851,10 @@ func unitIndividualPower(u protocol.XianYiUnit) int {
 	if !ok {
 		return 0
 	}
-	return int(u.Star)*100 + int(meta.Cost)*18 + len(u.Equips)*15
+	return officialUnitStatPower(meta, u.Star) + len(u.Equips)*55
 }
 
-// ChooseChestItem 为自选宝箱挑选最有价值的选项（冠冕材料 > 匹配弈徽 > 主C推荐法宝/灵材 > 高星弈子）。
+// ChooseChestItem 为自选宝箱挑选最有价值的选项（冠冕材料 > T0金炼 > 匹配弈徽 > 主C/主坦神装 > 灵材 > 高费弈子）。
 func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *protocol.XianYiMainPanel) int32 {
 	if len(chest.StashItems) == 0 {
 		return 0
@@ -671,33 +870,42 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 	for _, opt := range chest.StashItems {
 		sc := 10
 		if opt.ItemID == 11123 || opt.ItemID == 11124 { // 仙棋 / 神棋
-			sc += 120
+			sc += 130
 		}
 		if eq, ok := protocol.XianYiEquips[opt.ItemID]; ok {
 			switch eq.TypeID {
-			case 3: // 金炼法宝
-				sc += 95
+			case 3: // 金炼法宝：玄黄宝塔/山河社稷图/盘古幡/南明离火剑/崆峒龙印 极强
+				sc += 105
+				if eq.ID == 11113 || eq.ID == 11114 || eq.ID == 11111 || eq.ID == 11108 || eq.ID == 11122 {
+					sc += 25
+				}
 			case 4: // 弈徽
-				sc += 60
+				sc += 65
 				if comp != nil && eq.BondID > 0 {
-					sc += comp.PrimaryBonds[eq.BondID] * 8
+					sc += comp.PrimaryBonds[eq.BondID] * 9
 				}
 			case 2: // 基础法宝
-				sc += 75
-				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) {
-					sc += 35
+				sc += 78
+				if eq.ID == 11098 || eq.ID == 11099 || eq.ID == 11096 || eq.ID == 11093 || eq.ID == 11107 {
+					sc += 20
 				}
-			case 1: // 灵材：若能与背包灵材合成主C推荐法宝则大幅加分
+				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) {
+					sc += 30
+				}
+			case 1: // 灵材：优先能合成玄黄宝塔/山河社稷图/盘古幡/南明离火剑或主C推荐装
 				sc += 30
-				if carry != nil {
-					for matID := range bagMats {
-						if crafted, ok := protocol.XianYiFindCraftResult(matID, eq.ID); ok && isRecommendedEquip(carry.YiZiID, crafted.ID) {
-							sc += 45
+				for matID := range bagMats {
+					if crafted, ok := protocol.XianYiFindCraftResult(matID, eq.ID); ok {
+						if crafted.ID == 11098 || crafted.ID == 11099 || crafted.ID == 11096 || crafted.ID == 11093 || crafted.ID == 11107 {
+							sc += 42
+						}
+						if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
+							sc += 35
 						}
 					}
 				}
-				if eq.ID == 11088 || eq.ID == 11092 { // 三攻/气势通用性强
-					sc += 8
+				if eq.ID == 11088 || eq.ID == 11089 || eq.ID == 11090 { // 三攻/三防/生命灵材泛用最强
+					sc += 10
 				}
 			}
 		} else if _, ok := protocol.XianYiChampions[opt.ItemID]; ok {
@@ -711,7 +919,7 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 	return bestID
 }
 
-// PickMainCarry 从当前已上阵（非玲珑）弈子中挑选第一主 C。
+// PickMainCarry 从当前已上阵（非玲珑）弈子中挑选第一主 C（高费高星输出位优先）。
 func PickMainCarry(units []protocol.XianYiUnit, comp *CompTemplate) *protocol.XianYiUnit {
 	var best *protocol.XianYiUnit
 	bestScore := -1
@@ -724,18 +932,44 @@ func PickMainCarry(units []protocol.XianYiUnit, comp *CompTemplate) *protocol.Xi
 		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
 			continue
 		}
-		sc := int(u.Star)*120 + int(meta.Cost)*30
-		if meta.PosType == 1 {
-			sc += 25 // 主战优先吃输出装
+		sc := officialUnitStatPower(meta, u.Star)
+		if meta.LocType == 2 { // 绝伤核心输出
+			sc += 120
+		} else if meta.LocType == 1 { // 普攻战士输出
+			sc += 90
+		} else if meta.LocType == 3 { // 护卫坦克不抢纯输出装
+			sc -= 140
 		}
-		if meta.LocType == 2 || meta.LocType == 1 {
-			sc += 15
+		if meta.PosType == 1 {
+			sc += 40
 		}
 		if comp != nil {
 			for _, bid := range meta.Bonds {
-				sc += comp.PrimaryBonds[bid] * 5
+				sc += comp.PrimaryBonds[bid] * 6
 			}
 		}
+		if sc > bestScore {
+			bestScore = sc
+			best = u
+		}
+	}
+	return best
+}
+
+// PickMainTank 从当前已上阵主战（ZONE_FRONT、非玲珑）弈子中挑选第一主坦（玄黄宝塔/山河社稷图/八卦仙衣最佳载体）。
+func PickMainTank(units []protocol.XianYiUnit) *protocol.XianYiUnit {
+	var best *protocol.XianYiUnit
+	bestScore := -1
+	for i := range units {
+		u := &units[i]
+		if u.Zone != protocol.XianYiZoneFront {
+			continue
+		}
+		meta, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		sc := officialUnitStatPower(meta, u.Star) + tankPriority(meta)*260
 		if sc > bestScore {
 			bestScore = sc
 			best = u

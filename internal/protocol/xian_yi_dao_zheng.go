@@ -470,17 +470,22 @@ func ParseDaoZhengCollectionAwards(payload []byte) ([]DaoZhengCollectionAward, e
 
 // ── Mod 892 Parsers ─────────────────────────────────────────────────────────
 
-// ParseXianYiDifficultyInfo 解析 892/1 get_difficulty_info: [Int max_diff_id]（r398-01），兼容旧版列表。
+// ParseXianYiDifficultyInfo 解析 892/1 get_difficulty_info: [Int total_star]（r398-01），兼容旧版列表。
+// 官方 ObjDifficulty 全 197 档严格按 unlock_need_star = (id - 1) * 3 解锁，因此 maxUnlockedDiff = total_star/3 + 1。
 func ParseXianYiDifficultyInfo(payload []byte) ([]int32, error) {
 	data := DecompressPayloadIfNeeded(payload)
 	r := NewReader(data)
 	if len(data) == 4 {
-		maxID, err := r.ReadInt32()
+		totalStar, err := r.ReadInt32()
 		if err != nil {
-			return nil, fmt.Errorf("protocol/xianyi: diff max_id: %w", err)
+			return nil, fmt.Errorf("protocol/xianyi: diff total_star: %w", err)
 		}
-		if maxID <= 0 {
-			return nil, nil
+		if totalStar < 0 {
+			totalStar = 0
+		}
+		maxID := totalStar/3 + 1
+		if maxID > 197 {
+			maxID = 197
 		}
 		out := make([]int32, 0, maxID)
 		for id := int32(1); id <= maxID; id++ {

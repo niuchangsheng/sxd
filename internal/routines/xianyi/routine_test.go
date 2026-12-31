@@ -345,3 +345,41 @@ func TestXianYiDaoZhengRoutine_FullGameAndOutsideClaims(t *testing.T) {
 		t.Fatalf("expected outside automation: skills=%v ch=%d col=%d", skillActivated, challengeClaimed, collectionClaimed)
 	}
 }
+
+func TestCalibratedPowerAndFrontlineCap(t *testing.T) {
+	comp := buildCoreComps()[0]
+	// 1星4费盘古(11251) > 2星1费句芒(11142)，2星4费盘古(11252) > 3星1费句芒(11143)
+	p1c2 := officialUnitStatPower(protocol.XianYiChampions[11142], 2)
+	p4c1 := officialUnitStatPower(protocol.XianYiChampions[11251], 1)
+	p1c3 := officialUnitStatPower(protocol.XianYiChampions[11143], 3)
+	p4c2 := officialUnitStatPower(protocol.XianYiChampions[11252], 2)
+	if p4c1 <= p1c2 {
+		t.Fatalf("expected 1*4c (%d) > 2*1c (%d)", p4c1, p1c2)
+	}
+	if p4c2 <= p1c3 {
+		t.Fatalf("expected 2*4c (%d) > 3*1c (%d)", p4c2, p1c3)
+	}
+
+	// 9人口下拥有6主战+4辅战时，必须严格上限5主战+4辅战=满9人口（不可因尝试第6主战而空人口）
+	units := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11275, Star: 2}, // 姜子牙 front
+		{PlayerYiZiID: 2, YiZiID: 11278, Star: 2}, // 羲和 front
+		{PlayerYiZiID: 3, YiZiID: 11284, Star: 2}, // 黑无常 front
+		{PlayerYiZiID: 4, YiZiID: 11251, Star: 2}, // 盘古 front
+		{PlayerYiZiID: 5, YiZiID: 11254, Star: 2}, // 圣青龙 front
+		{PlayerYiZiID: 6, YiZiID: 11257, Star: 2}, // 圣玄武 front
+		{PlayerYiZiID: 7, YiZiID: 11281, Star: 2}, // 帝俊 assist
+		{PlayerYiZiID: 8, YiZiID: 11287, Star: 2}, // 干将 assist
+		{PlayerYiZiID: 9, YiZiID: 11266, Star: 2}, // 伏羲 assist
+		{PlayerYiZiID: 10, YiZiID: 11269, Star: 2}, // 嫦娥 assist
+	}
+	front, assist := SelectBestLineup(units, 9, comp)
+	if len(front) != 5 || len(assist) != 4 {
+		t.Fatalf("expected F5/A4 at pop=9, got F%d/A%d", len(front), len(assist))
+	}
+
+	// 装备分类校验
+	if classifyEquip(11098) != equipRoleTank || classifyEquip(11096) != equipRoleDPS || classifyEquip(11105) != equipRoleFill3 {
+		t.Fatalf("unexpected equip classification")
+	}
+}

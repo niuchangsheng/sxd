@@ -156,3 +156,24 @@ func TestParseXianYiMainPanelLiveR398(t *testing.T) {
 		t.Fatalf("unexpected live r398 main panel: %+v", mp)
 	}
 }
+
+func TestParseXianYiDifficultyInfoTotalStar(t *testing.T) {
+	cases := []struct {
+		star    int32
+		wantMax int32
+	}{
+		{0, 1},
+		{2, 1},
+		{3, 2},
+		{6, 3},
+		{9, 4},
+	}
+	for _, tc := range cases {
+		w := NewWriter()
+		w.WriteInt32(tc.star)
+		diffs, err := ParseXianYiDifficultyInfo(w.Bytes())
+		if err != nil || len(diffs) != int(tc.wantMax) || diffs[len(diffs)-1] != tc.wantMax {
+			t.Fatalf("star=%d: got diffs=%v err=%v, want 1..%d", tc.star, diffs, err, tc.wantMax)
+		}
+	}
+}

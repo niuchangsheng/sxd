@@ -60,19 +60,32 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 		return res
 	}
 
-	// 2. 选难度 (SELECT_DIFFICULTY=0 或 NOT_IN_GAME=12)
+	// 2. 选难度 (SELECT_DIFFICULTY=0 或 NOT_IN_GAME=12)，遇难度未解锁自动降档重试
 	if status == protocol.XianYiStatusSelectDifficulty || status == protocol.XianYiNotInGame {
 		diffID := goal.DifficultyID
 		if diffID <= 0 {
 			diffID = 1
 		}
-		sdResp, sdErr := caller.Call(protocol.BuildXianYiSelectDifficultyPacket(diffID), protocol.ActionIDXianYiSelectDifficulty)
-		if sdErr != nil || sdResp == nil || len(sdResp.Payload) < 1 {
-			res.AbortErr = caller.AbortErr()
+		started := false
+		for step := 0; step < 5 && diffID >= 1; step++ {
+			sdResp, sdErr := caller.Call(protocol.BuildXianYiSelectDifficultyPacket(diffID), protocol.ActionIDXianYiSelectDifficulty)
+			if sdErr != nil || sdResp == nil || len(sdResp.Payload) < 1 {
+				res.AbortErr = caller.AbortErr()
+				return res
+			}
+			code := sdResp.Payload[0]
+			if code == protocol.XianYiSuccess || code == protocol.XianYiAlreadyInGame {
+				started = true
+				break
+			}
+			if code == protocol.XianYiDifficultyLocked && diffID > 1 {
+				diffID--
+				continue
+			}
+			slog.Info("仙弈道争选择难度未成功", "role_id", roleID, "diff_id", diffID, "code", code, "reason", protocol.XianYiResultName(code))
 			return res
 		}
-		if code := sdResp.Payload[0]; code != protocol.XianYiSuccess && code != protocol.XianYiAlreadyInGame {
-			slog.Info("仙弈道争选择难度未成功", "role_id", roleID, "diff_id", diffID, "code", code, "reason", protocol.XianYiResultName(code))
+		if !started {
 			return res
 		}
 		res.DifficultyID = diffID
@@ -194,7 +207,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 
 		case protocol.XianYiStatusPrepare:
 			if iter == 0 || panel.NowRound == 1 || panel.NowRound == 5 || panel.NowRound == 10 {
-				slog.Info("仙弈道争备战状态", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "hp", panel.HP, "coin", panel.Coin, "lv", panel.GameLevel, "pop", panel.PopMax, "units", len(panel.Units), "chests", len(panel.Chests), "bag", len(panel.Bag), "worn", countWornEquips(panel.Units))
+				slog.Info("仙弈道争备战状态", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "hp", panel.HP, "coin", panel.Coin, "lv", panel.GameLevel, "pop", panel.PopMax, "bag", len(panel.Bag), "board", formatBoardTelemetry(panel.Units))
 			}
 			// 阶段 1 中后期自适应阵容切换
 			if !pivoted && panel.NowStage == 1 && panel.NowRound >= 6 {
@@ -382,13 +395,10 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 		}
 	}
 
-	// 2. 选择最高分策略（892/13 入参为策略槽位 index: 0/1/2）
+	// 2. 选择最高分策略（892/13 入参为策略槽位 index: 0/1/2；在选策略阶段全部槽位均可选）
 	bestChoice := choices[0]
 	bestScore := -1 << 30
 	for _, c := range choices {
-		if c.IsSelected {
-			continue
-		}
 		sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
 		if sc > bestScore {
 			bestScore = sc
@@ -500,19 +510,27 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	}
 
 	// 计算当前利息保护线与搜牌意愿
-	isFinalBoss := panel.NowStage == 3 && panel.NowRound >= 9
+	isFinalBoss := panel.NowStage == 3 && panel.NowRound >= 8
 	isBoss := panel.NowRound == 10
 	lowHP := panel.HP <= 75
-	critHP := panel.HP <= 45
+	critHP := panel.HP <= 48
 
+	deployedHi45 := 0
+	for _, u := range panel.Units {
+		if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && protocol.XianYiChampions[u.YiZiID].Cost >= 4 {
+			deployedHi45++
+		}
+	}
 	interestFloor := int32(50)
-	if isFinalBoss || critHP {
-		interestFloor = 0
-	} else if lowHP || panel.NowStage >= 3 || (panel.NowStage == 2 && panel.NowRound >= 8) {
+	if isFinalBoss || critHP || (panel.NowStage >= 3 && (deployedHi45 < 5 || panel.HP <= 65)) {
+		interestFloor = 0 // 阶段3若高费核心不足5张或血量<=65，立刻D干提质量稳血！
+	} else if panel.NowStage >= 3 {
+		interestFloor = 10
+	} else if lowHP || (panel.NowStage == 2 && panel.NowRound >= 8) {
 		interestFloor = 20
 	}
 
-	// 统计当前备战席占位数
+	// 统计当前备战席占位数 & 场上已有棋子类型集合
 	benchCount := func() int {
 		n := 0
 		for _, u := range panel.Units {
@@ -522,52 +540,140 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 		return n
 	}
-
-	// 尝试卖掉最没用的备战席杂牌腾格位
-	sellWorstBench := func() bool {
-		worstIdx := -1
-		worstVal := 1 << 30
-		for i, u := range panel.Units {
-			if u.Zone != protocol.XianYiZoneBench {
-				continue
-			}
-			meta, ok := protocol.XianYiChampions[u.YiZiID]
-			if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
-				continue
-			}
-			val := UnitBuyScore(u.YiZiID, comp, panel) + int(u.Star)*40
-			if val < worstVal {
-				worstVal = val
-				worstIdx = i
+	boardTypes := func() map[int32]int {
+		m := make(map[int32]int)
+		for _, u := range panel.Units {
+			if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+				if meta, ok := protocol.XianYiChampions[u.YiZiID]; ok {
+					m[meta.YiZiType]++
+				}
 			}
 		}
-		if worstIdx < 0 {
+		return m
+	}
+
+	// 评估备战席单张弈子保留价值（用于自动清理杂牌 & 满席置换）
+	benchKeepVal := func(u protocol.XianYiUnit, bt map[int32]int) int {
+		meta, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+			return 1 << 29
+		}
+		// 统计同类数量
+		cnt1, cnt2 := 0, 0
+		for _, other := range panel.Units {
+			if om, ook := protocol.XianYiChampions[other.YiZiID]; ook && om.YiZiType == meta.YiZiType {
+				if other.Star == 1 {
+					cnt1++
+				} else if other.Star == 2 {
+					cnt2++
+				}
+			}
+		}
+		val := UnitBuyScore(u.YiZiID, comp, panel) + int(u.Star)*55
+		if meta.Cost >= 4 {
+			val += 70
+		}
+		if cnt1 >= 2 || cnt2 >= 2 {
+			val += 60 // 听牌升星保护
+		}
+		if bt[meta.YiZiType] > 0 && meta.Cost >= 3 {
+			val += 40 // 场上核心的听牌
+		}
+		if len(u.Equips) > 0 {
+			val += 10 // 有装备时稍后优先拆卸（但不阻止最终清仓）
+		}
+		return val
+	}
+
+	sellBenchAt := func(idx int) bool {
+		if idx < 0 || idx >= len(panel.Units) {
 			return false
 		}
-		target := panel.Units[worstIdx]
+		target := panel.Units[idx]
 		resp, err := caller.Call(protocol.BuildXianYiSellYiZiPacket(target.PlayerYiZiID), protocol.ActionIDXianYiSellYiZi)
 		if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
 			meta := protocol.XianYiChampions[target.YiZiID]
 			coin += meta.Cost
-			panel.Units = append(panel.Units[:worstIdx], panel.Units[worstIdx+1:]...)
+			panel.Units = append(panel.Units[:idx], panel.Units[idx+1:]...)
 			changed = true
 			return true
 		}
 		return false
 	}
 
-	// 1. 拉人口策略 (892/23 buy_exp): 吃满 50 息后优先用溢出金币拉到 8~9 级（高费主C概率最高）
+	findWorstBench := func() (int, int) {
+		bt := boardTypes()
+		worstIdx := -1
+		worstVal := 1 << 30
+		for i, u := range panel.Units {
+			if u.Zone != protocol.XianYiZoneBench {
+				continue
+			}
+			v := benchKeepVal(u, bt)
+			if v < worstVal {
+				worstVal = v
+				worstIdx = i
+			}
+		}
+		return worstIdx, worstVal
+	}
+
+	// 0. 阶段 2 中后期与阶段 3 自动清仓备战席杂牌（1星<=2费非听牌），换回金币冲9级并腾出买高费与开箱空间
+	if (panel.NowStage == 2 && panel.NowRound >= 4) || panel.NowStage >= 3 {
+		for prune := 0; prune < 6 && ctx.Err() == nil; prune++ {
+			bt := boardTypes()
+			pruneIdx := -1
+			for i, u := range panel.Units {
+				if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+					continue
+				}
+				meta, ok := protocol.XianYiChampions[u.YiZiID]
+				if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+					continue
+				}
+				// 阶段 3 清掉所有未上场的 1~2 费非升星散件；阶段 2 中后期清掉未上场 1 费与满席 2 费
+				if panel.NowStage >= 3 && meta.Cost <= 2 && u.Star == 1 && bt[meta.YiZiType] == 0 {
+					pruneIdx = i
+					break
+				}
+				if panel.NowStage == 2 && meta.Cost == 1 && u.Star == 1 && bt[meta.YiZiType] == 0 {
+					pruneIdx = i
+					break
+				}
+				if benchCount() >= benchLimit-1 && meta.Cost <= 2 && u.Star == 1 {
+					pruneIdx = i
+					break
+				}
+				if panel.NowStage >= 3 && benchCount() >= benchLimit-2 && meta.Cost == 3 && u.Star == 1 && bt[meta.YiZiType] == 0 {
+					pruneIdx = i
+					break
+				}
+			}
+			if pruneIdx < 0 || !sellBenchAt(pruneIdx) {
+				break
+			}
+		}
+	}
+
+	// 1. 拉人口策略 (892/23 buy_exp):
+	//    阶段1 -> Lv.6；阶段2前中期 -> Lv.8；阶段2-7起/阶段3 -> 直冲 Lv.9（5费概率翻3.3倍 + 多1上阵人口！）
 	targetLv := int8(9)
 	if panel.NowStage == 1 {
 		targetLv = 6
-	} else if panel.NowStage == 2 {
+	} else if panel.NowStage == 2 && panel.NowRound < 7 {
 		targetLv = 8
+	} else if panel.NowStage == 3 && gameLevel >= 9 && coin >= 60 {
+		targetLv = 10
 	}
-	for lvTry := 0; lvTry < 10 && gameLevel < targetLv && ctx.Err() == nil; lvTry++ {
+
+	for lvTry := 0; lvTry < 12 && gameLevel < targetLv && ctx.Err() == nil; lvTry++ {
 		minCoin := interestFloor + 4
-		// 阶段 1 中期 4→5 级提速保连胜
 		if panel.NowStage == 1 && panel.NowRound >= 4 && gameLevel < 5 && coin >= 14 {
 			minCoin = 10
+		} else if panel.NowStage == 2 && panel.NowRound >= 7 && gameLevel == 8 && panel.HP >= 65 {
+			minCoin = 34 // 阶段2尾声果断冲Lv.9！
+		} else if panel.NowStage >= 3 && gameLevel < 9 && panel.HP >= 50 {
+			minCoin = 12 // 阶段3优先上9人口再搜5费/4费二星
 		}
 		if coin < minCoin {
 			break
@@ -589,6 +695,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 
 	// 2. 商店选购 + 免费刷新 + 必要 D 牌循环
 	maxRefreshes := 10
+	if panel.NowStage >= 3 {
+		maxRefreshes = 20 // 阶段3允许充分D牌追全员2星高费！
+	}
 	refreshesUsed := 0
 	for loop := 0; loop <= maxRefreshes && ctx.Err() == nil; loop++ {
 		sResp, sErr := caller.Call(protocol.BuildXianYiGetShopInfoPacket(), protocol.ActionIDXianYiGetShopInfo)
@@ -600,7 +709,6 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			break
 		}
 
-		// 给 5 个商店槽位按购买价值降序排
 		type cand struct {
 			slot  protocol.XianYiShopSlot
 			score int
@@ -622,21 +730,27 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 
 		minBuyScore := 26
 		if panel.NowStage == 1 && panel.NowRound <= 3 {
-			minBuyScore = 10 // 开局前 3 回合凑战力与对子
-		} else if panel.NowStage >= 2 {
-			minBuyScore = 34
+			minBuyScore = 10
+		} else if panel.NowStage == 2 {
+			minBuyScore = 40
+		} else if panel.NowStage >= 3 {
+			minBuyScore = 58 // 阶段3专注买4/5费与关键升星牌
 		}
 
 		for _, c := range cands {
 			if c.score < minBuyScore || coin < c.cost {
 				continue
 			}
-			// 保护 50 金利息线（除非是合二星/三星关键牌或开局前3回合或满级搜牌）
-			if c.score < 80 && panel.NowRound > 3 && coin-c.cost < interestFloor && coin >= interestFloor {
+			// 保护利息线（4/5费高分卡或合二/三星关键卡突破利息线照买不误！）
+			if c.score < 90 && panel.NowRound > 3 && coin-c.cost < interestFloor && coin >= interestFloor {
 				continue
 			}
 			if benchCount() >= benchLimit {
-				if c.score < 70 || !sellWorstBench() {
+				worstIdx, worstVal := findWorstBench()
+				// 只要商店卡是 4/5 费高费卡（cost>=4）、合星卡(>=90)或价值高于备战席最差卡，直接置换低费备战杂牌！
+				isHighCost := c.cost >= 4
+				worstIsLow := worstIdx >= 0 && protocol.XianYiChampions[panel.Units[worstIdx].YiZiID].Cost <= 3
+				if worstIdx < 0 || (!(isHighCost && worstIsLow) && c.score < 90 && c.score <= worstVal+10) || !sellBenchAt(worstIdx) {
 					continue
 				}
 			}
@@ -647,7 +761,6 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			if bResp.Payload[0] == protocol.XianYiSuccess {
 				coin -= c.cost
 				changed = true
-				// 刷新主面板保持 Units 与 Coin 完全同步（自动处理合星！）
 				if mpResp, mErr := caller.Call(protocol.BuildXianYiMainPanelInfoPacket(), protocol.ActionIDXianYiMainPanelInfo); mErr == nil && mpResp != nil {
 					if mp, pErr := protocol.ParseXianYiMainPanel(mpResp.Payload); pErr == nil {
 						*panel = *mp
@@ -657,12 +770,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 		}
 
-		// 是否刷新商店：有免费刷新必刷；吃满 50 息且已达阶段目标等级时用溢出金币慢 D；低血/Boss/阶段3 主动 D 牌提质量
+		// 是否刷新商店：免费刷新必刷；阶段3/低血/Boss/满目标等级溢出金币主动D牌！
 		wantRefresh := false
 		if shop.FreeRefresh > 0 {
 			wantRefresh = true
 		} else if refreshesUsed < maxRefreshes && coin >= interestFloor+2 {
-			if isFinalBoss || critHP || lowHP || (panel.NowStage >= 2 && isBoss) || (panel.NowStage == 3) || (gameLevel >= targetLv && coin >= 54) {
+			if isFinalBoss || critHP || panel.NowStage >= 3 || (panel.NowStage == 2 && (lowHP || isBoss || (gameLevel >= targetLv && coin >= 54))) {
 				wantRefresh = true
 			}
 		}
@@ -831,31 +944,87 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		}
 	}
 
-	// 1. 拆卸器无损换装：若低费打工仔(<=2费)身上穿着>=2件装备，且有空闲槽的 2星高费(>=4费)主C，拆下转移
-	if panel.DismantleNum > 0 {
-		carry := PickMainCarry(panel.Units, comp)
-		if carry != nil && len(carry.Equips) < 3 {
-			cm := protocol.XianYiChampions[carry.YiZiID]
-			if cm.Cost >= 4 && carry.Star >= 2 {
+	// 1. 拆卸器无损换装（892/12 use_dismantle）：
+	//    优先级 A：被换下到备战席却仍穿着装备的单位（绝不让任何成品装在备战席发呆！）
+	//    优先级 B：阶段2/3已有高费主C/主坦有空槽时，拆下低费打工仔(<=2费，或阶段3的1星3费)身上的装备转移！
+	for disTry := 0; disTry < 2 && panel.DismantleNum > 0 && len(panel.Bag) <= 7 && ctx.Err() == nil; disTry++ {
+		targetID := int32(0)
+		// A. 备战席带装备单位
+		bestBenchEq := 0
+		for _, u := range panel.Units {
+			if u.Zone == protocol.XianYiZoneBench && len(u.Equips) > bestBenchEq {
+				um := protocol.XianYiChampions[u.YiZiID]
+				if um.YiZiType != protocol.XianYiTypeLingLong {
+					bestBenchEq = len(u.Equips)
+					targetID = u.PlayerYiZiID
+				}
+			}
+		}
+		// B. 场上低费打工仔 -> 转移给有空槽的 4/5 费主C 或 主坦
+		if targetID == 0 && panel.NowStage >= 2 {
+			carry := PickMainCarry(panel.Units, comp)
+			tank := PickMainTank(panel.Units)
+			needEquipHigh := (carry != nil && len(carry.Equips) < 3 && protocol.XianYiChampions[carry.YiZiID].Cost >= 4) ||
+				(tank != nil && len(tank.Equips) < 3 && protocol.XianYiChampions[tank.YiZiID].Cost >= 4)
+			if needEquipHigh {
+				minEqToStrip := 2
+				if panel.NowStage >= 3 {
+					minEqToStrip = 1
+				}
+				bestEq := 0
 				for _, u := range panel.Units {
-					if u.PlayerYiZiID == carry.PlayerYiZiID || len(u.Equips) < 2 {
+					if len(u.Equips) < minEqToStrip {
+						continue
+					}
+					if (carry != nil && u.PlayerYiZiID == carry.PlayerYiZiID) || (tank != nil && u.PlayerYiZiID == tank.PlayerYiZiID) {
 						continue
 					}
 					um := protocol.XianYiChampions[u.YiZiID]
-					if um.YiZiType != protocol.XianYiTypeLingLong && um.Cost <= 2 {
-						resp, err := caller.Call(protocol.BuildXianYiUseDismantlePacket(u.PlayerYiZiID), protocol.ActionIDXianYiUseDismantle)
-						if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
-							changed = true
-							refreshPanel()
+					if um.YiZiType == protocol.XianYiTypeLingLong {
+						continue
+					}
+					if um.Cost <= 2 || (panel.NowStage >= 3 && um.Cost == 3 && u.Star == 1) {
+						if len(u.Equips) > bestEq {
+							bestEq = len(u.Equips)
+							targetID = u.PlayerYiZiID
 						}
-						break
 					}
 				}
 			}
 		}
+		if targetID == 0 {
+			break
+		}
+		resp, err := caller.Call(protocol.BuildXianYiUseDismantlePacket(targetID), protocol.ActionIDXianYiUseDismantle)
+		if err != nil || resp == nil || len(resp.Payload) < 1 || resp.Payload[0] != protocol.XianYiSuccess {
+			break
+		}
+		changed = true
+		refreshPanel()
 	}
 
-	// 2. 合成冠冕（仙棋 11123 / 神棋 11124）与主C推荐基础法宝 (892/24 merge_equip)
+	// 统计团队当前已穿戴/背包中的唯一装备，避免重复合成 2 件团队唯一光环装
+	teamEquipCount := func(itemID int32) int {
+		n := 0
+		for _, u := range panel.Units {
+			if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
+				continue
+			}
+			for _, eq := range u.Equips {
+				if eq.ItemID == itemID {
+					n++
+				}
+			}
+		}
+		for _, b := range panel.Bag {
+			if b.ItemID == itemID {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 2. 合成冠冕（仙棋 11123 / 神棋 11124）与核心神装 (892/24 merge_equip)
 	for craftTry := 0; craftTry < 6 && ctx.Err() == nil; craftTry++ {
 		if len(panel.Bag) < 2 {
 			break
@@ -871,13 +1040,36 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				if !ok {
 					continue
 				}
-				sc := 20
+				sc := 25
 				if crafted.ID == 11298 || crafted.ID == 11299 || crafted.ID == 11300 {
-					sc = 200 // 冠冕最高优先
+					sc = 240 // 冠冕(+1人口)最高优先！
+				} else if crafted.ID == 11098 && teamEquipCount(11098)+teamEquipCount(11113) == 0 {
+					sc = 155 // 第一件玄黄宝塔（全队10%减伤+每回合全队盾）T0神装！
+				} else if crafted.ID == 11096 || crafted.ID == 11093 || crafted.ID == 11107 || crafted.ID == 11097 {
+					sc = 138 // 核心斩杀输出装（盘古幡/南明离火剑/崆峒龙印/飞龙宝杖），全力破3-10首领！
+					if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
+						sc += 18
+					}
+				} else if crafted.ID == 11104 && teamEquipCount(11104)+teamEquipCount(11119) == 0 {
+					sc = 130 // 第一件三宝玉如意（首领易损+8%受击增伤）
+				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) == 0 {
+					sc = 128 // 第一件山河社稷图（主坦防秒杀）
+				} else if crafted.ID == 11100 && teamEquipCount(11100)+teamEquipCount(11115) == 0 {
+					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
 				} else if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
-					sc = 100 // 主C官方推荐法宝
-				} else if crafted.ID == 11093 || crafted.ID == 11096 || crafted.ID == 11105 || crafted.ID == 11107 || crafted.ID == 11099 {
-					sc = 60 // 强力泛用法宝
+					sc = 112 // 主C官方推荐法宝
+				} else if crafted.ID == 11106 || crafted.ID == 11094 || crafted.ID == 11102 {
+					sc = 95
+				} else if crafted.TypeID == 4 && comp != nil && comp.PrimaryBonds[crafted.BondID] > 0 {
+					sc = 118 // 核心羁绊弈徽
+				}
+				// 惩罚重复合成团队唯一装
+				if isTeamUniqueEquip(crafted.ID) && teamEquipCount(crafted.ID) > 0 {
+					sc -= 60
+				}
+				// 惩罚合成占3槽的七宝妙树（若场上没有合适的空槽高费卡）
+				if crafted.ID == 11105 {
+					sc -= 30
 				}
 				if sc > bestScore {
 					bestScore = sc
@@ -900,13 +1092,12 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 3. 给已上阵主C/核心装备成品（仅穿戴 TypeID 2法宝/3金炼/4弈徽/5神通；冠冕TypeID=6放背包被动+1人口，灵材1/仙神棋7留待合成）
+	// 3. 分定位穿戴成品装备（主坦吃玄黄宝塔/山河图/八卦仙衣，主C吃南明离火剑/盘古幡/飞龙宝杖/九霄雷符/崆峒龙印，七宝妙树仅给0装备位，唯一效果不重复叠）
 	failedPairs := make(map[[2]int32]bool)
 	for eqTry := 0; eqTry < 16 && ctx.Err() == nil; eqTry++ {
 		pickedBag := -1
 		pickedUnitID := int32(0)
 
-		// 候选上阵弈子（按主C优先级排序，排除玲珑与已满3槽者）
 		deployed := make([]protocol.XianYiUnit, 0, len(panel.Units))
 		for _, u := range panel.Units {
 			if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
@@ -921,9 +1112,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		if len(deployed) == 0 || len(panel.Bag) == 0 {
 			break
 		}
-		sort.Slice(deployed, func(i, j int) bool {
-			return unitIndividualPower(deployed[i]) > unitIndividualPower(deployed[j])
-		})
+		mainCarry := PickMainCarry(panel.Units, comp)
+		mainTank := PickMainTank(panel.Units)
 
 		bestScore := 0
 		for bi, bagIt := range panel.Bag {
@@ -931,12 +1121,32 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			if !ok || em.TypeID < 2 || em.TypeID > 5 {
 				continue // 灵材(1)/仙神棋(7)留待合成；冠冕(6)在背包即生效人口+1
 			}
+			role := classifyEquip(em.ID)
 			for _, u := range deployed {
 				if failedPairs[[2]int32{u.PlayerYiZiID, bagIt.PlayerEquipID}] {
 					continue
 				}
+				// 七宝妙树占 3 槽，只能给当前 0 装备单位！
+				if role == equipRoleFill3 && len(u.Equips) > 0 {
+					continue
+				}
+				// 单体唯一效果不给已有同款装备的弈子重复穿戴
+				if isSelfUniqueEquip(em.ID) {
+					dup := false
+					for _, worn := range u.Equips {
+						if worn.ItemID == em.ID {
+							dup = true
+							break
+						}
+					}
+					if dup {
+						continue
+					}
+				}
+
 				um := protocol.XianYiChampions[u.YiZiID]
-				sc := unitIndividualPower(u) / 10
+				sc := officialUnitStatPower(um, u.Star) / 8
+
 				if em.TypeID == 4 { // 弈徽：必须给本身及已穿装备均无该羁绊的弈子
 					hasBond := false
 					for _, b := range um.Bonds {
@@ -952,14 +1162,55 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					if hasBond {
 						continue
 					}
-					sc += 90
-				} else if em.TypeID == 3 { // 金炼法宝
 					sc += 110
-				} else if isRecommendedEquip(u.YiZiID, em.ID) {
-					sc += 80
+					if comp != nil && comp.PrimaryBonds[em.BondID] > 0 {
+						sc += comp.PrimaryBonds[em.BondID] * 8
+					}
 				} else {
-					sc += 40
+					if em.TypeID == 3 { // 金炼法宝极高权重
+						sc += 120
+					} else {
+						sc += 50
+					}
+					switch role {
+					case equipRoleTank:
+						// 坦装强绑定前排主坦（尤其玄黄宝塔按穿戴者最大生命比例给全队加盾！）
+						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+							sc += 180
+						} else if u.Zone == protocol.XianYiZoneFront {
+							sc += 80 + tankPriority(um)*35
+						} else {
+							sc -= 60 // 尽量不把纯肉装塞给辅战
+						}
+					case equipRoleDPS:
+						// 输出装强绑定第一主C / 4~5费绝伤普攻输出位
+						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+							sc += 180
+						} else if um.LocType == 2 || um.LocType == 1 {
+							sc += 90
+						} else if um.LocType == 3 {
+							sc -= 40
+						}
+						if isRecommendedEquip(u.YiZiID, em.ID) {
+							sc += 65
+						}
+					case equipRoleAura:
+						// 紫金铃/三宝玉如意：给高生存单位或辅战工具人即可，不抢主C/主坦核心槽
+						if u.Zone == protocol.XianYiZoneAssist {
+							sc += 90
+						} else {
+							sc += 50
+						}
+					case equipRoleFill3:
+						// 七宝妙树：给高费高星但尚未穿装的次核心（主C/主坦已穿装则自动跳过）
+						sc += 95
+					default:
+						if isRecommendedEquip(u.YiZiID, em.ID) {
+							sc += 70
+						}
+					}
 				}
+
 				if sc > bestScore {
 					bestScore = sc
 					pickedBag = bi
@@ -994,4 +1245,29 @@ func countWornEquips(units []protocol.XianYiUnit) int {
 		n += len(u.Equips)
 	}
 	return n
+}
+
+func formatBoardTelemetry(units []protocol.XianYiUnit) string {
+	front, assist, bench, hi45, star2p, wornBoard, wornBench := 0, 0, 0, 0, 0, 0, 0
+	for _, u := range units {
+		m := protocol.XianYiChampions[u.YiZiID]
+		if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+			if u.Zone == protocol.XianYiZoneFront {
+				front++
+			} else {
+				assist++
+			}
+			if m.Cost >= 4 {
+				hi45++
+			}
+			if u.Star >= 2 {
+				star2p++
+			}
+			wornBoard += len(u.Equips)
+		} else {
+			bench++
+			wornBench += len(u.Equips)
+		}
+	}
+	return fmt.Sprintf("F%d/A%d/B%d hi45=%d 2s=%d eq=%d/%d", front, assist, bench, hi45, star2p, wornBoard, wornBench)
 }
