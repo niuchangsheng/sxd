@@ -123,6 +123,14 @@ const (
 	FunctionIDThreeWorld int32 = 219
 	// FunctionIDMasterPractice 宗师修行功能编号 (FunctionTypeData: MasterPractice，门控 Module 665 宗师修行)
 	FunctionIDMasterPractice int32 = 251
+	// FunctionIDImmortalFantasy 神仙幻境功能编号 (FunctionTypeData: ImmortalFantasy=84，门控 Module 102)
+	FunctionIDImmortalFantasy int32 = 84
+	// FunctionIDUnlimitChallenge 极限挑战功能编号 (FunctionTypeData: UnlimitChallenge=112，门控 Module 169)
+	FunctionIDUnlimitChallenge int32 = 112
+	// FunctionIDForbiddenArea 禁地之争功能编号 (FunctionTypeData: ForbiddenArea=127，门控 Module 198)
+	FunctionIDForbiddenArea int32 = 127
+	// FunctionIDLinkFatePve 缘劫之谷功能编号 (FunctionTypeData: LinkFatePve=141，门控 Module 233)
+	FunctionIDLinkFatePve int32 = 141
 )
 
 // BuildCheckFunctionOpenPacket 构造功能开放状态查询封包。

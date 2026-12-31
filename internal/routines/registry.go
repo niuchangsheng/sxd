@@ -124,6 +124,11 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "zodiac_challenge", Name: "生肖挑战与金油", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "十二生肖关卡挑战与金油炼化突破", DefaultOn: true},
 		{ID: "spirit_trial", Name: "精灵试炼扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "精灵副本星级通关挑战与材料扫荡", DefaultOn: true},
 		{ID: "qimen_dunjia", Name: "奇门遁甲", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "奇门遁甲一/二试炼挑战与普通修炼突破 (Mod 251/392, 不消耗元宝)", DefaultOn: true},
+		{ID: "link_fate_pve", Name: "缘劫之谷", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "缘劫之谷 5 重 25 关试炼自动首通与补星挑战 (Mod 233, 不消耗元宝)", DefaultOn: true},
+		{ID: "forbidden_area", Name: "禁地之争", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "禁地之争普通 50 关与隐藏 10 关自动逐关挑战 (Mod 198, 不消耗元宝)", DefaultOn: true},
+		{ID: "unlimit_challenge", Name: "极限挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "极限挑战每日激活属性加成、连续挑战与宝箱领取 (Mod 169, 不消耗元宝)", DefaultOn: true},
+		{ID: "circle_war", Name: "轮回战场", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "轮回战场一/二 12 阶逐关挑战推进 (Mod 108, 不消耗元宝)", DefaultOn: true},
+		{ID: "immortal_fantasy_pve", Name: "神仙幻境", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "神仙幻境 6 章 59 步自动推进（剧情/对话/拾取/开箱/猜拳/骰子/战斗，Mod 102, 不消耗元宝）", DefaultOn: true},
 		{ID: "beelzebub_trials", Name: "魔王试炼", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍、招募助战镜像、挑战每日魔王试炼并领取道行奖励", DefaultOn: true},
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
@@ -641,6 +646,16 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewEraDemonTowerRoutine()
 	case "fushi_pve":
 		return dungeon.NewFuShiPveRoutine()
+	case "link_fate_pve":
+		return dungeon.NewLinkFatePveRoutine()
+	case "forbidden_area":
+		return dungeon.NewForbiddenAreaRoutine()
+	case "unlimit_challenge":
+		return dungeon.NewUnlimitChallengeRoutine()
+	case "circle_war":
+		return dungeon.NewCircleWarRoutine()
+	case "immortal_fantasy_pve":
+		return dungeon.NewImmortalFantasyPveRoutine()
 	case "training_room":
 		return dungeon.NewTrainingRoomRoutine(f.trainingCfg)
 	case "zodiac_challenge":

@@ -86,6 +86,11 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"season_emperor_field": {CategoryEra, CadenceLoop},
 		"my_soul_book":         {CategoryEvents, CadenceDaily},
 		"uproar_heaven":        {CategoryDungeon, CadenceDaily},
+		"link_fate_pve":        {CategoryDungeon, CadencePermanent},
+		"forbidden_area":       {CategoryDungeon, CadencePermanent},
+		"unlimit_challenge":    {CategoryDungeon, CadenceDaily},
+		"circle_war":           {CategoryDungeon, CadencePermanent},
+		"immortal_fantasy_pve": {CategoryDungeon, CadencePermanent},
 		"st_pet_all_star":      {CategoryHomestead, CadenceDaily},
 	}
 	for id, exp := range want {

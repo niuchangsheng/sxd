@@ -102,6 +102,11 @@ scheduler:
     qimen_dunjia: true            # 奇门遁甲一/二试炼挑战与普通修炼突破
     beelzebub_trials: true        # 魔王试炼与道行奖励
     fushi_pve: true               # 符灵秘境主线/支线自动逐波通关 (零体力, 零元宝)
+    link_fate_pve: true           # 缘劫之谷 5 重 25 关试炼自动挑战 (Mod 233, 不消耗元宝)
+    forbidden_area: true          # 禁地之争普通 50 关与隐藏 10 关逐关挑战 (Mod 198, 不消耗元宝)
+    unlimit_challenge: true       # 极限挑战每日属性加成、挑战与宝箱领取 (Mod 169, 不消耗元宝)
+    circle_war: true              # 轮回战场一/二逐关挑战推进 (Mod 108, 不消耗元宝)
+    immortal_fantasy_pve: true    # 神仙幻境 6 章 59 步自动推进 (Mod 102, 不消耗元宝)
     sa_dragon_area: true          # 圣域无尽龙域/龙域战场 (免费一键扫荡 + 逐层挑战，不消耗元宝)
     nine_regions: true            # 九空无界: 自动建队/助战并挑战当前关卡 (不消耗元宝)
     master_practice: true         # 宗师修行 (神器绝技切换职业)
