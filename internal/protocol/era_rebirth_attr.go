@@ -17,6 +17,10 @@ const (
 	ActionIDEraRebirthAttrSeason uint32 = 0x03530000
 	// ActionIDEraRebirthAttrPanel 属性面板 (851/1)
 	ActionIDEraRebirthAttrPanel uint32 = 0x03530001
+	// ActionIDEraRebirthAttrStartFunc 开启本赛季轮回净地 (851/2)
+	ActionIDEraRebirthAttrStartFunc uint32 = 0x03530002
+	// ActionIDEraRebirthAttrLevelUp 观自在突破/升级 (851/3)
+	ActionIDEraRebirthAttrLevelUp uint32 = 0x03530003
 	// ActionIDEraRebirthAttrResourcePackage 资源礼包/时间道具 (851/4)
 	ActionIDEraRebirthAttrResourcePackage uint32 = 0x03530004
 	// ActionIDEraRebirthAttrUseTimeItem 使用时间道具 (851/5)
@@ -221,4 +225,179 @@ func BuildEraRebirthAttrPanelResultPacket(isAutoUseTimeItem int32) *Packet {
 	w.WriteInt32(0) // attr_rate
 	w.WriteInt32(0) // next_attr_rate
 	return NewPacket(ActionIDEraRebirthAttrPanel, w.Bytes())
+}
+
+
+// BuildEraRebirthAttrStartFuncPacket 构造开启本赛季轮回净地请求 (851/2)。
+func BuildEraRebirthAttrStartFuncPacket() *Packet {
+	return eraRebirthAttrPrevPacket(ActionIDEraRebirthAttrStartFunc, nil)
+}
+
+// BuildEraRebirthAttrLevelUpPacket 构造观自在突破/升级请求 (851/3)。
+// 仅消耗劫尘/道种/血髓（及已开启自动使用时的背包时间道具），不消耗元宝。
+func BuildEraRebirthAttrLevelUpPacket() *Packet {
+	return eraRebirthAttrPrevPacket(ActionIDEraRebirthAttrLevelUp, nil)
+}
+
+// ParseEraRebirthAttrSeason 解析 851/0 get_now_season: [Int season]。
+func ParseEraRebirthAttrSeason(payload []byte) (int32, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	season, err := r.ReadInt32()
+	if err != nil {
+		return 0, fmt.Errorf("%w: era rebirth season: %v", ErrInvalidPayload, err)
+	}
+	return season, nil
+}
+
+// EraRebirthAttrPanel 表示 851/1 观自在属性面板快照。
+type EraRebirthAttrPanel struct {
+	IsStartFunc       bool
+	LastRebirthRate   int32
+	Level             int32 // 当前观自在轮回等级
+	SeasonExp         int64 // 当前劫尘
+	SeasonCoin        int64 // 当前道种
+	SeasonDan         int64 // 当前血髓
+	MissionLevel      int32 // 当前渡业/无尽洞天通关关卡
+	IsAutoUseTimeItem bool
+	IsAutoDuYe        bool
+	PlayerLevel       int32
+	AttrRate          int32
+	NextAttrRate      int32
+}
+
+// ParseEraRebirthAttrPanel 解析 851/1 get_panel_info (Mod_EraRebirthLandAttr_Base, 14 字段)。
+// 线格式:
+// Int is_start_func, Int last_rebirth_rate, [[Int,Int]] rebirth_attr_list,
+// Int level, Long season_exp, Long season_coin, Long season_dan,
+// Int mission_level, [[Int,Int]] attr_list, Int is_auto_use_time_item,
+// [可选尾部: Int is_auto_du_ye, Int player_level, Int attr_rate, Int next_attr_rate]。
+func ParseEraRebirthAttrPanel(payload []byte) (*EraRebirthAttrPanel, error) {
+	r := NewReader(DecompressPayloadIfNeeded(payload))
+	out := &EraRebirthAttrPanel{}
+	var err error
+
+	isStart, err := r.ReadInt32()
+	if err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr is_start_func: %v", ErrInvalidPayload, err)
+	}
+	out.IsStartFunc = isStart == 1
+	if out.LastRebirthRate, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr last_rate: %v", ErrInvalidPayload, err)
+	}
+	if err = skipEraRebirthAttrPairs(r); err != nil {
+		return nil, err
+	}
+	if out.Level, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr level: %v", ErrInvalidPayload, err)
+	}
+	if out.SeasonExp, err = r.ReadInt64(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr season_exp: %v", ErrInvalidPayload, err)
+	}
+	if out.SeasonCoin, err = r.ReadInt64(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr season_coin: %v", ErrInvalidPayload, err)
+	}
+	if out.SeasonDan, err = r.ReadInt64(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr season_dan: %v", ErrInvalidPayload, err)
+	}
+	if out.MissionLevel, err = r.ReadInt32(); err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr mission_level: %v", ErrInvalidPayload, err)
+	}
+	if err = skipEraRebirthAttrPairs(r); err != nil {
+		return nil, err
+	}
+	autoUse, err := r.ReadInt32()
+	if err != nil {
+		return nil, fmt.Errorf("%w: era rebirth attr is_auto_use_time_item: %v", ErrInvalidPayload, err)
+	}
+	out.IsAutoUseTimeItem = autoUse == 1
+
+	// 兼容 14 字段（含 is_auto_du_ye）与旧单测 13 字段尾部。
+	if r.Remaining() >= 16 {
+		autoDuYe, _ := r.ReadInt32()
+		out.IsAutoDuYe = autoDuYe == 1
+		out.PlayerLevel, _ = r.ReadInt32()
+		out.AttrRate, _ = r.ReadInt32()
+		out.NextAttrRate, _ = r.ReadInt32()
+	} else if r.Remaining() >= 12 {
+		out.PlayerLevel, _ = r.ReadInt32()
+		out.AttrRate, _ = r.ReadInt32()
+		out.NextAttrRate, _ = r.ReadInt32()
+	}
+	return out, nil
+}
+
+// EraRebirthAttrLevelUpResult 表示 851/3 level_up 响应。
+type EraRebirthAttrLevelUpResult struct {
+	Result    uint8
+	UsedItems []EraRebirthTimeItem
+}
+
+// ParseEraRebirthAttrLevelUp 解析 851/3 level_up: [UByte result, [[Int item_id, Int item_num]]]。
+func ParseEraRebirthAttrLevelUp(payload []byte) (*EraRebirthAttrLevelUpResult, error) {
+	p := DecompressPayloadIfNeeded(payload)
+	r := NewReader(p)
+	code, err := r.ReadUint8()
+	if err != nil {
+		return nil, fmt.Errorf("%w: era rebirth level_up result: %v", ErrInvalidPayload, err)
+	}
+	out := &EraRebirthAttrLevelUpResult{Result: code}
+	if r.Remaining() >= 2 {
+		cnt, err := r.ReadUint16()
+		if err == nil && cnt > 0 {
+			out.UsedItems = make([]EraRebirthTimeItem, 0, cnt)
+			for i := 0; i < int(cnt); i++ {
+				id, e1 := r.ReadInt32()
+				num, e2 := r.ReadInt32()
+				if e1 != nil || e2 != nil {
+					break
+				}
+				out.UsedItems = append(out.UsedItems, EraRebirthTimeItem{ItemID: id, Num: num})
+			}
+		}
+	}
+	return out, nil
+}
+
+// BuildEraRebirthAttrFullPanelPacket 构造完整的 14 字段 851/1 回包，供单测使用。
+func BuildEraRebirthAttrFullPanelPacket(panel EraRebirthAttrPanel) *Packet {
+	w := NewWriter()
+	if panel.IsStartFunc {
+		w.WriteInt32(1)
+	} else {
+		w.WriteInt32(0)
+	}
+	w.WriteInt32(panel.LastRebirthRate)
+	w.WriteUint16(0) // rebirth_attr_list
+	w.WriteInt32(panel.Level)
+	w.WriteInt64(panel.SeasonExp)
+	w.WriteInt64(panel.SeasonCoin)
+	w.WriteInt64(panel.SeasonDan)
+	w.WriteInt32(panel.MissionLevel)
+	w.WriteUint16(0) // attr_list
+	if panel.IsAutoUseTimeItem {
+		w.WriteInt32(1)
+	} else {
+		w.WriteInt32(0)
+	}
+	if panel.IsAutoDuYe {
+		w.WriteInt32(1)
+	} else {
+		w.WriteInt32(0)
+	}
+	w.WriteInt32(panel.PlayerLevel)
+	w.WriteInt32(panel.AttrRate)
+	w.WriteInt32(panel.NextAttrRate)
+	return NewPacket(ActionIDEraRebirthAttrPanel, w.Bytes())
+}
+
+// BuildEraRebirthAttrLevelUpResultPacket 构造 851/3 回包，供单测使用。
+func BuildEraRebirthAttrLevelUpResultPacket(result uint8, used []EraRebirthTimeItem) *Packet {
+	w := NewWriter()
+	w.WriteUint8(result)
+	w.WriteUint16(uint16(len(used)))
+	for _, it := range used {
+		w.WriteInt32(it.ItemID)
+		w.WriteInt32(it.Num)
+	}
+	return NewPacket(ActionIDEraRebirthAttrLevelUp, w.Bytes())
 }

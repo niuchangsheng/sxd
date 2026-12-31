@@ -160,6 +160,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"era_lunhui_album":      {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "达成即领图录奖励"},
 	"rebirth_land":          {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "纪元轮回净地挂机定时领取"},
 	"era_rebirth_attr_gift": {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "背包有时间道具即用"},
+	"era_rebirth_level_up":  {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "劫尘/道种/血髓充足时自动突破升级（0元宝）"},
 	"endless_expedition":    {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "无尽洞天按当前层持续推进"},
 	"zhufa_expedition":      {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "诸法洞天（远征洞天）支持斩杀或正常挑战闯关"},
 	"tomb_artifacts":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "240级万法界诸法器冢每日免费寻器或招灵"},

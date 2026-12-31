@@ -84,6 +84,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"sa_trials_claims":     {CategoryEra, CadenceDaily},
 		"era_super_sport":      {CategoryEra, CadenceDaily},
 		"season_emperor_field": {CategoryEra, CadenceLoop},
+		"era_rebirth_level_up":  {CategoryEra, CadenceLoop},
 		"my_soul_book":         {CategoryEvents, CadenceDaily},
 		"uproar_heaven":        {CategoryDungeon, CadenceDaily},
 		"link_fate_pve":        {CategoryDungeon, CadencePermanent},

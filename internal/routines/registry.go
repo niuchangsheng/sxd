@@ -70,6 +70,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "children_practice", Name: "孩子修行炼体", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "本人青年期孩子每日炼体 5 次 (消耗培养金，严禁元宝炼魂)", DefaultOn: true},
 		{ID: "rebirth_land", Name: "轮回净地挂机奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "免费一键领取轮回净地挂机奖励 (不消耗元宝)", DefaultOn: true},
 		{ID: "era_rebirth_attr_gift", Name: "轮回净地·时间道具", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "使用纪元轮回净地时间道具加速修真境界属性 (851/4→851/5, 道具不足跳过)", DefaultOn: true},
+		{ID: "era_rebirth_level_up", Name: "轮回净地·观自在突破升级", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "轮回净地观自在自动连续升级与突破（消耗劫尘/道种/血髓，Mod 851/3，不消耗元宝）", DefaultOn: true},
 		{ID: "xiuzhen_realm_award", Name: "修真境界一键礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "领取修真境界主面板礼包 (552/1→552/5, 已领取等次日重置)", DefaultOn: true},
 		{ID: "cross_keepalive", Name: "跨服辅助常驻保活", Domain: "system", Schedule: scheduler.ScheduleLoop, Description: "常驻登录态仙界跨服辅助连接 (94/0+6/12，不进跨服城镇)，避免主服会话被 5 分钟回收扫描踢掉", DefaultOn: true},
 		{ID: "levitate_perfusion", Name: "飞升伙伴灌注经验", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "飞升页面伙伴灌注经验 (357/1, 已灌注完即停止)", DefaultOn: true},
@@ -522,6 +523,8 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewRebirthLandRoutine()
 	case "era_rebirth_attr_gift":
 		return daily.NewEraRebirthAttrGiftRoutine()
+	case "era_rebirth_level_up":
+		return daily.NewEraRebirthLevelUpRoutine()
 	case "xiuzhen_realm_award":
 		return daily.NewXiuZhenRealmAwardRoutine()
 	case "cross_keepalive":
