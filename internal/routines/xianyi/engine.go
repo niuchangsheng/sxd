@@ -1653,8 +1653,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			}
 
 			if targetID == 0 {
-				// 统计阶段 3 是否有未满 3 装（且未戴七宝妙树）的 2★5费核弹主C（帝俊/干将/梦瑶/羲和/姜子牙）
+				// 统计阶段 3 是否有未满 3 装（且未戴七宝妙树）的 2★5费核弹主C，并区分「5费辅战(540万三攻+1800暴必)」与「5费主战绝伤(351万三攻)」
 				starved2Star5Carry := false
+				starved2Star5Assist := false
 				for _, u := range panel.Units {
 					if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
 						continue
@@ -1662,7 +1663,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					um := protocol.XianYiChampions[u.YiZiID]
 					if um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2) && len(u.Equips) < 3 && !hasFill3Equip(u) {
 						starved2Star5Carry = true
-						break
+						if u.Zone == protocol.XianYiZoneAssist {
+							starved2Star5Assist = true
+						}
 					}
 				}
 				carryNeedsGear := (carry != nil && len(carry.Equips) < 3 && !hasFill3Equip(*carry) && protocol.XianYiChampions[carry.YiZiID].Cost >= 4) || (panel.NowStage >= 3 && starved2Star5Carry)
@@ -1712,6 +1715,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && dpsCnt >= 2 && (um.Cost <= 4 || u.Star == 1) {
 							// 仅当低层级弈子至少占了 2 件输出神装时才拆给未满装的 2★5费核弹主C，防止反复单件乒乓！
 							candScore = 65 + dpsCnt*15
+						} else if panel.NowStage >= 3 && starved2Star5Assist && u.Zone == protocol.XianYiZoneFront && dpsCnt >= 2 && panel.DismantleNum >= 3 {
+							// D29+ 决战关键：2★5费辅战(帝俊/干将/梦瑶 540万三攻+1800暴必不死)未满装时，从前排(含2★姜子牙/羲和)抽调 2+ 件通用输出装集中给5费辅战核弹！
+							candScore = 62 + dpsCnt*12
 						}
 						if candScore > bestScore {
 							bestScore = candScore
@@ -1821,8 +1827,10 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					sc = 162 // 前排缺承伤时山河社稷图 T0 最高优先（D27+防首领秒杀铁律！）
 				} else if crafted.ID == 11102 && totalTankEquips() < 2 {
 					sc = 148 // 前排缺承伤时八卦仙衣 T0 优先（固伤减免+每回合回20%已损生命）
+				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 2 {
+					sc = 132 // 第2件山河社稷图给副坦同样极强；已有>=2件时回落至60让位给输出神装，防止堆出5件山河图缺伤害！
 				} else if crafted.ID == 11099 {
-					sc = 132 // 第2件山河社稷图给副坦同样极强
+					sc = 60
 				} else if crafted.ID == 11100 && teamEquipCount(11100) == 0 {
 					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
 				} else if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
