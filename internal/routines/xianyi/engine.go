@@ -1541,6 +1541,66 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 	return changed
 }
 
+
+// unitHasBond 判断弈子自身羁绊或已穿弈徽是否已拥有指定羁绊。
+func unitHasBond(u protocol.XianYiUnit, um protocol.XianYiChampionMeta, bondID int32) bool {
+	if bondID <= 0 {
+		return false
+	}
+	for _, b := range um.Bonds {
+		if b == bondID {
+			return true
+		}
+	}
+	for _, worn := range u.Equips {
+		if wm, wok := protocol.XianYiEquips[worn.ItemID]; wok && wm.BondID > 0 && wm.BondID == bondID {
+			return true
+		}
+	}
+	return false
+}
+
+// scoreEmblemHolder 计算某上阵弈子穿戴指定弈徽的适配分：
+//   - 非御剑弈徽（强身/神通/御兽/护卫/禁地/龙守/召唤/气修/修者/天将/征服）：优先给 4 费辅战工具人（嫦娥/祝融/伏羲）
+//     或副前排，重罚第一主C(-240)、全部 5 费核弹主C(-160)与第一主坦(-90)，确保 5 费主C 3 槽完全留给输出神装；
+//   - 若全场仅剩 5 费主C 可穿（无其他无该羁绊空槽位），保留保底分 15 兜底穿戴，绝不烂在背包里。
+func scoreEmblemHolder(u protocol.XianYiUnit, um protocol.XianYiChampionMeta, em protocol.XianYiEquipMeta, comp *CompTemplate, mainCarry, mainTank *protocol.XianYiUnit) int {
+	sc := 120
+	if comp != nil && comp.PrimaryBonds[em.BondID] > 0 {
+		sc += comp.PrimaryBonds[em.BondID] * 8
+	}
+	if em.BondID == 9 { // 御剑弈徽：可给次级绝伤/4费辅战或主C，轻罚主C防抢神装槽
+		sc += officialUnitStatPower(um, u.Star) / 10
+		if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+			sc -= 40
+		} else if u.Zone == protocol.XianYiZoneAssist && um.Cost <= 4 {
+			sc += 90
+		} else if u.Zone == protocol.XianYiZoneFront && um.LocType == 2 {
+			sc += 75
+		}
+	} else {
+		is5CostCarry := um.Cost >= 5 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2)
+		if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+			sc -= 240
+		} else if is5CostCarry {
+			sc -= 160
+		} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+			sc -= 90
+		} else if u.Zone == protocol.XianYiZoneAssist && um.Cost <= 4 {
+			sc += 165 // 4 费及以下辅战工具人（嫦娥/祝融/伏羲等）是弈徽最佳载体！
+		} else if u.Zone == protocol.XianYiZoneFront && um.Cost <= 4 {
+			sc += 95 // 副前排（非主坦非5费C）次优
+		} else {
+			sc += 40
+		}
+		sc += int(u.Star) * 12
+	}
+	if sc < 15 {
+		sc = 15 // 兜底保证无工具人可接盘时仍能穿出羁绊，不烂在背包
+	}
+	return sc
+}
+
 func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate) bool {
 	changed := false
 
@@ -1685,13 +1745,28 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			if panel.NowStage >= 3 && carry != nil && !hasFill3Equip(*carry) && !dismantledThisRound[carry.PlayerYiZiID] {
 				cm := protocol.XianYiChampions[carry.YiZiID]
 				if cm.Cost >= 5 && carry.Star >= 2 {
-					auraOnCarry := 0
+					junkOnCarry := 0
 					for _, we := range carry.Equips {
 						if classifyEquip(we.ItemID) == equipRoleAura {
-							auraOnCarry++
+							junkOnCarry++
+						} else if wm, wok := protocol.XianYiEquips[we.ItemID]; wok && wm.TypeID == 4 && wm.BondID != 9 {
+							// 仅当场上存在无该羁绊且未满3装的非5费主C工具人可接盘时，才拆主C身上的非御剑弈徽防乒乓！
+							for _, alt := range panel.Units {
+								if alt.PlayerYiZiID == carry.PlayerYiZiID || len(alt.Equips) >= 3 || (alt.Zone != protocol.XianYiZoneFront && alt.Zone != protocol.XianYiZoneAssist) {
+									continue
+								}
+								am, aok := protocol.XianYiChampions[alt.YiZiID]
+								if !aok || am.YiZiType == protocol.XianYiTypeLingLong || (am.Cost >= 5 && (alt.Zone == protocol.XianYiZoneAssist || am.LocType == 2)) {
+									continue
+								}
+								if !unitHasBond(alt, am, wm.BondID) {
+									junkOnCarry++
+									break
+								}
+							}
 						}
 					}
-					if auraOnCarry >= 1 && len(carry.Equips) >= 2 {
+					if junkOnCarry >= 1 && len(carry.Equips) >= 2 {
 						targetID = carry.PlayerYiZiID
 						usedBoardReopt = true
 					}
@@ -1932,25 +2007,11 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				um := protocol.XianYiChampions[u.YiZiID]
 				sc := officialUnitStatPower(um, u.Star) / 8
 
-				if em.TypeID == 4 { // 弈徽：必须给本身及已穿装备均无该羁绊的弈子
-					hasBond := false
-					for _, b := range um.Bonds {
-						if b == em.BondID {
-							hasBond = true
-						}
-					}
-					for _, worn := range u.Equips {
-						if wm, wok := protocol.XianYiEquips[worn.ItemID]; wok && wm.BondID > 0 && wm.BondID == em.BondID {
-							hasBond = true
-						}
-					}
-					if hasBond {
+				if em.TypeID == 4 { // 弈徽：必须给本身及已穿装备均无该羁绊的弈子；除御剑弈徽外严禁占 5 费核弹主C输出槽！
+					if unitHasBond(u, um, em.BondID) {
 						continue
 					}
-					sc += 110
-					if comp != nil && comp.PrimaryBonds[em.BondID] > 0 {
-						sc += comp.PrimaryBonds[em.BondID] * 8
-					}
+					sc = scoreEmblemHolder(u, um, em, comp, mainCarry, mainTank)
 				} else {
 					if em.TypeID == 3 { // 金炼法宝极高权重
 						sc += 120

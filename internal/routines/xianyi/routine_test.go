@@ -810,3 +810,33 @@ func TestEvaluateBoardAt_FinalBossDropsB7ForbiddenGuard(t *testing.T) {
 		t.Fatalf("expected LockedGoal B7 comp to preserve B7 score at 3-10: locked=%d normal=%d", scoreBossLocked, scoreBoss)
 	}
 }
+
+func TestScoreEmblemHolder_Protects5CostCarries(t *testing.T) {
+	// 找一枚非御剑弈徽（如神通弈徽 BondID=4）验证：
+	// 必须优先给 4 费辅战工具人(嫦娥/伏羲)，而非 2★ 5 费辅战核弹(帝俊/干将)！
+	var nonSwordEm protocol.XianYiEquipMeta
+	for _, em := range protocol.XianYiEquips {
+		if em.TypeID == 4 && em.BondID == 4 {
+			nonSwordEm = em
+			break
+		}
+	}
+	if nonSwordEm.ID == 0 {
+		t.Fatalf("failed to find non-sword emblem (BondID=4)")
+	}
+	dijun := protocol.XianYiUnit{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}    // 2★ 帝俊 (5费辅战主C)
+	ganjiang := protocol.XianYiUnit{PlayerYiZiID: 2, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist} // 2★ 干将 (5费辅战)
+	change := protocol.XianYiUnit{PlayerYiZiID: 3, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}   // 2★ 4费辅战工具人
+	heiwuchang := protocol.XianYiUnit{PlayerYiZiID: 4, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}
+
+	comp := buildCoreComps()[0]
+	scDijun := scoreEmblemHolder(dijun, protocol.XianYiChampions[dijun.YiZiID], nonSwordEm, comp, &dijun, &heiwuchang)
+	scGanjiang := scoreEmblemHolder(ganjiang, protocol.XianYiChampions[ganjiang.YiZiID], nonSwordEm, comp, &dijun, &heiwuchang)
+	scSupport := scoreEmblemHolder(change, protocol.XianYiChampions[change.YiZiID], nonSwordEm, comp, &dijun, &heiwuchang)
+	if scSupport <= scDijun+150 || scSupport <= scGanjiang+150 {
+		t.Fatalf("expected 4-cost support (%d) to vastly outscore 5-cost carries (dijun=%d, ganjiang=%d)", scSupport, scDijun, scGanjiang)
+	}
+	if scDijun < 15 {
+		t.Fatalf("expected fallback floor >= 15 when no support exists, got %d", scDijun)
+	}
+}
