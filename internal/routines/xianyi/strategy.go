@@ -144,35 +144,39 @@ func ExpToNextLevel(level int8, gameExp int32) (needExp int32, goldNeeded int32)
 
 // 装备角色分类常量
 const (
-	equipRoleGeneric = 0
-	equipRoleDPS     = 1 // 主C输出/绝技/暴击/连击装
-	equipRoleTank    = 2 // 前排坦度/护盾/减伤/回血装
-	equipRoleAura    = 3 // 团队光环/易损/虚弱装（唯一效果）
-	equipRoleFill3   = 4 // 七宝妙树（占用全部 3 格装备槽，只能给 0 装备单位）
+	equipRoleGeneric      = 0
+	equipRoleDPS          = 1 // 通用核心输出装（南明离火剑/猎魂枪/盘古幡/飞龙宝杖/九霄雷符/通天神火柱，5费辅战3倍三攻吃满！）
+	equipRoleTank         = 2 // 纯前排受击承伤装（山河社稷图/太极符印/八卦仙衣，辅战不受击绝不可穿）
+	equipRoleAura         = 3 // 团队光环/易损/虚弱装（紫金铃/三宝玉如意，唯一效果）
+	equipRoleFill3        = 4 // 七宝妙树（占用全部 3 格装备槽，只能给 0 装备单位）
+	equipRoleFrontOnlyDPS = 5 // 前排限定受击/气势输出装（混元金斗受击叠伤、崆峒龙印回气势连击，仅主战位生效）
+	equipRoleShield       = 6 // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾 -> 给全队最高血弈子：黑无常4.2M / 帝俊干将梦瑶3.0M不死！）
 )
 
-// classifyEquip 根据官方 ObjEquip 机制划分装备定位。
+// classifyEquip 根据官方 ObjEquip 机制与 ArrYiZiAttr 数值划分装备定位。
 func classifyEquip(itemID int32) int {
 	switch itemID {
 	case 11105, 11120: // 七宝妙树 / 金炼·七宝妙树（占3槽）
 		return equipRoleFill3
-	case 11098, 11113, // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾 -> 必给最高血前排！）
-		11099, 11114, // 山河社稷图（单次受伤<=30%/20%+回血）
-		11101, 11116, // 太极符印（减伤+亡语全队盾）
-		11102, 11117, // 八卦仙衣（每回合回血20%/30%+固伤减免）
-		11103, 11118, // 通天神火柱（每回合加生命上限+暴击）
+	case 11098, 11113: // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾）
+		return equipRoleShield
+	case 11099, 11114, // 山河社稷图（单次受伤<=30%/20%+回血，仅前排生效）
+		11101, 11116, // 太极符印（受击回气势+减伤+亡语全队盾，仅前排生效）
+		11102, 11117, // 八卦仙衣（每回合回血20%/30%+固伤减免，仅前排生效）
 		11089, 11090: // 三防/生命灵材（生死局残件给主坦）
 		return equipRoleTank
 	case 11100, 11115, // 紫金铃（敌方全员2回合虚弱 -12%/-25%伤害，唯一）
 		11104, 11119: // 三宝玉如意（命中挂易损+8%/+20%受击增伤，唯一）
 		return equipRoleAura
-	case 11093, 11108, // 南明离火剑（每回合追加100%/200%普攻）
-		11094, 11109, // 猎魂枪（偷取敌方最高三攻三防）
-		11095, 11110, // 混元金斗（受击叠伤）
-		11096, 11111, // 盘古幡（首击暴击+40%/80%爆伤）
-		11097, 11112, // 飞龙宝杖（绝技+20%/40%+降气势需求）
-		11106, 11121, // 九霄雷符（增伤+绝技叠暴击必杀）
-		11107, 11122, // 崆峒龙印（每回合回气势+绝技连击）
+	case 11095, 11110, // 混元金斗（出手前每被攻击一次+20%/40%额外伤害 -> 辅战不受击零收益，仅前排主战有效！）
+		11107, 11122: // 崆峒龙印（每回合回15/30气势+绝技连击 -> 仅前排用气势主战生效）
+		return equipRoleFrontOnlyDPS
+	case 11093, 11108, // 南明离火剑（+60%三攻+每回合追加100%/200%普攻 -> 5费辅战540万三攻核弹！）
+		11094, 11109, // 猎魂枪（偷取敌方最高三攻三防，上限自身20%/40% -> 5费辅战上限最高！）
+		11096, 11111, // 盘古幡（+30%三攻+首击暴击爆伤）
+		11097, 11112, // 飞龙宝杖（+20%三攻+绝技增伤20%/40%）
+		11103, 11118, // 通天神火柱（每回合加生命上限+200暴击必杀，帝俊/干将/轩辕官方首推！）
+		11106, 11121, // 九霄雷符（全伤害+绝技叠暴击必杀）
 		11088, 11091, 11092: // 三攻/暴击/气势灵材（生死局残件给主C）
 		return equipRoleDPS
 	default:
@@ -1561,46 +1565,55 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 	return bestID
 }
 
-// PickMainCarry 从当前已上阵主战位（ZONE_FRONT、非玲珑）挑选第一主 C。
-// 关键官方机制：辅战位(ZONE_ASSIST，如帝俊/干将/伏羲)使用辅战能量而非气势、不进行常规普攻且不受击，
-// 绝不可让辅战 5 费抢走「南明离火剑/崆峒龙印/飞龙宝杖/混元金斗/盘古幡」等主战核心输出神装！
+// PickMainCarry 从当前已上阵（主战或辅战、非玲珑）弈子中挑选第一主 C。
+// 官方 ArrYiZiAttr 实测数值：
+//   - 2星 5费辅战（帝俊/干将/梦瑶）：三攻 540 万、暴击/必杀 1800（3倍主战）、增伤+36%、不受击不死 -> 第一核弹主C！
+//   - 2星 5费主战绝伤（羲和/姜子牙）：三攻 351 万、暴击 600、增伤+18%
+//   - 2星 4费辅战（祝融/伏羲/嫦娥）：三攻 345 万、暴击 1152、增伤+30%
+//   - 2星 4费主战绝伤（轩辕黄帝/唐僧）：三攻 224 万；战士（盘古/圣青龙）：三攻 172 万
+// 因此通用三攻/暴击/绝伤神装（南明离火剑/盘古幡/飞龙宝杖/九霄雷符/猎魂枪/通天神火柱）必须优先堆给高星5费辅战与高星绝伤主C，
+// 而纯前排受击/气势装（混元金斗/崆峒龙印）与纯坦装则通过 equipRoleFrontOnlyDPS / equipRoleTank 严格限定在 ZONE_FRONT！
 func PickMainCarry(units []protocol.XianYiUnit, comp *CompTemplate) *protocol.XianYiUnit {
-	pickInZone := func(wantZone int8) *protocol.XianYiUnit {
-		var best *protocol.XianYiUnit
-		bestScore := -1 << 30
-		for i := range units {
-			u := &units[i]
-			if u.Zone != wantZone {
-				continue
+	var best *protocol.XianYiUnit
+	bestScore := -1 << 30
+	for i := range units {
+		u := &units[i]
+		if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
+			continue
+		}
+		meta, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		sc := officialUnitStatPower(meta, u.Star)
+		if u.Zone == protocol.XianYiZoneAssist {
+			if meta.Cost >= 5 {
+				sc += 230 // 帝俊/干将/梦瑶：540万三攻 + 1800暴必 + 不死核弹
+			} else if meta.Cost == 4 {
+				sc += 140 // 祝融/伏羲/嫦娥：345万三攻 + 1152暴必
+			} else {
+				sc += 35
 			}
-			meta, ok := protocol.XianYiChampions[u.YiZiID]
-			if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
-				continue
-			}
-			sc := officialUnitStatPower(meta, u.Star)
+		} else {
 			if meta.LocType == 2 { // 绝伤核心输出 (羲和/姜子牙/轩辕黄帝/荆轲/唐僧)
 				sc += 160
 			} else if meta.LocType == 1 { // 普攻战士输出 (盘古/圣青龙)
-				sc += 120
+				sc += 85
 			} else if meta.LocType == 3 { // 护卫纯坦不抢纯输出装
 				sc -= 260
 			}
-			if comp != nil {
-				for _, bid := range meta.Bonds {
-					sc += comp.PrimaryBonds[bid] * 6
-				}
-			}
-			if sc > bestScore {
-				bestScore = sc
-				best = u
+		}
+		if comp != nil {
+			for _, bid := range meta.Bonds {
+				sc += comp.PrimaryBonds[bid] * 6
 			}
 		}
-		return best
+		if sc > bestScore {
+			bestScore = sc
+			best = u
+		}
 	}
-	if frontCarry := pickInZone(protocol.XianYiZoneFront); frontCarry != nil {
-		return frontCarry
-	}
-	return pickInZone(protocol.XianYiZoneAssist)
+	return best
 }
 
 // PickMainTank 从当前已上阵主战（ZONE_FRONT、非玲珑）弈子中挑选第一主坦。

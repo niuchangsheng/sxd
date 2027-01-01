@@ -1535,17 +1535,19 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					if um.YiZiType == protocol.XianYiTypeLingLong {
 						continue
 					}
-					hasMisplacedCombatEq := false
+					// 辅战位严禁被拆掉通用输出装（帝俊/干将拥有 540 万三攻！），
+					// 仅当辅战错穿了纯前排受击/承伤装（山河图/八卦仙衣/太极符印/混元金斗）时才拆下转给主坦/前排！
+					hasMisplacedFrontOnlyEq := false
 					if u.Zone == protocol.XianYiZoneAssist {
 						for _, we := range u.Equips {
 							r := classifyEquip(we.ItemID)
-							if r == equipRoleDPS || r == equipRoleTank {
-								hasMisplacedCombatEq = true
+							if r == equipRoleTank || we.ItemID == 11095 || we.ItemID == 11110 {
+								hasMisplacedFrontOnlyEq = true
 								break
 							}
 						}
 					}
-					if um.Cost <= 2 || (panel.NowStage >= 3 && (um.Cost == 3 || hasMisplacedCombatEq)) {
+					if um.Cost <= 2 || (panel.NowStage >= 3 && (um.Cost == 3 || hasMisplacedFrontOnlyEq)) {
 						if len(u.Equips) > bestEq {
 							bestEq = len(u.Equips)
 							targetID = u.PlayerYiZiID
@@ -1791,25 +1793,59 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					}
 					switch role {
 					case equipRoleTank:
-						// 坦装强绑定前排主坦（尤其玄黄宝塔按穿戴者最大生命比例给全队加盾！）
+						// 纯受击承伤装（山河社稷图/八卦仙衣/太极符印）：严格限定前排主坦，绝不给不受击的辅战！
 						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
-							sc += 180
+							sc += 200
 						} else if u.Zone == protocol.XianYiZoneFront {
 							sc += 80 + tankPriority(um)*35
 						} else {
-							sc -= 60 // 尽量不把纯肉装塞给辅战
+							sc -= 180
+						}
+					case equipRoleShield:
+						// 玄黄宝塔：全队减伤+按携带者最大生命8%/16%每回合加盾 -> 给全队最高血核心（2星黑无常420万/2星帝俊干将300万不死/2星夸父268万）
+						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+							sc += 165
+						} else if um.Cost >= 5 && (um.LocType == 3 || u.Zone == protocol.XianYiZoneAssist) {
+							sc += 155
+						} else if u.Zone == protocol.XianYiZoneFront {
+							sc += 70 + tankPriority(um)*30
+						} else {
+							sc += 45
+						}
+						if isRecommendedEquip(u.YiZiID, em.ID) {
+							sc += 65
+						}
+					case equipRoleFrontOnlyDPS:
+						// 混元金斗（受击叠伤）/ 崆峒龙印（回气势连击）：严格偏好主战位前排输出与战士/坦克，辅战不受击降权！
+						if u.Zone == protocol.XianYiZoneFront {
+							if um.LocType == 2 {
+								sc += 170
+							} else if um.LocType == 1 {
+								sc += 155
+							} else if em.ID == 11095 || em.ID == 11110 { // 混元金斗给前排黑无常/夸父受击拉满+200%增伤！
+								sc += 130
+							} else {
+								sc += 55
+							}
+						} else {
+							sc -= 140
+						}
+						if isRecommendedEquip(u.YiZiID, em.ID) {
+							sc += 65
 						}
 					case equipRoleDPS:
-						// 输出装（南明离火剑/崆峒龙印/飞龙宝杖/盘古幡/混元金斗/九霄雷符）强绑定主战位主C与副C！
-						// 辅战位不普攻不吃气势不受击，压低权重避免抢走主战输出装！
+						// 通用输出核弹装（南明离火剑/猎魂枪/盘古幡/飞龙宝杖/九霄雷符/通天神火柱）：
+						// 优先堆给第一主C（2星5费辅战帝俊/干将/梦瑶540万三攻+1800暴击 > 5费前排羲和/姜子牙 > 4费辅战/前排绝伤）！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
-							sc += 220
-						} else if u.Zone == protocol.XianYiZoneFront && (um.LocType == 2 || um.LocType == 1) {
+							sc += 210
+						} else if u.Zone == protocol.XianYiZoneAssist && um.Cost >= 5 {
+							sc += 165
+						} else if (u.Zone == protocol.XianYiZoneFront && um.LocType == 2) || (u.Zone == protocol.XianYiZoneAssist && um.Cost == 4) {
 							sc += 130
-						} else if u.Zone == protocol.XianYiZoneAssist {
-							sc -= 110
+						} else if u.Zone == protocol.XianYiZoneFront && um.LocType == 1 {
+							sc += 85
 						} else if um.LocType == 3 {
-							sc -= 50
+							sc -= 60
 						}
 						if isRecommendedEquip(u.YiZiID, em.ID) {
 							sc += 65

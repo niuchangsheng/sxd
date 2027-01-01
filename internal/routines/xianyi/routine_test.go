@@ -379,7 +379,7 @@ func TestCalibratedPowerAndFrontlineCap(t *testing.T) {
 	}
 
 	// 装备分类校验
-	if classifyEquip(11098) != equipRoleTank || classifyEquip(11096) != equipRoleDPS || classifyEquip(11105) != equipRoleFill3 {
+	if classifyEquip(11098) != equipRoleShield || classifyEquip(11099) != equipRoleTank || classifyEquip(11096) != equipRoleDPS || classifyEquip(11105) != equipRoleFill3 {
 		t.Fatalf("unexpected equip classification")
 	}
 }
@@ -586,16 +586,29 @@ func TestUnitBuyScore_BlocksPremature3StarChaseBeforeBoard2Star(t *testing.T) {
 	}
 }
 
-func TestPickMainCarry_PrefersFrontlineOverAssist5Cost(t *testing.T) {
-	// 场上同时有 2★ 帝俊(11282, 5费辅战) 与 2★ 盘古(11252, 4费主战普攻输出) 时，
-	// PickMainCarry 必须选择主战位盘古，绝不可让不普攻、不吃气势的辅战帝俊抢走南明离火剑/崆峒龙印！
+func TestPickMainCarry_PrefersAssistHypercarryAndClassifiesEquips(t *testing.T) {
+	// 官方 ArrYiZiAttr 实测：2★ 帝俊(11282, 5费辅战) 拥有 540 万三攻 + 1800 暴必 + 不受击不死，
+	// 远超 2★ 盘古(172 万三攻)，必须作为通用输出装（南明离火剑/盘古幡/飞龙宝杖/九霄雷符/通天神火柱）的第一核弹主C！
+	// 而受击/气势前排限定装（混元金斗/崆峒龙印）与纯坦承伤装（山河图/八卦仙衣/太极符印）通过独立分类严格绑定前排。
 	units := []protocol.XianYiUnit{
-		{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 帝俊 (5费辅战)
-		{PlayerYiZiID: 2, YiZiID: 11252, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 盘古 (4费主战)
-		{PlayerYiZiID: 3, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 黑无常 (5费纯坦)
+		{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 帝俊 (5费辅战 540万三攻)
+		{PlayerYiZiID: 2, YiZiID: 11252, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 盘古 (4费主战 172万三攻)
+		{PlayerYiZiID: 3, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 黑无常 (5费纯坦 420万血)
 	}
 	carry := PickMainCarry(units, buildCoreComps()[3]) // 天将强攻
-	if carry == nil || carry.PlayerYiZiID != 2 {
-		t.Fatalf("expected frontline carry 盘古 (id=2), got %+v", carry)
+	if carry == nil || carry.PlayerYiZiID != 1 {
+		t.Fatalf("expected 5-cost Assist hypercarry 帝俊 (id=1), got %+v", carry)
+	}
+	if classifyEquip(11093) != equipRoleDPS || classifyEquip(11103) != equipRoleDPS {
+		t.Fatalf("南明离火剑/通天神火柱 must classify as equipRoleDPS")
+	}
+	if classifyEquip(11095) != equipRoleFrontOnlyDPS || classifyEquip(11107) != equipRoleFrontOnlyDPS {
+		t.Fatalf("混元金斗/崆峒龙印 must classify as equipRoleFrontOnlyDPS")
+	}
+	if classifyEquip(11098) != equipRoleShield {
+		t.Fatalf("玄黄宝塔 must classify as equipRoleShield")
+	}
+	if classifyEquip(11099) != equipRoleTank || classifyEquip(11102) != equipRoleTank {
+		t.Fatalf("山河社稷图/八卦仙衣 must classify as equipRoleTank")
 	}
 }
