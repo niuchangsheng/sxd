@@ -257,27 +257,28 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 				PreferCollection: true,
 			}
 		}
-		if snap != nil && (len(snap.CollectedEnvs) < len(protocol.XianYiEnvs) || len(snap.CollectedStrategies) < 70) {
+		// 周分已满：优先状态良好时直接冲最高难度爬境（顺带点亮未收录图鉴）；遇壁垒失利后立即降档稳刷经验/秘籍并定向收割未完成天缘成就！
+		if recentLosses == 0 {
 			return RunGoal{
-				DifficultyID:     pickSafeDiff(4),
-				Reason:           "周分已满，补全环境与策略图鉴奖励",
+				DifficultyID:     maxDiff,
+				Reason:           "周分已满，冲击更高境界与外围等级",
 				Comp:             defaultComp,
 				PreferCollection: true,
 			}
 		}
-		if recentLosses == 0 {
-			return RunGoal{
-				DifficultyID:     maxDiff,
-				Reason:           "周分已满，冲击更高境界段位",
-				Comp:             defaultComp,
-				PreferCollection: false,
-			}
-		}
 		if achComp, reason := pickAchievementComp(); achComp != nil {
 			return RunGoal{
-				DifficultyID:     pickSafeDiff(5),
-				Reason:           reason,
+				DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
+				Reason:           reason + "（顺刷秘籍经验）",
 				Comp:             achComp,
+				PreferCollection: true,
+			}
+		}
+		if snap != nil && (len(snap.CollectedEnvs) < len(protocol.XianYiEnvs) || len(snap.CollectedStrategies) < 70) {
+			return RunGoal{
+				DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
+				Reason:           "降档稳刷秘籍经验并补全图鉴奖励",
+				Comp:             defaultComp,
 				PreferCollection: true,
 			}
 		}

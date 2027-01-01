@@ -114,8 +114,8 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				if cfg.Mode == "farm_week" && snap.Main != nil && snap.Main.WeekScore >= targetWeek {
 					break
 				}
-				// 连续失利 2 局则暂停，等待秘籍/次轮调整
-				if recentLosses >= 2 {
+				// 连续失利 3 局则暂停本轮，避免无意义空转
+				if recentLosses >= 3 {
 					break
 				}
 			}
@@ -127,18 +127,37 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				"games_played", gamesPlayed,
 				"games_cleared", gamesCleared,
 				"skill_nodes", snap.ActivatedSkillNodes,
+				"total_skill_nodes", countActiveSkillNodes(snap),
 				"awards_claimed", snap.AwardsClaimed,
 				"summary", summary,
 			)
 
-			// 若本周积分仍未打满 10,000 且本轮有进展，30 分钟后再续打一轮直至周常封顶
-			if snap.Main != nil && snap.Main.WeekScore < targetWeek && gamesPlayed > 0 && recentLosses < 2 {
+			cooldownMins := cfg.CooldownMinutes
+			if cooldownMins <= 0 {
+				cooldownMins = 30
+			} else if cooldownMins < 3 {
+				cooldownMins = 3
+			}
+			cooldownDur := time.Duration(cooldownMins) * time.Minute
+
+			needWeek := snap.Main != nil && snap.Main.WeekScore < targetWeek
+			needGrowth := cfg.ContinueAfterWeekCap && cfg.Mode != "farm_week" && snap.Main != nil &&
+				(snap.Main.MatchLevel < 100 ||
+					countActiveSkillNodes(snap) < len(protocol.XianYiSkillBookNodes) ||
+					len(snap.UnfinishedChallenge) > 0 ||
+					cfg.Mode == "climb")
+
+			if (needWeek || needGrowth) && gamesPlayed > 0 && recentLosses < 3 {
+				reasonTag := fmt.Sprintf("（%d分钟后续刷周分）", cooldownMins)
+				if !needWeek {
+					reasonTag = fmt.Sprintf("（%d分钟后续刷等级/秘籍/境界与成就）", cooldownMins)
+				}
 				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 					StatusHint: scheduler.StatusCooling,
-					Summary:    summary + "（30分钟后续刷周分）",
+					Summary:    summary + reasonTag,
 					Items:      items,
 				})
-				return scheduler.NewCooldown(30*time.Minute, summary)
+				return scheduler.NewCooldown(cooldownDur, summary)
 			}
 
 			scheduler.ReportCompleted(ctx, summary, items...)
@@ -156,7 +175,8 @@ func formatRoutineSummary(snap *OutsideSnapshot, played, cleared int, lastDetail
 		jjID = snap.Main.JingJieID
 		lv = snap.Main.MatchLevel
 	}
-	s := fmt.Sprintf("仙弈道争：周分 %d/%d，等级 Lv.%d，境 %d", weekScore, protocol.XianYiOutsideWeekScoreLimit, lv, jjID)
+	activeNodes := countActiveSkillNodes(snap)
+	s := fmt.Sprintf("仙弈道争：周分 %d/%d，等级 Lv.%d，秘籍 %d/%d，境 %d", weekScore, protocol.XianYiOutsideWeekScoreLimit, lv, activeNodes, len(protocol.XianYiSkillBookNodes), jjID)
 	if played > 0 {
 		s += fmt.Sprintf("（本轮 %d 局胜 %d，%s）", played, cleared, lastDetail)
 	}
@@ -191,9 +211,9 @@ func buildRoutineItems(snap *OutsideSnapshot, played, cleared int) []scheduler.P
 		},
 		{
 			Key:    "rank",
-			Label:  "境界与等级",
+			Label:  "境界与秘籍",
 			Status: "done",
-			Detail: fmt.Sprintf("第 %d 境 · Lv.%d", jjID, lv),
+			Detail: fmt.Sprintf("第 %d 境 · Lv.%d/100 · 秘籍 %d/%d", jjID, lv, countActiveSkillNodes(snap), len(protocol.XianYiSkillBookNodes)),
 		},
 		{
 			Key:    "session",
@@ -202,4 +222,11 @@ func buildRoutineItems(snap *OutsideSnapshot, played, cleared int) []scheduler.P
 			Detail: fmt.Sprintf("%d 局（通关 %d）", played, cleared),
 		},
 	}
+}
+
+func countActiveSkillNodes(snap *OutsideSnapshot) int {
+	if snap == nil || snap.SkillBook == nil {
+		return 0
+	}
+	return len(snap.SkillBook.ActiveNodes)
 }

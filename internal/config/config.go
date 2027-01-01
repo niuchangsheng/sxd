@@ -392,6 +392,10 @@ type XianYiDaoZhengConfig struct {
 	TargetWeekScore int `yaml:"target_week_score,omitempty"`
 	// PlayEndless 通关第 3 阶段后是否进入第 4 阶段无尽模式（默认 false 直接结算）。
 	PlayEndless bool `yaml:"play_endless,omitempty"`
+	// ContinueAfterWeekCap 周积分满 10000 后是否继续按冷却循环连打，加速冲外围等级 Lv.100、点满 54 秘籍节点、爬境界与收割成就（默认 false，开启后自动刷至满级满秘籍）。
+	ContinueAfterWeekCap bool `yaml:"continue_after_week_cap,omitempty"`
+	// CooldownMinutes 续打轮次之间的冷却间隔分钟数（默认 30，最小 3）。
+	CooldownMinutes int `yaml:"cooldown_minutes,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。

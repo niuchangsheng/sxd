@@ -421,6 +421,13 @@ scheduler:
   #     treasure_house:
   #       selection_mode: explicit
   #       award_ids: [4, 21, 33]
+  # 仙弈道争自走棋全闭环配置 (Mod 892 + Mod 893, 严守 0 元宝红线)
+  xian_yi_dao_zheng:
+    mode: auto                      # auto(周分+冲境+秘籍+成就) / farm_week / climb / achievement
+    max_games_per_run: 5            # 单轮连打局数（默认 3）
+    continue_after_week_cap: true   # 周分满 10000 后继续循环刷外围等级 Lv.100、54 秘籍节点、境界与成就
+    cooldown_minutes: 10            # 续打冷却间隔（分钟，默认 30，最小 3）
+
   server_overrides:
     s0:
       allowed_currencies: [coin, daoyuan]

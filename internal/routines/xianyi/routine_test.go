@@ -383,3 +383,23 @@ func TestCalibratedPowerAndFrontlineCap(t *testing.T) {
 		t.Fatalf("unexpected equip classification")
 	}
 }
+
+func TestPlanRunGoalPostWeekCapClimbAndAchievement(t *testing.T) {
+	snap := &OutsideSnapshot{
+		Main:                &protocol.DaoZhengMainPanel{WeekScore: 10000, MatchLevel: 25, JingJieID: 4},
+		CollectedEnvs:       map[int32]bool{1: true},
+		CollectedStrategies: map[int32]bool{1: true},
+		UnfinishedChallenge: map[int32]bool{10: true},
+	}
+	cfg := config.XianYiDaoZhengConfig{Mode: "auto", ContinueAfterWeekCap: true, CooldownMinutes: 10}
+	// 无失利时直接冲最高解锁难度
+	g0 := PlanRunGoal(cfg, snap, []int32{1, 2, 3, 4}, 0)
+	if g0.DifficultyID != 4 || !g0.PreferCollection {
+		t.Fatalf("expected climb maxDiff=4 with PreferCollection, got %+v", g0)
+	}
+	// 遇壁垒失利 1 局后自动降档稳刷经验/秘籍并定向收割成就
+	g1 := PlanRunGoal(cfg, snap, []int32{1, 2, 3, 4}, 1)
+	if g1.DifficultyID != 2 {
+		t.Fatalf("expected safe drop to diff=2 after 1 loss, got %+v", g1)
+	}
+}
