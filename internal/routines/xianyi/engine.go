@@ -819,10 +819,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				return e, bq, cr, hp, 0, 0, true
 			}
 			// 阶段 2-9~2-10 已在 8 级（无论 Fast-9 还是 StabilizeLv8）：
-			// 只要血量 >=72，或血量 >=60 且留钱即可在 3-1 直接跨上 9 级，绝不在 8 级 (3% 5费) 把上 9 的钱 D 光！
+			// 只要血量健康 (>=68)，或含九转加冠/赐金红利 (>=48血且距9级差<=32金)，或 3-1 直接跨 9 级 (>=56血且差<=22金)，
+			// 绝不在 2-10 的 8 级 (3% 5费) 把上 9 的钱 D 光导致阶段 3 卡死在 8 级！
 			if panel.NowStage == 2 && panel.NowRound >= 9 && gameLevel == 8 {
 				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
-				if panel.HP >= 72 || (panel.HP >= 60 && gTo9 > 0 && gTo9 <= coin+20) {
+				if panel.HP >= 68 ||
+					(hasLv9Bonus && panel.HP >= 48 && gTo9 > 0 && gTo9 <= coin+32) ||
+					(panel.HP >= 56 && gTo9 > 0 && gTo9 <= coin+22) {
 					return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 				}
 			}
@@ -1013,11 +1016,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 	case PlanStabilizeLv8:
 		if gameLevel < 8 {
-			// 已经进入稳血模式但还在 6/7 级：必须第一时间跨上 8 级止血（HP<=60 直接归0跨级，绝不揣70金在7级等死！）
-			if panel.HP <= 60 {
+			// HP<=45 生死线或 2-6 起立刻归 0 跨上 8 级止血；2-1~2-5 且血量 >45 保留 20 金利息底线，
+			// 避免 2-3 连输两波 (56血) 就把 57 金一口气砸成 5 金冲 8 级、丢掉 7 回合 35 金利息导致全程上不了 9 级！
+			if panel.HP <= 45 || panel.NowRound >= 6 {
 				lvReserve = 0
 			} else {
-				lvReserve = minInt32(10, effCap)
+				lvReserve = minInt32(20, effCap)
 			}
 			allowSurplusXP = true
 		} else if horizon.TargetLevel >= 9 {
