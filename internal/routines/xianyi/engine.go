@@ -816,10 +816,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				}
 				return e, bq, cr, hp, 0, 0, true
 			}
-			// 阶段 2-9~2-10 只要血量健康 (>=72) 且已在 8 级（无论 Fast-9 还是 StabilizeLv8）：
-			// 绝不在 8 级 (3% 5费) 把钱 D 光去硬抢 2-10 的 15 点血，保留经济在 3-1/3-2 直接跨上 9 级！
-			if panel.NowStage == 2 && panel.NowRound >= 9 && gameLevel == 8 && panel.HP >= 72 {
-				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+			// 阶段 2-9~2-10 已在 8 级（无论 Fast-9 还是 StabilizeLv8）：
+			// 只要血量 >=72，或血量 >=60 且留钱即可在 3-1 直接跨上 9 级，绝不在 8 级 (3% 5费) 把上 9 的钱 D 光！
+			if panel.NowStage == 2 && panel.NowRound >= 9 && gameLevel == 8 {
+				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
+				if panel.HP >= 72 || (panel.HP >= 60 && gTo9 > 0 && gTo9 <= coin+20) {
+					return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+				}
 			}
 			// 阶段 2 打不过且必须保连胜/保血（HP<=45 进入生死线，底线直接归 0 救命，绝不捏着40金死在3-1！）
 			emergFloor := minInt32(20, capGold)
@@ -989,8 +992,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			if gameLevel >= 7 && panel.HP >= 80 {
-				lvReserve = minInt32(40, effCap) // 7级且满血时护住40~50利息线，多攒+10~15金进2-10/3-1！
+			if gameLevel == 7 && (justLost || panel.HP <= 82) {
+				// D16+ 阶段2刚掉血(-14HP)且有钱跨8级：立刻跨8多上1人+解锁22%4费，绝不揣64金在7级连跪！
+				lvReserve = minInt32(16, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
 			}
@@ -1006,7 +1010,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 	case PlanStabilizeLv8:
 		if gameLevel < 8 {
-			lvReserve = minInt32(20, effCap)
+			// 已经进入稳血模式但还在 6/7 级：必须第一时间跨上 8 级止血（HP<=60 直接归0跨级，绝不揣70金在7级等死！）
+			if panel.HP <= 60 {
+				lvReserve = 0
+			} else {
+				lvReserve = minInt32(10, effCap)
+			}
 			allowSurplusXP = true
 		} else {
 			lvReserve = econ.InterestCapGold // 先在 8 级稳血
