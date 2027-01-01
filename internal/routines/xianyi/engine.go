@@ -776,7 +776,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		e := ComputeEconProfile(panel)
 		bq := AssessBoardQuality(panel)
 		cr := AssessCombatReadiness(panel, comp, diffID, justLost)
-		hp := PlanHorizon(panel, e, bq)
+		hp := PlanHorizonForDiff(panel, e, bq, diffID)
 
 		stabLv8 := bq.DeployedHi45 >= 4 && bq.Deployed2Star >= 4 && bq.Deployed2StarHi >= 2
 		stabS3 := bq.DeployedHi45 >= 5 && bq.Deployed2Star >= 5 && bq.Deployed2StarHi >= 3
@@ -1062,6 +1062,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		_, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID)
 		shortfall := gTo9 - coin
 		if shortfall > 0 && shortfall <= 12 {
+			soldForLv9 := false
 			for sellTry := 0; sellTry < 4 && coin < gTo9 && ctx.Err() == nil; sellTry++ {
 				bt := boardTypes()
 				bestIdx := -1
@@ -1087,12 +1088,16 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				if bestIdx < 0 || !sellBenchAt(bestIdx) {
 					break
 				}
+				soldForLv9 = true
+			}
+			if soldForLv9 && coin >= gTo9 {
+				lvReserve = 0
 			}
 		}
 	}
 
 	for lvStep := 0; lvStep < 22 && gameLevel < horizon.TargetLevel && ctx.Err() == nil; lvStep++ {
-		lvCost, lvDelta, lvEV := EvaluateLevelUpEV(panel, comp, econ, ready.CurrentPower)
+		lvCost, lvDelta, lvEV := EvaluateLevelUpEVForDiff(panel, comp, econ, ready.CurrentPower, diffID)
 		if lvCost <= 0 || coin < econ.BuyExpCost {
 			break
 		}
@@ -1982,16 +1987,33 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 45
 						}
 					case equipRoleFrontOnlyDPS:
-						// 混元金斗（受击叠伤）/ 崆峒龙印（回气势连击）：严格偏好主战位前排输出与战士/坦克，辅战不受击降权！
+						// 精确拆分混元金斗(受击叠伤)与崆峒龙印(回气势连击)：
+						//   - 混元金斗必须给站在前排承伤的护卫/战士(黑无常/圣玄武/夸父/盘古/圣青龙)，严禁 3 件全堆在后排 3/6/9 的羲和身上！
+						//   - 崆峒龙印强绑定前排绝伤主C(羲和/姜子牙/轩辕黄帝/唐僧/荆轲)触发绝技连击！
+						isHunYuan := em.ID == 11095 || em.ID == 11110
 						if u.Zone == protocol.XianYiZoneFront {
-							if um.LocType == 2 {
-								sc += 170
-							} else if um.LocType == 1 {
-								sc += 155
-							} else if em.ID == 11095 || em.ID == 11110 { // 混元金斗给前排黑无常/夸父受击拉满+200%增伤！
-								sc += 130
+							if isHunYuan {
+								if um.LocType == 3 {
+									sc += 175
+								} else if um.LocType == 1 {
+									sc += 160
+								} else {
+									sc += 25 // 后排绝伤很少受击，大幅降权
+								}
+								// 防同一弈子堆 2~3 件混元金斗
+								for _, worn := range u.Equips {
+									if worn.ItemID == 11095 || worn.ItemID == 11110 {
+										sc -= 95
+									}
+								}
 							} else {
-								sc += 55
+								if um.LocType == 2 {
+									sc += 185
+								} else if um.LocType == 1 {
+									sc += 135
+								} else {
+									sc += 40
+								}
 							}
 						} else {
 							sc -= 140

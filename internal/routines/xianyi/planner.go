@@ -300,6 +300,10 @@ type HorizonPlan struct {
 
 // PlanHorizon 从当前回合向 3-1 断崖与 3-10 首领精确倒推预算，自动决定 Fast-9 还是 8 级稳血。
 func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuality) HorizonPlan {
+	return PlanHorizonForDiff(panel, econ, q, 0)
+}
+
+func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuality, diffID int32) HorizonPlan {
 	if panel == nil {
 		return HorizonPlan{Type: PlanEconEarly, TargetLevel: 6}
 	}
@@ -412,10 +416,14 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 
 // EvaluateLevelUpEV 评估「跨门槛升 1 级」的边际战力/金币收益（即时多上 1 人战力增量 + 商店高费概率跃迁价值）。
 func EvaluateLevelUpEV(panel *protocol.XianYiMainPanel, comp *CompTemplate, econ EconProfile, curPower int) (goldCost int32, immediateDelta int, totalEVPerGold float64) {
+	return EvaluateLevelUpEVForDiff(panel, comp, econ, curPower, 0)
+}
+
+func EvaluateLevelUpEVForDiff(panel *protocol.XianYiMainPanel, comp *CompTemplate, econ EconProfile, curPower int, diffID int32) (goldCost int32, immediateDelta int, totalEVPerGold float64) {
 	if panel == nil || panel.GameLevel >= 10 {
 		return 0, 0, 0
 	}
-	_, goldCost = ExpGoldNeeded(panel.GameLevel, panel.GameExp, econ.BuyExpCost)
+	_, goldCost = ExpGoldNeededForDiff(panel.GameLevel, panel.GameExp, econ.BuyExpCost, diffID)
 	if goldCost <= 0 {
 		return 0, 0, 0
 	}
