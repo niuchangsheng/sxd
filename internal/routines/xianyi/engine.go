@@ -1444,6 +1444,44 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 		deployAssist(u)
 	}
 
+	// 4. 主战九宫格前后排重整（阶段 2/3）：避免早期放进前排(1,4,7)的脆皮主C在 3-10 被首领一击秒杀，
+	//    同时把站在后排(3,6,9)的纯坦主坦挪回前排(1,4,7)承伤！（主战最多 5~6 人，九宫格恒有 3~4 个空位可无损挪位）
+	if panel.NowStage >= 2 && ctx.Err() == nil {
+		isRow1 := func(p int8) bool { return p == 1 || p == 4 || p == 7 }
+		isRow3 := func(p int8) bool { return p == 3 || p == 6 || p == 9 }
+		for _, u := range front {
+			if u.Zone != protocol.XianYiZoneFront || ctx.Err() != nil {
+				continue
+			}
+			meta := protocol.XianYiChampions[u.YiZiID]
+			if meta.YiZiType == protocol.XianYiTypeLingLong {
+				continue
+			}
+			tp := tankPriority(meta)
+			// 脆皮后排输出位 (tp==0) 若卡在前排 1/4/7 号位，挪到空闲后排 3/6/9 或中排 2/5/8！
+			if tp == 0 && isRow1(u.Pos) {
+				if pos, ok := findFreeSlot(usedFront, []int8{3, 6, 9, 2, 5, 8}); ok {
+					mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
+					if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
+						delete(usedFront, u.Pos)
+						usedFront[pos] = true
+						changed = true
+					}
+				}
+			} else if tp >= 2 && isRow3(u.Pos) {
+				// 纯坦护卫 (tp>=2) 若卡在后排 3/6/9，挪回前排 1/4/7 顶伤害！
+				if pos, ok := findFreeSlot(usedFront, []int8{1, 4, 7, 2, 5, 8}); ok {
+					mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
+					if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
+						delete(usedFront, u.Pos)
+						usedFront[pos] = true
+						changed = true
+					}
+				}
+			}
+		}
+	}
+
 	return changed
 }
 
@@ -1497,7 +1535,17 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					if um.YiZiType == protocol.XianYiTypeLingLong {
 						continue
 					}
-					if um.Cost <= 2 || (panel.NowStage >= 3 && um.Cost == 3 && u.Star == 1) {
+					hasMisplacedCombatEq := false
+					if u.Zone == protocol.XianYiZoneAssist {
+						for _, we := range u.Equips {
+							r := classifyEquip(we.ItemID)
+							if r == equipRoleDPS || r == equipRoleTank {
+								hasMisplacedCombatEq = true
+								break
+							}
+						}
+					}
+					if um.Cost <= 2 || (panel.NowStage >= 3 && (um.Cost == 3 || hasMisplacedCombatEq)) {
 						if len(u.Equips) > bestEq {
 							bestEq = len(u.Equips)
 							targetID = u.PlayerYiZiID
@@ -1752,13 +1800,16 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc -= 60 // 尽量不把纯肉装塞给辅战
 						}
 					case equipRoleDPS:
-						// 输出装强绑定第一主C / 4~5费绝伤普攻输出位
+						// 输出装（南明离火剑/崆峒龙印/飞龙宝杖/盘古幡/混元金斗/九霄雷符）强绑定主战位主C与副C！
+						// 辅战位不普攻不吃气势不受击，压低权重避免抢走主战输出装！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
-							sc += 180
-						} else if um.LocType == 2 || um.LocType == 1 {
-							sc += 90
+							sc += 220
+						} else if u.Zone == protocol.XianYiZoneFront && (um.LocType == 2 || um.LocType == 1) {
+							sc += 130
+						} else if u.Zone == protocol.XianYiZoneAssist {
+							sc -= 110
 						} else if um.LocType == 3 {
-							sc -= 40
+							sc -= 50
 						}
 						if isRecommendedEquip(u.YiZiID, em.ID) {
 							sc += 65

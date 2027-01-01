@@ -1561,41 +1561,46 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 	return bestID
 }
 
-// PickMainCarry 从当前已上阵（非玲珑）弈子中挑选第一主 C（高费高星输出位优先）。
+// PickMainCarry 从当前已上阵主战位（ZONE_FRONT、非玲珑）挑选第一主 C。
+// 关键官方机制：辅战位(ZONE_ASSIST，如帝俊/干将/伏羲)使用辅战能量而非气势、不进行常规普攻且不受击，
+// 绝不可让辅战 5 费抢走「南明离火剑/崆峒龙印/飞龙宝杖/混元金斗/盘古幡」等主战核心输出神装！
 func PickMainCarry(units []protocol.XianYiUnit, comp *CompTemplate) *protocol.XianYiUnit {
-	var best *protocol.XianYiUnit
-	bestScore := -1
-	for i := range units {
-		u := &units[i]
-		if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
-			continue
-		}
-		meta, ok := protocol.XianYiChampions[u.YiZiID]
-		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
-			continue
-		}
-		sc := officialUnitStatPower(meta, u.Star)
-		if meta.LocType == 2 { // 绝伤核心输出
-			sc += 120
-		} else if meta.LocType == 1 { // 普攻战士输出
-			sc += 90
-		} else if meta.LocType == 3 { // 护卫坦克不抢纯输出装
-			sc -= 140
-		}
-		if meta.PosType == 1 {
-			sc += 40
-		}
-		if comp != nil {
-			for _, bid := range meta.Bonds {
-				sc += comp.PrimaryBonds[bid] * 6
+	pickInZone := func(wantZone int8) *protocol.XianYiUnit {
+		var best *protocol.XianYiUnit
+		bestScore := -1 << 30
+		for i := range units {
+			u := &units[i]
+			if u.Zone != wantZone {
+				continue
+			}
+			meta, ok := protocol.XianYiChampions[u.YiZiID]
+			if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+				continue
+			}
+			sc := officialUnitStatPower(meta, u.Star)
+			if meta.LocType == 2 { // 绝伤核心输出 (羲和/姜子牙/轩辕黄帝/荆轲/唐僧)
+				sc += 160
+			} else if meta.LocType == 1 { // 普攻战士输出 (盘古/圣青龙)
+				sc += 120
+			} else if meta.LocType == 3 { // 护卫纯坦不抢纯输出装
+				sc -= 260
+			}
+			if comp != nil {
+				for _, bid := range meta.Bonds {
+					sc += comp.PrimaryBonds[bid] * 6
+				}
+			}
+			if sc > bestScore {
+				bestScore = sc
+				best = u
 			}
 		}
-		if sc > bestScore {
-			bestScore = sc
-			best = u
-		}
+		return best
 	}
-	return best
+	if frontCarry := pickInZone(protocol.XianYiZoneFront); frontCarry != nil {
+		return frontCarry
+	}
+	return pickInZone(protocol.XianYiZoneAssist)
 }
 
 // PickMainTank 从当前已上阵主战（ZONE_FRONT、非玲珑）弈子中挑选第一主坦。

@@ -585,3 +585,17 @@ func TestUnitBuyScore_BlocksPremature3StarChaseBeforeBoard2Star(t *testing.T) {
 		t.Fatalf("expected high score for upgrading deployed 1★ hi-cost carry, got %d", scPair)
 	}
 }
+
+func TestPickMainCarry_PrefersFrontlineOverAssist5Cost(t *testing.T) {
+	// 场上同时有 2★ 帝俊(11282, 5费辅战) 与 2★ 盘古(11252, 4费主战普攻输出) 时，
+	// PickMainCarry 必须选择主战位盘古，绝不可让不普攻、不吃气势的辅战帝俊抢走南明离火剑/崆峒龙印！
+	units := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 帝俊 (5费辅战)
+		{PlayerYiZiID: 2, YiZiID: 11252, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 盘古 (4费主战)
+		{PlayerYiZiID: 3, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 黑无常 (5费纯坦)
+	}
+	carry := PickMainCarry(units, buildCoreComps()[3]) // 天将强攻
+	if carry == nil || carry.PlayerYiZiID != 2 {
+		t.Fatalf("expected frontline carry 盘古 (id=2), got %+v", carry)
+	}
+}
