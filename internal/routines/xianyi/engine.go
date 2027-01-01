@@ -1533,15 +1533,11 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 统计团队当前已穿戴/背包中的装备（含同系列基础+金炼团队唯一装成对计数）
+	// 统计同系列基础(11093..11107)与金炼(11108..11122)法宝家族 ID（偏移量恒为 15），
+	// 既用于全队唯一光环去重（玄黄宝塔/紫金铃/三宝玉如意），也杜绝同一弈子同时穿基础+金炼同款单体唯一装（如金炼·山河图+山河图）！
 	equipFamilyID := func(itemID int32) int32 {
-		switch itemID {
-		case 11098, 11113:
-			return 11098 // 玄黄宝塔系
-		case 11100, 11115:
-			return 11100 // 紫金铃系
-		case 11104, 11119:
-			return 11104 // 三宝玉如意系
+		if itemID >= 11108 && itemID <= 11122 {
+			return itemID - 15
 		}
 		return itemID
 	}
@@ -2021,15 +2017,15 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 65
 						}
 					case equipRoleAura:
-						// 紫金铃/三宝玉如意：强绑定 4 费辅战工具人（伏羲/祝融/嫦娥），重罚第一主C(-260)与其余 5 费辅战核弹(-150)保护输出槽！
+						// 紫金铃/三宝玉如意：强绑定 4 费辅战工具人（伏羲/祝融/嫦娥），重罚第一主C(-260)与全部 5 费核弹输出(帝俊/干将/梦瑶/羲和/姜子牙 -160)！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
 							sc -= 260
 						} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
 							sc -= 140
-						} else if u.Zone == protocol.XianYiZoneAssist && um.Cost >= 5 {
-							sc -= 150
+						} else if um.Cost >= 5 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2) {
+							sc -= 160
 						} else if u.Zone == protocol.XianYiZoneAssist {
-							sc += 155
+							sc += 165
 						} else {
 							sc += 45
 						}
