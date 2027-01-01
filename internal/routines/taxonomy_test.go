@@ -48,7 +48,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 	}
 
 	// 已移除的空壳/重复例程不应再出现
-	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel"} {
+	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra"} {
 		if seen[removed] {
 			t.Errorf("removed routine %q should not exist in GetAllDefinitions()", removed)
 		}
@@ -86,6 +86,12 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"season_emperor_field": {CategoryEra, CadenceLoop},
 		"era_rebirth_level_up":  {CategoryEra, CadenceLoop},
 		"xian_yi_dao_zheng":     {CategoryEra, CadenceDaily},
+		"gongfa_territory":      {CategoryGrowth, CadenceDaily},
+		"secret_scroll":         {CategoryGrowth, CadenceDaily},
+		"partner_hire_award":    {CategoryWelfare, CadenceDaily},
+		"alchemy_stove":         {CategoryHomestead, CadenceDaily},
+		"human_world_boss_gift": {CategoryWelfare, CadenceDaily},
+		"common_achievement":    {CategoryWelfare, CadenceDaily},
 		"my_soul_book":         {CategoryEvents, CadenceDaily},
 		"uproar_heaven":        {CategoryDungeon, CadenceDaily},
 		"link_fate_pve":        {CategoryDungeon, CadencePermanent},

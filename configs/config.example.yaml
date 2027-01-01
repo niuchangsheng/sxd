@@ -85,7 +85,12 @@ scheduler:
     god_bless: true               # 跨服天神赐福
     device_bind_reward: true      # 手机绑定首绑/月度奖励
     activity_report: true         # 每日活跃度汇总 (只读)
-    resource_claims_extra: true   # 功法/天书/雇佣/仙弈道争/炼丹炉/人间界Boss礼包免费领奖 (0 元宝)
+    gongfa_territory: true        # 功法领地里程碑+好友免费点赞 (Mod 657, 0 元宝)
+    secret_scroll: true           # 天书密卷等级免费领奖 (Mod 596, 0 元宝)
+    partner_hire_award: true      # 伙伴雇佣收益免费领取 (Mod 329, 0 元宝)
+    alchemy_stove: true           # 炼丹炉收取已炼成丹药 (Mod 647, 0 元宝)
+    human_world_boss_gift: true   # 人间界 Boss 免费礼包领取 (Mod 530, 0 元宝)
+    common_achievement: true      # 通用成就一键领奖 (Mod 649, 0 元宝)
 
     # 【2. 商店与资源采买】12 座统一商店按清单与货币策略自动采买 (0 元宝)
     shop: true                    # 商店自动购买 (全 11 座商店统一遍历, 按清单与 11 种非元宝货币独立组合, 永不消耗元宝)

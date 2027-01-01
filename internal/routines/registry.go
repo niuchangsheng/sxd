@@ -81,7 +81,12 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "xiudan", Name: "服用修为丹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通天道场服用背包内修为丹完成活跃度 (不购买、不消耗元宝)", DefaultOn: true},
 		{ID: "sky_palace_break", Name: "通天道场突破", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "通天道场修为满自动突破境界，失败按服务端冷却自动重试，不自动渡劫、不消耗元宝 (Mod 646)", DefaultOn: true},
 		{ID: "treasure_free_claims", Name: "神兵祝福与先天至宝领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取神兵祝福已达标免费档 (Mod 131/13, 严禁元宝购买) 与先天至宝灵根积分免费奖 (Mod 585/4)", DefaultOn: true},
-		{ID: "resource_claims_extra", Name: "功法/天书/雇佣/道争领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日自动领取功法领地里程碑+好友免费点赞(Mod 657)、天书密卷等级奖(Mod 596)、伙伴雇佣收益(Mod 329)及仙弈道争周/等级/境界/指引奖励(Mod 893, 0 元宝)", DefaultOn: true},
+		{ID: "gongfa_territory", Name: "功法领地", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "功法领地 (Mod 657) 每日自动领取里程碑免费奖励并给好友免费点赞 (最多 5 次，0 元宝)", DefaultOn: true},
+		{ID: "secret_scroll", Name: "天书密卷", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "天书密卷 (Mod 596) 每日自动领取已达标等级的免费奖励 (0 元宝)", DefaultOn: true},
+		{ID: "partner_hire_award", Name: "伙伴雇佣收益", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "伙伴雇佣 (Mod 329) 每日自动领取伙伴被雇佣产生的免费收益 (0 元宝)", DefaultOn: true},
+		{ID: "alchemy_stove", Name: "炼丹炉收丹", Domain: "farming", Schedule: scheduler.ScheduleCron, Description: "炼丹炉 (Mod 647) 自动巡检并收取已炼成的丹药 (绝不消耗元宝加速)", DefaultOn: true},
+		{ID: "human_world_boss_gift", Name: "人间界Boss礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "人间界 Boss 礼包 (Mod 530) 每日自动领取全部免费 Boss 礼包 (0 元宝)", DefaultOn: true},
+		{ID: "common_achievement", Name: "通用成就领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通用成就 (Mod 649) 每日巡检 5 组通用成就并一键领取已达标免费奖励 (0 元宝)", DefaultOn: true},
 		{ID: "memory_zone", Name: "回忆之境", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费回忆一次，优先魔神专区选择第一个未拥有伙伴 (Module 526, 不消耗元宝)", DefaultOn: true},
 
 		// 2. Farming 领域 (6)
@@ -551,8 +556,18 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewSkyPalaceBreakRoutine()
 	case "treasure_free_claims":
 		return daily.NewTreasureFreeClaimsRoutine()
-	case "resource_claims_extra":
-		return daily.NewResourceClaimsExtraRoutine()
+	case "gongfa_territory":
+		return daily.NewGongfaTerritoryRoutine()
+	case "secret_scroll":
+		return daily.NewSecretScrollRoutine()
+	case "partner_hire_award":
+		return daily.NewPartnerHireAwardRoutine()
+	case "alchemy_stove":
+		return farming.NewAlchemyStoveRoutine()
+	case "human_world_boss_gift":
+		return daily.NewHumanWorldBossGiftRoutine()
+	case "common_achievement":
+		return daily.NewCommonAchievementRoutine()
 	case "memory_zone":
 		return daily.NewMemoryZoneRoutine()
 	case "shuiling_invitation":

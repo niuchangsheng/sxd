@@ -48,7 +48,12 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"god_bless":           {Category: CategoryWelfare, Cadence: CadencePermanent, WindowHint: "≤260 级一次性领奖"},
 	"device_bind_reward":  {Category: CategoryWelfare, Cadence: CadencePermanent, WindowHint: "首绑 + 每月一次"},
 	"activity_report":     {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日活跃度巡检"},
-	"resource_claims_extra": {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "功法里程碑+点赞 / 天书密卷 / 伙伴雇佣 / 仙弈道争 / 炼丹炉 / 人间界Boss / 通用成就"},
+	"gongfa_territory":      {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "每日领里程碑奖 + 好友免费点赞"},
+	"secret_scroll":         {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "每日领取天书密卷免费等级奖励"},
+	"partner_hire_award":    {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日领取伙伴被雇佣收益"},
+	"alchemy_stove":         {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "巡检炼丹炉并收取已炼成丹药"},
+	"human_world_boss_gift": {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日领取人间界 Boss 免费礼包"},
+	"common_achievement":    {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "巡检 5 组通用成就并一键领奖"},
 
 	// ── 2. 商店与资源采买 (shop) ────────────────────────────────────────
 	"shop": {Category: CategoryShop, Cadence: CadenceDaily, WindowHint: "12 座统一商店每日/周常巡检"},
