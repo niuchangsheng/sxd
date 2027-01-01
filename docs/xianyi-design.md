@@ -138,13 +138,15 @@ flowchart TD
 以全游戏最大杀手 **`3-1` 强度断崖** 与 **`3-10` 终极首领** 为锚点倒推：
 
 - **阶段 2（2-1 ~ 2-10）精确倒推 `3-1` 现金流**：
-  $$	ext{ProjectedSpareAtS3} = 	ext{Coin} + R 	imes (9 + 	ext{Interest} + 	ext{Streak}) - \lceil \max(0, 238 - 	ext{GameExp} - R \cdot 	ext{ExpPerRound}) / 4 ceil 	imes 	ext{BuyExpCost}$$
+  ```text
+  ProjectedSpareAtS3 = Coin + R * (9 + Interest + Streak) - ceil(max(0, 238 - GameExp - R * ExpPerRound) / 4) * BuyExpCost
+  ```
   - 若 `HP ≥ 68` 且 `ProjectedSpareAtS3 ≥ 24`（或 0 利息局）→ **`PlanFast9`**：2 阶段绝不在 7/8 级浪费金币空 D，直冲 Lv.9 带着 24～50 金吃 40% 高费概率；
   - 否则 → **`PlanStabilizeLv8`**：绝不硬赌裸上 9，先在 8 级 D 出 4 费 2★ 稳过 3-1～3-4，待稳血后再图 9 级；
 - **阶段 3-1 ~ 3-7（`PlanStage3Cap`）**：拉满 9 级与全员 2★ 4/5 费；若已稳定成型且 `HP ≥ 72`、`round ≤ 7`，允许冲 10 级吃 65% 高费概率；
 - **阶段 3-8 ~ 3-10（`PlanFinalBossAllIn`）**：金钱未来残值归零，全仓换即时战力；3-9/3-10 清仓所有非立刻合星的备战席弈子；若处于 Lv.9 且距 Lv.10 仅需 `≤24 金` 且当前金币足够，允许自动拉 **10 人口** 多上 1 名高费主力打 3-10 首领。
 
-### 支柱四：边际收益（$\Delta	ext{Power} / \Delta	ext{Gold}$）动作选择
+### 支柱四：边际收益（`ΔPower / ΔGold`）动作选择
 
 1. **先扫免费商店再买经验**：防止买经验把买商店里现成 5 费核心/升星牌的金币点光；
 2. **确定性买牌精确模拟（`SimulateShopBuyDelta`）**：对每张候选商店卡模拟加入背包并触发 3 合 1 升星，算出上阵最优阵容的真实 `ΔPower`，以 `ΔPower / cost` 加权并放行高确定性升星卡破利息线；
