@@ -16,7 +16,7 @@ const (
 	dragonChallengeMaxRuns = 15
 )
 
-// NewDragonChallengeRoutine 构造「龙阵挑战每日扫荡」例程 (Mod_DragonChallenge_Base, Module 389, 主服, 0 元宝)。
+// NewDragonChallengeRoutine 构造「龙阵挑战（每周5次）」例程 (Mod_DragonChallenge_Base, Module 389, 主服, 0 元宝)。
 // 仅消耗剩余免费挑战次数对已通关最高阶关卡一键扫荡 (389/3 practice_mission)，绝不调用 buy_times (389/1)。
 func NewDragonChallengeRoutine() scheduler.ActivityRoutine {
 	return scheduler.NewBaseRoutine(
@@ -94,9 +94,9 @@ func NewDragonChallengeRoutine() scheduler.ActivityRoutine {
 			}
 
 			if swept > 0 {
-				scheduler.ReportCompleted(ctx, fmt.Sprintf("龙阵挑战今日已免费扫荡 %d 次", swept))
+				scheduler.ReportCompleted(ctx, fmt.Sprintf("龙阵挑战本周已免费扫荡 %d 次", swept))
 			} else {
-				scheduler.ReportCompleted(ctx, "龙阵挑战今日免费次数已用完")
+				scheduler.ReportCompleted(ctx, "龙阵挑战本周免费次数已用完")
 			}
 			return nil
 		},

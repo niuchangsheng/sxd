@@ -48,7 +48,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 	}
 
 	// 已移除的空壳/重复例程不应再出现
-	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra"} {
+	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra", "treasure_free_claims", "spirit_trial"} {
 		if seen[removed] {
 			t.Errorf("removed routine %q should not exist in GetAllDefinitions()", removed)
 		}
@@ -78,7 +78,9 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"endless_expedition":  {CategoryEra, CadencePermanent},
 		"land_contract":       {CategoryEra, CadenceDaily},
 		"soul_hunt":            {CategoryEra, CadenceWindow},
-		"treasure_free_claims": {CategoryGrowth, CadenceDaily},
+		"magic_arms_bless":     {CategoryGrowth, CadenceDaily},
+		"natural_treasure":     {CategoryGrowth, CadenceDaily},
+		"dragon_challenge":     {CategoryDungeon, CadenceWeekly},
 		"weekend_practice":     {CategoryHomestead, CadenceWindow},
 		"st_ruins":             {CategoryEra, CadenceDaily},
 		"sa_trials_claims":     {CategoryEra, CadenceDaily},

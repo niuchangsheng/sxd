@@ -103,7 +103,6 @@ scheduler:
     tower_room: true              # 全服伏魔塔房间 (创建→解除封印→进入战斗, 不耗元宝)
     sa_world_tower: true          # 全网幻魔塔 (免费挑战, 不买次数)
     zodiac_challenge: true        # 生肖挑战与金油炼化
-    spirit_trial: true            # 精灵试炼扫荡
     qimen_dunjia: true            # 奇门遁甲一/二试炼挑战与普通修炼突破
     beelzebub_trials: true        # 魔王试炼与道行奖励
     fushi_pve: true               # 符灵秘境主线/支线自动逐波通关 (零体力, 零元宝)
@@ -117,7 +116,7 @@ scheduler:
     master_practice: true         # 宗师修行 (神器绝技切换职业)
     bailian: true                 # 百炼乾坤一/二一键挑战 (免费)
     wuxing_tiangong: true         # 五行天宫 一键挑战，失败即结束本轮
-    dragon_challenge: true        # 天衍龙阵挑战每日免费一键扫荡 (不买次数、0 元宝)
+    dragon_challenge: true        # 龙阵挑战每周 5 次免费一键扫荡 (单副本每周最多 3 次、不买次数、0 元宝)
     uproar_heaven: true           # 大闹天宫免费推关与宫殿领奖 (0 元宝)
 
     # 【4. 家园与资源挂机】药园、取经、矿山、淬炼、修炼房/周末修炼、出征、宠物与孩子
@@ -157,7 +156,8 @@ scheduler:
     pet_animal: true              # 叶公好龙普通培养: 仅铜钱培养 (不消耗元宝)
     find_beast: true              # 寻找异兽免费次数
     shuiling_invitation: true     # 水灵邀约赠礼 (Mod 676, 按下方 shuiling_invitation.items 顺序赠送指定非元宝道具提升好感度)
-    treasure_free_claims: true    # 神兵祝福免费档 + 先天至宝灵根积分免费奖（严禁元宝购买）
+    magic_arms_bless: true        # 神兵祝福免费档领奖（Mod 131, 严禁元宝购买）
+    natural_treasure: true        # 先天至宝灵根积分免费奖（Mod 585, 0 元宝）
     wufa_field: true              # 悟法领域感悟
     lingdao_practice: true        # 悟法领域战令免费领奖 (Mod 711, 原灵道初解)
     xiuzhen_realm_award: true     # 修真境界一键礼包

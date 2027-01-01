@@ -80,7 +80,8 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "partner_link_box", Name: "缘魂宝箱购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "道缘/铜钱购买缘魂宝箱完成活跃度 (不消耗元宝)", DefaultOn: true},
 		{ID: "xiudan", Name: "服用修为丹", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "通天道场服用背包内修为丹完成活跃度 (不购买、不消耗元宝)", DefaultOn: true},
 		{ID: "sky_palace_break", Name: "通天道场突破", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "通天道场修为满自动突破境界，失败按服务端冷却自动重试，不自动渡劫、不消耗元宝 (Mod 646)", DefaultOn: true},
-		{ID: "treasure_free_claims", Name: "神兵祝福与先天至宝领奖", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取神兵祝福已达标免费档 (Mod 131/13, 严禁元宝购买) 与先天至宝灵根积分免费奖 (Mod 585/4)", DefaultOn: true},
+		{ID: "magic_arms_bless", Name: "神兵祝福", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "神兵祝福 (Mod 131/12→13) 自动领取已达标神兵的免费档祝福礼包 (严禁触碰元宝折扣档)", DefaultOn: true},
+		{ID: "natural_treasure", Name: "先天至宝", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "先天至宝 (Mod 585/3→4) 自动领取已达标的灵根积分免费阶段奖励 (0 元宝)", DefaultOn: true},
 		{ID: "gongfa_territory", Name: "功法领地", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "功法领地 (Mod 657) 每日自动领取里程碑免费奖励并给好友免费点赞 (最多 5 次，0 元宝)", DefaultOn: true},
 		{ID: "secret_scroll", Name: "天书密卷", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "天书密卷 (Mod 596) 每日自动领取已达标等级的免费奖励 (0 元宝)", DefaultOn: true},
 		{ID: "partner_hire_award", Name: "伙伴雇佣收益", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "伙伴雇佣 (Mod 329) 每日自动领取伙伴被雇佣产生的免费收益 (0 元宝)", DefaultOn: true},
@@ -129,7 +130,6 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "fushi_pve", Name: "符灵秘境挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "符灵秘境主线与支线自动逐波通关挑战 (Module 324，零体力零元宝)", DefaultOn: true},
 		{ID: "training_room", Name: "仙界练功房", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "仙界练功房普通/高级场挂机收益维护", DefaultOn: true},
 		{ID: "zodiac_challenge", Name: "生肖挑战与金油", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "十二生肖关卡挑战与金油炼化突破", DefaultOn: true},
-		{ID: "spirit_trial", Name: "精灵试炼扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "精灵副本星级通关挑战与材料扫荡", DefaultOn: true},
 		{ID: "qimen_dunjia", Name: "奇门遁甲", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "奇门遁甲一/二试炼挑战与普通修炼突破 (Mod 251/392, 不消耗元宝)", DefaultOn: true},
 		{ID: "link_fate_pve", Name: "缘劫之谷", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "缘劫之谷 5 重 25 关试炼自动首通与补星挑战 (Mod 233, 不消耗元宝)", DefaultOn: true},
 		{ID: "forbidden_area", Name: "禁地之争", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "禁地之争普通 50 关与隐藏 10 关自动逐关挑战 (Mod 198, 不消耗元宝)", DefaultOn: true},
@@ -140,7 +140,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "beelzebub_trials", Name: "魔王试炼", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍、招募助战镜像、挑战每日魔王试炼并领取道行奖励", DefaultOn: true},
 		{ID: "tong_tian_tower", Name: "通天塔", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动逐层挑战通天塔并按需突破重天 (不消耗元宝)", DefaultOn: true},
 		{ID: "sa_dragon_area", Name: "圣域无尽龙域", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "圣域龙域战场免费一键扫荡与逐层挑战 (Module 362, 不消耗元宝)", DefaultOn: true},
-		{ID: "dragon_challenge", Name: "龙阵挑战每日扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "天衍龙阵挑战副本 (Mod 389) 自动消耗每日免费次数对已通关最高阶关卡一键扫荡 (严禁元宝买次数)", DefaultOn: true},
+		{ID: "dragon_challenge", Name: "龙阵挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "龙阵挑战副本 (Mod 389) 每周 5 次免费挑战机会（单副本每周最多 3 次），自动对已达成扫荡条件的最高阶关卡一键扫荡 (严禁元宝买次数)", DefaultOn: true},
 		{ID: "uproar_heaven", Name: "大闹天宫推关领奖", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "大闹天宫 (Mod 78) 自动免费推进未通关宫殿并领取已通关宫殿奖励 (0 元宝)", DefaultOn: true},
 		{ID: "nine_regions", Name: "九空无界挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "自动创建队伍/选择助战并挑战九空无界关卡 (不消耗元宝)", DefaultOn: true},
 
@@ -554,8 +554,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewXiuDanRoutine()
 	case "sky_palace_break":
 		return daily.NewSkyPalaceBreakRoutine()
-	case "treasure_free_claims":
-		return daily.NewTreasureFreeClaimsRoutine()
+	case "magic_arms_bless":
+		return daily.NewMagicArmsBlessRoutine()
+	case "natural_treasure":
+		return daily.NewNaturalTreasureRoutine()
 	case "gongfa_territory":
 		return daily.NewGongfaTerritoryRoutine()
 	case "secret_scroll":
@@ -688,8 +690,6 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewTrainingRoomRoutine(f.trainingCfg)
 	case "zodiac_challenge":
 		return dungeon.NewZodiacRoutine()
-	case "spirit_trial":
-		return dungeon.NewSpiritTrialRoutine()
 	case "qimen_dunjia":
 		return dungeon.NewQiMenRoutine()
 	case "beelzebub_trials":

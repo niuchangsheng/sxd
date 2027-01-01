@@ -66,7 +66,6 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"tower_room":       {Category: CategoryDungeon, Cadence: CadenceWindow, WindowHint: "每日 14:00～23:59 开放"},
 	"sa_world_tower":   {Category: CategoryDungeon, Cadence: CadenceWindow, WindowHint: "活动开放期间免费挑战"},
 	"zodiac_challenge": {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"spirit_trial":     {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"qimen_dunjia":     {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"beelzebub_trials": {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"fushi_pve":        {Category: CategoryDungeon, Cadence: CadencePermanent, WindowHint: "零体力逐波推进"},
@@ -80,7 +79,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"master_practice":  {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "每日 3 次职业试炼挑战"},
 	"bailian":          {Category: CategoryDungeon, Cadence: CadenceWeekly, WindowHint: "每周一重置一键扫荡（平时推新层）"},
 	"wuxing_tiangong":  {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"dragon_challenge": {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "龙阵挑战每日免费一键扫荡"},
+	"dragon_challenge": {Category: CategoryDungeon, Cadence: CadenceWeekly, WindowHint: "每周 5 次免费一键扫荡（单副本每周最多 3 次）"},
 	"uproar_heaven":    {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "大闹天宫免费推进与宫殿领奖"},
 
 	// ── 4. 家园与资源挂机 (homestead) ───────────────────────────────────
@@ -120,7 +119,8 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"pet_animal":          {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "每日铜钱培养"},
 	"find_beast":          {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "异兽系统每日免费寻找"},
 	"shuiling_invitation": {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "水灵邀约每日赠礼（道具可配置）"},
-	"treasure_free_claims": {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "神兵祝福免费档 + 先天至宝灵根积分免费奖"},
+	"magic_arms_bless":     {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "神兵祝福免费档里程碑领奖"},
+	"natural_treasure":     {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "先天至宝灵根积分免费阶段领奖"},
 	"wufa_field":          {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"lingdao_practice":    {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "悟法领域战令免费领奖"},
 	"xiuzhen_realm_award": {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
