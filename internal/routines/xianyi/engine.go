@@ -410,9 +410,11 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 			continue
 		}
 		sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
-		refreshThreshold := 80
-		if panel.NowStage >= 3 {
-			refreshThreshold = 92
+		refreshThreshold := 88
+		if panel.NowStage == 2 {
+			refreshThreshold = 96
+		} else if panel.NowStage >= 3 {
+			refreshThreshold = 108 // 阶段3充分利用免费刷新博取削劫/五转蓄势/阵缘共鸣/四御护主/天诛斩魁/冠冕！
 		}
 		if sc < refreshThreshold {
 			rResp, rErr := caller.Call(protocol.BuildXianYiRefreshStrategyPacket(c.Index), protocol.ActionIDXianYiRefreshStrategy)
