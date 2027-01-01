@@ -849,3 +849,67 @@ func TestScoreEmblemHolder_Protects5CostCarries(t *testing.T) {
 		t.Fatalf("expected fallback floor >= 15 when no support exists, got %d", scDijun)
 	}
 }
+
+func TestNewXianYiDaoZhengRoutine_LowestIdlePriority(t *testing.T) {
+	r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{})
+	if r.Priority() >= scheduler.PriorityLow {
+		t.Fatalf("expected xian_yi_dao_zheng priority (%d) < PriorityLow (%d)", r.Priority(), scheduler.PriorityLow)
+	}
+	if r.Priority() != scheduler.PhasePriority(scheduler.PhaseIdle, 0) {
+		t.Fatalf("expected PhaseIdle priority (%d), got %d", scheduler.PhasePriority(scheduler.PhaseIdle, 0), r.Priority())
+	}
+}
+
+func TestMidnightBlackoutUntil(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	cases := []struct {
+		name      string
+		now       time.Time
+		blocked   bool
+		wantUntil time.Time
+	}{
+		{"23:57:59_allowed", time.Date(2027, 1, 1, 23, 57, 59, 0, loc), false, time.Time{}},
+		{"23:58:00_blocked", time.Date(2027, 1, 1, 23, 58, 0, 0, loc), true, time.Date(2027, 1, 2, 0, 20, 0, 0, loc)},
+		{"00:00:00_blocked", time.Date(2027, 1, 2, 0, 0, 0, 0, loc), true, time.Date(2027, 1, 2, 0, 20, 0, 0, loc)},
+		{"00:19:59_blocked", time.Date(2027, 1, 2, 0, 19, 59, 0, loc), true, time.Date(2027, 1, 2, 0, 20, 0, 0, loc)},
+		{"00:20:00_allowed", time.Date(2027, 1, 2, 0, 20, 0, 0, loc), false, time.Time{}},
+		{"12:00:00_allowed", time.Date(2027, 1, 2, 12, 0, 0, 0, loc), false, time.Time{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			until, blocked := midnightBlackoutUntil(tc.now)
+			if blocked != tc.blocked {
+				t.Fatalf("now=%s: got blocked=%v want=%v", tc.now, blocked, tc.blocked)
+			}
+			if blocked && !until.Equal(tc.wantUntil) {
+				t.Fatalf("now=%s: got until=%s want=%s", tc.now, until, tc.wantUntil)
+			}
+		})
+	}
+}
+
+func TestComputeYieldWakeAt(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2027, 1, 2, 14, 0, 0, 0, loc)
+
+	// 阻断任务已就绪 -> now + 15s
+	w1 := computeYieldWakeAt(now, now.Add(-10*time.Second))
+	if !w1.Equal(now.Add(xianYiYieldWakeBuffer)) {
+		t.Fatalf("ready blocker wake mismatch: got=%s want=%s", w1, now.Add(xianYiYieldWakeBuffer))
+	}
+
+	// 阻断任务 90s 后就绪 -> nextReadyAt + 15s
+	nextAt := now.Add(90 * time.Second)
+	w2 := computeYieldWakeAt(now, nextAt)
+	if !w2.Equal(nextAt.Add(xianYiYieldWakeBuffer)) {
+		t.Fatalf("imminent blocker wake mismatch: got=%s want=%s", w2, nextAt.Add(xianYiYieldWakeBuffer))
+	}
+
+	// 若计算出的唤醒时间落入零点避让窗 -> 直接推迟至 00:20
+	nearMidnight := time.Date(2027, 1, 1, 23, 57, 30, 0, loc)
+	w3 := computeYieldWakeAt(nearMidnight, nearMidnight.Add(60*time.Second))
+	wantMidnight := time.Date(2027, 1, 2, 0, 20, 0, 0, loc)
+	if !w3.Equal(wantMidnight) {
+		t.Fatalf("midnight blackout clamping mismatch: got=%s want=%s", w3, wantMidnight)
+	}
+}

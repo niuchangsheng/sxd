@@ -31,6 +31,8 @@ const (
 type RoutinePhase RoutinePriority
 
 const (
+	// PhaseIdle 空闲填充类长耗时玩法 (1 档，如仙弈道争持续冲境)，严格让路于一切常规/低优任务
+	PhaseIdle RoutinePhase = 1
 	// PhaseCleanup 后置整理、低优先级汇总类玩法 (10 档)
 	PhaseCleanup RoutinePhase = 10
 	// PhaseStandard 常规日常/巡检/非上下文敏感玩法 (50 档)

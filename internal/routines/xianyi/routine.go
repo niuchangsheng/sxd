@@ -13,13 +13,62 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
+const (
+	xianYiRoutineName         = "xian_yi_dao_zheng"
+	defaultXianYiMaxGames     = 3
+	xianYiYieldLookahead      = 2 * time.Minute
+	xianYiYieldWakeBuffer     = 15 * time.Second
+	xianYiMidnightPreMinutes  = 58 // 23:58 起停止开新局，避免跨零点占用城镇上下文
+	xianYiMidnightResumeMin   = 20 // 00:20 零点日常重置高峰结束后自动恢复
+)
+
+// xianYiNow 可在单元测试中替换，默认使用系统当前本地时间。
+var xianYiNow = time.Now
+
+// midnightBlackoutUntil 判断给定时间是否处于零点重置避让窗 (23:58 ~ 00:20)。
+// 若命中，返回本次避让截止时间（对应自然日 00:20:00）与 true。
+func midnightBlackoutUntil(now time.Time) (time.Time, bool) {
+	h, m := now.Hour(), now.Minute()
+	if h == 0 && m < xianYiMidnightResumeMin {
+		until := time.Date(now.Year(), now.Month(), now.Day(), 0, xianYiMidnightResumeMin, 0, 0, now.Location())
+		return until, true
+	}
+	if h == 23 && m >= xianYiMidnightPreMinutes {
+		nextDay := now.AddDate(0, 0, 1)
+		until := time.Date(nextDay.Year(), nextDay.Month(), nextDay.Day(), 0, xianYiMidnightResumeMin, 0, 0, now.Location())
+		return until, true
+	}
+	return time.Time{}, false
+}
+
+// computeYieldWakeAt 计算让路给其他更高优先级任务后的唤醒时间点。
+// 若阻断任务已就绪 (nextReadyAt <= now)，小幅缓冲 15s 让调度器先执行阻断任务直至完成；
+// 若阻断任务即将到期 (nextReadyAt > now)，则睡到 nextReadyAt + 15s，避免在阻断任务启动前无意义空醒。
+func computeYieldWakeAt(now, nextReadyAt time.Time) time.Time {
+	wakeAt := now.Add(xianYiYieldWakeBuffer)
+	if nextReadyAt.After(now) {
+		if candidate := nextReadyAt.Add(xianYiYieldWakeBuffer); candidate.After(wakeAt) {
+			wakeAt = candidate
+		}
+	}
+	if until, blocked := midnightBlackoutUntil(wakeAt); blocked && until.After(wakeAt) {
+		return until
+	}
+	return wakeAt
+}
+
 // NewXianYiDaoZhengRoutine 构造「仙弈道争」全闭环自动化例程 (Mod 892 + Mod 893, 0 元宝)。
+//
+// 采用「三层空闲填充（Idle-Filler）」防抢占调度策略：
+//  1. 最低调度优先级 (PhaseIdle = 1 < PriorityLow = 10)：任意常规/低优/限时/PVP 任务就绪时一律先跑完再轮到仙弈；
+//  2. 小切片 (默认 3 局) + 每局边界动态让路 (ShouldYieldToOtherRoutine 提前 2 分钟探测)：阶位赛/世界Boss/日常临近时当场刹车让路；
+//  3. 零点重置避让窗 (23:58 ~ 00:20)：避开零点集中清日常与城镇敏感玩法，00:20 自动恢复。
 func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.ActivityRoutine {
 	return scheduler.NewBaseRoutine(
-		"xian_yi_dao_zheng",
+		xianYiRoutineName,
 		"dungeon",
 		scheduler.ScheduleCron,
-		scheduler.PhasePriority(scheduler.PhaseStandard, -8),
+		scheduler.PhasePriority(scheduler.PhaseIdle, 0),
 		0,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
@@ -33,6 +82,35 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 			if session.State() != client.StateActive {
 				return nil
 			}
+
+			// 零点重置高峰避让：不发送任何局外/开局协议，干净挂起至 00:20。
+			if until, blocked := midnightBlackoutUntil(xianYiNow()); blocked {
+				msg := fmt.Sprintf("避让零点重置高峰（00:00~00:%02d），%s 自动恢复", xianYiMidnightResumeMin, until.Format("15:04"))
+				slog.Info("仙弈道争避让零点重置高峰", "role_id", session.RoleID(), "resume_at", until.Format(time.RFC3339))
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusCooling,
+					Summary:    "仙弈道争：" + msg,
+				})
+				return scheduler.NewCooldownUntil(until, msg)
+			}
+
+			// 若开局前即检测到有更高优先级任务已就绪或 2 分钟内即将到期，直接让路，不开启新切片。
+			if yield, nextAt, blocker := scheduler.ShouldYieldToOtherRoutine(ctx, xianYiRoutineName, xianYiYieldLookahead); yield {
+				wakeAt := computeYieldWakeAt(xianYiNow(), nextAt)
+				msg := fmt.Sprintf("主动让路给 %s，完成后自动续打", blocker)
+				slog.Info("仙弈道争开局前主动让路",
+					"role_id", session.RoleID(),
+					"blocker", blocker,
+					"blocker_ready_at", nextAt.Format(time.RFC3339),
+					"resume_at", wakeAt.Format(time.RFC3339),
+				)
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusCooling,
+					Summary:    "仙弈道争：" + msg,
+				})
+				return scheduler.NewCooldownUntil(wakeAt, msg)
+			}
+
 			roleID := session.RoleID()
 			caller := kit.NewCaller(ctx, session, xianYiCallTimeout)
 
@@ -48,7 +126,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 
 			maxGames := cfg.MaxGamesPerRun
 			if maxGames <= 0 {
-				maxGames = 10
+				maxGames = defaultXianYiMaxGames
 			}
 			targetWeek := int32(cfg.TargetWeekScore)
 			if targetWeek <= 0 {
@@ -74,8 +152,35 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 			gamesCleared := 0
 			recentLosses := 0
 			lastDetail := ""
+			var (
+				blackoutUntil time.Time
+				yieldedTo     string
+				yieldNextAt   time.Time
+			)
 
 			for g := 0; g < maxGames && ctx.Err() == nil; g++ {
+				// 每局开始前检查是否进入零点避让窗或有高优/定时任务临近，做到单局级快速让路
+				if until, blocked := midnightBlackoutUntil(xianYiNow()); blocked {
+					blackoutUntil = until
+					slog.Info("仙弈道争临近零点暂停续打",
+						"role_id", roleID,
+						"games_played", gamesPlayed,
+						"resume_at", until.Format(time.RFC3339),
+					)
+					break
+				}
+				if yield, nextAt, blocker := scheduler.ShouldYieldToOtherRoutine(ctx, xianYiRoutineName, xianYiYieldLookahead); yield {
+					yieldedTo = blocker
+					yieldNextAt = nextAt
+					slog.Info("仙弈道争局间主动让路给其他任务",
+						"role_id", roleID,
+						"blocker", blocker,
+						"blocker_ready_at", nextAt.Format(time.RFC3339),
+						"games_played", gamesPlayed,
+					)
+					break
+				}
+
 				goal := PlanRunGoal(cfg, snap, unlockedDiffs, recentLosses)
 				gs := PlayOneGame(ctx, caller, roleID, goal, snap)
 				if gs.AbortErr != nil {
@@ -129,6 +234,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				"skill_nodes", snap.ActivatedSkillNodes,
 				"total_skill_nodes", countActiveSkillNodes(snap),
 				"awards_claimed", snap.AwardsClaimed,
+				"yielded_to", yieldedTo,
 				"summary", summary,
 			)
 
@@ -140,28 +246,59 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 			needGrowth := cfg.Mode != "farm_week" && snap.Main != nil &&
 				(notMaxed || (cfg.ContinueAfterWeekCap && (len(snap.UnfinishedChallenge) > 0 || cfg.Mode == "climb")))
 
-			cooldownMins := cfg.CooldownMinutes
-			if cooldownMins <= 0 {
-				if needWeek || notMaxed {
-					cooldownMins = 1 // 未满级/未满秘籍仅短暂让出 1 分钟给其他日常任务，随后立刻续打
-				} else {
-					cooldownMins = 15
-				}
-			} else if cooldownMins < 1 {
-				cooldownMins = 1
-			}
-			// 连续失利 3 局或本轮未成功开局时仅短暂冷却重试，绝不提前标记当日完成而停打整天！
-			if recentLosses >= 3 && cooldownMins < 3 {
-				cooldownMins = 3
-			} else if gamesPlayed == 0 && cooldownMins < 5 {
-				cooldownMins = 5
-			}
-			cooldownDur := time.Duration(cooldownMins) * time.Minute
-
 			if needWeek || needGrowth {
-				reasonTag := fmt.Sprintf("（%d分钟后续刷周分）", cooldownMins)
+				if !blackoutUntil.IsZero() {
+					reasonTag := fmt.Sprintf("（避让零点重置高峰，%s 自动恢复）", blackoutUntil.Format("15:04"))
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusCooling,
+						Summary:    summary + reasonTag,
+						Items:      items,
+					})
+					return scheduler.NewCooldownUntil(blackoutUntil, summary+reasonTag)
+				}
+
+				if yieldedTo != "" {
+					wakeAt := computeYieldWakeAt(xianYiNow(), yieldNextAt)
+					reasonTag := fmt.Sprintf("（主动让路给 %s，完成后自动续打）", yieldedTo)
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusCooling,
+						Summary:    summary + reasonTag,
+						Items:      items,
+					})
+					return scheduler.NewCooldownUntil(wakeAt, summary+reasonTag)
+				}
+
+				cooldownMins := cfg.CooldownMinutes
+				if cooldownMins <= 0 {
+					if needWeek || notMaxed {
+						cooldownMins = 1 // 最低优先级空闲填充：短暂间隔 1 分钟，有其他任务时一律优先让路
+					} else {
+						cooldownMins = 15
+					}
+				} else if cooldownMins < 1 {
+					cooldownMins = 1
+				}
+				// 连续失利 3 局或本轮未成功开局时仅短暂冷却重试，绝不提前标记当日完成而停打整天！
+				if recentLosses >= 3 && cooldownMins < 3 {
+					cooldownMins = 3
+				} else if gamesPlayed == 0 && cooldownMins < 5 {
+					cooldownMins = 5
+				}
+				cooldownDur := time.Duration(cooldownMins) * time.Minute
+				now := xianYiNow()
+				if until, blocked := midnightBlackoutUntil(now.Add(cooldownDur)); blocked {
+					reasonTag := fmt.Sprintf("（避让零点重置高峰，%s 自动恢复）", until.Format("15:04"))
+					scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+						StatusHint: scheduler.StatusCooling,
+						Summary:    summary + reasonTag,
+						Items:      items,
+					})
+					return scheduler.NewCooldownUntil(until, summary+reasonTag)
+				}
+
+				reasonTag := fmt.Sprintf("（空闲填充，%d分钟后续刷周分）", cooldownMins)
 				if !needWeek {
-					reasonTag = fmt.Sprintf("（%d分钟后续刷等级/秘籍/境界与成就）", cooldownMins)
+					reasonTag = fmt.Sprintf("（空闲填充，%d分钟后续刷等级/秘籍/境界与成就）", cooldownMins)
 				}
 				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 					StatusHint: scheduler.StatusCooling,

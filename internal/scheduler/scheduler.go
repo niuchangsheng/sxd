@@ -384,6 +384,7 @@ func (s *RoleScheduler) runLoop() {
 			probedEndedID   int32
 		)
 		execCtx := WithDropTracker(activeCtx, s.drops)
+		execCtx = WithOtherReadyChecker(execCtx, s.checkOtherReady)
 		execCtx = WithProgressReporter(execCtx, func(p RoutineProgress) {
 			cp := p.Clone()
 			s.itemsMu.Lock()

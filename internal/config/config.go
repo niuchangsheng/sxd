@@ -386,7 +386,7 @@ type EraSuperSportConfig struct {
 type XianYiDaoZhengConfig struct {
 	// Mode 目标策略："auto"（默认：周分+冲境+成就/图鉴综合最大化）/ "farm_week"（稳刷周积分）/ "climb"（冲最高难度升境）/ "achievement"（定向收割天缘与图鉴成就）。
 	Mode string `yaml:"mode,omitempty"`
-	// MaxGamesPerRun 单次调度最多连打局数（默认 10；未满 Lv.100 或秘籍未满 54 时短暂让出 1 分钟后自动持续连打）。
+	// MaxGamesPerRun 单次调度切片最多连打局数（默认 3；配合最低优先级 PhaseIdle、局间动态让路与零点避让窗，空闲时持续连打不阻塞重型日常/PVP）。
 	MaxGamesPerRun int `yaml:"max_games_per_run,omitempty"`
 	// TargetWeekScore 目标周积分上限（默认 10000）。
 	TargetWeekScore int `yaml:"target_week_score,omitempty"`
