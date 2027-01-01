@@ -216,7 +216,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "mystic_hunt", Name: "仙幽猎境", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日进入仙幽猎境并按未拥有>高星、优先消耗锻魂宝葫自动捕获魂灵，严格零浪费精确匹配且暂离不退场 (Module 762, 0 元宝)", DefaultOn: true},
 		{ID: "my_soul_book", Name: "仙幽魂灵图鉴领奖", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙幽魂灵图鉴 (Mod 790) 自动领取首次捕获魂灵奖励与阶段累计收集奖励，与仙幽猎境闭环联动 (0 元宝)", DefaultOn: true},
 		{ID: "st_pet_all_star", Name: "宠物全明星PVE悬赏", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙界跨服宠物全明星 PVE (Mod 289) 自动领取已完成悬赏奖并派最高品质空闲宠物做悬赏 (0 元宝)", DefaultOn: true},
-		{ID: "soul_hunt", Name: "灵域猎妖", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前关卡免费挑战，次数不足或战斗中即停止", DefaultOn: true},
+		{ID: "soul_hunt", Name: "灵域猎妖", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "灵域猎场免费挑战、领取挑战奖励、化身赋能批量升级属性点与领取灵域福赠奖励", DefaultOn: true},
 		{ID: "get_peach", Name: "摘仙桃", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "摘取已召唤仙桃并用免费/铜钱次数召唤 (不消耗元宝)", DefaultOn: true},
 		{ID: "pet_animal", Name: "叶公好龙普通培养", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日叶公好龙铜钱普通培养 + 满经验自动进化升阶 (不使用元宝培养)", DefaultOn: true},
 	}
