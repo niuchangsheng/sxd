@@ -342,7 +342,11 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 		roundsToS3 = 1
 	}
 	natExp := int32(roundsToS3) * econ.PassiveExpPerRound
-	expGap9 := xianYiCumLevelExp[9] - panel.GameExp - natExp
+	cum9 := xianYiCumLevelExp[9]
+	if diffID >= 29 {
+		cum9 = xianYiCumLevelExpD29[9]
+	}
+	expGap9 := cum9 - panel.GameExp - natExp
 	if expGap9 < 0 {
 		expGap9 = 0
 	}

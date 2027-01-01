@@ -811,13 +811,15 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				if gameLevel >= 9 {
 					return e, bq, cr, hp, 0, 0, true
 				}
-				// 阶段 3 前期 (3-1~3-4) 仍在 8 级：打破「8级死循环」！
-				// 只要血量够扛 1 波 (>=60，含九转红利放宽至 >=45) 且 1 回合内就能跨上 9 级，绝不在 8 级把钱 D 光！
+				// 阶段 3 前期 (3-1~3-6) 仍在 8 级：打破「8级死循环」！
+				//   1) 血量够扛 1 波且 1 回合内可跨 9 级；
+				//   2) 或已经在阶段 3 连胜 2+ 波 (!justLost && WinStreak>=2)，实盘证明 8 级已稳赢小怪 -> 立刻停 D 攒钱升 9 级打 3-10 首领！
 				_, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, e.BuyExpCost, diffID)
-				if gameLevel == 8 && panel.NowRound <= 4 && gTo9 > 0 {
-					if (hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+24) ||
-						(panel.HP >= 70 && panel.NowRound <= 3 && gTo9 <= coin+28) ||
-						(panel.HP >= 60 && gTo9 <= coin+16) {
+				if gameLevel == 8 && panel.NowRound <= 6 && gTo9 > 0 {
+					if (!justLost && panel.WinStreak >= 2 && bq.DeployedHi45 >= 5 && bq.Deployed2Star >= 4) ||
+						(panel.NowRound <= 4 && ((hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+24) ||
+							(panel.HP >= 70 && panel.NowRound <= 3 && gTo9 <= coin+28) ||
+							(panel.HP >= 60 && gTo9 <= coin+16))) {
 						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 					}
 				}
@@ -1047,7 +1049,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			// 阶段 3 仍在 8 级：无论血量高低，只要金币够跨 9 级一律归 0 直接跨上 9 级（+1 人口 + 10% 五费概率），
 			// 绝不再为保 10 金 1 块利息卡在 244/248 经验差 4 点止步 8 级被团灭（D29 实盘血泪教训）！
 			lvReserve = 0
-			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0
+			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0 || (!justLost && panel.WinStreak >= 2)
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
 			lvReserve = minInt32(20, effCap)
 		}
