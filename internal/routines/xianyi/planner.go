@@ -285,7 +285,11 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 		tLv := maxInt8(panel.GameLevel, 9)
 		if panel.GameLevel == 9 {
 			_, gTo10 := ExpGoldNeeded(9, panel.GameExp, econ.BuyExpCost)
-			if gTo10 > 0 && gTo10 <= panel.Coin && gTo10 <= 24 {
+			maxLv10Gold := int32(24)
+			if q.Deployed2StarHi >= 5 {
+				maxLv10Gold = 36
+			}
+			if gTo10 > 0 && gTo10 <= panel.Coin && gTo10 <= maxLv10Gold {
 				tLv = 10
 			}
 		}

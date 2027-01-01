@@ -808,14 +808,17 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				// 只要血量够扛 1 波 (>=60，含九转红利放宽至 >=45) 且 1 回合内就能跨上 9 级，绝不在 8 级把钱 D 光！
 				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
 				if gameLevel == 8 && panel.NowRound <= 4 && gTo9 > 0 {
-					if (hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+20) || (panel.HP >= 60 && gTo9 <= coin+16) {
+					if (hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+24) ||
+						(panel.HP >= 70 && panel.NowRound <= 3 && gTo9 <= coin+28) ||
+						(panel.HP >= 60 && gTo9 <= coin+16) {
 						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 					}
 				}
 				return e, bq, cr, hp, 0, 0, true
 			}
-			// 阶段 2-9~2-10 走 Fast-9 且血量健康 (>=72) 时：绝不在 8 级为了救 2-10 的 15 点血把上 9 的钱 D 光！
-			if panel.NowStage == 2 && panel.NowRound >= 9 && hp.Type == PlanFast9 && gameLevel == 8 && panel.HP >= 72 {
+			// 阶段 2-9~2-10 只要血量健康 (>=72) 且已在 8 级（无论 Fast-9 还是 StabilizeLv8）：
+			// 绝不在 8 级 (3% 5费) 把钱 D 光去硬抢 2-10 的 15 点血，保留经济在 3-1/3-2 直接跨上 9 级！
+			if panel.NowStage == 2 && panel.NowRound >= 9 && gameLevel == 8 && panel.HP >= 72 {
 				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 			}
 			// 阶段 2 打不过且必须保连胜/保血（HP<=45 进入生死线，底线直接归 0 救命，绝不捏着40金死在3-1！）
@@ -984,7 +987,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			lvReserve = minInt32(30, effCap)
+			if gameLevel >= 7 && panel.HP >= 80 {
+				lvReserve = minInt32(40, effCap) // 7级且满血时护住40~50利息线，多攒+10~15金进2-10/3-1！
+			} else {
+				lvReserve = minInt32(30, effCap)
+			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
 			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0直接跨级拿红利，否则留 8 金直接上 9 吃 10% 5费！
 			if hasLv9Windfall {
