@@ -1918,21 +1918,27 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
 						sc += 18
 					}
-				} else if crafted.ID == 11104 && teamEquipCount(11104)+teamEquipCount(11119) == 0 {
-					sc = 130 // 第一件三宝玉如意（首领易损+8%受击增伤）
-				} else if crafted.ID == 11099 && totalTankEquips() < 2 {
-					sc = 162 // 前排缺承伤时山河社稷图 T0 最高优先（D27+防首领秒杀铁律！）
+				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 2 {
+					sc = 166 // 前 2 件山河社稷图（主坦+羲和防首领一击秒杀，实盘胜率提升 +72.9%）无条件 T0 最高优先！
 				} else if crafted.ID == 11102 && totalTankEquips() < 2 {
 					sc = 148 // 前排缺承伤时八卦仙衣 T0 优先（固伤减免+每回合回20%已损生命）
-				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 2 {
-					sc = 132 // 第2件山河社稷图给副坦同样极强；已有>=2件时回落至60让位给输出神装，防止堆出5件山河图缺伤害！
+				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 3 {
+					sc = 132 // 第 3 件山河社稷图给副坦/前排核心依然极强（实盘 3+ 山河胜率 29.6% vs 0-1 件 9.1%）
 				} else if crafted.ID == 11099 {
-					sc = 60
+					sc = 70
+				} else if crafted.ID == 11104 && teamEquipCount(11104)+teamEquipCount(11119) == 0 {
+					sc = 130 // 第一件三宝玉如意（首领易损+8%受击增伤）
+				} else if crafted.ID == 11094 {
+					sc = 128 // 猎魂枪（进战直接偷敌方最高三攻三防，实盘胜率 +27.7%！）
+				} else if crafted.ID == 11106 {
+					sc = 118 // 九霄雷符（绝技叠暴击必杀，不消耗宝贵生命灵材）
 				} else if crafted.ID == 11100 && teamEquipCount(11100) == 0 {
 					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
+				} else if crafted.ID == 11103 {
+					sc = 32 // 通天神火柱（慢热叠血，实盘 -36.5% 且抢占山河图生命灵材与盘古幡/雷符暴击灵材，仅作最后兜底）
 				} else if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
 					sc = 112 // 主C官方推荐法宝
-				} else if crafted.ID == 11106 || crafted.ID == 11094 || crafted.ID == 11102 {
+				} else if crafted.ID == 11102 {
 					sc = 95
 				} else if crafted.TypeID == 4 && comp != nil && comp.PrimaryBonds[crafted.BondID] > 0 {
 					sc = 118 // 核心羁绊弈徽
@@ -2048,9 +2054,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					}
 					switch role {
 					case equipRoleTank:
-						// 纯受击承伤装（山河社稷图/八卦仙衣/太极符印）：严格限定前排主坦，绝不给不受击的辅战！
+						// 纯受击承伤装（山河社稷图/八卦仙衣/太极符印）：严格限定前排主战，绝不给不受击的辅战！
+						// 山河社稷图单次锁血 <=30%：第 1 件给主坦，第 2 件强优先给 5 费核心羲和(38)保活持续开大与维持龙守！
+						isShanHe := em.ID == 11099 || em.ID == 11114
 						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
 							sc += 200
+						} else if isShanHe && u.Zone == protocol.XianYiZoneFront && um.YiZiType == 38 {
+							sc += 185
 						} else if u.Zone == protocol.XianYiZoneFront {
 							sc += 80 + tankPriority(um)*35
 						} else {

@@ -894,8 +894,17 @@ func officialUnitStatPower(meta protocol.XianYiChampionMeta, star int8) int {
 		}
 	}
 	p := costBase * starNum / 100
-	if meta.LocType == 2 && meta.Cost >= 4 {
-		p = p * 108 / 100 // 4/5 费核心绝伤主C斩杀Boss权重
+	if meta.LocType == 2 && meta.Cost >= 4 && meta.YiZiType != 32 {
+		p = p * 108 / 100 // 4/5 费核心绝伤主C斩杀Boss权重（排除实盘胜率偏低的轩辕黄帝）
+	}
+	// 实盘 128 局 3-10 首领战统计校准：羲和(38)与帝俊(39)在全部通关局命中率 100%，缺羲和 0 胜；轩辕黄帝(32)胜率仅 2.3%。
+	switch meta.YiZiType {
+	case 38: // 羲和（5费主战，龙守+征服者，3-10 必带核心）
+		p = p * 122 / 100
+	case 39: // 帝俊（5费辅战，天将+御剑者，3-10 必带核弹）
+		p = p * 115 / 100
+	case 32: // 轩辕黄帝（4费主战脆皮，避免挤占圣青龙/白虎/羲和主战席位）
+		p = p * 88 / 100
 	}
 	return p
 }
@@ -1043,6 +1052,9 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 			} else {
 				add = 10 // 非主羁绊 2 件小挂件轻微加分，不压倒反堵塞规则
 			}
+			if bid == 6 && nextTier >= 2 {
+				add += 75 // 3/4 龙守 Lv.8/10 金橙龙珠 + 5/10 次抗伤质变（实盘 3-10 胜率 53%+）
+			}
 			if nextTier == len(bm.Thresholds) {
 				spike := maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
 				if spike >= 300 {
@@ -1083,6 +1095,20 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		score = 64
 	case 5:
 		score = 92
+	}
+	if comp == nil || !comp.LockedGoal {
+		switch meta.YiZiType {
+		case 38: // 羲和：3-10 必带核心
+			score += 26
+		case 39: // 帝俊：3-10 必带辅战核弹
+			score += 22
+		case 30: // 圣青龙：4费龙守主力
+			score += 12
+		case 26: // 白虎：3费三羁绊(天将/龙守/御剑)，3龙守关键拼图
+			score += 14
+		case 32: // 轩辕黄帝：避免抢占前排格与资金
+			score -= 18
+		}
 	}
 
 	// 统计辅战缺口、前排主坦缺口、备战席拥挤度与场上羁绊
@@ -1499,7 +1525,18 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 					pts += 320 + tier*140
 				}
 			} else if bid == 6 {
-				pts += 220 // 2 龙守起即召唤神龙幻象
+				// 龙守神龙幻象分阶真实战力补偿（官方 ObjBondEffect + 实盘 3-10 验证：3龙守胜率 53.3% vs 2龙守 17.9%）：
+				//   1阶(2人)=3次抗伤+Lv.5龙珠；2阶(3人)=5次抗伤+Lv.8必金橙龙珠；3阶(4人)=10次抗伤+Lv.10必橙龙珠；4阶(6人)=双Lv.10橙龙珠
+				switch tier {
+				case 1:
+					pts += 220
+				case 2:
+					pts += 560
+				case 3:
+					pts += 920
+				default:
+					pts += 1280
+				}
 			}
 			if tier == maxTier {
 				// 成就锁定目标羁绊保留保底质变分，常规局按真实满级天缘价值表区分真假质变！

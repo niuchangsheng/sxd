@@ -913,3 +913,38 @@ func TestComputeYieldWakeAt(t *testing.T) {
 		t.Fatalf("midnight blackout clamping mismatch: got=%s want=%s", w3, wantMidnight)
 	}
 }
+
+func TestEvaluateBoardAt_DragonGuard3BeatsXuanyuanGlassCannon(t *testing.T) {
+	comp := buildCoreComps()[0] // 龙守御剑
+	base := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★羲和 (龙守)
+		{PlayerYiZiID: 2, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★圣青龙 (龙守)
+		{PlayerYiZiID: 3, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★黑无常 (护卫主坦)
+		{PlayerYiZiID: 4, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊 (天将+御剑)
+		{PlayerYiZiID: 5, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★干将 (御剑)
+	}
+	withBaihuDragon3 := append(append([]protocol.XianYiUnit(nil), base...),
+		protocol.XianYiUnit{PlayerYiZiID: 6, YiZiID: 11242, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★白虎 -> 激活3龙守+2天将+3御剑
+	)
+	withXuanyuanDragon2 := append(append([]protocol.XianYiUnit(nil), base...),
+		protocol.XianYiUnit{PlayerYiZiID: 7, YiZiID: 11261, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★轩辕黄帝 -> 仅2龙守
+	)
+	scDragon3 := EvaluateBoardAt(withBaihuDragon3, comp, 3, 10)
+	scXuanyuan := EvaluateBoardAt(withXuanyuanDragon2, comp, 3, 10)
+	if scDragon3 <= scXuanyuan {
+		t.Fatalf("expected 3-DragonGuard with 2★白虎 (%d) > 2-DragonGuard with 2★轩辕黄帝 (%d)", scDragon3, scXuanyuan)
+	}
+}
+
+func TestOfficialUnitStatPower_XiheAndDijunOutrankXuanyuan(t *testing.T) {
+	pXihe := officialUnitStatPower(protocol.XianYiChampions[11279], 2)     // 2★羲和
+	pDijun := officialUnitStatPower(protocol.XianYiChampions[11282], 2)    // 2★帝俊
+	pXuanyuan := officialUnitStatPower(protocol.XianYiChampions[11261], 2) // 2★轩辕黄帝
+	pJingke := officialUnitStatPower(protocol.XianYiChampions[11249], 2)   // 2★荆轲
+	if pXihe <= pXuanyuan+400 || pDijun <= pXuanyuan+300 {
+		t.Fatalf("expected Xihe (%d) and Dijun (%d) to strongly outrank Xuanyuan (%d)", pXihe, pDijun, pXuanyuan)
+	}
+	if pXuanyuan >= pJingke {
+		t.Fatalf("expected Xuanyuan (%d) < Jingke (%d) after empirical 3-10 calibration", pXuanyuan, pJingke)
+	}
+}
