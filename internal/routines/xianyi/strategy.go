@@ -736,51 +736,51 @@ func countPanelEmblems(panel *protocol.XianYiMainPanel) map[int32]int {
 //   - T2 避免硬追满级：6护卫(3-10缺输出超时 -> 负分惩罚)、7天将(仅+5%减伤 -> 0分)、无徽8召唤/8御兽
 func maxBondSpikeBonus(bid int32, emblemCount int, stage, round int8) int {
 	switch bid {
-	case 9: // 6御剑者：5张4/5费 + 1张3费，0张1/2费，绝技+50%且暴击无视20%三防
-		return 520
+	case 9: // 6御剑者：5张4/5费 + 1张3费，0张1/2费，绝技+50%且暴击无视20%三防（上限<=360，绝不压倒5费/2★4费）
+		return 320
 	case 3, 4: // 4修者 / 4神通者：仅占4人口，高性价比副天缘
-		return 340
-	case 6: // 6龙守：有>=1弈徽避开主战5人卡位与1费金明成 -> 毁天灭地；无徽仅温和加分
+		return 220
+	case 6: // 6龙守：有>=1弈徽避开主战5人卡位与1费金明成
 		if emblemCount >= 1 {
-			return 580
+			return 360
 		}
-		return 160
-	case 7: // 6禁地守卫：早期/3-5前每胜+120充能滚金炼神装；3-6之后已来不及滚雪球
-		if stage <= 2 || (stage == 3 && round <= 5) {
-			return 520
+		return 100
+	case 7: // 6禁地守卫：纯经济宝箱羁绊（局内0战斗属性！），无弈徽坚决给0分防踢掉4/5费主力；仅早有弈徽给温和加分
+		if emblemCount >= 1 && (stage <= 2 || (stage == 3 && round <= 3)) {
+			return 180
 		}
-		return 60
+		return 0
 	case 10: // 6强身者：商店8张全主战，必须有>=1强身弈徽给辅战才能凑出
 		if emblemCount >= 1 {
-			return 500
+			return 320
 		}
 		return 0
 	case 2: // 8召唤师：双弈徽让玲珑白嫖3金炼且不带1费垃圾；无徽硬占8格必暴毙
 		if emblemCount >= 2 {
-			return 620
+			return 380
 		}
-		return 40
-	case 12: // 6气修：有弈徽开局+50气势全员首回合放大
+		return 20
+	case 12: // 6气修
 		if emblemCount >= 1 {
-			return 360
+			return 240
 		}
-		return 120
-	case 1: // 8御兽者：双弈徽才值得8人口，否则停4~6档
+		return 80
+	case 1: // 8御兽者
 		if emblemCount >= 2 {
-			return 360
+			return 240
 		}
 		return 0
 	case 8: // 6征服者
 		if emblemCount >= 1 {
-			return 240
+			return 160
 		}
-		return 40
+		return 20
 	case 5: // 7天将：第7档仅+5%减伤，不要硬塞低费拖后腿
 		return 0
 	case 11: // 6护卫：5护卫主战严重缺输出导致3-10超时，明确惩罚，停2/4护卫即可！
 		return -120
 	default:
-		return 100
+		return 60
 	}
 }
 
@@ -820,10 +820,10 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 			}
 			if nextTier == len(bm.Thresholds) {
 				spike := maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
-				if spike >= 480 {
-					add += 90 // 真质变满级天缘（如6御剑/有徽6龙守/早6禁地/双徽8召唤）高优先拿下！
-				} else if spike >= 300 {
-					add += 45
+				if spike >= 300 {
+					add += 65 // 真质变满级天缘（如6御剑/有徽6龙守/早6禁地/双徽8召唤）高优先拿下！
+				} else if spike >= 180 {
+					add += 35
 				} else if spike <= 0 {
 					add = 0 // 6护卫/7天将/无徽8御兽等伪满级不给买牌溢价
 				}
@@ -1323,7 +1323,7 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 				if eq.BondID > 0 {
 					bc, _ := boardBondCounts(panel.Units)
 					emCnt := countPanelEmblems(panel)[eq.BondID] + 1
-					if spike := maxBondSpikeBonus(eq.BondID, emCnt, panel.NowStage, panel.NowRound); spike >= 480 && bc[eq.BondID] >= 2 {
+					if spike := maxBondSpikeBonus(eq.BondID, emCnt, panel.NowStage, panel.NowRound); spike >= 300 && bc[eq.BondID] >= 2 {
 						sc += 55 // 拿这枚弈徽即可直通 S 级真质变满级天缘！
 					}
 				}

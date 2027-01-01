@@ -124,20 +124,20 @@ func TestMarginalEV_ShopMergeAndRollOuts(t *testing.T) {
 }
 
 func TestSelectiveMaxBondSpikeWeighting(t *testing.T) {
-	// T0: 6御剑无条件高质变
-	if got := maxBondSpikeBonus(9, 0, 3, 5); got < 500 {
-		t.Fatalf("6御剑应为 T0 满级质变 (>=500), got %d", got)
+	// T0: 6御剑稳定正收益，且封顶在安全区间（绝不压倒 1★5费=600）
+	if got := maxBondSpikeBonus(9, 0, 3, 5); got < 300 || got > 400 {
+		t.Fatalf("6御剑应在 [300,400] 安全区间, got %d", got)
 	}
 	// T1: 6龙守有弈徽远高于无弈徽
-	if withEm, noEm := maxBondSpikeBonus(6, 1, 3, 5), maxBondSpikeBonus(6, 0, 3, 5); withEm < 500 || withEm <= noEm*2 {
+	if withEm, noEm := maxBondSpikeBonus(6, 1, 3, 5), maxBondSpikeBonus(6, 0, 3, 5); withEm < 320 || withEm <= noEm*2 {
 		t.Fatalf("6龙守有徽(%d)应大幅高于无徽(%d)", withEm, noEm)
 	}
-	// T1: 6禁地守卫早期(2-8/3-2)滚金炼极高，后期(3-8)大幅衰减
-	if early, late := maxBondSpikeBonus(7, 0, 2, 8), maxBondSpikeBonus(7, 0, 3, 8); early < 480 || late > 100 {
-		t.Fatalf("6禁地早期(%d)应远高于3-8后期(%d)", early, late)
+	// 6禁地守卫为纯经济羁绊：无徽给0防踢主力，仅早有徽给温和加分
+	if noEm, withEmEarly, withEmLate := maxBondSpikeBonus(7, 0, 2, 8), maxBondSpikeBonus(7, 1, 2, 8), maxBondSpikeBonus(7, 1, 3, 6); noEm != 0 || withEmEarly < 150 || withEmLate != 0 {
+		t.Fatalf("6禁地守卫应为 无徽=0(%d) / 早有徽>=150(%d) / 晚有徽=0(%d)", noEm, withEmEarly, withEmLate)
 	}
-	// T1: 8召唤双徽无敌 vs 无徽防暴毙
-	if twoEm, noEm := maxBondSpikeBonus(2, 2, 3, 4), maxBondSpikeBonus(2, 0, 3, 4); twoEm < 550 || noEm > 80 {
+	// T1: 8召唤双徽高优 vs 无徽防暴毙
+	if twoEm, noEm := maxBondSpikeBonus(2, 2, 3, 4), maxBondSpikeBonus(2, 0, 3, 4); twoEm < 350 || noEm > 50 {
 		t.Fatalf("8召唤双徽(%d)应远高于无徽(%d)", twoEm, noEm)
 	}
 	// T2: 6护卫明确负分防3-10超时；7天将0额外溢价

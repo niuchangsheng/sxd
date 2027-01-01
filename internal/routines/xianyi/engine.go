@@ -799,9 +799,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				}
 				return e, bq, cr, hp, 0, 0, true
 			}
-			// 阶段 2 打不过且必须保连胜/保血
+			// 阶段 2 打不过且必须保连胜/保血（HP<=45 进入生死线，底线直接归 0 救命，绝不捏着40金死在3-1！）
 			emergFloor := minInt32(20, capGold)
-			if panel.HP <= 55 || cr.RoundType == RoundTypeBoss {
+			if panel.HP <= 45 {
+				emergFloor = 0
+			} else if panel.HP <= 58 || cr.RoundType == RoundTypeBoss {
 				emergFloor = minInt32(10, capGold)
 			}
 			allowRoll := panel.NowStage >= 2 && (gameLevel >= 7 || panel.HP <= 60)
