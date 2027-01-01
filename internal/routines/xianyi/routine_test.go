@@ -495,3 +495,34 @@ func TestExpToNextLevelAndAntiClutter(t *testing.T) {
 		t.Fatalf("阶段3差一张合2★的核心4费分数应>=200, got %d", sc)
 	}
 }
+
+func TestEnvAndStrategyOfficialEnemyStrengthScoring(t *testing.T) {
+	// Env 7 (定品全彩: 3×+12=+36敌强) 必须远低于 定品金章(19)/定品银章(20)/三境赐金(3)，即便开启图鉴加权也不可翻身
+	if s7, s19, s20 := ScoreEnv(7, true, nil), ScoreEnv(19, false, nil), ScoreEnv(20, false, nil); !(s7 < 50 && s19 > 95 && s20 > 95) {
+		t.Fatalf("unexpected env scores: env7=%d env19=%d env20=%d", s7, s19, s20)
+	}
+	// 削劫九重(21)/削劫六重(47)/削劫三重(95) 在阶段3必须高于普通经济与1费废卡
+	if s21, s17, s20 := ScoreStrategy(21, 3, false, nil), ScoreStrategy(17, 3, false, nil), ScoreStrategy(20, 3, false, nil); !(s21 > 130 && s17 < 60 && s20 < 40) {
+		t.Fatalf("unexpected stage3 prismatic scores: xuejie21=%d miaoshu17=%d jiexing20=%d", s21, s17, s20)
+	}
+	// 借星入阵(30, 仅1费生效) 与 阶段3九转加冠(89)/九转赐金(64) 必须低于刷新线
+	if s30, s89s3, s64s3 := ScoreStrategy(30, 3, false, nil), ScoreStrategy(89, 3, false, nil), ScoreStrategy(64, 3, false, nil); !(s30 < 50 && s89s3 < 70 && s64s3 < 70) {
+		t.Fatalf("expected late-game duds below refresh threshold: s30=%d s89s3=%d s64s3=%d", s30, s89s3, s64s3)
+	}
+	// 阶段1九转加冠(89) 仍为顶级策略
+	if s89s1 := ScoreStrategy(89, 1, false, nil); s89s1 < 115 {
+		t.Fatalf("expected stage1 jiu_zhuan_jia_guan >= 115, got %d", s89s1)
+	}
+	// 阶段3全队战斗策略(五转蓄势26/阵缘共鸣77/四御护主78/天诛斩魁94) 必须高于1费废卡与妙树赐灵
+	for _, id := range []int32{26, 77, 78, 94} {
+		if sc := ScoreStrategy(id, 3, false, nil); sc < 120 {
+			t.Fatalf("expected stage3 combat strategy #%d >= 120, got %d", id, sc)
+		}
+	}
+	// 新增陷阱过滤: 闭关三席(66), 戒市三转(67), 清枰换机(81), 舍身待宝(92)
+	for _, id := range []int32{66, 67, 81, 92} {
+		if sc := ScoreStrategy(id, 1, true, nil); sc >= 0 {
+			t.Fatalf("expected trap strategy #%d < 0, got %d", id, sc)
+		}
+	}
+}

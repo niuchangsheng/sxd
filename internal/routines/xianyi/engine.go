@@ -370,8 +370,8 @@ func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, goa
 				bestID = opt.EnvID
 			}
 		}
-		// 若最优环境偏弱且还有免费刷新次数，先刷新一次
-		if bestScore < 85 && envPanel.RefreshLeft > 0 && try == 0 {
+		// 若最优环境偏弱(含定品全彩/首彩/三彩等敌强增幅陷阱)且还有免费刷新次数，先刷新一次
+		if bestScore < 88 && envPanel.RefreshLeft > 0 && try == 0 {
 			rResp, _ := caller.Call(protocol.BuildXianYiRefreshEnvPacket(), protocol.ActionIDXianYiRefreshEnv)
 			if rResp != nil && len(rResp.Payload) > 0 && rResp.Payload[0] == protocol.XianYiSuccess {
 				continue
@@ -410,7 +410,11 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 			continue
 		}
 		sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
-		if sc < 72 {
+		refreshThreshold := 80
+		if panel.NowStage >= 3 {
+			refreshThreshold = 92
+		}
+		if sc < refreshThreshold {
 			rResp, rErr := caller.Call(protocol.BuildXianYiRefreshStrategyPacket(c.Index), protocol.ActionIDXianYiRefreshStrategy)
 			if rErr == nil && rResp != nil {
 				if code, updated, pErr := protocol.ParseXianYiRefreshStrategy(rResp.Payload); pErr == nil && code == protocol.XianYiSuccess && len(updated) > 0 {

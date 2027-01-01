@@ -448,61 +448,72 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 }
 
 // ScoreEnv 为 22 个开局环境评分（高分优先，图鉴模式下对未收录环境加权）。
+// 官方 ObjStrategyQuality 机制：每选一个 彩/金/银 策略分别叠加 +12/+8/+4 敌人强度。
+// 因此「定品全彩」(3×12=+36) 属于高危敌强陷阱，而「定品金章/定品银章」(敌强减半，仅 +12/+6) 属于一线冲分环境。
 func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int {
 	base := 65
 	switch envID {
-	case 3: // 三境赐金 (+6/8/12金)
+	case 19: // 定品金章 (3金策略 + 敌人策略增幅减半，总敌强仅 +12)
+		base = 102
+	case 3: // 三境赐金 (+6/8/12金 = +26金，无额外敌强)
 		base = 100
-	case 7: // 定品全彩
+	case 17: // 七转问道 (7级后每回合+8经验×4 = +32经验，直通Lv.9/10)
+		base = 99
+	case 20: // 定品银章 (3银策略 + 敌人策略增幅减半，总敌强仅 +6，高难最稳)
 		base = 98
-	case 17: // 七转问道 (7级后每回合+8经验，直通Lv.9/10!)
-		base = 97
-	case 21: // 六胜加冠 (6连胜送神仙冠冕)
-		base = 95
-	case 18: // 积势叠阵 (每回合叠三攻+增伤)
+	case 21: // 六胜加冠 (6连胜送神仙冠冕 +1人口)
+		base = 96
+	case 18: // 积势叠阵 (每回合叠+2%三攻/+1%增伤，后期战力滚雪球)
 		base = 94
 	case 1: // 开局双箓 (2灵材自选箱)
 		base = 92
-	case 14, 15: // 仙棋/神棋启箓
+	case 2: // 二阶金箓 (阶段2送金炼法宝自选箱)
 		base = 91
-	case 9: // 三徽启局
+	case 15: // 神棋启箓 (神棋+灵材自选箱)
+		base = 91
+	case 14: // 仙棋启箓 (仙棋+灵材自选箱)
 		base = 90
-	case 2: // 二阶金箓 (金炼法宝自选箱)
+	case 9: // 三徽启局 (开局3随机弈徽，极大加速满级天缘与高羁绊)
+		base = 90
+	case 11: // 积机易价 (刷30次后+10金且1金刷新)
 		base = 89
-	case 11: // 积机易价 (刷30次后1金刷新)
-		base = 88
 	case 4: // 积机得金 (刷20次得30金)
-		base = 87
-	case 5: // 天元赐子 (开局4费)
+		base = 88
+	case 5: // 天元赐子 (开局随机4费1星)
 		base = 86
-	case 22: // 弈徽随缘
+	case 22: // 弈徽随缘 (1弈徽 + 每回合白送同羁绊1星)
 		base = 85
-	case 12, 13, 16: // 彩色策略系
+	case 8: // 幻枰得金 (随机环境+6金)
 		base = 82
-	case 8: // 幻枰得金
+	case 10: // 徽器双赐 (1弈徽+1重铸器)
 		base = 80
-	case 10: // 徽器双赐
+	case 6: // 地元赐子 (开局随机3费1星)
 		base = 79
-	case 6: // 地元赐子
-		base = 78
-	case 19: // 定品金章 (敌人策略增幅减半)
+	case 16: // 定品三才 (左银中金右彩+1刷新，可主动避彩选银/金或削劫九重)
 		base = 76
-	case 20: // 定品银章
-		base = 72
+	case 12: // 定品首彩 (首策略强制彩 +12敌强)
+		base = 64
+	case 13: // 定品三彩 (三策略强制彩 +12敌强)
+		base = 62
+	case 7: // 定品全彩 (3彩策略 +36敌强，实盘 0/4 致命陷阱，必须避开并刷新)
+		base = 25
 	}
 	if preferCollection && (collected == nil || !collected[envID]) {
-		base += 14
+		// 对定品全彩等低分陷阱不给图鉴加权，防止为了开图鉴白送败局
+		if base >= 75 {
+			base += 14
+		}
 	}
 	return base
 }
 
-// isTrapStrategy 过滤对 AI 风险极高的自残/清场类策略。
+// isTrapStrategy 过滤对 AI 风险极高的自残/清场/锁店类策略。
 func isTrapStrategy(meta protocol.XianYiStrategyMeta) bool {
 	switch meta.ID {
-	case 34, 37: // 清枰换金、舍金待时
+	case 34, 37, 66, 67, 81, 92: // 清枰换金、舍金待时、闭关三席、戒市三转、清枰换机、舍身待宝
 		return true
 	}
-	for _, bad := range []string{"出售全部弈子", "出售场上和备战席上所有弈子", "立即失去全部金币", "立即扣除", "备战席上仅"} {
+	for _, bad := range []string{"出售全部弈子", "出售场上和备战席上所有弈子", "立即失去全部金币", "立即扣除", "备战席上仅", "不能打开商店"} {
 		if strings.Contains(meta.Desc, bad) {
 			return true
 		}
@@ -510,7 +521,80 @@ func isTrapStrategy(meta protocol.XianYiStrategyMeta) bool {
 	return false
 }
 
-// ScoreStrategy 按阶段 (1/2/3)、策略品质与效果文本评分。
+// strategyStageTier 返回 [Stage1, Stage2, Stage3] 的精确原始强度分（不含品质敌强税）。
+// 基于官方 ObjStrategy 的 value1..value10 数值与实盘高难/Fast-9 收益校准。
+var strategyStageScores = map[int32][3]int{
+	// === S+ 反难度（直接扣减敌人难度，净敌强为负！）===
+	21: {138, 154, 170}, // 削劫九重 (彩, 敌难-20, 净敌强 -8)
+	47: {126, 138, 152}, // 削劫六重 (金, 敌难-12, 净敌强 -4)
+	95: {108, 118, 126}, // 削劫三重 (银, 敌难-6,  净敌强 -2)
+
+	// === S+ 人口冠冕 & 全队高倍率战斗策略 ===
+	16: {146, 152, 158}, // 对弈冠冕 (彩, +1人口且冠冕附带+20%三攻三防生命上限)
+	89: {124, 130, 56},  // 九转加冠 (银, 升到9级送冠冕；阶段3通常已9级故大幅降权)
+	26: {98, 124, 142},  // 五转蓄势 (金, 5回合后全队总伤+40%)
+	77: {88, 114, 130},  // 阵缘共鸣 (银, 每激活1羁绊全队+3%三攻三防，后期5~7羁绊=+15~21%)
+	78: {82, 110, 128},  // 四御护主 (银, 辅战>=4主战+12%三攻三防，8/9人口稳触发)
+	94: {92, 114, 128},  // 天诛斩魁 (银, 每波开局对最高血敌人造成1000%最高三攻伤害，Boss杀手)
+	79: {86, 102, 114},  // 开局起势 (银, +20气势/+10辅战能量)
+	58: {84, 98, 108},   // 天元镇位 (银, 主战1号位+12%伤+12%血)
+	88: {102, 106, 104}, // 利势大振 (银, +15金 & 全队三攻+1%)
+	87: {92, 96, 94},    // 利势初振 (银, +9金 & 全队三攻+1%)
+
+	// === S/A 优质彩色策略（需高过 -24 敌强税才值得拿）===
+	6:  {136, 136, 128}, // 天赐三才 (3个2星4费 + 6刷新 + 1灵材，即时战力拉满)
+	2:  {140, 116, 62},  // 探囊摄子 (买经验-1金 + 升级偷最贵弈子，前期Fast-9神技)
+	11: {136, 112, 58},  // 破境赐子 (每次升级送2星弈子+2金)
+	10: {134, 124, 96},  // 金衍大成 (+45金 + 超50金每回合白嫖刷新)
+	1:  {132, 102, 52},  // 聚金守一 (+10金 利息上限9 零花费满息)
+	7:  {130, 104, 66},  // 聚金盈满 (+25金 利息上限10)
+	15: {116, 116, 110}, // 炼器双灵 (2灵材 + 1金炼装备)
+	9:  {118, 104, 78},  // 金衍小成 (+26金 + 超50金白嫖刷新)
+	8:  {98, 86, 56},    // 斩息问道 (无利息换+16金+8经验+每回合4经验，会毁滚雪球利息)
+	18: {102, 92, 66},   // 灵泉五转 (1灵材+后续5回合各1灵材，阶段3太慢)
+	17: {96, 88, 72},    // 妙树赐灵 (七宝妙树必出推荐+3暴击灵材，修复此前160分关键词误触)
+	3:  {94, 88, 72},    // 天机再引 (45%概率返1次刷新，无即时战力)
+	4:  {96, 74, 52},    // 点化授宝 (1个3星1费+1推荐法宝，后期乏力)
+	5:  {96, 80, 48},    // 首子问道 (备战最左费用经验)
+	13: {92, 82, 46},    // 化形换子 (买经验变高费)
+	14: {90, 82, 48},    // 散财问道 (花钱刷新+2经验)
+	19: {88, 84, 72},    // 易器金箓 (1金炼+装备席随机变)
+
+	// === 优质金/银经济与成长策略 ===
+	43: {104, 120, 120}, // 天元择仙 (金, 2个5费1星随机箱+1灵材，中后期极强)
+	35: {108, 116, 104}, // 渡星成双 (金, +12金+下个4费升2星)
+	41: {96, 108, 114},  // 固本回春 (金, +8金+10血/上限+战后回血)
+	64: {114, 116, 48},  // 九转赐金 (银, 升到9级得40金；阶段3通常已9级)
+	29: {116, 108, 80},  // 三花满聚 (金, 连给36金)
+	28: {110, 102, 74},  // 三花初聚 (金, 连给28金)
+	39: {114, 106, 62},  // 密席问道 (金, 备战>=8每回合+3经验，契合我方满备战习惯)
+	36: {112, 102, 60},  // 虚室生白 (金, 无闲置装备每回合+3经验+1灵材)
+	23: {112, 106, 86},  // 天机长明 (金, +8金+4刷新+每回合1免费刷新)
+	33: {108, 96, 66},   // 渡劫重赐 (金, 每阶段+6经验+3刷新)
+	32: {102, 90, 62},   // 渡劫初赐 (金, 每阶段+4经验+2刷新)
+	57: {104, 92, 62},   // 连势四起 (银, +4金+设4连胜)
+	86: {76, 94, 104},   // 培元添寿 (银, +20血/上限)
+	54: {88, 100, 100},  // 四象上阵 (银, 4个随机4费1星)
+	73: {92, 98, 94},    // 灵赐天元 (银, 1灵材+1个4费+6金)
+	85: {92, 98, 94},    // 金丹四转 (银, 2个4费+5金)
+	61: {94, 96, 90},    // 灵金盈赐 (银, 1灵材+8金)
+	60: {88, 88, 82},    // 灵金初赐 (银, 1灵材+4金)
+	51: {84, 92, 94},    // 天机十一 (银, 11次免费刷新)
+
+	// === 明确降权：仅1费生效/后期废卡/破坏阵型类 ===
+	20: {82, 64, 46}, // 借星耀阵 (彩, value1=1 仅随机1费临时4星！Fast-9后期几乎无1费)
+	30: {72, 56, 40}, // 借星入阵 (金, value1=1 仅随机1费临时4星！后期废卡)
+	93: {68, 50, 34}, // 凡尘结阵 (银, 仅按场上1费数量加成)
+	24: {76, 60, 42}, // 衍子化形 (金, 仅1费卡持续复制)
+	31: {58, 46, 34}, // 血契连势 (金, 战败多掉5血，高难极易暴毙)
+	38: {68, 54, 40}, // 疏席问道 (金, 备战<=4才给经验，与我方抓对子冲突)
+	42: {56, 72, 74}, // 散金易子 (金, 扣最多40金换随机4费1星)
+	68: {52, 46, 38}, // 移形换席 (银, 备战最右3弈子随机变，破坏听牌对子)
+	70: {44, 44, 44}, // 终劫回春 (银, 仅最终首领战胜利后才回血，对通关零帮助)
+	80: {66, 38, 18}, // 超凡跃阶 (银, 阵上全变随机高1费，中后期直接拆散2★核心与羁绊)
+}
+
+// ScoreStrategy 按阶段 (1/2/3)、官方策略数值与品质敌强税 (彩-24/金-12/银0) 综合评分。
 func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collected map[int32]bool) int {
 	meta, ok := protocol.XianYiStrategies[strategyID]
 	if !ok {
@@ -519,45 +603,70 @@ func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collecte
 	if isTrapStrategy(meta) {
 		return -100
 	}
-	score := 40
-	// 官方 quality_id: 1=彩, 2=金, 3=银
+
+	// 官方 ObjStrategyQuality: 彩=+12 敌强, 金=+8 敌强, 银=+4 敌强。
+	// 以银色为 0 基准，对金/彩计入敌强税，确保在混合品质(如定品三才)或触发免费刷新时，
+	// 只有真正高含金量的彩/金策略(如削劫九重、对弈冠冕、天赐三才)才能胜出。
+	enemyTax := 0
 	switch meta.Quality {
 	case 1:
-		score += 42
+		enemyTax = 24
 	case 2:
-		score += 26
+		enemyTax = 12
 	case 3:
-		score += 12
+		enemyTax = 0
 	}
-	d := meta.Desc
-	if strings.Contains(d, "冠冕") || strings.Contains(d, "人口") {
-		score += 52
+
+	stageIdx := 0
+	if stage == 2 {
+		stageIdx = 1
+	} else if stage >= 3 {
+		stageIdx = 2
 	}
-	if strings.Contains(d, "金炼") || strings.Contains(d, "法宝") || strings.Contains(d, "灵材") || strings.Contains(d, "弈徽") {
-		score += 26
-	}
-	if strings.Contains(d, "利息") || strings.Contains(d, "金币") || strings.Contains(d, "经验") || strings.Contains(d, "免费刷新") || strings.Contains(d, "升级") {
-		switch {
-		case stage <= 1:
-			score += 36
-		case stage == 2:
+
+	var score int
+	if tiers, found := strategyStageScores[strategyID]; found {
+		score = tiers[stageIdx] - enemyTax
+	} else {
+		// 其余常规策略的兜底关键词评分（先剥离「暴击灵材」等易误触词，不再叠加品质溢价）
+		score = 72 - enemyTax
+		d := strings.ReplaceAll(meta.Desc, "暴击灵材", "灵材")
+		if strings.Contains(d, "敌人难度-") {
+			score += 55
+		}
+		if strings.Contains(d, "冠冕") || strings.Contains(d, "人口") {
+			score += 48
+		}
+		if strings.Contains(d, "金炼") || strings.Contains(d, "法宝") || strings.Contains(d, "灵材") || strings.Contains(d, "弈徽") {
 			score += 18
-		default:
-			score += 2
+		}
+		if strings.Contains(d, "利息") || strings.Contains(d, "金币") || strings.Contains(d, "经验") || strings.Contains(d, "免费刷新") || strings.Contains(d, "升级") {
+			switch stageIdx {
+			case 0:
+				score += 24
+			case 1:
+				score += 14
+			default:
+				score += 4
+			}
+		}
+		if strings.Contains(d, "伤害加成") || strings.Contains(d, "伤害减免") || strings.Contains(d, "三攻") || strings.Contains(d, "三防") || strings.Contains(d, "护盾") || strings.Contains(d, "气势") {
+			switch stageIdx {
+			case 0:
+				score += 14
+			case 1:
+				score += 26
+			default:
+				score += 38
+			}
 		}
 	}
-	if strings.Contains(d, "伤害加成") || strings.Contains(d, "伤害减免") || strings.Contains(d, "三攻") || strings.Contains(d, "三防") || strings.Contains(d, "生命") || strings.Contains(d, "升星") || strings.Contains(d, "气势") || strings.Contains(d, "暴击") || strings.Contains(d, "护盾") {
-		switch {
-		case stage <= 1:
-			score += 18
-		case stage == 2:
-			score += 34
-		default:
-			score += 52
-		}
-	}
+
 	if preferCollection && (collected == nil || !collected[strategyID]) {
-		score += 12
+		// 仅对及格线以上的策略加图鉴分，避免图鉴模式强选低分废卡
+		if score >= 75 {
+			score += 10
+		}
 	}
 	return score
 }
