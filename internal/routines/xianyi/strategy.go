@@ -415,12 +415,13 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 		if recentLosses == 0 {
 			return RunGoal{
 				DifficultyID:     maxDiff,
-				Reason:           "周分已满，冲击更高境界与外围等级",
+				Reason:           "周分已满，全力冲击更高境界与外围等级",
 				Comp:             defaultComp,
-				PreferCollection: true,
+				PreferCollection: false, // 冲最高难度时禁用图鉴偏置，纯战力最优
 			}
 		}
-		if recentLosses == 1 {
+		if recentLosses == 1 && maxDiff <= 5 {
+			// 仅在中低难度 (maxDiff<=5) 顺带锁定冲满级天缘成就；高难 (D6+) 严禁锁死阵容导致翻车掉境！
 			if achComp, reason := pickAchievementComp(); achComp != nil {
 				return RunGoal{
 					DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),

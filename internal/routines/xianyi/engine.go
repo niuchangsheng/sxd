@@ -821,9 +821,14 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			return e, bq, cr, hp, capGold, capGold, false
 		case PlanFast9:
 			// Fast-9：不浪费金币在 7/8 级 D 牌，留钱冲 9 级；到 9 级后立刻开搜！
+			// 若已在 2-10 首领前升到 9 级且高费未成型，底线放宽至 10 金，提前稳血保连胜迎战 2-10 与 3-1！
 			if gameLevel >= 9 {
 				if !stabS3 {
-					return e, bq, cr, hp, minInt32(20, capGold), minInt32(20, capGold), true
+					f9Floor := minInt32(20, capGold)
+					if panel.NowStage == 2 && panel.NowRound >= 10 {
+						f9Floor = minInt32(10, capGold)
+					}
+					return e, bq, cr, hp, f9Floor, f9Floor, true
 				}
 				if coin >= capGold+4 {
 					return e, bq, cr, hp, capGold, capGold, true
@@ -1161,42 +1166,7 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 
 	changed := false
 
-	// 1. 先把不在目标阵容里的已上阵弈子（跳过玲珑）撤回备战席
-	for _, u := range panel.Units {
-		if ctx.Err() != nil {
-			break
-		}
-		meta := protocol.XianYiChampions[u.YiZiID]
-		if meta.YiZiType == protocol.XianYiTypeLingLong {
-			continue
-		}
-		if (u.Zone == protocol.XianYiZoneFront && !wantFront[u.PlayerYiZiID]) ||
-			(u.Zone == protocol.XianYiZoneAssist && !wantAssist[u.PlayerYiZiID]) {
-			pos, ok := findFreeSlot(usedBench, benchOrder)
-			if !ok {
-				continue
-			}
-			resp, err := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneBench, pos), protocol.ActionIDXianYiMoveYiZi)
-			if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
-				if u.Zone == protocol.XianYiZoneFront {
-					delete(usedFront, u.Pos)
-				} else {
-					delete(usedAssist, u.Pos)
-				}
-				usedBench[pos] = true
-				changed = true
-			}
-		}
-	}
-
-	// 2. 把目标主战弈子移上 ZONE_FRONT
-	for _, u := range front {
-		if ctx.Err() != nil {
-			break
-		}
-		if u.Zone == protocol.XianYiZoneFront {
-			continue
-		}
+	deployFront := func(u protocol.XianYiUnit) bool {
 		meta := protocol.XianYiChampions[u.YiZiID]
 		order := frontBackOrder
 		if tp := tankPriority(meta); tp >= 2 {
@@ -1204,7 +1174,6 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 		} else if tp == 1 {
 			order = frontMidOrder
 		}
-		placed := false
 		for _, tryOrder := range [][]int8{order, frontSimpleOrder} {
 			pos, ok := findFreeSlot(usedFront, tryOrder)
 			if !ok {
@@ -1212,34 +1181,169 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 			}
 			resp, err := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
 			if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
-				delete(usedBench, u.Pos)
+				if u.Zone == protocol.XianYiZoneBench {
+					delete(usedBench, u.Pos)
+				} else if u.Zone == protocol.XianYiZoneAssist {
+					delete(usedAssist, u.Pos)
+				}
 				usedFront[pos] = true
 				changed = true
-				placed = true
-				break
+				return true
 			}
 		}
-		_ = placed
+		return false
 	}
 
-	// 3. 把目标辅战弈子移上 ZONE_ASSIST
-	for _, u := range assist {
-		if ctx.Err() != nil {
-			break
-		}
-		if u.Zone == protocol.XianYiZoneAssist {
-			continue
-		}
+	deployAssist := func(u protocol.XianYiUnit) bool {
 		pos, ok := findFreeSlot(usedAssist, assistOrder)
 		if !ok {
-			continue
+			return false
 		}
 		resp, err := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneAssist, pos), protocol.ActionIDXianYiMoveYiZi)
 		if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
-			delete(usedBench, u.Pos)
+			if u.Zone == protocol.XianYiZoneBench {
+				delete(usedBench, u.Pos)
+			} else if u.Zone == protocol.XianYiZoneFront {
+				delete(usedFront, u.Pos)
+			}
 			usedAssist[pos] = true
 			changed = true
+			return true
 		}
+		return false
+	}
+
+	// 统计当前已占用人口（不含0人口玲珑）与待换上/待撤下队列
+	curPop := int8(0)
+	withdrawList := make([]protocol.XianYiUnit, 0)
+	for _, u := range panel.Units {
+		meta := protocol.XianYiChampions[u.YiZiID]
+		if meta.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+			curPop++
+			if (u.Zone == protocol.XianYiZoneFront && !wantFront[u.PlayerYiZiID]) ||
+				(u.Zone == protocol.XianYiZoneAssist && !wantAssist[u.PlayerYiZiID]) {
+				withdrawList = append(withdrawList, u)
+			}
+		}
+	}
+
+	pendingFront := make([]protocol.XianYiUnit, 0)
+	for _, u := range front {
+		if u.Zone != protocol.XianYiZoneFront {
+			pendingFront = append(pendingFront, u)
+		}
+	}
+	pendingAssist := make([]protocol.XianYiUnit, 0)
+	for _, u := range assist {
+		if u.Zone != protocol.XianYiZoneAssist {
+			pendingAssist = append(pendingAssist, u)
+		}
+	}
+
+	// 0. 若当前有空人口，先把待上阵的备战席目标弈子直接顶上去（顺带腾出备战席空位！）
+	for len(pendingFront) > 0 && curPop < panel.PopMax && ctx.Err() == nil {
+		if !deployFront(pendingFront[0]) {
+			break
+		}
+		pendingFront = pendingFront[1:]
+		curPop++
+	}
+	for len(pendingAssist) > 0 && curPop < panel.PopMax && ctx.Err() == nil {
+		if !deployAssist(pendingAssist[0]) {
+			break
+		}
+		pendingAssist = pendingAssist[1:]
+		curPop++
+	}
+
+	// 辅助函数：当备战席满 (B9) 导致无法把弱单位撤回换上强单位时，卖掉 1 张最弱非目标备战卡打破死锁！
+	soldBenchIDs := make(map[int32]bool)
+	freeOneBenchSlot := func() (int8, bool) {
+		if pos, ok := findFreeSlot(usedBench, benchOrder); ok {
+			return pos, true
+		}
+		bestIdx := -1
+		bestScore := 1 << 30
+		for i, u := range panel.Units {
+			if u.Zone != protocol.XianYiZoneBench || soldBenchIDs[u.PlayerYiZiID] {
+				continue
+			}
+			if wantFront[u.PlayerYiZiID] || wantAssist[u.PlayerYiZiID] {
+				continue
+			}
+			meta := protocol.XianYiChampions[u.YiZiID]
+			if meta.YiZiType == protocol.XianYiTypeLingLong {
+				continue
+			}
+			sc := unitIndividualPower(u) + len(u.Equips)*5000
+			if sc < bestScore {
+				bestScore = sc
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			return 0, false
+		}
+		victim := panel.Units[bestIdx]
+		sResp, sErr := caller.Call(protocol.BuildXianYiSellYiZiPacket(victim.PlayerYiZiID), protocol.ActionIDXianYiSellYiZi)
+		if sErr == nil && sResp != nil && len(sResp.Payload) > 0 && sResp.Payload[0] == protocol.XianYiSuccess {
+			soldBenchIDs[victim.PlayerYiZiID] = true
+			delete(usedBench, victim.Pos)
+			changed = true
+			return victim.Pos, true
+		}
+		return 0, false
+	}
+
+	// 1+2. 交替执行「撤下1名旧阵 -> 立刻顶上1名新阵」，全程最多只需 1 个临时备战席空位！
+	for _, u := range withdrawList {
+		if ctx.Err() != nil {
+			break
+		}
+		pos, ok := freeOneBenchSlot()
+		if !ok {
+			continue
+		}
+		resp, err := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneBench, pos), protocol.ActionIDXianYiMoveYiZi)
+		if err == nil && resp != nil && len(resp.Payload) > 0 && resp.Payload[0] == protocol.XianYiSuccess {
+			if u.Zone == protocol.XianYiZoneFront {
+				delete(usedFront, u.Pos)
+			} else {
+				delete(usedAssist, u.Pos)
+			}
+			usedBench[pos] = true
+			curPop--
+			changed = true
+			// 立刻把 1 名待上阵目标弈子顶上去，当场腾回备战席槽位
+			if len(pendingFront) > 0 && curPop < panel.PopMax {
+				if deployFront(pendingFront[0]) {
+					pendingFront = pendingFront[1:]
+					curPop++
+				}
+			} else if len(pendingAssist) > 0 && curPop < panel.PopMax {
+				if deployAssist(pendingAssist[0]) {
+					pendingAssist = pendingAssist[1:]
+					curPop++
+				}
+			}
+		}
+	}
+
+	// 3. 补完剩余待上阵主战/辅战弈子
+	for _, u := range pendingFront {
+		if ctx.Err() != nil {
+			break
+		}
+		deployFront(u)
+	}
+	for _, u := range pendingAssist {
+		if ctx.Err() != nil {
+			break
+		}
+		deployAssist(u)
 	}
 
 	return changed
@@ -1334,6 +1438,53 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			}
 		}
 		return n
+	}
+
+	// 1.5 重铸器利用（892/11 use_reforge）：
+	//   - 若拥有策略 46「淬器造宝」(对灵材使用重铸器直接变基础法宝)，优先重铸背包灵材白嫖成品装！
+	//   - 阶段2/3 若背包有非核心羁绊弈徽或多余的团队唯一光环装，重铸博取核心弈徽/输出神装！
+	hasStrat46 := false
+	for _, sid := range panel.StrategyIDs {
+		if sid == 46 {
+			hasStrat46 = true
+			break
+		}
+	}
+	for refTry := 0; refTry < 3 && panel.ReforgeNum > 0 && len(panel.Bag) > 0 && ctx.Err() == nil; refTry++ {
+		targetEquipID := int32(0)
+		if hasStrat46 {
+			for _, b := range panel.Bag {
+				if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.TypeID == 1 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		if targetEquipID == 0 && panel.NowStage >= 2 {
+			for _, b := range panel.Bag {
+				em, ok := protocol.XianYiEquips[b.ItemID]
+				if !ok {
+					continue
+				}
+				if em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] == 0 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+				if isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		if targetEquipID == 0 {
+			break
+		}
+		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetEquipID), protocol.ActionIDXianYiUseReforge)
+		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
+			break
+		}
+		changed = true
+		refreshPanel()
 	}
 
 	// 2. 合成冠冕（仙棋 11123 / 神棋 11124）与核心神装 (892/24 merge_equip)

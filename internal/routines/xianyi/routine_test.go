@@ -392,15 +392,20 @@ func TestPlanRunGoalPostWeekCapClimbAndAchievement(t *testing.T) {
 		UnfinishedChallenge: map[int32]bool{10: true},
 	}
 	cfg := config.XianYiDaoZhengConfig{Mode: "auto", ContinueAfterWeekCap: true, CooldownMinutes: 10}
-	// 无失利时直接冲最高解锁难度
+	// 无失利时直接冲最高解锁难度，禁用图鉴偏置以纯战力冲境
 	g0 := PlanRunGoal(cfg, snap, []int32{1, 2, 3, 4}, 0)
-	if g0.DifficultyID != 4 || !g0.PreferCollection {
-		t.Fatalf("expected climb maxDiff=4 with PreferCollection, got %+v", g0)
+	if g0.DifficultyID != 4 || g0.PreferCollection {
+		t.Fatalf("expected pure climb maxDiff=4 with PreferCollection=false, got %+v", g0)
 	}
-	// 遇壁垒失利 1 局后自动降档稳刷经验/秘籍并定向收割成就
+	// 中低难度 (maxDiff<=5) 失利 1 局后降档稳刷并顺带冲成就
 	g1 := PlanRunGoal(cfg, snap, []int32{1, 2, 3, 4}, 1)
-	if g1.DifficultyID != 2 {
-		t.Fatalf("expected safe drop to diff=2 after 1 loss, got %+v", g1)
+	if g1.DifficultyID != 2 || g1.Comp == nil || !g1.Comp.LockedGoal {
+		t.Fatalf("expected safe drop to diff=2 with achievement comp on low diff, got %+v", g1)
+	}
+	// 高难 (maxDiff>=6) 失利 1 局后严禁锁死成就阵容导致掉境，保持灵活拼多多保排位！
+	gHigh := PlanRunGoal(cfg, snap, []int32{1, 5, 8, 9, 10, 11}, 1)
+	if gHigh.DifficultyID != 9 || gHigh.Comp == nil || gHigh.Comp.LockedGoal {
+		t.Fatalf("expected high-diff recovery diff=9 with flexible comp (LockedGoal=false), got %+v", gHigh)
 	}
 }
 
