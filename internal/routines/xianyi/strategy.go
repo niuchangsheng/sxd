@@ -1020,11 +1020,7 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		score += 55 // 缺辅战位优先补齐，绝不空人口！
 	}
 	if !hasStrongTank && meta.PosType == 1 && tankPriority(meta) >= 2 && meta.Cost >= 3 {
-		if panel.NowStage >= 2 && meta.Cost >= 4 {
-			score += 62 // 阶段2/3 缺高费护卫主坦（黑无常/圣玄武/夸父）时必拿防首领秒杀！
-		} else {
-			score += 36
-		}
+		score += 36 // 缺前排主坦时高权补护卫
 	}
 
 	bondHits := 0
@@ -1046,18 +1042,6 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	emblemCounts := countPanelEmblems(panel)
 	threshBonus := bondThresholdDeltaBonus(meta, comp, boardCounts, onBoardTypes, emblemCounts, panel.NowStage, panel.NowRound)
 	score += threshBonus
-	// 高难破境关键 1 差补齐加分：补齐 2 召唤师(白嫖 3★玲珑)、2 龙守(白嫖抗3刀神龙) 或 6 御剑(+50%绝技无视20%三防)！
-	if panel.NowStage >= 2 && meta.Cost >= 4 && !onBoardTypes[meta.YiZiType] {
-		for _, bid := range meta.Bonds {
-			if bid == 2 && boardCounts[2] == 1 {
-				score += 48
-			} else if bid == 6 && boardCounts[6] == 1 {
-				score += 44
-			} else if bid == 9 && boardCounts[9] == 5 {
-				score += 55
-			}
-		}
-	}
 
 	// 阶段 1 前期强力打工羁绊（2龙守/2天将/2护卫/2召唤/2禁地）
 	if panel.NowStage == 1 {
@@ -1283,23 +1267,9 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 		total -= 140
 	}
 
-	// 前排最优坦度配比：阶段 3 必须保留至少 1 名高费纯坦护卫（黑无常/圣玄武/夸父）在 1/4/7 号位吸收首领核爆，
-	// 防止全输出前排在 3-10 被首领一击清场；3 名及以上纯坦仍惩罚避免 10 回合打不死。
-	hiTankCount := 0
-	for _, u := range units {
-		if m, ok := protocol.XianYiChampions[u.YiZiID]; ok && m.PosType == 1 && tankPriority(m) >= 2 && m.Cost >= 4 {
-			hiTankCount++
-		}
-	}
+	// 前排最优坦度配比：保留 1~2 名主坦吸收伤害，3 名及以上纯坦则惩罚（避免 3-10 首领 10 回合打不死！）
 	if tankCount >= 1 {
-		if stage >= 3 {
-			total += 340
-			if hiTankCount >= 1 {
-				total += 120
-			}
-		} else {
-			total += 200
-		}
+		total += 150
 	}
 	if tankCount >= 3 {
 		total -= (tankCount - 2) * 180
@@ -1342,11 +1312,7 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 					pts += 320 + tier*140
 				}
 			} else if bid == 6 {
-				if stage >= 2 {
-					pts += 360 // 阶段2/3 2 龙守白嫖神龙幻象抗 3 次首领攻击 + 龙珠增益
-				} else {
-					pts += 220
-				}
+				pts += 220 // 2 龙守起即召唤神龙幻象
 			}
 			if tier == maxTier {
 				// 成就锁定目标羁绊保留保底质变分，常规局按真实满级天缘价值表区分真假质变！
