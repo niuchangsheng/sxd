@@ -27,8 +27,14 @@ func TestDailyGiftsRoutine_ClaimsFreeGifts(t *testing.T) {
 	})
 	defer sess.Close()
 
-	if err := NewDailyGiftsRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("daily gifts: %v", err)
+	if err := NewCampSalaryRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("camp salary: %v", err)
+	}
+	if err := NewSealSoulStoneRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("seal soul stone: %v", err)
+	}
+	if err := NewPCClientGiftRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("pc client gift: %v", err)
 	}
 	if salaryCalls.Load() != 1 || stoneCalls.Load() != 1 {
 		t.Fatalf("expected salary + stone once, got %d/%d", salaryCalls.Load(), stoneCalls.Load())
@@ -43,7 +49,7 @@ func TestDailyGiftsRoutine_CampSalaryPackFull(t *testing.T) {
 	})
 	defer sess.Close()
 
-	err := NewDailyGiftsRoutine().Execute(context.Background(), sess, nil)
+	err := NewCampSalaryRoutine().Execute(context.Background(), sess, nil)
 	if !errors.Is(err, scheduler.ErrBagFull) {
 		t.Fatalf("expected ErrBagFull, got %v", err)
 	}
@@ -166,8 +172,14 @@ func TestDailyGiftsRoutine_MonthlyClientGiftNotReady(t *testing.T) {
 	})
 	defer sess.Close()
 
-	if err := NewDailyGiftsRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("daily gifts: %v", err)
+	if err := NewCampSalaryRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("camp salary: %v", err)
+	}
+	if err := NewSealSoulStoneRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("seal soul stone: %v", err)
+	}
+	if err := NewPCClientGiftRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("pc client gift: %v", err)
 	}
 	if got := receiveCalls.Load(); got != 0 {
 		t.Fatalf("月度礼包未就绪时不应领取, 实际 %d 次", got)

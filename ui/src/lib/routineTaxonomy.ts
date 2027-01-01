@@ -19,13 +19,13 @@ export interface RoutineCadenceMeta {
   dot: string
 }
 
-/** 10 个神仙道游戏入口大区 + 置底系统保活 */
+/** 11 个神仙道游戏入口大区 + 置底系统保活 */
 export const ROUTINE_CATEGORIES: RoutineCategoryMeta[] = [
   {
     id: 'welfare',
     label: '日常福利与签到',
     shortLabel: '日常福利',
-    subtitle: '签到、小助手、邮件、在线/终结礼包、VIP 俸禄、设备绑定与活跃度',
+    subtitle: '签到、小助手、邮件、在线/终结/系统奖励箱、VIP 礼包、阵营俸禄、微端礼包与活跃度',
   },
   {
     id: 'shop',
@@ -49,37 +49,43 @@ export const ROUTINE_CATEGORIES: RoutineCategoryMeta[] = [
     id: 'growth',
     label: '角色与伙伴养成',
     shortLabel: '角色养成',
-    subtitle: '打坐、灵脉、飞剑、神龙、猎命/钓鱼、灵结、飞升、悟法领域、修真境界、回忆、禁地与水灵',
+    subtitle: '打坐、灵脉、飞剑、神龙、封灵灵石、猎命/钓鱼、灵结/结缘、器冢、神兵、功法/天书、悟法与水灵',
   },
   {
     id: 'alliance',
     label: '仙盟与社交',
     shortLabel: '仙盟社交',
-    subtitle: '仙盟/圣盟/帮派活动、幻魔塔、好友来信、NPC 结交、拜关公/膜拜与聊天室',
+    subtitle: '宗门福利/灵兽/福地、仙盟上香/魔神、圣盟膜拜/幻魔塔、帮派活动、好友来信、NPC 与聊天室',
   },
   {
     id: 'shanhai',
     label: '山海界与通天',
     shortLabel: '山海通天',
-    subtitle: '通天塔、通天道场、山海幻兽经脉、多宝山挖掘/寻宝与幻兽入侵',
+    subtitle: '通天塔、通天道场、山海幻兽经脉、多宝山挖掘/寻宝、幻兽入侵与山海遗迹',
   },
   {
     id: 'era',
     label: '纪元与秘境',
     shortLabel: '纪元秘境',
-    subtitle: '山河纪元全系列、轮回净地、无量劫海、无尽洞天、灵契之地与灵域猎妖',
+    subtitle: '山河纪元、仙弈道争、轮回净地、无量劫海、无尽洞天、纪元联赛、灵契之地与跨服秘境',
   },
   {
     id: 'pvp',
     label: '竞技与跨服战',
     shortLabel: '竞技跨服',
-    subtitle: '本服/仙界/圣域竞技、跨服天梯、神魔大战、阵营劫镖、界渊之战与世界 BOSS',
+    subtitle: '本服/仙界/圣域竞技、戮仙易位台、神仙联赛、帮派/仙盟/圣盟/跨服战、天梯、神魔与世界 BOSS',
+  },
+  {
+    id: 'minigame',
+    label: '每日趣味与小游戏',
+    shortLabel: '每日趣味',
+    subtitle: '吉星高照、仙旅奇缘、刮刮卡、问灵、点金石、喜从天降、五福临门、天帝宝库、卡牌与魂灵图鉴',
   },
   {
     id: 'events',
-    label: '限时活动与趣味',
-    shortLabel: '限时趣味',
-    subtitle: '吉星高照、仙旅、金榜、卡牌、仙葫芦、天帝宝库、冰窟、节日/周末狂欢与魔界远征',
+    label: '限时与节日活动',
+    shortLabel: '限时节日',
+    subtitle: '周末狂欢礼/水果机、节日商店、新年系列、拨云见日、冰窟探宝、仙葫芦、金榜、魔界远征与仙幽猎境',
   },
   {
     id: 'system',
@@ -176,7 +182,7 @@ export function resolveRoutineCategory(r: Pick<RoutineStatus, 'category' | 'doma
     case 'pvp':
       return 'pvp'
     case 'minigame':
-      return 'events'
+      return 'minigame'
     case 'system':
       return 'system'
     default:

@@ -20,8 +20,11 @@ var crossSessionRoutines = map[string]bool{
 	"cross_server_ladder": true,
 	"abyss_clash":         true,
 	"marry_home":          true,
-	"st_union_ritual":     true,
-	"war_signup_awards":   true,
+	"st_union_incense":    true,
+	"st_union_god":        true,
+	"st_union_war":        true,
+	"cross_server_war":    true,
+	"shanhai_relic":       true,
 	"st_ruins":            true,
 	"st_pet_all_star":     true,
 }

@@ -50,7 +50,10 @@ func TestStUnionRitualRoutine_IncenseAndFights(t *testing.T) {
 	defer restoreSect()
 	defer sess.Close()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("st_union_incense failed: %v", err)
+	}
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if incenseCalls.Load() != 1 {
@@ -99,7 +102,7 @@ func TestStUnionRitualRoutine_BuysTicketThenFights(t *testing.T) {
 	defer restoreSect()
 	defer sess.Close()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if buyCalls.Load() != 1 {
@@ -151,7 +154,7 @@ func TestStUnionRitualRoutine_IncenseFallsBackToSectTownSession(t *testing.T) {
 	defer cross.Close()
 	defer town.Close()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), cross, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), cross, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if sectTree.Load() != 1 || sectGod.Load() != 1 || sectIncense.Load() != 1 {
@@ -172,7 +175,7 @@ func TestStUnionRitualRoutine_CrossSessionFailed(t *testing.T) {
 	defer restoreSect()
 	defer sess.Close()
 
-	err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil)
+	err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil)
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
 		t.Fatalf("跨服会话失败应返回 CooldownError, got %v", err)
@@ -224,7 +227,10 @@ func TestStUnionRitualRoutine_SkipsIncenseWhenOfferedToday(t *testing.T) {
 
 	// 预置一个历史丢包计数，验证「今日已上香」会将其清零。
 	scheduler.NoteSilentDrop(sess, stUnionIncenseDropKey)
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("st_union_incense failed: %v", err)
+	}
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if incenseCalls.Load() != 0 {
@@ -273,7 +279,7 @@ func TestStUnionRitualRoutine_AttemptsIncenseWhenOnlyOthersOffered(t *testing.T)
 	defer restoreSect()
 	defer sess.Close()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if incenseCalls.Load() != 1 {
@@ -323,7 +329,7 @@ func TestStUnionRitualRoutine_SectSessionSkipsIncenseWhenOfferedToday(t *testing
 	defer cross.Close()
 	defer town.Close()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), cross, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), cross, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if sectIncense.Load() != 0 {
@@ -367,7 +373,10 @@ func TestStUnionRitualRoutine_UsesGodInfoCountNotTreeLevel(t *testing.T) {
 	defer sess.Close()
 	scheduler.ResetSilentDrops(sess, stUnionIncenseDropKey)
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("st_union_incense failed: %v", err)
+	}
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("st union ritual: %v", err)
 	}
 	if treeCalls.Load() != 0 {
@@ -427,7 +436,7 @@ func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
 	cacheKey = sess.RoleID()
 
 	// 首次执行：识别到「未加入仙盟」，写入负缓存。
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 	if fightCalls.Load() != 1 {
@@ -436,7 +445,7 @@ func TestStUnionRitualRoutine_CachesNoFaction(t *testing.T) {
 	infoBefore, fightBefore := infoCalls.Load(), fightCalls.Load()
 
 	// 第二次执行：命中缓存，直接跳过且不再发任何协议。
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
 		t.Fatalf("second run err = %v, want ErrConditionNotMet", err)
 	}
 	if infoCalls.Load() != infoBefore || fightCalls.Load() != fightBefore {
@@ -460,7 +469,10 @@ func TestStUnionRitualRoutine_SkipsWhenStUnionClosed(t *testing.T) {
 	})
 	defer restore()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("st_union_incense: want ErrConditionNotMet, got %v", err)
+	}
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
 		t.Fatalf("仙盟功能未开放期望 ErrConditionNotMet, got %v", err)
 	}
 	if got := openCalls.Load(); got != 0 {
@@ -509,7 +521,10 @@ func TestStUnionRitualRoutine_SkipsGodInfoWhenPowerFameClosed(t *testing.T) {
 	})
 	defer restore()
 
-	if err := NewStUnionRitualRoutine().Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionIncenseRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrConditionNotMet) {
+		t.Fatalf("威望未开放时上香应返回 ErrConditionNotMet, got %v", err)
+	}
+	if err := NewStUnionGodRoutine().Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
 	if treeCalls.Load() != 0 || godCalls.Load() != 0 || incenseCalls.Load() != 0 {
@@ -555,7 +570,7 @@ func TestStUnionRitualRoutine_CoinOnlySkipsTicketBuy(t *testing.T) {
 	})
 	defer restore()
 
-	if err := NewStUnionRitualRoutine(StUnionRitualConfig{CoinOnly: true}).Execute(context.Background(), sess, nil); err != nil {
+	if err := NewStUnionGodRoutine(StUnionRitualConfig{CoinOnly: true}).Execute(context.Background(), sess, nil); err != nil {
 		t.Fatalf("Execute error: %v", err)
 	}
 	if got := buyCalls.Load(); got != 0 {

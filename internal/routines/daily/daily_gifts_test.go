@@ -11,17 +11,23 @@ import (
 	"sxd-pie-ng/internal/scheduler"
 )
 
-func TestDailyGiftsRoutine_AllSilentDropCooldown(t *testing.T) {
+func TestDailyGiftSplitRoutines_SilentDropCooldown(t *testing.T) {
 	sess := newDailyMockSession(t, func(net.Conn, *protocol.Packet) {
-		// 三个免费礼包请求全部模拟服务端静默丢包。
+		// 模拟服务端静默丢包。
 	})
 	defer sess.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	err := NewDailyGiftsRoutine().Execute(ctx, sess, nil)
-	var cd *scheduler.CooldownError
-	if !errors.As(err, &cd) {
-		t.Fatalf("全部无回包应返回 CooldownError, 实际: %v", err)
+	for _, r := range []scheduler.ActivityRoutine{
+		NewCampSalaryRoutine(),
+		NewSealSoulStoneRoutine(),
+		NewPCClientGiftRoutine(),
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		err := r.Execute(ctx, sess, nil)
+		cancel()
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("%s 无回包应返回 CooldownError, 实际: %v", r.Name(), err)
+		}
 	}
 }

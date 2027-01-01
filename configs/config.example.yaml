@@ -79,9 +79,13 @@ scheduler:
     anniversary_sign_in: true     # 周年签到 (Mod 603, 支持前端可视化选定 4 档奖励开启，开启后每日自动免费签到并领累签)
     daily_quest: true             # 小助手日常活跃度与常规跑环
     mail_collect: true            # 邮件/好友信件附件一键领取
-    online_gift: true             # 在线礼包 + 功能终结礼包
+    online_gift: true # 在线时长礼包
+    function_end_gift: true # 功能终结礼包 (Mod 127)
+    system_awards: true # 系统活动奖励箱 (Mod 2/6→2/29)
     vip_welfare: true             # VIP每日免费礼包与官职俸禄
-    daily_gifts: true             # 每日俸禄/灵石/PC微端礼包
+    camp_salary: true # 每日阵营俸禄 (Mod 0/20)
+    seal_soul_stone: true # 封灵每日灵石 (Mod 34/18 免费档)
+    pc_client_gift: true # PC微端礼包 (Mod 0/55-56)
     god_bless: true               # 跨服天神赐福
     device_bind_reward: true      # 手机绑定首绑/月度奖励
     activity_report: true         # 每日活跃度汇总 (只读)
@@ -166,7 +170,8 @@ scheduler:
 
     # 【6. 仙盟与社交】仙盟/圣盟/帮派活动、宗门福地、好友、NPC 结交与膜拜
     guild_activities: true        # 仙盟主页/福利/膜拜
-    st_union_ritual: true         # 仙盟上香(铜钱档)+魔神挑战(不买券)
+    st_union_incense: true # 跨服仙盟上香 (Mod 179 白檀香铜钱档)
+    st_union_god: true # 跨服仙盟魔神挑战 (Mod 337, 0 元宝)
     sa_union_worship: true        # 圣盟膜拜面板 (仅铜钱/免费档, 不使用元宝档)
     sa_union_tower: true          # 圣盟幻魔塔每周免费挑战 10 次 (0 元宝)
     sect_monster: true            # 宗门灵兽免费喂养 (仙盟城镇会话)
@@ -222,8 +227,13 @@ scheduler:
     caravan_hijack: true          # 阵营劫镖拦截
     world_boss: true              # 世界Boss准点参战
     abyss_clash: true             # 界渊之战 (免费挑战)
-    war_signup_awards: true       # 圣盟战/仙盟战/天下第一帮派战/跨服仙界战免费报名 + 山海遗迹每日领奖
-    league_daily: true            # 神仙联赛与纪元联赛每日免费领奖与报名 (0 元宝)
+    world_faction_war: true # 天下第一帮派战免费报名与保底领奖
+    st_union_war: true # 仙盟战免费报名
+    sa_union_war: true # 圣盟战自动报名
+    cross_server_war: true # 跨服仙界战免费报名
+    shanhai_relic: true # 山海遗迹每日免费领奖
+    immortal_league: true # 神仙联赛每日免费领奖与报名
+    era_league: true # 纪元联赛每日免费领奖与报名
 
     # 【10. 限时活动与趣味】吉星高照、仙旅、金榜、卡牌、天帝宝库、仙幽猎境/图鉴与节日狂欢
     lucky_star: true              # 个人吉星高照 (免费改运)
@@ -239,7 +249,8 @@ scheduler:
     cultivation_card: true        # 神仙卡牌收藏集 (仅铜钱商城, 不消耗元宝)
     ice_cave: true                # 一键冰窟探险
     gourd_realm: true             # 仙葫芦收益领取 (Mod 220 活动开放期)
-    weekend_event: true           # 周末狂欢礼 + 水果机 (仅免费次数, 不消耗元宝)
+    weekend_carnival: true # 周末狂欢礼 (Mod 637, 0 元宝)
+    weekend_fruit_machine: true # 周末水果机 (Mod 242, 0 元宝)
     festival_messenger: true      # 节日商店领礼 (Mod 266, 节日期间免费领取节日神秘大礼包与已达标惊喜礼包，不消费元宝)
     new_year_coming_cracker: true # 辞旧迎新·点燃爆竹 (Mod 726, 按活跃度领取燃红火把、自动点燃爆竹并领取积分奖励，不消耗元宝)
     year_vote: true               # 年度票选·人气伙伴 (Mod 725, 每日免费 2 票自动投给目标伙伴，默认玲珑，并领取累计投票奖励，0 元宝)

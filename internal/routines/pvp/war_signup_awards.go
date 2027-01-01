@@ -13,16 +13,10 @@ import (
 
 const warCallTimeout = 4 * time.Second
 
-// NewWarSignupAwardsRoutine 构造「跨服与仙盟战免费报名领奖」例程：
-// 覆盖 5 大零元宝保底参与/领奖入口（自动按主服/跨服仙界/圣域路由）：
-//  1. 圣盟战 (Mod 423, 圣域): 开启自动报名 (423/17) + 报名期免费报名 (423/2)
-//  2. 仙盟战 (Mod 181, 仙界跨服): 报名期免费报名 (181/2)
-//  3. 天下第一帮派战 (Mod 49, 主服): 报名期免费报名 (49/5) + 领取保底奖励 (49/13-14)
-//  4. 跨服仙界战 (Mod 507, 仙界跨服): 报名期免费报名 (507/5)
-//  5. 山海遗迹 (Mod 467, 仙界跨服): 活动开放期领取每日免费宝库奖励 (467/26)
-func NewWarSignupAwardsRoutine() scheduler.ActivityRoutine {
+// NewWorldFactionWarRoutine 构造「天下第一帮派战」免费报名与保底领奖例程 (Mod 49, 主服, 0 元宝)。
+func NewWorldFactionWarRoutine() scheduler.ActivityRoutine {
 	return scheduler.NewBaseRoutine(
-		"war_signup_awards",
+		"world_faction_war",
 		"pvp",
 		scheduler.ScheduleCron,
 		scheduler.PhasePriority(scheduler.PhaseStandard, -6),
@@ -36,40 +30,139 @@ func NewWarSignupAwardsRoutine() scheduler.ActivityRoutine {
 					return err
 				}
 			}
-			roleID := session.RoleID()
-			var notes []string
-
-			// 1. 主服：天下第一帮派战 (Mod 49) 报名 + 领奖
-			if note := runWorldFactionWarFree(ctx, session, roleID); note != "" {
-				notes = append(notes, note)
-			}
-
-			// 2. 仙界跨服：仙盟战 (181) + 跨服仙界战 (507) + 山海遗迹每日领奖 (467)
-			if cross, err := session.OpenCrossServerSession(ctx); err == nil && cross != nil {
-				defer cross.Close()
-				if note := runStUnionWarSignUp(ctx, cross, roleID); note != "" {
-					notes = append(notes, note)
-				}
-				if note := runNewServerWarApply(ctx, cross, roleID); note != "" {
-					notes = append(notes, note)
-				}
-				if note := runStShanhaiRelicDaily(ctx, cross, roleID); note != "" {
-					notes = append(notes, note)
-				}
-			}
-
-			// 3. 圣域跨服：圣盟战 (423) 自动报名 + 报名
-			if saint, err := session.OpenSaintAreaSession(ctx); err == nil && saint != nil {
-				defer saint.Close()
-				if note := runSaUnionWarSignUp(ctx, saint, roleID); note != "" {
-					notes = append(notes, note)
-				}
-			}
-
-			if len(notes) > 0 {
-				scheduler.ReportCompleted(ctx, strings.Join(notes, "；"))
+			note := runWorldFactionWarFree(ctx, session, session.RoleID())
+			if note != "" {
+				scheduler.ReportCompleted(ctx, note)
 			} else {
-				scheduler.ReportCompleted(ctx, "已巡检圣盟战/仙盟战/天下第一帮派战/跨服仙界战/山海遗迹（暂无可报名或待领奖）")
+				scheduler.ReportCompleted(ctx, "已巡检天下第一帮派战（非报名期且暂无待领奖）")
+			}
+			return nil
+		},
+	)
+}
+
+// NewStUnionWarRoutine 构造「仙盟战报名」例程 (Mod 181, 仙界跨服, 0 元宝)。
+func NewStUnionWarRoutine() scheduler.ActivityRoutine {
+	return scheduler.NewBaseRoutine(
+		"st_union_war",
+		"pvp",
+		scheduler.ScheduleCron,
+		scheduler.PhasePriority(scheduler.PhaseStandard, -6),
+		24*time.Hour,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				if err := jitter.Wait(ctx); err != nil {
+					return err
+				}
+			}
+			cross, err := session.OpenCrossServerSession(ctx)
+			if err != nil || cross == nil {
+				return scheduler.NewCooldown(30*time.Minute, "仙界跨服会话不可用")
+			}
+			defer cross.Close()
+			if note := runStUnionWarSignUp(ctx, cross, session.RoleID()); note != "" {
+				scheduler.ReportCompleted(ctx, note)
+			} else {
+				scheduler.ReportCompleted(ctx, "已巡检仙盟战（非报名期或已报名）")
+			}
+			return nil
+		},
+	)
+}
+
+// NewSaUnionWarRoutine 构造「圣盟战自动报名」例程 (Mod 423, 圣域跨服, 0 元宝)。
+func NewSaUnionWarRoutine() scheduler.ActivityRoutine {
+	return scheduler.NewBaseRoutine(
+		"sa_union_war",
+		"pvp",
+		scheduler.ScheduleCron,
+		scheduler.PhasePriority(scheduler.PhaseStandard, -6),
+		24*time.Hour,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				if err := jitter.Wait(ctx); err != nil {
+					return err
+				}
+			}
+			saint, err := session.OpenSaintAreaSession(ctx)
+			if err != nil || saint == nil {
+				return scheduler.ErrConditionNotMet
+			}
+			defer saint.Close()
+			if note := runSaUnionWarSignUp(ctx, saint, session.RoleID()); note != "" {
+				scheduler.ReportCompleted(ctx, note)
+			} else {
+				scheduler.ReportCompleted(ctx, "已巡检圣盟战（自动报名已开启且暂无待报名）")
+			}
+			return nil
+		},
+	)
+}
+
+// NewCrossServerWarRoutine 构造「跨服仙界战报名」例程 (Mod 507, 仙界跨服, 0 元宝)。
+func NewCrossServerWarRoutine() scheduler.ActivityRoutine {
+	return scheduler.NewBaseRoutine(
+		"cross_server_war",
+		"pvp",
+		scheduler.ScheduleCron,
+		scheduler.PhasePriority(scheduler.PhaseStandard, -6),
+		24*time.Hour,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				if err := jitter.Wait(ctx); err != nil {
+					return err
+				}
+			}
+			cross, err := session.OpenCrossServerSession(ctx)
+			if err != nil || cross == nil {
+				return scheduler.NewCooldown(30*time.Minute, "仙界跨服会话不可用")
+			}
+			defer cross.Close()
+			if note := runNewServerWarApply(ctx, cross, session.RoleID()); note != "" {
+				scheduler.ReportCompleted(ctx, note)
+			} else {
+				scheduler.ReportCompleted(ctx, "已巡检跨服仙界战（非报名期或已报名）")
+			}
+			return nil
+		},
+	)
+}
+
+// NewShanhaiRelicRoutine 构造「山海遗迹每日领奖」例程 (Mod 467, 仙界跨服, 0 元宝)。
+func NewShanhaiRelicRoutine() scheduler.ActivityRoutine {
+	return scheduler.NewBaseRoutine(
+		"shanhai_relic",
+		"pvp",
+		scheduler.ScheduleCron,
+		scheduler.PhasePriority(scheduler.PhaseStandard, -6),
+		24*time.Hour,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				if err := jitter.Wait(ctx); err != nil {
+					return err
+				}
+			}
+			cross, err := session.OpenCrossServerSession(ctx)
+			if err != nil || cross == nil {
+				return scheduler.NewCooldown(30*time.Minute, "仙界跨服会话不可用")
+			}
+			defer cross.Close()
+			if note := runStShanhaiRelicDaily(ctx, cross, session.RoleID()); note != "" {
+				scheduler.ReportCompleted(ctx, note)
+			} else {
+				scheduler.ReportCompleted(ctx, "已巡检山海遗迹（今日奖励已领或未开放）")
 			}
 			return nil
 		},

@@ -326,3 +326,72 @@ func waitFunctionEndClaim(ctx context.Context) error {
 		return nil
 	}
 }
+
+// NewFunctionEndGiftRoutine 构造「功能终结礼包」循环例程 (Mod 127, 0 元宝)。
+// 独立于在线时长礼包运行，覆盖吉星高照/喜从天降/灵脉/拜关公/聚灵等功能终结补偿礼包。
+func NewFunctionEndGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRoutine {
+	cfg := DefaultOnlineGiftConfig()
+	if len(cfgs) > 0 {
+		cfg = cfgs[0]
+	}
+	return scheduler.NewBaseRoutine(
+		"function_end_gift",
+		"daily",
+		scheduler.ScheduleLoop,
+		scheduler.PriorityNormal,
+		30*time.Minute,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil || session.State() != client.StateActive {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				_ = jitter.Wait(ctx)
+			}
+			if !cfg.ClaimFunctionEndGifts {
+				return nil
+			}
+			if err := claimFunctionEndGifts(ctx, session, cfg); err != nil {
+				if abortErr, ok := kit.IsAbortErr(err); ok {
+					return abortErr
+				}
+				if errors.Is(err, scheduler.ErrBagFull) {
+					return err
+				}
+				slog.Warn("功能终结礼包领取异常", "role_id", session.RoleID(), "err", err)
+				return scheduler.NewCooldown(30*time.Minute, "功能终结礼包查询异常")
+			}
+			return nil
+		},
+	)
+}
+
+// NewSystemAwardsRoutine 构造「系统活动奖励箱」循环例程 (Mod 2/6 -> 2/29, 0 元宝)。
+// 独立领取帮派终结奖励、封印妖魔每日奖励、回忆之镜道缘奖励等系统/活动发放奖励。
+func NewSystemAwardsRoutine() scheduler.ActivityRoutine {
+	return scheduler.NewBaseRoutine(
+		"system_awards",
+		"daily",
+		scheduler.ScheduleLoop,
+		scheduler.PriorityNormal,
+		30*time.Minute,
+		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
+			if session == nil || session.State() != client.StateActive {
+				return client.ErrNotConnected
+			}
+			if jitter != nil {
+				_ = jitter.Wait(ctx)
+			}
+			if err := claimSystemAwards(ctx, session); err != nil {
+				if abortErr, ok := kit.IsAbortErr(err); ok {
+					return abortErr
+				}
+				if errors.Is(err, scheduler.ErrBagFull) {
+					return err
+				}
+				slog.Warn("系统/活动奖励领取异常", "role_id", session.RoleID(), "err", err)
+				return scheduler.NewCooldown(30*time.Minute, "系统/活动奖励列表无回包")
+			}
+			return nil
+		},
+	)
+}

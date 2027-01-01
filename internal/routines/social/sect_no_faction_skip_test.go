@@ -31,7 +31,8 @@ func TestSectRoutines_SkipWhenNoFactionCached(t *testing.T) {
 	})
 
 	routines := []scheduler.ActivityRoutine{
-		NewStUnionRitualRoutine(),
+		NewStUnionIncenseRoutine(),
+		NewStUnionGodRoutine(),
 		NewGuildActivitiesRoutine(),
 		NewSectMonsterRoutine(),
 	}

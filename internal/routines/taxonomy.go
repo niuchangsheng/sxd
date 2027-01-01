@@ -2,8 +2,8 @@ package routines
 
 // RoutineTaxonomy 描述单个例程的「空间维度（游戏入口）× 时间维度（刷新周期）」静态元数据。
 type RoutineTaxonomy struct {
-	// Category 空间维度：对齐神仙道真实游戏内入口（10 大游戏大区 + system 置底维护保活）。
-	// 取值: welfare | shop | dungeon | homestead | growth | alliance | shanhai | era | pvp | events | system
+	// Category 空间维度：对齐神仙道真实游戏内入口（11 大游戏大区 + system 置底维护保活）。
+	// 取值: welfare | shop | dungeon | homestead | growth | alliance | shanhai | era | pvp | minigame | events | system
 	Category string
 	// Cadence 时间维度：真实触发节奏。
 	// 取值: daily | loop | weekly | window | permanent
@@ -12,7 +12,7 @@ type RoutineTaxonomy struct {
 	WindowHint string
 }
 
-// 10 个游戏入口大区 + 置底系统维护与保活
+// 11 个游戏入口大区 + 置底系统维护与保活
 const (
 	CategoryWelfare   = "welfare"   // 日常福利与签到
 	CategoryShop      = "shop"      // 商店与资源采买
@@ -23,7 +23,8 @@ const (
 	CategoryShanhai   = "shanhai"   // 山海界与通天
 	CategoryEra       = "era"       // 纪元与秘境
 	CategoryPVP       = "pvp"       // 竞技与跨服战
-	CategoryEvents    = "events"    // 限时活动与趣味
+	CategoryMinigame  = "minigame"  // 每日趣味与小游戏
+	CategoryEvents    = "events"    // 限时与节日活动
 	CategorySystem    = "system"    // 系统维护与保活
 )
 
@@ -42,9 +43,12 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"anniversary_sign_in": {Category: CategoryWelfare, Cadence: CadenceWindow, WindowHint: "周年庆每日免费签到（开启前需设 4 档奖励）"},
 	"daily_quest":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"mail_collect":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日巡检收件"},
-	"online_gift":         {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "在线倒计时循环领取"},
-	"vip_welfare":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"daily_gifts":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"online_gift":         {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "在线时长倒计时循环领取（未开放自动冷却）"},
+	"function_end_gift":   {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 30 分钟巡检功能终结补偿礼包"},
+	"system_awards":       {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 30 分钟巡检系统/活动奖励箱 (Mod 2/6→2/29)"},
+	"vip_welfare":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置（VIP 免费每日礼包）"},
+	"camp_salary":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置（阵营每日铜钱俸禄）"},
+	"pc_client_gift":      {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日巡检 PC 微端礼包（非微端环境自动退避）"},
 	"god_bless":           {Category: CategoryWelfare, Cadence: CadencePermanent, WindowHint: "≤260 级一次性领奖"},
 	"device_bind_reward":  {Category: CategoryWelfare, Cadence: CadencePermanent, WindowHint: "首绑 + 每月一次"},
 	"activity_report":     {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日活跃度巡检"},
@@ -112,6 +116,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"levitate_perfusion":  {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"partner_link":        {Category: CategoryGrowth, Cadence: CadencePermanent, WindowHint: "灵契足够自动激活"},
 	"partner_link_box":    {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "天缘录每日购买缘魂宝箱"},
+	"seal_soul_stone":     {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置（封灵每日免费灵石）"},
 	"tactics_water":       {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "兵法每日购买湛蓝圣水"},
 	"star_picture":        {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "每日免费占星"},
 	"faxiang_trial":       {Category: CategoryGrowth, Cadence: CadenceLoop, WindowHint: "佛手定时炼化 + 守护魔兽冷却挑战"},
@@ -129,7 +134,8 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 
 	// ── 6. 仙盟与社交 (alliance) ────────────────────────────────────────
 	"guild_activities":    {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"st_union_ritual":     {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"st_union_incense":    {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "每日白檀香铜钱档上香（0 元宝）"},
+	"st_union_god":        {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "每日跨服仙盟魔神免费挑战（0 元宝）"},
 	"sa_union_worship":    {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"sa_union_tower":      {Category: CategoryAlliance, Cadence: CadenceWeekly, WindowHint: "每周一重置（10 次/周）"},
 	"sect_monster":        {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
@@ -139,7 +145,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"friendship":          {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"npc_friendship":      {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"collection_booklets": {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"jieyuan_box":         {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "有普通/史诗宝箱即开"},
+	"jieyuan_box":         {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "有普通/史诗结缘宝箱即开"},
 	"fame_blessing":       {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"void_worship":        {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"wangu_shenxu":        {Category: CategoryAlliance, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
@@ -155,6 +161,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"eudemons":            {Category: CategoryShanhai, Cadence: CadencePermanent, WindowHint: "山海幻兽经脉材料足够自动激活"},
 	"phantom_gem_lottery": {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"duobao_mountain":     {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "每日免费次数挖掘"},
+	"shanhai_relic":       {Category: CategoryShanhai, Cadence: CadenceDaily, WindowHint: "山海遗迹开放期每日免费宝库领奖"},
 
 	// ── 8. 纪元与秘境 (era) ─────────────────────────────────────────────
 	"era_demon_tower":       {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "只推未通关新层"},
@@ -166,14 +173,15 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"rebirth_land":          {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "纪元轮回净地挂机定时领取"},
 	"era_rebirth_attr_gift": {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "背包有时间道具即用"},
 	"era_rebirth_level_up":  {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "劫尘/道种/血髓充足时自动突破升级（0元宝）"},
-	"xian_yi_dao_zheng":     {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "自走棋自动冲境、满周分10000、秘籍加点与全成就图鉴领奖（0元宝）"},
+	"xian_yi_dao_zheng":     {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "自走棋循环冲境/刷秘籍、满周分10000与全成就图鉴领奖（0元宝）"},
 	"endless_expedition":    {Category: CategoryEra, Cadence: CadencePermanent, WindowHint: "无尽洞天按当前层持续推进"},
 	"zhufa_expedition":      {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "诸法洞天（远征洞天）支持斩杀或正常挑战闯关"},
-	"tomb_artifacts":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "240级万法界诸法器冢每日免费寻器或招灵"},
+	"tomb_artifacts":        {Category: CategoryGrowth, Cadence: CadenceDaily, WindowHint: "240级万法界诸法器冢每日免费寻器或招灵"},
 	"glaze_pavilion":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "240级万法界琉璃宝阁每日任务领积分、免费礼包与积分奖励"},
 	"land_contract":         {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "每日 5 次免费挑战"},
 	"soul_hunt":             {Category: CategoryEra, Cadence: CadenceWindow, WindowHint: "灵域猎妖开放期间免费挑战"},
-	"era_super_sport":      {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "周四10:00~周五22:00免费挑战+刷新，展示期前3名点赞"},
+	"era_super_sport":      {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "每周四 10:00～周五 22:00 免费挑战+刷新，展示期前 3 名点赞"},
+	"era_league":           {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "纪元联赛每日免费领奖与报名期自动报名"},
 	"season_emperor_field": {Category: CategoryEra, Cadence: CadenceLoop, WindowHint: "每小时巡检纪元仙帝秘境挂机收菜与申请修炼"},
 	"st_ruins":             {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "仙界废墟免费探索、玉盘合成与上交领奖"},
 	"sa_trials_claims":     {Category: CategoryEra, Cadence: CadenceDaily, WindowHint: "圣域秘境探宝免费开箱与阶段领奖"},
@@ -188,34 +196,40 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"caravan_hijack":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"world_boss":          {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "每日定时 BOSS 场次"},
 	"abyss_clash":         {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "活动开放日 5 次挑战"},
-	"war_signup_awards": {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "圣盟战/仙盟战/天下第一帮/跨服仙界战免费报名与山海遗迹领奖"},
-	"league_daily":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "神仙联赛与纪元联赛每日免费领奖与报名"},
+	"world_faction_war": {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "天下第一帮派战免费报名与保底领奖"},
+	"st_union_war":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "仙界跨服仙盟战报名期免费报名"},
+	"sa_union_war":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "圣域圣盟战开启自动报名与免费报名"},
+	"cross_server_war":  {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "仙界跨服仙界战报名期免费报名"},
+	"immortal_league":   {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "神仙联赛每日免费领奖与报名期自动报名"},
 
-	// ── 10. 限时活动与趣味 (events) ─────────────────────────────────────
-	"lucky_star":         {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"travel_event":       {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"imperial_exam":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "乡试/会试/殿试开放时段"},
-	"partner_guess":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "季节狂欢节开放期"},
-	"scratch_card":       {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"ask_fairy":          {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "每日免费问灵 1 次"},
-	"golden_touch_stone": {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"find_immortal":      {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"five_blessings":     {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"treasure_house":     {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "天帝宝库有钥匙自动开启"},
-	"cultivation_card":   {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "任务/铜钱卡包/开包"},
-	"ice_cave":           {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "冰窟探宝活动期间免费铁锤绕铁块破冰通关并用金币兑换礼包"},
-	"gourd_realm":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "仙葫芦活动开放期逐日领收益"},
-	"weekend_event":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日全天开放"},
-	"festival_messenger": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "传统节日当天免费领取节日礼包"},
+	// ── 10. 每日趣味与小游戏 (minigame) ─────────────────────────────────
+	"lucky_star":         {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"travel_event":       {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"scratch_card":       {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"ask_fairy":          {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "每日免费问灵 1 次"},
+	"golden_touch_stone": {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"find_immortal":      {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"five_blessings":     {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
+	"treasure_house":     {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "天帝宝库有钥匙自动开启"},
+	"cultivation_card":   {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "任务/铜钱卡包/开包"},
+	"my_soul_book":       {Category: CategoryMinigame, Cadence: CadenceDaily, WindowHint: "领取仙幽魂灵首次捕获与阶段收集图鉴奖励"},
+
+	// ── 11. 限时与节日活动 (events) ─────────────────────────────────────
+	"weekend_carnival":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日开放免费狂欢礼领取"},
+	"weekend_fruit_machine":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周六～周日开放免费水果机抽奖"},
+	"festival_messenger":      {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "传统节日当天免费领取节日礼包"},
 	"new_year_coming_cracker": {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "辞旧迎新活动期间按活跃度领燃红火把、点燃爆竹并领积分奖励"},
 	"year_vote":               {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "年度票选活动期间每日免费投人气伙伴（默认玲珑）并领累计投票奖励"},
 	"new_year_badges":         {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "新年徽章活动期间按连线优先自动点亮 5×5 徽章格并领终极大奖"},
 	"clear_clouds":            {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "拨云见日活动期间选探云大奖、领600活跃探云令并自动拨云探索"},
-	"devil_expedition":   {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
-	"endless_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
-	"fortune_box":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},
-	"mystic_hunt":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "开放时段自动进入并按最优葫芦捕获魂灵"},
-	"my_soul_book": {Category: CategoryEvents, Cadence: CadenceDaily, WindowHint: "领取仙幽魂灵首次捕获与阶段收集图鉴奖励"},
+	"ice_cave":                {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "冰窟探宝活动期间免费铁锤绕铁块破冰通关并用金币兑换礼包"},
+	"gourd_realm":             {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "仙葫芦活动开放期逐日领收益"},
+	"imperial_exam":           {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "乡试/会试/殿试开放时段"},
+	"partner_guess":           {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "季节狂欢节开放期"},
+	"devil_expedition":        {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "每周五～周日开放（周上限）"},
+	"endless_box":             {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "宝箱狂欢周开放"},
+	"fortune_box":             {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "奇缘宝藏开放期间"},
+	"mystic_hunt":             {Category: CategoryEvents, Cadence: CadenceWindow, WindowHint: "开放时段自动进入并按最优葫芦捕获魂灵"},
 
 	// ── 11. 系统维护与保活 (system，置底) ───────────────────────────────
 	"cross_keepalive": {Category: CategorySystem, Cadence: CadencePermanent, WindowHint: "常驻跨服保活（每 20s 巡检）"},
@@ -238,7 +252,7 @@ func LookupTaxonomy(id, legacyDomain string) RoutineTaxonomy {
 	case "pvp":
 		cat = CategoryPVP
 	case "minigame":
-		cat = CategoryEvents
+		cat = CategoryMinigame
 	case "system":
 		cat = CategorySystem
 	}

@@ -13,6 +13,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		CategoryShanhai:   true,
 		CategoryEra:       true,
 		CategoryPVP:       true,
+		CategoryMinigame:  true,
 		CategoryEvents:    true,
 		CategorySystem:    true,
 	}
@@ -48,7 +49,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 	}
 
 	// 已移除的空壳/重复例程不应再出现
-	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra", "treasure_free_claims", "spirit_trial"} {
+	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra", "treasure_free_claims", "spirit_trial", "war_signup_awards", "league_daily", "daily_gifts", "weekend_event", "st_union_ritual"} {
 		if seen[removed] {
 			t.Errorf("removed routine %q should not exist in GetAllDefinitions()", removed)
 		}
@@ -59,7 +60,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"anniversary_sign_in": {CategoryWelfare, CadenceWindow},
 		"bag_cleanup":         {CategorySystem, CadencePermanent},
 		"gourd_realm":         {CategoryEvents, CadenceWindow},
-		"cultivation_card":    {CategoryEvents, CadenceDaily},
+		"cultivation_card":    {CategoryMinigame, CadenceDaily},
 		"ice_cave":            {CategoryEvents, CadenceWindow},
 		"wufa_field":          {CategoryGrowth, CadenceDaily},
 		"lingdao_practice":    {CategoryGrowth, CadenceDaily},
@@ -84,17 +85,36 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 		"weekend_practice":     {CategoryHomestead, CadenceWindow},
 		"st_ruins":             {CategoryEra, CadenceDaily},
 		"sa_trials_claims":     {CategoryEra, CadenceDaily},
-		"era_super_sport":      {CategoryEra, CadenceDaily},
+		"era_super_sport":      {CategoryPVP, CadenceWindow},
 		"season_emperor_field": {CategoryEra, CadenceLoop},
 		"era_rebirth_level_up":  {CategoryEra, CadenceLoop},
-		"xian_yi_dao_zheng":     {CategoryEra, CadenceDaily},
+		"xian_yi_dao_zheng":     {CategoryEra, CadenceLoop},
 		"gongfa_territory":      {CategoryGrowth, CadenceDaily},
 		"secret_scroll":         {CategoryGrowth, CadenceDaily},
 		"partner_hire_award":    {CategoryWelfare, CadenceDaily},
 		"alchemy_stove":         {CategoryHomestead, CadenceDaily},
 		"human_world_boss_gift": {CategoryWelfare, CadenceDaily},
 		"common_achievement":    {CategoryWelfare, CadenceDaily},
-		"my_soul_book":         {CategoryEvents, CadenceDaily},
+		"my_soul_book":         {CategoryMinigame, CadenceDaily},
+		"lucky_star":           {CategoryMinigame, CadenceDaily},
+		"weekend_carnival":     {CategoryEvents, CadenceWindow},
+		"weekend_fruit_machine":{CategoryEvents, CadenceWindow},
+		"function_end_gift":    {CategoryWelfare, CadenceLoop},
+		"system_awards":        {CategoryWelfare, CadenceLoop},
+		"camp_salary":          {CategoryWelfare, CadenceDaily},
+		"seal_soul_stone":      {CategoryGrowth, CadenceDaily},
+		"pc_client_gift":       {CategoryWelfare, CadenceDaily},
+		"jieyuan_box":          {CategoryGrowth, CadenceDaily},
+		"tomb_artifacts":       {CategoryGrowth, CadenceDaily},
+		"world_faction_war":    {CategoryPVP, CadenceDaily},
+		"st_union_war":         {CategoryPVP, CadenceDaily},
+		"sa_union_war":         {CategoryPVP, CadenceDaily},
+		"cross_server_war":     {CategoryPVP, CadenceDaily},
+		"shanhai_relic":        {CategoryShanhai, CadenceDaily},
+		"immortal_league":      {CategoryPVP, CadenceDaily},
+		"era_league":           {CategoryEra, CadenceDaily},
+		"st_union_incense":     {CategoryAlliance, CadenceDaily},
+		"st_union_god":         {CategoryAlliance, CadenceDaily},
 		"uproar_heaven":        {CategoryDungeon, CadenceDaily},
 		"link_fate_pve":        {CategoryDungeon, CadencePermanent},
 		"forbidden_area":       {CategoryDungeon, CadencePermanent},

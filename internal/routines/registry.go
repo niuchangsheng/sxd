@@ -38,17 +38,20 @@ func GetAllDefinitions() []RoutineDefinition {
 		// 1. Daily 领域 (5)
 		{ID: "daily_sign_in", Name: "每日签到", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "阶段性 45 天签到活动与连签/累签奖励领取 (与周年签到互补)", DefaultOn: true},
 		{ID: "daily_quest", Name: "每日日常小助手", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动完成小助手日常活跃度与常规跑环", DefaultOn: true},
-		{ID: "mail_collect", Name: "邮件一键收取", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键领取系统邮件与好友信件附件", DefaultOn: true},
-		{ID: "online_gift", Name: "在线礼包与终结礼包", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "领取在线时长福利，以及吉星高照/喜从天降/灵脉/拜关公/聚灵等功能终结礼包", DefaultOn: true},
+		{ID: "mail_collect", Name: "邮件一键收取", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键领取系统邮箱附件 (Mod 345, 好友来信由独立任务领取)", DefaultOn: true},
+		{ID: "online_gift", Name: "在线时长礼包", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "按在线倒计时循环领取在线成长礼包 (Mod 0/30-31, 活动未开放自动冷却)", DefaultOn: true},
+		{ID: "function_end_gift", Name: "功能终结礼包", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "循环巡检吉星高照/喜从天降/灵脉/拜关公/聚灵等功能终结补偿礼包 (Mod 127, 0 元宝)", DefaultOn: true},
+		{ID: "system_awards", Name: "系统活动奖励箱", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "循环巡检系统/活动奖励列表 (Mod 2/6→2/29：帮派终结/封印妖魔/回忆之镜等) 并逐项领取 (0 元宝)", DefaultOn: true},
 		{ID: "nimbus_gather", Name: "每日灵脉采集", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日 30 次木葫芦采集灵脉 (免费；面板无回包视为未开放/已终结，连续 3 次挂起 6 小时)", DefaultOn: true},
-		{ID: "vip_welfare", Name: "VIP特权与俸禄", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取VIP每日礼包与官职俸禄", DefaultOn: true},
+		{ID: "vip_welfare", Name: "VIP每日礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领取当前 VIP 等级及以下全部免费每日礼包 (不触碰付费档)", DefaultOn: true},
 		{ID: "god_bless", Name: "跨服天神赐福", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动领用跨服天神赐福增益点数", DefaultOn: true},
 		{ID: "partner_practice", Name: "幻境修炼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "开始/结算幻境修炼免费收益 (不加速、不雇佣)", DefaultOn: true},
 		{ID: "fairyland_dispatch", Name: "宠物仙域游历", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "免费派遣宠物游历并领取任务奖励 (不买礼包)", DefaultOn: true},
 		{ID: "three_world", Name: "三界修炼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "人界修炼自动重排五行总和最高 3 优先级、跨服进房与结算 (0 元宝，不使用加速)", DefaultOn: true},
 		{ID: "expedition", Name: "仙界远征任务", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "派遣 5 条远征任务 (免费, 不消耗元宝)", DefaultOn: true},
 		{ID: "courtyard_pet", Name: "宠物灵符召唤", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "循环 call(NORMAL) 消耗全部灵符召唤宠物 (不消耗元宝)", DefaultOn: true},
-		{ID: "weekend_event", Name: "周末狂欢礼与水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末领取狂欢礼并用免费次数抽水果机 (不消耗元宝)", DefaultOn: true},
+		{ID: "weekend_carnival", Name: "周末狂欢礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末开放期免费领取周末狂欢礼各档位奖励 (Mod 637, 不消耗元宝)", DefaultOn: true},
+		{ID: "weekend_fruit_machine", Name: "周末水果机", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "周末开放期消耗全部免费次数抽取周末水果机 (Mod 242, 不消耗元宝)", DefaultOn: true},
 		{ID: "weekend_practice", Name: "周末修炼自动挂机", Domain: "daily", Schedule: scheduler.ScheduleLoop, Description: "周末修炼 (Mod 409) 支持自选挂机伙伴优先级，自动免费开练与免费收经验 (硬编码 NORMAL 档、0 元宝、不解锁付费房)", DefaultOn: true},
 		{ID: "shop", Name: "商店自动购买", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "遍历全部 12 座可访问商店 (道缘/VIP、限购商城、云游、琳琅阁、圣域竞技场、界渊、无尽龙域、山海、荣誉、仙盟功勋、群盟会、仙盟/圣盟商店)，按统一清单与独立货币组合自动购买 (永不消耗元宝)", DefaultOn: true},
 		{ID: "shuiling_invitation", Name: "水灵邀约赠礼", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "水灵邀约 (Mod 676) 按配置顺序赠送指定非元宝道具提升水灵好感度（支持多道具顺延与保留线控制，达目标好感自动停手，永不消耗元宝）", DefaultOn: true},
@@ -63,7 +66,9 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "device_bind_reward", Name: "设备绑定奖励", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "手机绑定后领取首绑200元宝与月度50元宝 (不代绑定)", DefaultOn: true},
 		{ID: "town_practice", Name: "城镇打坐练功", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "上线自动结算并领取离线城镇打坐练功经验", DefaultOn: true},
 		{ID: "destiny_sword", Name: "飞剑", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "自动一键淬炼飞剑剑意 (不消耗元宝)", DefaultOn: true},
-		{ID: "daily_gifts", Name: "每日免费礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "领取每日俸禄、每日灵石与 PC 微端礼包 (仅免费档)", DefaultOn: true},
+		{ID: "camp_salary", Name: "每日阵营俸禄", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日领取阵营铜钱俸禄 (Mod 0/20, 0 元宝)", DefaultOn: true},
+		{ID: "seal_soul_stone", Name: "封灵每日灵石", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日领取封灵免费档灵石 (Mod 34/18, use_type=0, 不消耗元宝)", DefaultOn: true},
+		{ID: "pc_client_gift", Name: "PC微端礼包", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日巡检并领取 PC 微端免费礼包 (Mod 0/55-56, 非微端环境自动退避)", DefaultOn: true},
 		{ID: "saint_practice", Name: "圣域修炼替身", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "圣域开启时进入免费修炼房并领取累积经验 (不消耗元宝)", DefaultOn: true},
 		{ID: "dragonball_offer", Name: "神龙普通上供", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日普通上供获取活跃度与龙珠经验 (仅消耗铜钱)", DefaultOn: true},
 		{ID: "fate_hunt", Name: "免费猎命与命宫碎片", Domain: "daily", Schedule: scheduler.ScheduleCron, Description: "每日免费指定猎命师与铜钱兑换命宫碎片 (不消耗元宝)", DefaultOn: true},
@@ -100,7 +105,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "partner_expedition", Name: "伙伴出征挂机", Domain: "farming", Schedule: scheduler.ScheduleLoop, Description: "伙伴出征 (Mod 462) 自动领取到期出征奖、累计积分宝箱，并自动派遣闲置伙伴挂机产出鸿蒙紫气/黄玉牌/境界点/星魂/兽魂碎片 (0 元宝)", DefaultOn: true},
 
 		// 3. Social 领域 (5)
-		{ID: "guild_activities", Name: "仙盟日常活动", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仙盟铜钱捐献、神兽召唤喂养与魔神挑战", DefaultOn: true},
+		{ID: "guild_activities", Name: "宗门福利与膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "经仙盟城镇会话领取宗门福利礼包 (Mod 591) 并执行宗门每日膜拜 (Mod 572, 0 元宝)", DefaultOn: true},
 		{ID: "friendship", Name: "好友来信领取", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "自动已读并领取已解锁的好友来信附件奖励 (Mod 684, 不消耗元宝)", DefaultOn: true},
 		{ID: "fame_blessing", Name: "拜关公上香", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每日免费白檀香拜关公获取祝福与声望 (Mod 41, 不消耗元宝)", DefaultOn: true},
 		{ID: "void_worship", Name: "仙界虚空膜拜", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "大神榜每日免费膜拜 (不消耗元宝)", DefaultOn: true},
@@ -154,8 +159,13 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "world_boss", Name: "世界Boss争夺", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "擎天木/赤炎兽Boss定时准点参战与伤害鼓舞", DefaultOn: true},
 		{ID: "cross_server_ladder", Name: "跨服天梯排位", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "跨服天梯自动匹配竞技与段位宝箱领用", DefaultOn: true},
 		{ID: "abyss_clash", Name: "界渊之战", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "界渊之战三个Boss共5次挑战 (Module 818, 不消耗元宝)", DefaultOn: true},
-		{ID: "war_signup_awards", Name: "跨服与仙盟战免费报名领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "自动巡检圣盟战(开启自动报名)/仙盟战/天下第一帮派战(报名+领奖)/跨服仙界战免费报名及山海遗迹每日免费领奖 (0 元宝)", DefaultOn: true},
-		{ID: "league_daily", Name: "神仙与纪元联赛每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 与纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "world_faction_war", Name: "天下第一帮派战", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "主服天下第一帮派战 (Mod 49) 报名期免费报名并领取保底奖励 (0 元宝)", DefaultOn: true},
+		{ID: "st_union_war", Name: "仙盟战报名", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "仙界跨服仙盟战 (Mod 181) 报名期自动免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "sa_union_war", Name: "圣盟战自动报名", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "圣域跨服圣盟战 (Mod 423) 自动开启自动报名并在报名期免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "cross_server_war", Name: "跨服仙界战报名", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "仙界跨服仙界战 (Mod 507) 报名期自动免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "shanhai_relic", Name: "山海遗迹每日领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "仙界跨服山海遗迹 (Mod 467) 活动开放期自动领取每日免费宝库奖励 (0 元宝)", DefaultOn: true},
+		{ID: "immortal_league", Name: "神仙联赛", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "神仙联赛 (Mod 716) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
+		{ID: "era_league", Name: "纪元联赛", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "纪元联赛 (Mod 888) 自动领取每日俸禄奖励并在报名期免费报名 (0 元宝)", DefaultOn: true},
 		{ID: "era_super_sport", Name: "戮仙易位台", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "戮仙易位台 (Mod 876)：每周四10:00~周五22:00智能选对手打完每轮10次免费挑战与2次免费刷新，展示期自动给前3名免费点赞领纪元币 (严禁购买次数、0 元宝)", DefaultOn: true},
 		{ID: "sa_trials_claims", Name: "圣域秘境探宝领奖", Domain: "pvp", Schedule: scheduler.ScheduleCron, Description: "圣域秘境探宝 (Mod 511) 自动免费开启已解锁宝箱并领取阶段奖 (严禁元宝重置)", DefaultOn: true},
 		{ID: "season_emperor_field", Name: "纪元仙帝秘境挂机", Domain: "pvp", Schedule: scheduler.ScheduleLoop, Description: "纪元仙帝秘境 (Mod 824) 自动收取挂机收益、申请最高级开放秘境修炼与榜首免费赐福 (0 元宝)", DefaultOn: true},
@@ -193,7 +203,8 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "endless_expedition", Name: "无尽洞天", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按当前层挑战，层数推进后继续；不买通行证/奖励", DefaultOn: true},
 		{ID: "zhufa_expedition", Name: "诸法洞天挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "诸法洞天/远征洞天 (Mod 797 Actions 1-14) 支持优先斩杀或正常挑战闯关，并自动领取关卡宝箱与进度首通奖励（0 元宝）", DefaultOn: true},
 		{ID: "era_lunhui_album", Name: "轮回图录奖励", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "纪元秘藏轮回图录 5 个页签的未领取任务奖励", DefaultOn: true},
-		{ID: "st_union_ritual", Name: "仙盟上香与魔神挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "跨服仙盟上香(铜钱档) + 魔神挑战(不买券)", DefaultOn: true},
+		{ID: "st_union_incense", Name: "仙盟上香", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "跨服仙盟神像白檀香上香 (Mod 179, 仅铜钱档, 0 元宝)", DefaultOn: true},
+		{ID: "st_union_god", Name: "仙盟魔神挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "跨服仙盟魔神免费挑战 (Mod 337, 不消耗元宝买券)", DefaultOn: true},
 		{ID: "land_contract", Name: "灵契之地挑战", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "每日 5 次挑战，不购买次数", DefaultOn: true},
 		{ID: "wuliang_jiehai", Name: "无量劫海（归墟）", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "按 now_level 逐关挑战归墟 1/2/3/极境，不消耗元宝", DefaultOn: true},
 		{ID: "endless_box", Name: "无尽宝箱（宝箱狂欢周）", Domain: "social", Schedule: scheduler.ScheduleCron, Description: "仅在宝箱狂欢周开启，开箱并领取奖励；不买箱子", DefaultOn: true},
@@ -201,7 +212,7 @@ func GetAllDefinitions() []RoutineDefinition {
 		{ID: "faxiang_trial", Name: "法相试炼(造物佛手/守护魔兽)", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "造物佛手领奖+道缘炼化、守护魔兽免费挑战 (不消耗元宝/不买次数)", DefaultOn: true},
 		{ID: "wuxing_tiangong", Name: "五行天宫", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "一键挑战五行天宫，失败关卡按特殊阵容单独重试 (不消耗元宝)", DefaultOn: true},
 		{ID: "cultivation_card", Name: "神仙卡牌收藏集", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "觅寻仙踪任务、铜钱卡包商城与叩寻仙踪开包 (不消耗元宝)", DefaultOn: true},
-		{ID: "era_treasure", Name: "纪元秘藏与轮回图录", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "领取纪元秘藏/轮回图录免费奖励 (不消耗元宝)", DefaultOn: true},
+		{ID: "era_treasure", Name: "纪元秘藏", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "一键领取纪元秘藏免费档奖励 (Mod 848, 轮回图录由独立任务领取, 不消耗元宝)", DefaultOn: true},
 		{ID: "mystic_hunt", Name: "仙幽猎境", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "每日进入仙幽猎境并按未拥有>高星、优先消耗锻魂宝葫自动捕获魂灵，严格零浪费精确匹配且暂离不退场 (Module 762, 0 元宝)", DefaultOn: true},
 		{ID: "my_soul_book", Name: "仙幽魂灵图鉴领奖", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙幽魂灵图鉴 (Mod 790) 自动领取首次捕获魂灵奖励与阶段累计收集奖励，与仙幽猎境闭环联动 (0 元宝)", DefaultOn: true},
 		{ID: "st_pet_all_star", Name: "宠物全明星PVE悬赏", Domain: "minigame", Schedule: scheduler.ScheduleCron, Description: "仙界跨服宠物全明星 PVE (Mod 289) 自动领取已完成悬赏奖并派最高品质空闲宠物做悬赏 (0 元宝)", DefaultOn: true},
@@ -487,15 +498,21 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 	case "mail_collect":
 		return daily.NewMailCollectRoutine()
 	case "online_gift":
-		return daily.NewOnlineGiftRoutine(f.onlineGiftCfg)
+		return daily.NewOnlineGiftRoutine()
+	case "function_end_gift":
+		return daily.NewFunctionEndGiftRoutine(f.onlineGiftCfg)
+	case "system_awards":
+		return daily.NewSystemAwardsRoutine()
 	case "vip_welfare":
 		return daily.NewVIPWelfareRoutine()
 	case "god_bless":
 		return daily.NewGodBlessRoutine()
 	case "courtyard_pet":
 		return daily.NewCourtyardPetRoutine()
-	case "weekend_event":
-		return daily.NewWeekendEventRoutine()
+	case "weekend_carnival":
+		return daily.NewWeekendCarnivalRoutine()
+	case "weekend_fruit_machine":
+		return daily.NewWeekendFruitMachineRoutine()
 	case "weekend_practice":
 		return daily.NewWeekendPracticeRoutine(f.weekendPracticeCfg, f.dictRepo)
 	case "partner_practice":
@@ -518,8 +535,12 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return daily.NewTownPracticeRoutine()
 	case "destiny_sword":
 		return daily.NewDestinySwordRoutine()
-	case "daily_gifts":
-		return daily.NewDailyGiftsRoutine()
+	case "camp_salary":
+		return daily.NewCampSalaryRoutine()
+	case "seal_soul_stone":
+		return daily.NewSealSoulStoneRoutine()
+	case "pc_client_gift":
+		return daily.NewPCClientGiftRoutine()
 	case "nimbus_gather":
 		return daily.NewNimbusGatherRoutine()
 	case "saint_practice":
@@ -724,10 +745,20 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return pvp.NewCrossServerLadderRoutine()
 	case "abyss_clash":
 		return pvp.NewAbyssClashRoutine()
-	case "war_signup_awards":
-		return pvp.NewWarSignupAwardsRoutine()
-	case "league_daily":
-		return pvp.NewLeagueDailyRoutine()
+	case "world_faction_war":
+		return pvp.NewWorldFactionWarRoutine()
+	case "st_union_war":
+		return pvp.NewStUnionWarRoutine()
+	case "sa_union_war":
+		return pvp.NewSaUnionWarRoutine()
+	case "cross_server_war":
+		return pvp.NewCrossServerWarRoutine()
+	case "shanhai_relic":
+		return pvp.NewShanhaiRelicRoutine()
+	case "immortal_league":
+		return pvp.NewImmortalLeagueRoutine()
+	case "era_league":
+		return pvp.NewEraLeagueRoutine()
 	case "era_super_sport":
 		return pvp.NewEraSuperSportRoutine(f.eraSuperSportCfg)
 	case "sa_trials_claims":
@@ -808,8 +839,10 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return social.NewZhufaExpeditionRoutine(f.zhufaExpeditionCfg)
 	case "era_lunhui_album":
 		return social.NewEraLunHuiAlbumRoutine()
-	case "st_union_ritual":
-		return social.NewStUnionRitualRoutine(social.StUnionRitualConfig{CoinOnly: f.coinOnly})
+	case "st_union_incense":
+		return social.NewStUnionIncenseRoutine()
+	case "st_union_god":
+		return social.NewStUnionGodRoutine(social.StUnionRitualConfig{CoinOnly: f.coinOnly})
 	case "land_contract":
 		return social.NewLandContractRoutine()
 	case "wuliang_jiehai":

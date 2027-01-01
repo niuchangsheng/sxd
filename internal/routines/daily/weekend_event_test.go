@@ -54,7 +54,10 @@ func TestWeekendEventRoutine_ClaimsGiftAndFruit(t *testing.T) {
 	})
 	defer sess.Close()
 
-	if err := NewWeekendEventRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrAttemptsExhausted) {
+	if err := NewWeekendCarnivalRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("周末狂欢礼执行失败: %v", err)
+	}
+	if err := NewWeekendFruitMachineRoutine().Execute(context.Background(), sess, nil); !errors.Is(err, scheduler.ErrAttemptsExhausted) {
 		t.Fatalf("水果机免费次数用尽应返回 ErrAttemptsExhausted, got %v", err)
 	}
 	if got := giftCalls.Load(); got != 1 {
@@ -65,7 +68,7 @@ func TestWeekendEventRoutine_ClaimsGiftAndFruit(t *testing.T) {
 	}
 }
 
-func TestWeekendEventRoutine_SkipsClosedFruit(t *testing.T) {
+func TestWeekendFruitMachineRoutine_SkipsClosedFruit(t *testing.T) {
 	var drawCalls atomic.Int32
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
@@ -81,7 +84,7 @@ func TestWeekendEventRoutine_SkipsClosedFruit(t *testing.T) {
 	})
 	defer sess.Close()
 
-	err := NewWeekendEventRoutine().Execute(context.Background(), sess, nil)
+	err := NewWeekendFruitMachineRoutine().Execute(context.Background(), sess, nil)
 	var cdErr *scheduler.CooldownError
 	if !errors.As(err, &cdErr) {
 		t.Fatalf("水果机未开启应返回 CooldownError, 实际: %v", err)
@@ -91,7 +94,7 @@ func TestWeekendEventRoutine_SkipsClosedFruit(t *testing.T) {
 	}
 }
 
-func TestWeekendEventRoutine_SkipsNonReceivableDays(t *testing.T) {
+func TestWeekendCarnivalRoutine_SkipsNonReceivableDays(t *testing.T) {
 	var giftCalls atomic.Int32
 	sess := newDailyMockSession(t, func(conn net.Conn, pkt *protocol.Packet) {
 		switch pkt.ActionID {
@@ -106,16 +109,12 @@ func TestWeekendEventRoutine_SkipsNonReceivableDays(t *testing.T) {
 		case protocol.ActionIDWeekendGiftAward:
 			giftCalls.Add(1)
 			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.WeekendGiftResultSuccess}))
-		case protocol.ActionIDSundayFruitActive:
-			_ = protocol.WritePacket(conn, protocol.NewPacket(pkt.ActionID, []byte{protocol.SundayFruitResultNo}))
 		}
 	})
 	defer sess.Close()
 
-	err := NewWeekendEventRoutine().Execute(context.Background(), sess, nil)
-	var cdErr *scheduler.CooldownError
-	if !errors.As(err, &cdErr) {
-		t.Fatalf("水果机未开启应返回 CooldownError, 实际: %v", err)
+	if err := NewWeekendCarnivalRoutine().Execute(context.Background(), sess, nil); err != nil {
+		t.Fatalf("周末狂欢礼执行失败: %v", err)
 	}
 	if got := giftCalls.Load(); got != 0 {
 		t.Fatalf("can_receive=0 的日期不应领取, 实际 %d 次", got)
@@ -151,12 +150,12 @@ func TestWeekendEventRoutine_FruitSilentDropBacksOff(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	err := NewWeekendEventRoutine().Execute(ctx, sess, nil)
+	err := NewWeekendFruitMachineRoutine().Execute(ctx, sess, nil)
 	var cd *scheduler.CooldownError
 	if !errors.As(err, &cd) {
 		t.Fatalf("水果机抽奖无回包应返回 CooldownError, got %v", err)
 	}
-	if got := scheduler.SilentDropCount(sess, "weekend_event"); got < 1 {
+	if got := scheduler.SilentDropCount(sess, "weekend_fruit_machine"); got < 1 {
 		t.Fatalf("应记录水果机静默丢包，got %d", got)
 	}
 }

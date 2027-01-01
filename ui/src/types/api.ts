@@ -129,6 +129,7 @@ export type RoutineCategoryId =
   | 'shanhai'
   | 'era'
   | 'pvp'
+  | 'minigame'
   | 'events'
   | 'system'
 
