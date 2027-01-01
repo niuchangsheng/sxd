@@ -655,7 +655,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 
 	// 特殊策略保护：聚金守一(1) / 守一得机(55) —— 若本回合已经打得过、还没花过钱且非决战，
 	// 保持 0 花费直接白赚满额利息 (+9金) 或 +2 免费刷新！
-	if econ.ZeroSpendFreeMaxInterest && panel.RoundSpentCoin == 0 && ready.CanBeat && horizon.Type != PlanFinalBossAllIn && coin < econ.InterestCapGold {
+	if econ.ZeroSpendFreeMaxInterest && panel.RoundSpentCoin == 0 && ready.CanBeat && ((panel.NowStage == 1) || (panel.NowStage == 2 && panel.NowRound <= 5 && panel.HP >= 85)) && coin < econ.InterestCapGold {
 		return false
 	}
 
@@ -770,6 +770,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		stabLv8 := bq.DeployedHi45 >= 4 && bq.Deployed2Star >= 4 && bq.Deployed2StarHi >= 2
 		stabS3 := bq.DeployedHi45 >= 5 && bq.Deployed2Star >= 5 && bq.Deployed2StarHi >= 3
 		capGold := e.InterestCapGold
+		// 阶段 2-6 起与阶段 3：即使拿到聚金守一(90)/聚金盈满(100)，也不再死守 90~100 金耽误拉9和D牌！
+		if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && capGold > 50 {
+			capGold = 50
+		}
 
 		// A. 3-8~3-10 决战：残值归零，全仓换即时战力！
 		if hp.Type == PlanFinalBossAllIn {
@@ -928,7 +932,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 
 	// 2. 跨门槛边际 EV 买经验：对比「升级 EV」vs「D 牌 Outs EV」，按未来节点预算精准升级！
 	econ, q, ready, horizon, _, _, _ = evalState()
-	lvReserve := econ.InterestCapGold
+	effCap := econ.InterestCapGold
+	if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && effCap > 50 {
+		effCap = 50
+	}
+	lvReserve := effCap
 	allowSurplusXP := false
 	switch horizon.Type {
 	case PlanEconEarly:
@@ -943,13 +951,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			lvReserve = minInt32(30, econ.InterestCapGold)
+			lvReserve = minInt32(30, effCap)
 		} else {
-			lvReserve = minInt32(20, econ.InterestCapGold)
+			lvReserve = minInt32(20, effCap)
 		}
 	case PlanStabilizeLv8:
 		if gameLevel < 8 {
-			lvReserve = minInt32(20, econ.InterestCapGold)
+			lvReserve = minInt32(20, effCap)
 			allowSurplusXP = true
 		} else {
 			lvReserve = econ.InterestCapGold // 先在 8 级稳血
@@ -958,10 +966,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if gameLevel < 8 {
 			lvReserve = 0
 		} else if gameLevel == 8 {
-			lvReserve = minInt32(12, econ.InterestCapGold)
+			lvReserve = minInt32(12, effCap)
 			allowSurplusXP = panel.HP >= 75 || econ.InterestCapGold == 0
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
-			lvReserve = minInt32(20, econ.InterestCapGold)
+			lvReserve = minInt32(20, effCap)
 		}
 	case PlanFinalBossAllIn:
 		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口！
@@ -984,7 +992,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if horizon.Type == PlanEconEarly && lvReserve < econ.InterestCapGold && lvCost > econ.BuyExpCost*2 {
 			canCrossNow = false // 1-4~1-6 连胜节奏仅补 <=2 手经验跨级
 		}
-		canSpendSurplus := allowSurplusXP && (econ.InterestCapGold == 0 || coin >= econ.InterestCapGold+econ.BuyExpCost)
+		canSpendSurplus := allowSurplusXP && (econ.InterestCapGold == 0 || coin >= effCap+econ.BuyExpCost)
 		if !canCrossNow && !canSpendSurplus {
 			break
 		}

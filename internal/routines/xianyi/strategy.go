@@ -1011,17 +1011,24 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 			}
 		}
 		if tier > 0 {
-			w := 48
+			// 按 maxTier 归一化阶位进度 (0..1]，彻底修复「天将 7 阶 tier^2=49 暴涨到 10927 分、
+			// 压垮 2★ 5 费主战」的严重失衡！满级羁绊统一在 950~1550 分区间。
+			maxTier := len(bm.Thresholds)
+			if maxTier < 1 {
+				maxTier = 1
+			}
+			w := 520
 			if comp != nil && comp.PrimaryBonds[bid] > 0 {
-				w += comp.PrimaryBonds[bid] * 8
+				w += comp.PrimaryBonds[bid] * 60
 			}
 			if bid == 6 || bid == 11 || bid == 5 || bid == 2 || bid == 7 {
-				w += 25 // 龙守/护卫/天将/召唤/禁地 实战收益最高
+				w += 180 // 龙守/护卫/天将/召唤/禁地 实战收益最高
 			}
-			if tier == len(bm.Thresholds) {
-				w += 70 // 满级天缘质变
+			pts := w * tier * tier / (maxTier * maxTier)
+			if tier == maxTier {
+				pts += 260 // 满级天缘质变
 			}
-			total += tier * tier * w
+			total += pts
 		}
 	}
 	return total

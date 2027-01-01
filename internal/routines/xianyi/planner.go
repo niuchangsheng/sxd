@@ -232,6 +232,17 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 	if deficit < 0 {
 		deficit = 0
 	}
+	// 阶段 3 结构性硬门槛：若场上高费 <5 或 2★高费 <3，绝不判定为「稳过」，强制进入补强！
+	qNow := AssessBoardQuality(panel)
+	if panel.NowStage >= 3 && (qNow.DeployedHi45 < 5 || qNow.Deployed2StarHi < 3) {
+		minDef := (5-qNow.DeployedHi45)*220 + (3-qNow.Deployed2StarHi)*260
+		if minDef < 300 {
+			minDef = 300
+		}
+		if deficit < minDef {
+			deficit = minDef
+		}
+	}
 	canBeat := deficit == 0
 
 	// 是否必须当回合花钱转胜（防止阶段1/2前期为了省6点血而毁掉50利息！）
