@@ -148,3 +148,16 @@ func TestSelectiveMaxBondSpikeWeighting(t *testing.T) {
 		t.Fatalf("7天将不应给额外满级溢价, got %d", tj7)
 	}
 }
+
+func TestPlanHorizon_Lv9WindfallPreventsLv8Trap(t *testing.T) {
+	// 复现 s1 D10 实盘：2-10 处于 Lv.8 exp=170 coin=43，手握「九转赐金(64)」(+40金)，必须走 Fast-9 而非卡死在 8 级！
+	p := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 10, HP: 96, Coin: 43, GameLevel: 8, GameExp: 170,
+		StrategyIDs: []int32{64},
+	}
+	econ := ComputeEconProfile(p)
+	plan := PlanHorizon(p, econ, AssessBoardQuality(p))
+	if plan.Type != PlanFast9 || plan.TargetLevel != 9 {
+		t.Fatalf("expected PlanFast9(Target=9) with Strat 64 windfall, got %+v", plan)
+	}
+}

@@ -790,18 +790,33 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			return e, bq, cr, hp, 0, 0, allowRoll
 		}
 
+		hasLv9Bonus := false
+		for _, sid := range panel.StrategyIDs {
+			if (sid == 64 || sid == 89) && gameLevel < 9 {
+				hasLv9Bonus = true
+				break
+			}
+		}
+
 		// C. 打不过且必须赢（阶段3 / Boss / 高连胜 / 低血）：放开底线直到 CanBeat 翻正！
 		if !cr.CanBeat && cr.MustWinNow {
 			if panel.NowStage >= 3 {
 				if gameLevel >= 9 {
 					return e, bq, cr, hp, 0, 0, true
 				}
-				// 阶段 3 仍在 8 级但血量健康 (>=75) 且差 <=36 金上 9，优先憋 1 回合上 9 再 D
+				// 阶段 3 前期 (3-1~3-4) 仍在 8 级：打破「8级死循环」！
+				// 只要血量够扛 1 波 (>=60，含九转红利放宽至 >=45) 且 1 回合内就能跨上 9 级，绝不在 8 级把钱 D 光！
 				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
-				if panel.HP >= 75 && !justLost && gTo9 <= 36 {
-					return e, bq, cr, hp, minInt32(30, capGold), capGold, false
+				if gameLevel == 8 && panel.NowRound <= 4 && gTo9 > 0 {
+					if (hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+20) || (panel.HP >= 60 && gTo9 <= coin+16) {
+						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+					}
 				}
 				return e, bq, cr, hp, 0, 0, true
+			}
+			// 阶段 2-9~2-10 走 Fast-9 且血量健康 (>=72) 时：绝不在 8 级为了救 2-10 的 15 点血把上 9 的钱 D 光！
+			if panel.NowStage == 2 && panel.NowRound >= 9 && hp.Type == PlanFast9 && gameLevel == 8 && panel.HP >= 72 {
+				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 			}
 			// 阶段 2 打不过且必须保连胜/保血（HP<=45 进入生死线，底线直接归 0 救命，绝不捏着40金死在3-1！）
 			emergFloor := minInt32(20, capGold)
@@ -949,6 +964,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	}
 	lvReserve := effCap
 	allowSurplusXP := false
+	hasLv9Windfall := false
+	for _, sid := range panel.StrategyIDs {
+		if (sid == 64 || sid == 89) && gameLevel < 9 {
+			hasLv9Windfall = true
+			break
+		}
+	}
 	switch horizon.Type {
 	case PlanEconEarly:
 		if panel.NowRound >= 4 {
@@ -963,6 +985,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
 			lvReserve = minInt32(30, effCap)
+		} else if gameLevel == 8 && panel.NowRound >= 9 {
+			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0直接跨级拿红利，否则留 8 金直接上 9 吃 10% 5费！
+			if hasLv9Windfall {
+				lvReserve = 0
+			} else {
+				lvReserve = minInt32(8, effCap)
+			}
 		} else {
 			lvReserve = minInt32(20, effCap)
 		}
@@ -977,8 +1006,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if gameLevel < 8 {
 			lvReserve = 0
 		} else if gameLevel == 8 {
-			lvReserve = minInt32(12, effCap)
-			allowSurplusXP = panel.HP >= 75 || econ.InterestCapGold == 0
+			// 阶段 3 仍在 8 级：只要跨 9 级不破产（或有九转红利），立刻买经验跨上 9 级解锁 5 费 10% 概率！
+			if hasLv9Windfall || panel.HP >= 55 {
+				lvReserve = 0
+			} else {
+				lvReserve = minInt32(10, effCap)
+			}
+			allowSurplusXP = panel.HP >= 60 || hasLv9Windfall || econ.InterestCapGold == 0
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
 			lvReserve = minInt32(20, effCap)
 		}

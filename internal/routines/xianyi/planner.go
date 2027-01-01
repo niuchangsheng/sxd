@@ -318,10 +318,34 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 	if econ.InterestCapGold > 0 && econ.CurrentInterest < 4 && panel.Coin >= 30 {
 		expectedIncomePerRound++ // 后续回合利息还会上涨
 	}
-	projSpare := panel.Coin + int32(roundsToS3)*expectedIncomePerRound - goldFor9
+	// 计入确定性的 9 级/3-1 资金红利：三境赐金(Env 3, 3-1送+12金)、九转赐金(Strat 64, 升9送+40金)、九转加冠(Strat 89, 升9白嫖+1人口冠冕)
+	lv9Windfall := int32(0)
+	hasLv9PowerSpike := false
+	if panel.EnvID == 3 {
+		lv9Windfall += 12
+	}
+	for _, sid := range panel.StrategyIDs {
+		switch sid {
+		case 64: // 九转赐金：升到 9 级立返 40 金
+			if panel.GameLevel < 9 {
+				lv9Windfall += 40
+				hasLv9PowerSpike = true
+			}
+		case 89: // 九转加冠：升到 9 级立送冠冕(+1人口)，相当于白嫖双人口质变！
+			if panel.GameLevel < 9 {
+				lv9Windfall += 28
+				hasLv9PowerSpike = true
+			}
+		}
+	}
+	projSpare := panel.Coin + int32(roundsToS3)*expectedIncomePerRound + lv9Windfall - goldFor9
 
-	// 只要血量健康 (>=68) 且倒推到 3-1 上 9 级后还能剩 >=24 金币开搜（或已拿 0 利息/经济大爽局），果断走 Fast-9！
-	if panel.HP >= 68 && (projSpare >= 24 || econ.InterestCapGold == 0) {
+	// 只要血量健康且倒推到 3-1 上 9 级后有足够搜牌余量（高血>=80放宽至12金，或含九转红利/0利息局），果断走 Fast-9，绝不卡死在 8 级！
+	spareReq := int32(24)
+	if panel.HP >= 80 {
+		spareReq = 12
+	}
+	if panel.HP >= 68 && (projSpare >= spareReq || econ.InterestCapGold == 0 || (hasLv9PowerSpike && projSpare >= 0)) {
 		tLv := int8(9)
 		if panel.NowRound < 6 && panel.GameLevel < 7 {
 			tLv = 7
