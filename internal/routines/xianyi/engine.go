@@ -1695,7 +1695,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						dpsCnt := 0
 						for _, we := range u.Equips {
 							r := classifyEquip(we.ItemID)
-							if r == equipRoleTank {
+							if r == equipRoleTank || (r == equipRoleShield && um.Cost <= 3) {
 								hasTankEq = true
 							}
 							if u.Zone == protocol.XianYiZoneAssist && (r == equipRoleTank || we.ItemID == 11095 || we.ItemID == 11110) {
@@ -1843,9 +1843,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				} else if crafted.TypeID == 4 && comp != nil && comp.PrimaryBonds[crafted.BondID] > 0 {
 					sc = 118 // 核心羁绊弈徽
 				}
-				// 严禁重复合成团队唯一装（三宝玉如意/紫金铃/玄黄宝塔）！
+				// 严禁优先重复合成团队唯一装（三宝玉如意/紫金铃/玄黄宝塔）；
+				// 仅在 3-6+ / 残血 / 背包积压且无任何其他可合成配方时，以最低兜底权重(8)合成吃基础 60% 三防/减伤属性，避免 2 件三防灵材烂在包里！
 				if isTeamUniqueEquip(crafted.ID) && teamEquipCount(crafted.ID) > 0 {
 					sc -= 140
+					if sc <= 0 && ((panel.NowStage == 3 && panel.NowRound >= 6) || panel.HP <= 40 || len(panel.Bag) >= 4) {
+						sc = 8
+					}
 				}
 				// 惩罚合成占3槽的七宝妙树（若场上没有合适的空槽高费卡）
 				if crafted.ID == 11105 {
