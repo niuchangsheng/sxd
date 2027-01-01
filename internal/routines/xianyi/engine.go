@@ -994,22 +994,19 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			if panel.EnvID == 17 && gameLevel < 7 {
-				// 七转问道(Env 17)：升到7级后每回合白嫖+8经验(共+32经验)，必须 2-1 第一时间跨 7 级启动引擎！
-				lvReserve = minInt32(10, effCap)
-			} else if (gameLevel == 6 || gameLevel == 7) && (justLost || panel.HP <= 82) {
-				// D16+ 阶段2刚掉血(-14HP)且有钱跨7/8级：立刻跨级多上1人止血，绝不揣60金在6/7级连跪！
-				lvReserve = minInt32(10, effCap)
+			// 严格护住 30~50 金利息雪球（绝不在 2-1~2-3 为冲 7 级把经济砸穿到 9~23 金导致 2-10 没钱上 9！）
+			// 仅当已 7 级且掉血时放宽至 16 金跨 8 级止血。
+			if gameLevel == 7 && (justLost || panel.HP <= 82) {
+				lvReserve = minInt32(16, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
 			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
-			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0立刻跨级拿红利；
-			// 否则需留 >=16 金有余力搜牌才在 2-10 提前跨 9（避免花光剩 4 金白丢 5 金利息，宁可吃满息在 3-1 带多 7 金跨 9 大搜！）
+			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0，常规恢复为 8 金直接上 9 打 2-10 首领！
 			if hasLv9Windfall {
 				lvReserve = 0
 			} else {
-				lvReserve = minInt32(16, effCap)
+				lvReserve = minInt32(8, effCap)
 			}
 		} else {
 			lvReserve = minInt32(20, effCap)
