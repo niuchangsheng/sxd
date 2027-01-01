@@ -271,10 +271,17 @@ type DaoZhengMainPanel struct {
 	ClaimedJingJie     map[int32]bool
 }
 
+type DaoZhengGuideMission struct {
+	MissionID int32
+	Value     int32
+	IsGet     int32
+}
+
 type DaoZhengGuidePanel struct {
-	NowChapter         int32
-	IsGetChapterAward  int32
-	UnclaimedMissions  []int32
+	NowChapter        int32
+	IsGetChapterAward int32
+	UnclaimedMissions []int32
+	Missions          []DaoZhengGuideMission
 }
 
 func BuildDaoZhengGetStepPacket() *Packet         { return buildEmpty(ActionIDDaoZhengGetStep) }
@@ -365,6 +372,7 @@ func ParseDaoZhengGuidePanel(payload []byte) (*DaoZhengGuidePanel, error) {
 		}
 		_ = binary.Read(r, binary.BigEndian, &val)
 		_ = binary.Read(r, binary.BigEndian, &isGet)
+		out.Missions = append(out.Missions, DaoZhengGuideMission{MissionID: mid, Value: val, IsGet: isGet})
 		if isGet == 0 && val > 0 {
 			out.UnclaimedMissions = append(out.UnclaimedMissions, mid)
 		}

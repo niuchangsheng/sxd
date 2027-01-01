@@ -597,6 +597,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
 			return 1 << 29
 		}
+		if comp != nil && comp.LockedGoal {
+			for _, bid := range meta.Bonds {
+				if comp.PrimaryBonds[bid] >= 12 {
+					return 1 << 28 // 成就锁羁绊模式严禁卖出目标羁绊弈子
+				}
+			}
+		}
 		if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 && len(u.Equips) == 0 {
 			return -100 + int(meta.Cost)*5
 		}
@@ -1813,6 +1820,24 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					break
 				}
 				if isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		// 兜底利用闲置重铸器（如 N44 阶段 2 白嫖重铸器，既可把非核心散件灵材/弱基础装洗成神装，又能自动完成指南第 3 章「累计使用3次重铸器」白拿 +100 常驻秘籍点！）：
+		// 仅重铸普通灵材 (TypeID==1 且非仙棋11123/神棋11124) 或低优先级基础装 (七宝妙树/太极符印)
+		if targetEquipID == 0 && (panel.NowStage >= 3 || (panel.NowStage == 2 && panel.ReforgeNum >= 2)) {
+			for _, b := range panel.Bag {
+				em, ok := protocol.XianYiEquips[b.ItemID]
+				if !ok {
+					continue
+				}
+				if em.TypeID == 1 && b.ItemID != 11123 && b.ItemID != 11124 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+				if em.TypeID == 2 && (b.ItemID == 11105 || b.ItemID == 11100) {
 					targetEquipID = b.PlayerEquipID
 					break
 				}

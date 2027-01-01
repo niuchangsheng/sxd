@@ -206,7 +206,13 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 		}
 		if !chapterAdvanced && claimedThisPass == 0 {
 			if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 {
-				slog.Info("仙弈道争指南进度", "role_id", roleID, "chapter", gp.NowChapter, "unclaimed_candidates", len(gp.UnclaimedMissions))
+				var pending []int32
+				for _, m := range gp.Missions {
+					if m.IsGet == 0 {
+						pending = append(pending, m.MissionID)
+					}
+				}
+				slog.Info("仙弈道争指南进度", "role_id", roleID, "chapter", gp.NowChapter, "pending_missions", pending)
 			}
 			break
 		}

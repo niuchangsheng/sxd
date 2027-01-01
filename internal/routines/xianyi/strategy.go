@@ -1322,7 +1322,7 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	// 成就锁羁绊模式（D1 速刷满级天缘）：凡是目标羁绊尚未拥有的新角色，无视费用直接高优收齐！
 	isLockedNewMember := comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && !onBoard && same1 == 0 && same2 == 0
 	if isLockedNewMember {
-		score += 85
+		score += 180
 	}
 
 	// 阶段 2 中后期与阶段 3：严格屏蔽 1~2 费非核心低价值牌
@@ -1437,7 +1437,7 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 		}
 		// 成就锁羁绊模式（D1 速刷满级天缘）：按唯一人数线性加权确保全部目标羁绊弈子优先上阵！
 		if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
-			total += int(cnt) * 140
+			total += int(cnt) * 900
 		}
 		tier := 0
 		for _, th := range bm.Thresholds {
@@ -1476,7 +1476,7 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 			if tier == maxTier {
 				// 成就锁定目标羁绊保留保底质变分，常规局按真实满级天缘价值表区分真假质变！
 				if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
-					pts += 420
+					pts += 2500
 				} else {
 					pts += maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
 				}
