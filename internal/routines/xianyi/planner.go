@@ -175,7 +175,7 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 	rt := RoundTypeFor(panel.NowStage, panel.NowRound)
 
 	// 评估「当前已有棋子能摆出的最强阵容」战力
-	front, assist := SelectBestLineup(panel.Units, panel.PopMax, comp)
+	front, assist := SelectBestLineupAt(panel.Units, panel.PopMax, comp, panel.NowStage, panel.NowRound)
 	bestLineup := make([]protocol.XianYiUnit, 0, len(front)+len(assist))
 	bestLineup = append(bestLineup, front...)
 	bestLineup = append(bestLineup, assist...)
@@ -185,7 +185,7 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 			bestLineup = append(bestLineup, u)
 		}
 	}
-	curPower := EvaluateBoard(bestLineup, comp)
+	curPower := EvaluateBoardAt(bestLineup, comp, panel.NowStage, panel.NowRound)
 
 	// 基于 130+ 场实盘通关/战败面板校准的阶段基准战力曲线
 	baseTarget := 400
@@ -355,7 +355,7 @@ func EvaluateLevelUpEV(panel *protocol.XianYiMainPanel, comp *CompTemplate, econ
 		return 0, 0, 0
 	}
 	// 精确模拟人口 +1 后能多上哪张备战席棋子 + 触发什么羁绊！
-	nextFront, nextAssist := SelectBestLineup(panel.Units, panel.PopMax+1, comp)
+	nextFront, nextAssist := SelectBestLineupAt(panel.Units, panel.PopMax+1, comp, panel.NowStage, panel.NowRound)
 	nextLineup := make([]protocol.XianYiUnit, 0, len(nextFront)+len(nextAssist))
 	nextLineup = append(nextLineup, nextFront...)
 	nextLineup = append(nextLineup, nextAssist...)
@@ -364,7 +364,7 @@ func EvaluateLevelUpEV(panel *protocol.XianYiMainPanel, comp *CompTemplate, econ
 			nextLineup = append(nextLineup, u)
 		}
 	}
-	nextPower := EvaluateBoard(nextLineup, comp)
+	nextPower := EvaluateBoardAt(nextLineup, comp, panel.NowStage, panel.NowRound)
 	immediateDelta = nextPower - curPower
 	if immediateDelta < 0 {
 		immediateDelta = 0
@@ -509,7 +509,7 @@ func SimulateShopBuyDelta(panel *protocol.XianYiMainPanel, comp *CompTemplate, y
 		}
 	}
 
-	nf, na := SelectBestLineup(sim, panel.PopMax, comp)
+	nf, na := SelectBestLineupAt(sim, panel.PopMax, comp, panel.NowStage, panel.NowRound)
 	nextLineup := make([]protocol.XianYiUnit, 0, len(nf)+len(na))
 	nextLineup = append(nextLineup, nf...)
 	nextLineup = append(nextLineup, na...)
@@ -518,7 +518,7 @@ func SimulateShopBuyDelta(panel *protocol.XianYiMainPanel, comp *CompTemplate, y
 			nextLineup = append(nextLineup, u)
 		}
 	}
-	delta := EvaluateBoard(nextLineup, comp) - curPower
+	delta := EvaluateBoardAt(nextLineup, comp, panel.NowStage, panel.NowRound) - curPower
 	if delta < 0 {
 		return 0
 	}

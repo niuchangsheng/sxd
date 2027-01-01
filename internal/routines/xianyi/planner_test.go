@@ -122,3 +122,29 @@ func TestMarginalEV_ShopMergeAndRollOuts(t *testing.T) {
 		t.Fatalf("Lv.9 3对高费听牌的 RollEV 应远高于 Lv.7: outs=%d ev9=%.1f ev7=%.1f", outs9, ev9, ev7)
 	}
 }
+
+func TestSelectiveMaxBondSpikeWeighting(t *testing.T) {
+	// T0: 6御剑无条件高质变
+	if got := maxBondSpikeBonus(9, 0, 3, 5); got < 500 {
+		t.Fatalf("6御剑应为 T0 满级质变 (>=500), got %d", got)
+	}
+	// T1: 6龙守有弈徽远高于无弈徽
+	if withEm, noEm := maxBondSpikeBonus(6, 1, 3, 5), maxBondSpikeBonus(6, 0, 3, 5); withEm < 500 || withEm <= noEm*2 {
+		t.Fatalf("6龙守有徽(%d)应大幅高于无徽(%d)", withEm, noEm)
+	}
+	// T1: 6禁地守卫早期(2-8/3-2)滚金炼极高，后期(3-8)大幅衰减
+	if early, late := maxBondSpikeBonus(7, 0, 2, 8), maxBondSpikeBonus(7, 0, 3, 8); early < 480 || late > 100 {
+		t.Fatalf("6禁地早期(%d)应远高于3-8后期(%d)", early, late)
+	}
+	// T1: 8召唤双徽无敌 vs 无徽防暴毙
+	if twoEm, noEm := maxBondSpikeBonus(2, 2, 3, 4), maxBondSpikeBonus(2, 0, 3, 4); twoEm < 550 || noEm > 80 {
+		t.Fatalf("8召唤双徽(%d)应远高于无徽(%d)", twoEm, noEm)
+	}
+	// T2: 6护卫明确负分防3-10超时；7天将0额外溢价
+	if g6 := maxBondSpikeBonus(11, 0, 3, 8); g6 >= 0 {
+		t.Fatalf("6护卫应负分避免3-10缺输出超时, got %d", g6)
+	}
+	if tj7 := maxBondSpikeBonus(5, 0, 3, 8); tj7 != 0 {
+		t.Fatalf("7天将不应给额外满级溢价, got %d", tj7)
+	}
+}

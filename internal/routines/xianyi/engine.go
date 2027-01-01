@@ -1100,7 +1100,7 @@ func minInt32(a, b int32) int32 {
 }
 
 func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate) bool {
-	front, assist := SelectBestLineup(panel.Units, panel.PopMax, comp)
+	front, assist := SelectBestLineupAt(panel.Units, panel.PopMax, comp, panel.NowStage, panel.NowRound)
 	if len(front) == 0 {
 		return false
 	}

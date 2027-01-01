@@ -708,8 +708,84 @@ func boardBondCounts(units []protocol.XianYiUnit) (map[int32]int32, map[int32]bo
 	return counts, seen
 }
 
+// countPanelEmblems 统计当前已穿戴与背包中各羁绊弈徽数量。
+func countPanelEmblems(panel *protocol.XianYiMainPanel) map[int32]int {
+	res := make(map[int32]int)
+	if panel == nil {
+		return res
+	}
+	for _, u := range panel.Units {
+		for _, eq := range u.Equips {
+			if em, ok := protocol.XianYiEquips[eq.ItemID]; ok && em.BondID > 0 {
+				res[em.BondID]++
+			}
+		}
+	}
+	for _, b := range panel.Bag {
+		if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.BondID > 0 {
+			res[em.BondID]++
+		}
+	}
+	return res
+}
+
+// maxBondSpikeBonus 按官方 r398-01 满级天缘真实收益、弈子费用结构、主战5人上限与弈徽数量，
+// 精准区分「真质变满级天缘」与「伪满级陷阱」：
+//   - T0 无条件真质变：6御剑(+50%绝技+20%破防，0张1~2费)、4修者/4神通(仅4人口)
+//   - T1 有弈徽或早成型真质变：有徽6龙守(每回合2颗Lv.10橙龙珠)、阶段2~3-5早6禁地(3倍充能滚金炼)、有徽6强身、双徽8召唤
+//   - T2 避免硬追满级：6护卫(3-10缺输出超时 -> 负分惩罚)、7天将(仅+5%减伤 -> 0分)、无徽8召唤/8御兽
+func maxBondSpikeBonus(bid int32, emblemCount int, stage, round int8) int {
+	switch bid {
+	case 9: // 6御剑者：5张4/5费 + 1张3费，0张1/2费，绝技+50%且暴击无视20%三防
+		return 520
+	case 3, 4: // 4修者 / 4神通者：仅占4人口，高性价比副天缘
+		return 340
+	case 6: // 6龙守：有>=1弈徽避开主战5人卡位与1费金明成 -> 毁天灭地；无徽仅温和加分
+		if emblemCount >= 1 {
+			return 580
+		}
+		return 160
+	case 7: // 6禁地守卫：早期/3-5前每胜+120充能滚金炼神装；3-6之后已来不及滚雪球
+		if stage <= 2 || (stage == 3 && round <= 5) {
+			return 520
+		}
+		return 60
+	case 10: // 6强身者：商店8张全主战，必须有>=1强身弈徽给辅战才能凑出
+		if emblemCount >= 1 {
+			return 500
+		}
+		return 0
+	case 2: // 8召唤师：双弈徽让玲珑白嫖3金炼且不带1费垃圾；无徽硬占8格必暴毙
+		if emblemCount >= 2 {
+			return 620
+		}
+		return 40
+	case 12: // 6气修：有弈徽开局+50气势全员首回合放大
+		if emblemCount >= 1 {
+			return 360
+		}
+		return 120
+	case 1: // 8御兽者：双弈徽才值得8人口，否则停4~6档
+		if emblemCount >= 2 {
+			return 360
+		}
+		return 0
+	case 8: // 6征服者
+		if emblemCount >= 1 {
+			return 240
+		}
+		return 40
+	case 5: // 7天将：第7档仅+5%减伤，不要硬塞低费拖后腿
+		return 0
+	case 11: // 6护卫：5护卫主战严重缺输出导致3-10超时，明确惩罚，停2/4护卫即可！
+		return -120
+	default:
+		return 100
+	}
+}
+
 // bondThresholdDeltaBonus 计算买入一张未上场新弈子后，是否能立刻跨过关键羁绊阶位门槛（如 1->2, 3->4, 5->6）。
-func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplate, boardCounts map[int32]int32, onBoardTypes map[int32]bool) int {
+func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplate, boardCounts map[int32]int32, onBoardTypes map[int32]bool, emblemCounts map[int32]int, stage, round int8) int {
 	if onBoardTypes[meta.YiZiType] {
 		return 0
 	}
@@ -743,7 +819,14 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 				add = 10 // 非主羁绊 2 件小挂件轻微加分，不压倒反堵塞规则
 			}
 			if nextTier == len(bm.Thresholds) {
-				add += 35 // 满级天缘质变
+				spike := maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
+				if spike >= 480 {
+					add += 90 // 真质变满级天缘（如6御剑/有徽6龙守/早6禁地/双徽8召唤）高优先拿下！
+				} else if spike >= 300 {
+					add += 45
+				} else if spike <= 0 {
+					add = 0 // 6护卫/7天将/无徽8御兽等伪满级不给买牌溢价
+				}
 			}
 			bonus += add
 		}
@@ -825,7 +908,8 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 
 	// 羁绊阶位跃迁加分（买下立刻凑出 2/4/6 羁绊）
 	boardCounts, onBoardTypes := boardBondCounts(panel.Units)
-	threshBonus := bondThresholdDeltaBonus(meta, comp, boardCounts, onBoardTypes)
+	emblemCounts := countPanelEmblems(panel)
+	threshBonus := bondThresholdDeltaBonus(meta, comp, boardCounts, onBoardTypes, emblemCounts, panel.NowStage, panel.NowRound)
 	score += threshBonus
 
 	// 阶段 1 前期强力打工羁绊（2龙守/2天将/2护卫/2召唤/2禁地）
@@ -942,9 +1026,15 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	return score
 }
 
-// EvaluateBoard 基于官方真实属性倍率评估一组上阵弈子的综合战力。
+// EvaluateBoard 基于官方真实属性倍率评估一组上阵弈子的综合战力（默认按阶段3中期口径）。
 func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
+	return EvaluateBoardAt(units, comp, 3, 1)
+}
+
+// EvaluateBoardAt 结合当前阶段/回合与弈徽数量，精确评估上阵弈子战力（含真质变满级天缘与防伪满级约束）。
+func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, round int8) int {
 	bondCounts := make(map[int32]int32)
+	emblemCounts := make(map[int32]int)
 	seenType := make(map[int32]bool)
 	total := 0
 	tankCount := 0
@@ -974,6 +1064,7 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 		for _, eq := range u.Equips {
 			if em, ok := protocol.XianYiEquips[eq.ItemID]; ok && em.BondID > 0 {
 				bondCounts[em.BondID]++
+				emblemCounts[em.BondID]++
 			}
 		}
 	}
@@ -1026,7 +1117,12 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 			}
 			pts := w * tier * tier / (maxTier * maxTier)
 			if tier == maxTier {
-				pts += 260 // 满级天缘质变
+				// 成就锁定目标羁绊保留保底质变分，常规局按真实满级天缘价值表区分真假质变！
+				if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
+					pts += 420
+				} else {
+					pts += maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
+				}
 			}
 			total += pts
 		}
@@ -1060,6 +1156,10 @@ func minRequiredFront(popMax int8, availableFront int) int {
 
 // SelectBestLineup 从所有可用弈子中选出满足主战<=5、辅战<=6、总人口<=popMax、保障前排下限且无重名的最优阵容。
 func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTemplate) (front []protocol.XianYiUnit, assist []protocol.XianYiUnit) {
+	return SelectBestLineupAt(allUnits, popMax, comp, 3, 1)
+}
+
+func SelectBestLineupAt(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTemplate, stage, round int8) (front []protocol.XianYiUnit, assist []protocol.XianYiUnit) {
 	if popMax <= 0 {
 		popMax = 1
 	}
@@ -1124,7 +1224,7 @@ func SelectBestLineup(allUnits []protocol.XianYiUnit, popMax int8, comp *CompTem
 				}
 			}
 			trial := append(selected, cand)
-			val := EvaluateBoard(trial, comp)
+			val := EvaluateBoardAt(trial, comp, stage, round)
 			if frontCnt == 0 && meta.PosType == 1 {
 				val += 300
 			}
@@ -1215,10 +1315,17 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 				if eq.ID == 11113 || eq.ID == 11114 || eq.ID == 11111 || eq.ID == 11108 || eq.ID == 11122 {
 					sc += 25
 				}
-			case 4: // 弈徽
+			case 4: // 弈徽：解锁 6龙守/6强身/早6禁地/6御剑/8召唤 的关键弈徽极高优先！
 				sc += 68
 				if comp != nil && eq.BondID > 0 {
 					sc += comp.PrimaryBonds[eq.BondID] * 9
+				}
+				if eq.BondID > 0 {
+					bc, _ := boardBondCounts(panel.Units)
+					emCnt := countPanelEmblems(panel)[eq.BondID] + 1
+					if spike := maxBondSpikeBonus(eq.BondID, emCnt, panel.NowStage, panel.NowRound); spike >= 480 && bc[eq.BondID] >= 2 {
+						sc += 55 // 拿这枚弈徽即可直通 S 级真质变满级天缘！
+					}
 				}
 			case 2: // 基础法宝
 				sc += 78
