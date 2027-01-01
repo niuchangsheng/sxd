@@ -403,3 +403,95 @@ func TestPlanRunGoalPostWeekCapClimbAndAchievement(t *testing.T) {
 		t.Fatalf("expected safe drop to diff=2 after 1 loss, got %+v", g1)
 	}
 }
+
+func TestDynamicFlexPivotByShopAndEmblem(t *testing.T) {
+	cores := buildCoreComps()
+	// 确认所有 6 套核心流派总权重均衡（无默认偏心）
+	for _, c := range cores {
+		sum := 0
+		for _, w := range c.PrimaryBonds {
+			sum += w
+		}
+		if sum != 34 {
+			t.Fatalf("comp %s total bond weight = %d, want 34", c.Name, sum)
+		}
+	}
+
+	flex := cores[len(cores)-1]
+
+	// 场景 A：发牌员给 2★ 干将(11288) + 2★ 唐僧(11273) + 2★ 圣玄武(11258) -> 应切到 禁地御剑
+	pForbidden := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 2, YiZiID: 11273, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 3, YiZiID: 11258, Star: 2, Zone: protocol.XianYiZoneFront},
+		},
+	}
+	if got := MaybePivotComp(flex, pForbidden); got.ID != "forbidden_guard_econ" {
+		t.Fatalf("禁地高费核心来牌应切到 forbidden_guard_econ, got %s (%s)", got.ID, got.Name)
+	}
+
+	// 场景 B：发牌员给 2★ 姜子牙(11276) + 2★ 荆轲(11249) + 召唤弈徽(11126) -> 应切到 召唤师玲珑
+	pSummon := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 2, YiZiID: 11249, Star: 2, Zone: protocol.XianYiZoneFront},
+		},
+		Bag: []protocol.XianYiBagItem{{PlayerEquipID: 99, ItemID: 11126}},
+	}
+	if got := MaybePivotComp(flex, pSummon); got.ID != "summoner_linglong" {
+		t.Fatalf("召唤高费+弈徽应切到 summoner_linglong, got %s (%s)", got.ID, got.Name)
+	}
+
+	// 场景 C：发牌员给 2★ 黑无常(11285) + 2★ 夸父(11246) + 2★ 伏羲(11267) -> 应切到 御兽护卫
+	pBeast := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 2, YiZiID: 11246, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 3, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist},
+		},
+	}
+	if got := MaybePivotComp(flex, pBeast); got.ID != "beast_guard_tank" {
+		t.Fatalf("御兽护卫高费核心应切到 beast_guard_tank, got %s (%s)", got.ID, got.Name)
+	}
+}
+
+func TestExpToNextLevelAndAntiClutter(t *testing.T) {
+	need, gold := ExpToNextLevel(7, 28) // Lv.8 requires 56 -> need 28 -> 7 clicks = 28g
+	if need != 28 || gold != 28 {
+		t.Fatalf("ExpToNextLevel(7,28) = (%d,%d), want (28,28)", need, gold)
+	}
+	need2, gold2 := ExpToNextLevel(8, 61) // Lv.9 requires 64 -> need 3 -> 1 click = 4g
+	if need2 != 3 || gold2 != 4 {
+		t.Fatalf("ExpToNextLevel(8,61) = (%d,%d), want (3,4)", need2, gold2)
+	}
+
+	// 阶段 3 备战席拥挤时，不搭界且无听牌的 1★ 4 费应被压低到不买 (<60)
+	dragonComp := buildCoreComps()[0] // 龙守御剑: 6,9,10,11,5
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 2, PopMax: 8, GameLevel: 8,
+		Units: []protocol.XianYiUnit{
+			// 已有主坦(黑无常) + 3 辅战(不缺辅战) + 5 备战席
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 2, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 3, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 4, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 10, YiZiID: 11254, Star: 1, Zone: protocol.XianYiZoneBench},
+			{PlayerYiZiID: 11, YiZiID: 11254, Star: 1, Zone: protocol.XianYiZoneBench},
+			{PlayerYiZiID: 12, YiZiID: 11278, Star: 1, Zone: protocol.XianYiZoneBench},
+			{PlayerYiZiID: 13, YiZiID: 11251, Star: 1, Zone: protocol.XianYiZoneBench},
+			{PlayerYiZiID: 14, YiZiID: 11257, Star: 1, Zone: protocol.XianYiZoneBench},
+		},
+	}
+	// 1星唐僧(11272, 禁地7/神通4/气修12) 与龙守御剑完全不搭且无听牌 -> 分数应 < 60
+	if sc := UnitBuyScore(11272, dragonComp, panel); sc >= 60 {
+		t.Fatalf("阶段3不搭界1星4费孤立散件分数应<60防塞满备战席, got %d", sc)
+	}
+	// 1星圣青龙(11254, 龙守6/强身10) 差一张合2★ -> 分数应远高于 200
+	if sc := UnitBuyScore(11254, dragonComp, panel); sc < 200 {
+		t.Fatalf("阶段3差一张合2★的核心4费分数应>=200, got %d", sc)
+	}
+}
