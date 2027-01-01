@@ -52,6 +52,7 @@
 | [Android 客户端说明](mobile/android/README.md) | Kotlin 容器、`sxdcore.aar`、`ForegroundService` 保活清单与 APK 云端构建 |
 | [网络协议规范白皮书](docs/protocol-spec.md) | 二进制帧格式、编解码契约、回包解析铁律与黄金报文 |
 | [玩法自动化规范白皮书](docs/routine-spec.md) | 任务状态机、语义智能熔断、连续丢包退避与工程原语规范 |
+| [仙弈道争（自走棋）策略与设计](docs/xianyi-design.md) | Mod 892/893 协议契约、r398-01 数值校准、四支柱边际 EV 决策引擎、多流派动态转阵与实盘胜率演进 |
 | [数据字典规范](docs/database-dictionary.md) | `data/gamedata.db` 官方静态表结构说明 |
 | [商店商品映射表](docs/shop-items.md) | `scheduler.shop.items` 可配置道具 `item_id`、货币档位与全商店明细速查 |
 | [架构决策记录 (ADR)](docs/adr/) | 关键工程决策与演进历史（含 [ADR-0016](docs/adr/0016-three-layer-session-resilience-and-strict-tmpbuff-chain.md)、[ADR-0017](docs/adr/0017-cross-platform-embedded-engine-and-unified-spa.md)） |
