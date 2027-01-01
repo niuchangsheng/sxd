@@ -846,12 +846,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			return e, bq, cr, hp, capGold, capGold, false
 		case PlanFast9:
 			// Fast-9：不浪费金币在 7/8 级 D 牌，留钱冲 9 级；到 9 级后立刻开搜！
-			// 若已在 2-10 首领前升到 9 级且高费未成型，底线放宽至 10 金，提前稳血保连胜迎战 2-10 与 3-1！
+			// 若已在 2-10 首领前升到 9 级且高费未成型，底线直接放宽至 0 金全力提 2★（多 5 次 9 级 D 牌，赢 2-10 省 19 血+保 4 金连胜！）
 			if gameLevel >= 9 {
 				if !stabS3 {
 					f9Floor := minInt32(20, capGold)
 					if panel.NowStage == 2 && panel.NowRound >= 10 {
-						f9Floor = minInt32(10, capGold)
+						f9Floor = 0
 					}
 					return e, bq, cr, hp, f9Floor, f9Floor, true
 				}
@@ -995,8 +995,8 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
 			if gameLevel == 7 && (justLost || panel.HP <= 82) {
-				// D16+ 阶段2刚掉血(-14HP)且有钱跨8级：立刻跨8多上1人+解锁22%4费，绝不揣64金在7级连跪！
-				lvReserve = minInt32(16, effCap)
+				// D16+ 阶段2刚掉血(-14HP)且有钱跨8级：立刻跨8多上1人+解锁22%4费，绝不因差1金在7级连跪！
+				lvReserve = minInt32(10, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
 			}
