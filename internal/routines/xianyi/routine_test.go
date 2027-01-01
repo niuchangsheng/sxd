@@ -551,3 +551,24 @@ func TestChooseChestItem_DeduplicatesTeamUniqueEquips(t *testing.T) {
 		t.Fatalf("expected ChooseChestItem to pick non-duplicate DPS gold equip 11111 over duplicate aura 11113, got %d", got)
 	}
 }
+
+func TestUnitBuyScore_BlocksPremature3StarChaseBeforeBoard2Star(t *testing.T) {
+	// 阶段 3 场上仍有 2 张 1★ 高费 (11267/11273) 急待升 2★，而 11258 已是 2★ (same2==1)：
+	// 不得花钱买第 4 张 11258 追远期 3★，必须把金币留给场上 1★ 高费合 2★！
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 2, Coin: 16, PopMax: 9,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11258, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★ 圣玄武
+			{PlayerYiZiID: 2, YiZiID: 11267, Star: 1, Zone: protocol.XianYiZoneFront}, // 1★ 高费
+			{PlayerYiZiID: 3, YiZiID: 11273, Star: 1, Zone: protocol.XianYiZoneFront}, // 1★ 高费
+		},
+	}
+	sc4th := UnitBuyScore(11258, buildCoreComps()[0], panel)
+	scPair := UnitBuyScore(11267, buildCoreComps()[0], panel)
+	if sc4th != 0 {
+		t.Fatalf("expected 0 score for 4th copy of already-2★ unit while 1★ hi-cost carries wait, got %d", sc4th)
+	}
+	if scPair < 120 {
+		t.Fatalf("expected high score for upgrading deployed 1★ hi-cost carry, got %d", scPair)
+	}
+}

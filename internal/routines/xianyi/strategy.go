@@ -1055,7 +1055,40 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		return -10 // 已有三星不再买
 	}
 
-	if same1 >= 2 && same2 >= 2 {
+	// 先统计场上高费成型度（全队 1★ 高费未升完前，严禁提前浪费金币和备战席追 3★！）
+	deployedHi45 := 0
+	deployed1StarHi := 0
+	deployed2StarHi := 0
+	for _, u := range panel.Units {
+		if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+			if protocol.XianYiChampions[u.YiZiID].Cost >= 4 {
+				deployedHi45++
+				if u.Star >= 2 {
+					deployed2StarHi++
+				} else {
+					deployed1StarHi++
+				}
+			}
+		}
+	}
+
+	// 已有 2★ 时的追 3★ 门控：
+	// 若场上仍有 >=2 名 1★ 高费待升 2★，或阶段 3 资金偏紧 (<24金)，仅在已双 2★ (same2>=2) 时追 3★；
+	// 单 2★ (same2==1) 距离 3★ 还差 5~6 张，绝不花 4~5 金买第 4/5/6 张挤占 D 牌资金与备战席！
+	if same2 == 1 {
+		readyFor3Star := deployed1StarHi <= 1 && deployed2StarHi >= 5 && panel.Coin >= 20 && meta.Cost >= 4 && (bondHits > 0 || onBoard)
+		if !readyFor3Star {
+			return 0
+		}
+		// 场上高费已基本全 2★ 成型：允许稳步追核心 4/5 费 3★，但不抢夺常规 2★ 升级权重
+		if same1 >= 2 {
+			score += 65
+		} else if same1 == 1 {
+			score += 25
+		} else {
+			score -= 10
+		}
+	} else if same1 >= 2 && same2 >= 2 {
 		// 差一张合三星！
 		if meta.Cost >= 4 {
 			score += 260
@@ -1067,9 +1100,9 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 			score += 45
 		}
 	} else if same1 >= 2 {
-		// 差一张合二星！
+		// 差一张合二星（且目前尚未拥有 2★ -> 确定性即时战力质变！）
 		if meta.Cost >= 4 {
-			score += 175
+			score += 185
 		} else if meta.Cost == 3 {
 			score += 105
 		} else if panel.NowStage <= 2 || onBoard {
@@ -1079,24 +1112,30 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	} else if same1 == 1 {
 		if meta.Cost >= 4 {
-			score += 72 // 4/5 费听牌升 2★ 极高价值
+			if onBoard {
+				score += 88 // 场上 1★ 4/5 费听牌升 2★ 最高优先级
+			} else {
+				score += 72
+			}
 		} else if meta.Cost == 3 && (bondHits > 0 || onBoard) {
 			score += 38
 		} else if panel.NowStage == 1 {
 			score += 34 // 阶段 1 积极拿对子保连胜
 		}
 	} else if same2 >= 2 && meta.Cost >= 4 && (bondHits > 0 || onBoard) {
-		score += 70 // 4/5 费双 2★ 追 3★
+		score += 75 // 4/5 费双 2★ 追 3★
 	} else if same2 >= 2 && meta.Cost == 3 && onBoard && panel.NowStage <= 2 {
 		score += 45
 	}
 
-	// 统计场上已有高费数量：高费不足 5 张时全力拿任意 4/5 费拉战力并保留转阵弹性；
-	// 仅当场上高费已成型 (>=5 张) 或备战席拥挤 (>=5) 时，屏蔽不搭界且无听牌的 1★ 4 费孤立散件！
-	deployedHi45 := 0
-	for _, u := range panel.Units {
-		if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && protocol.XianYiChampions[u.YiZiID].Cost >= 4 {
-			deployedHi45++
+	// 阶段 3 场上高费已满编 (>=7) 且仍有 >=2 张 1★ 高费急需升 2★ 时：
+	// 对「手上0张、未上阵、且不能立刻凑羁绊阶位」的全新 1★ 4费单卡降权，把钱留给 D 出场上核心的 2★！
+	if panel.NowStage >= 3 && deployedHi45 >= 7 && deployed1StarHi >= 2 &&
+		same1 == 0 && same2 == 0 && !onBoard && meta.Cost == 4 && threshBonus < 40 {
+		if !(!hasStrongTank && tankPriority(meta) >= 2) && !(meta.PosType == 2 && distinctAssist < needAssist) {
+			if score > 48 {
+				score = 48
+			}
 		}
 	}
 	isOffTraitSingle := bondHits == 0 && threshBonus < 30 && same1 == 0 && same2 == 0 && !onBoard
