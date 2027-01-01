@@ -978,6 +978,19 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 		}
 	}
 
+	// 统计主战前排高费数量：避免辅战全高费而主战全是脆皮低费（如天将强攻只堆帝俊/伏羲辅战导致前排瞬间融化）
+	frontHi45 := 0
+	for _, u := range units {
+		if m, ok := protocol.XianYiChampions[u.YiZiID]; ok && m.PosType == 1 && m.Cost >= 4 {
+			frontHi45++
+		}
+	}
+	if frontHi45 >= 2 {
+		total += 120
+	} else if len(units) >= 8 && frontHi45 <= 1 {
+		total -= 140
+	}
+
 	// 前排最优坦度配比：保留 1~2 名主坦吸收伤害，3 名及以上纯坦则惩罚（避免 3-10 首领 10 回合打不死！）
 	if tankCount >= 1 {
 		total += 150

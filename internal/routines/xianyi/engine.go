@@ -210,7 +210,15 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			justLost := panel.LastHPDelta < 0 || (prevHP > 0 && panel.HP < prevHP)
 			prevHP = panel.HP
 			if iter == 0 || panel.NowRound == 1 || panel.NowRound == 5 || panel.NowRound == 10 || justLost {
-				slog.Info("仙弈道争备战状态", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "hp", panel.HP, "lost_last", justLost, "coin", panel.Coin, "lv", panel.GameLevel, "exp", panel.GameExp, "pop", panel.PopMax, "comp", comp.Name, "bag", len(panel.Bag), "board", formatBoardTelemetry(panel.Units))
+				econDbg := ComputeEconProfile(panel)
+				readyDbg := AssessCombatReadiness(panel, comp, res.DifficultyID, justLost)
+				planDbg := PlanHorizon(panel, econDbg, AssessBoardQuality(panel))
+				slog.Info("仙弈道争备战状态",
+					"role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound,
+					"hp", panel.HP, "lost_last", justLost, "rem_mon", panel.LastRemainMon,
+					"coin", panel.Coin, "cap", econDbg.InterestCapGold, "lv", panel.GameLevel, "exp", panel.GameExp, "pop", panel.PopMax,
+					"comp", comp.Name, "plan", planDbg.Type, "pwr", readyDbg.CurrentPower, "tgt", readyDbg.TargetPower, "beat", readyDbg.CanBeat,
+					"bag", len(panel.Bag), "board", formatBoardTelemetry(panel.Units))
 			}
 
 			// 4.1 先开全部宝箱（拿到弈徽/高费弈子后再做转阵评估）
@@ -242,7 +250,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			}
 
 			// 4.2 经济管理 + 商店买牌 / 跨门槛买经验 / 节奏 D 牌
-			if manageEconomyAndShop(ctx, caller, panel, comp, justLost) {
+			if manageEconomyAndShop(ctx, caller, panel, comp, res.DifficultyID, justLost) {
 				if next, err := fetchMain(); err == nil {
 					panel = next
 				}
@@ -517,7 +525,7 @@ func sellWeakestBench(caller *kit.Caller, panel *protocol.XianYiMainPanel, comp 
 	return false
 }
 
-func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate, justLost bool) bool {
+func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate, diffID int32, justLost bool) bool {
 	changed := false
 	coin := panel.Coin
 	gameLevel := panel.GameLevel
@@ -526,10 +534,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		benchLimit = 9
 	}
 
-	isFinalBoss := panel.NowStage == 3 && panel.NowRound >= 8
 	isLastTwo := panel.NowStage == 3 && panel.NowRound >= 9
-	bleeding := justLost || panel.HP <= 75
-	critical := panel.HP <= 52 || (panel.NowStage >= 3 && panel.HP <= 65)
 
 	refreshMainPanel := func() {
 		if mpResp, mErr := caller.Call(protocol.BuildXianYiMainPanelInfoPacket(), protocol.ActionIDXianYiMainPanelInfo); mErr == nil && mpResp != nil {
@@ -581,11 +586,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
 			return 1 << 29
 		}
-		// 阶段 2-6+ 与阶段 3：已退场的 1~2 费备战席弈子（哪怕 2★）一律视为淘汰品，优先卖掉腾格换钱！
 		if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 && len(u.Equips) == 0 {
 			return -100 + int(meta.Cost)*5
 		}
-		// 阶段 3：已退场的 3 费备战席弈子同样低优先，绝不阻挡 4/5 费！
 		if panel.NowStage >= 3 && meta.Cost == 3 && bt[meta.YiZiType] == 0 && len(u.Equips) == 0 {
 			return -20 + int(u.Star)*10
 		}
@@ -595,10 +598,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			val += 60
 		}
 		if cnt1 >= 2 || cnt2 >= 2 {
-			val += 70 // 听牌升星保护
+			val += 70
 		}
 		if bt[meta.YiZiType] > 0 && meta.Cost >= 3 {
-			val += 55 // 场上核心听牌保护
+			val += 55
 		}
 		if len(u.Equips) > 0 {
 			val += 15
@@ -620,6 +623,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			coin += refund
 			panel.Units = append(panel.Units[:idx], panel.Units[idx+1:]...)
+			panel.Coin = coin
 			changed = true
 			return true
 		}
@@ -643,9 +647,19 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		return worstIdx, worstVal
 	}
 
-	// 0. 备战席智能清仓 + 3-9/3-10 决战全员变现
-	//    - 3-9 / 3-10：卖掉所有无法在 1~2 抽内合星的备战席闲置牌（释放 20~35 金币给终局 All-in！）
-	//    - 阶段 2-4+ / 阶段 3：清掉未上场的 1~2 费非听牌；满席 (>=7/9) 时清掉未上场 1★ 3 费与不搭界 1★ 4 费孤立散件
+	// 先读取本回合 4 大支柱全局态势
+	econ := ComputeEconProfile(panel)
+	q := AssessBoardQuality(panel)
+	ready := AssessCombatReadiness(panel, comp, diffID, justLost)
+	horizon := PlanHorizon(panel, econ, q)
+
+	// 特殊策略保护：聚金守一(1) / 守一得机(55) —— 若本回合已经打得过、还没花过钱且非决战，
+	// 保持 0 花费直接白赚满额利息 (+9金) 或 +2 免费刷新！
+	if econ.ZeroSpendFreeMaxInterest && panel.RoundSpentCoin == 0 && ready.CanBeat && horizon.Type != PlanFinalBossAllIn && coin < econ.InterestCapGold {
+		return false
+	}
+
+	// 0. 备战席智能清仓 + 疏席问道(38)控席 + 3-9/3-10 决战变现
 	if isLastTwo {
 		for prune := 0; prune < 9 && ctx.Err() == nil; prune++ {
 			bt := boardTypes()
@@ -659,7 +673,6 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 					continue
 				}
 				c1, c2 := sameTypeCounts(meta.YiZiType)
-				// 仅保留：差 1 张就能立刻合 2★/3★ 的场上主力听牌
 				keep := bt[meta.YiZiType] > 0 && ((c1 >= 2) || (c2 >= 2 && c1 >= 1))
 				if !keep {
 					pruneIdx = i
@@ -667,6 +680,33 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				}
 			}
 			if pruneIdx < 0 || !sellBenchAt(pruneIdx) {
+				break
+			}
+		}
+	} else if econ.WantSmallBench && benchCount() > 4 {
+		// 疏席问道(38)：备战席 <=4 每回合白赚 +3 经验，主动清掉非听牌散件
+		for prune := 0; prune < 5 && benchCount() > 4 && ctx.Err() == nil; prune++ {
+			bt := boardTypes()
+			worstIdx, worstVal := -1, 1<<30
+			for i, u := range panel.Units {
+				if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+					continue
+				}
+				meta, ok := protocol.XianYiChampions[u.YiZiID]
+				if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+					continue
+				}
+				c1, c2 := sameTypeCounts(meta.YiZiType)
+				if c1 >= 2 || c2 >= 2 || meta.Cost >= 5 {
+					continue
+				}
+				v := benchKeepVal(u, bt)
+				if v < worstVal {
+					worstVal = v
+					worstIdx = i
+				}
+			}
+			if worstIdx < 0 || !sellBenchAt(worstIdx) {
 				break
 			}
 		}
@@ -693,12 +733,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 						}
 					}
 				}
-				// 阶段 2-6+ 与阶段 3：彻底清掉所有已退场的 1~2 费（包含 2★ 退役打工仔与 1★ 对子），变现冲 9 级！
 				if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 {
 					pruneIdx = i
 					break
 				}
-				// 阶段 3：清掉所有已退场的 3 费散件（备战席 >=6 时连 2★ 退场 3 费也变现）
 				if panel.NowStage >= 3 && meta.Cost == 3 && bt[meta.YiZiType] == 0 && (u.Star == 1 || benchCount() >= 6) {
 					pruneIdx = i
 					break
@@ -711,7 +749,6 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 					pruneIdx = i
 					break
 				}
-				// 防满席卡死：>=7/9 时清掉未上场、无听牌、且不搭当前流派的孤立 1★ 4 费散件，换回 4 金币 D 牌！
 				if benchCount() >= benchLimit-2 && meta.Cost == 4 && u.Star == 1 && bt[meta.YiZiType] == 0 && !isPair && !inComp {
 					pruneIdx = i
 					break
@@ -723,77 +760,86 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 	}
 
-	// 计算当前场上质量是否已达标
-	evalStabilized := func() (BoardQuality, bool, bool) {
-		q := AssessBoardQuality(panel)
-		stabLv8 := q.DeployedHi45 >= 4 && q.Deployed2Star >= 4 && q.Deployed2StarHi >= 2
-		stabS3 := q.DeployedHi45 >= 5 && q.Deployed2Star >= 5 && q.Deployed2StarHi >= 3
-		return q, stabLv8, stabS3
-	}
+	// 动态刷新 4 支柱状态与预算底线
+	evalState := func() (EconProfile, BoardQuality, CombatReadiness, HorizonPlan, int32, int32, bool) {
+		e := ComputeEconProfile(panel)
+		bq := AssessBoardQuality(panel)
+		cr := AssessCombatReadiness(panel, comp, diffID, justLost)
+		hp := PlanHorizon(panel, e, bq)
 
-	// 计算当前阶段的基础买牌/利息保护线
-	computeFloors := func() (interestFloor int32, rollFloor int32, allowPaidRoll bool) {
-		q, stabLv8, stabS3 := evalStabilized()
-		if isFinalBoss {
-			return 0, 0, true
+		stabLv8 := bq.DeployedHi45 >= 4 && bq.Deployed2Star >= 4 && bq.Deployed2StarHi >= 2
+		stabS3 := bq.DeployedHi45 >= 5 && bq.Deployed2Star >= 5 && bq.Deployed2StarHi >= 3
+		capGold := e.InterestCapGold
+
+		// A. 3-8~3-10 决战：残值归零，全仓换即时战力！
+		if hp.Type == PlanFinalBossAllIn {
+			return e, bq, cr, hp, 0, 0, true
 		}
-		switch {
-		case panel.NowStage <= 1:
-			// 阶段 1：绝不花钱 D 牌，吃满 50 利息，仅用免费刷新与买打工对子
-			return 50, 50, false
-		case panel.NowStage == 2 && panel.NowRound < 6:
-			// 阶段 2 前中期：保 50 利息上 7 级；若掉血且 2★<3，降到 30 小 D 稳血
-			if bleeding && q.Deployed2Star < 3 {
-				return 30, 30, true
-			}
-			return 50, 50, false
-		case panel.NowStage == 2:
-			// 阶段 2 后期 (2-6~2-10)：
-			//   - 血量健康 (HP>=75)：绝不在 8 级 (5费仅3%) 空耗金币 D 牌！全力速 9 级吃 40% 高费概率！
-			//   - 已经掉血 (HP<75) 或已到 9 级：再开启 D 牌锁血/搜 5 费！
-			if gameLevel >= 9 {
-				if bleeding || !stabS3 {
-					return 20, 20, true
-				}
-				if coin >= 54 {
-					return 50, 50, true
-				}
-				return 50, 50, false
-			}
-		if panel.HP < 75 && !stabLv8 {
-				return 20, 20, true
-			}
-			return 50, 50, false
-		default:
-			// 阶段 3-1 ~ 3-5：
-			//   - 已到 9 级：立刻开 D (rollFloor=0~10) 用 40% 高费概率瞬间成型！
-			//   - 还在 8 级但血量健康 (>=75) 且差 <=36 金就能上 9：忍 1 回合上 9 再 D；否则立刻 8 级锁血！
-			if panel.NowRound <= 5 {
+
+		// B. 斩息问道 (cap=0)：0 利息局，绝不留闲钱！
+		if capGold == 0 {
+			allowRoll := panel.NowStage >= 2 && (gameLevel >= hp.TargetLevel || (!cr.CanBeat && cr.MustWinNow) || panel.NowStage >= 3)
+			return e, bq, cr, hp, 0, 0, allowRoll
+		}
+
+		// C. 打不过且必须赢（阶段3 / Boss / 高连胜 / 低血）：放开底线直到 CanBeat 翻正！
+		if !cr.CanBeat && cr.MustWinNow {
+			if panel.NowStage >= 3 {
 				if gameLevel >= 9 {
-					if critical || bleeding || !stabS3 {
-						return 0, 0, true
-					}
-					return 10, 10, true
+					return e, bq, cr, hp, 0, 0, true
 				}
-				_, gTo9 := ExpToNextLevel(gameLevel, panel.GameExp)
+				// 阶段 3 仍在 8 级但血量健康 (>=75) 且差 <=36 金上 9，优先憋 1 回合上 9 再 D
+				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
 				if panel.HP >= 75 && !justLost && gTo9 <= 36 {
-					return 30, 50, false
+					return e, bq, cr, hp, minInt32(30, capGold), capGold, false
 				}
-				if critical || bleeding || !stabLv8 {
-					return 0, 0, true
+				return e, bq, cr, hp, 0, 0, true
+			}
+			// 阶段 2 打不过且必须保连胜/保血
+			emergFloor := minInt32(20, capGold)
+			if panel.HP <= 55 || cr.RoundType == RoundTypeBoss {
+				emergFloor = minInt32(10, capGold)
+			}
+			allowRoll := panel.NowStage >= 2 && (gameLevel >= 7 || panel.HP <= 60)
+			return e, bq, cr, hp, emergFloor, emergFloor, allowRoll
+		}
+
+		// D. 当前打得过（或阶段1/2前期低连胜不值得毁经济救6血）：
+		//    守住利息上限，按 HorizonPlan 把冗余资金投向未来 3-1 / 3-10 瓶颈！
+		switch hp.Type {
+		case PlanEconEarly:
+			return e, bq, cr, hp, capGold, capGold, false
+		case PlanFast9:
+			// Fast-9：不浪费金币在 7/8 级 D 牌，留钱冲 9 级；到 9 级后立刻开搜！
+			if gameLevel >= 9 {
+				if !stabS3 {
+					return e, bq, cr, hp, minInt32(20, capGold), minInt32(20, capGold), true
 				}
-				return 20, 50, false
+				if coin >= capGold+4 {
+					return e, bq, cr, hp, capGold, capGold, true
+				}
+				return e, bq, cr, hp, capGold, capGold, false
 			}
-			// 阶段 3-6 ~ 3-7：全力冲全员 2★ 高费
-			if critical || !stabS3 {
-				return 0, 0, true
+			return e, bq, cr, hp, capGold, capGold, false
+		case PlanStabilizeLv8:
+			// 倒推预算不足以裸上 9：到 8 级后先 D 成型（底线 20 金）再图 9 级
+			if gameLevel >= 8 && !stabLv8 {
+				return e, bq, cr, hp, minInt32(20, capGold), minInt32(20, capGold), true
 			}
-			return 10, 10, true
+			return e, bq, cr, hp, capGold, capGold, false
+		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费）
+			if gameLevel >= 9 && !stabS3 {
+				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
+			}
+			if gameLevel >= 9 && coin >= minInt32(20, capGold) {
+				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
+			}
+			return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 		}
 	}
 
-	// 公共商店选购 helper：返回解析出的当前 shop（供后续判断是否刷新）
-	buyFromShop := func(interestFloor int32, highPriOnly bool) (*protocol.XianYiShopInfo, bool) {
+	// 公共商店选购（融合静态 UnitBuyScore + 精确模拟 ΔPower/ΔGold 边际收益！）
+	buyFromShop := func(interestFloor int32, curPower int, mustWin bool) (*protocol.XianYiShopInfo, bool) {
 		sResp, sErr := caller.Call(protocol.BuildXianYiGetShopInfoPacket(), protocol.ActionIDXianYiGetShopInfo)
 		if sErr != nil || sResp == nil {
 			return nil, false
@@ -804,9 +850,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 
 		type cand struct {
-			slot  protocol.XianYiShopSlot
-			score int
-			cost  int32
+			slot   protocol.XianYiShopSlot
+			score  int
+			deltaP int
+			cost   int32
 		}
 		cands := make([]cand, 0, len(shop.Slots))
 		for _, sl := range shop.Slots {
@@ -818,7 +865,19 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				continue
 			}
 			sc := UnitBuyScore(sl.YiZiID, comp, panel)
-			cands = append(cands, cand{slot: sl, score: sc, cost: meta.Cost})
+			dp := 0
+			if sc > 0 {
+				dp = SimulateShopBuyDelta(panel, comp, sl.YiZiID, curPower)
+				// 把真实的即时边际战力增量 (ΔPower / cost) 注入打分，优先买确定性提升最大的升星/羁绊卡！
+				if dp > 0 && meta.Cost > 0 {
+					evBoost := (dp / int(meta.Cost))
+					if evBoost > 120 {
+						evBoost = 120
+					}
+					sc += evBoost
+				}
+			}
+			cands = append(cands, cand{slot: sl, score: sc, deltaP: dp, cost: meta.Cost})
 		}
 		sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
 
@@ -830,24 +889,22 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		} else if panel.NowStage >= 3 {
 			minBuyScore = 60
 		}
-		if highPriOnly && minBuyScore < 72 {
-			minBuyScore = 72
-		}
 
 		boughtAny := false
 		for _, c := range cands {
 			if c.score < minBuyScore || coin < c.cost {
 				continue
 			}
-			// 保护利息线（升星关键卡 / 核心高分卡 >=110 允许突破利息线立刻拿下）
-			if c.score < 110 && panel.NowRound > 3 && coin-c.cost < interestFloor && coin >= interestFloor {
+			// 保护利息底线：仅当确定性即时战力提升极高 (deltaP>=220) 或 115+ 核心升星卡才破底线！
+			breakThreshold := c.score >= 115 || c.deltaP >= 220 || (mustWin && c.deltaP >= 120)
+			if !breakThreshold && panel.NowRound > 3 && coin-c.cost < interestFloor && coin >= interestFloor {
 				continue
 			}
 			if benchCount() >= benchLimit {
 				worstIdx, worstVal := findWorstBench()
 				isHighCost := c.cost >= 4
 				worstIsLow := worstIdx >= 0 && protocol.XianYiChampions[panel.Units[worstIdx].YiZiID].Cost <= 3
-				if worstIdx < 0 || (!(isHighCost && worstIsLow && c.score >= 68) && c.score < 105 && c.score <= worstVal+12) || !sellBenchAt(worstIdx) {
+				if worstIdx < 0 || (!(isHighCost && worstIsLow && c.score >= 64) && c.score < 105 && c.deltaP < 180 && c.score <= worstVal+12) || !sellBenchAt(worstIdx) {
 					continue
 				}
 			}
@@ -865,87 +922,85 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		return shop, boughtAny
 	}
 
-	// 1. 先扫一遍当前免费商店里的必买核心/升星牌，避免先买经验把买 5 费核心的钱点光！
-	initInterest, _, _ := computeFloors()
-	firstShop, _ := buyFromShop(initInterest, false)
+	// 1. 先扫一遍当前免费商店里的确定性高 EV 升星/核心牌（绝不被买经验抢光买牌钱！）
+	econ, q, ready, horizon, initInterest, _, _ := evalState()
+	firstShop, _ := buyFromShop(initInterest, ready.CurrentPower, !ready.CanBeat && ready.MustWinNow)
 
-	// 2. 跨门槛精准拉人口 (892/23 buy_exp)：
-	//    铁律：只买「本回合能立刻升级+多上 1 人」的经验，或消耗 50 金以上的溢出利息，绝不半路烧空钱！
-	//    铁律：Lv.8 场上未成型前绝不裸冲 Lv.9！
-	_, stabLv8, stabS3 := evalStabilized()
-	targetLv := gameLevel
-	lvReserve := int32(50)
+	// 2. 跨门槛边际 EV 买经验：对比「升级 EV」vs「D 牌 Outs EV」，按未来节点预算精准升级！
+	econ, q, ready, horizon, _, _, _ = evalState()
+	lvReserve := econ.InterestCapGold
 	allowSurplusXP := false
-	switch {
-	case panel.NowStage <= 1:
+	switch horizon.Type {
+	case PlanEconEarly:
 		if panel.NowRound >= 4 {
-			targetLv = 6
 			allowSurplusXP = true
 			if gameLevel < 5 && panel.NowRound <= 6 {
-				lvReserve = 10 // 1-4~1-6 差 <=8 经验补 1~2 手冲 5 级保连胜
+				lvReserve = minInt32(10, econ.InterestCapGold)
 			} else {
-				lvReserve = 50
+				lvReserve = econ.InterestCapGold
 			}
 		}
-	case panel.NowStage == 2 && panel.NowRound < 6:
-		targetLv = 7
-		lvReserve = 30
-		allowSurplusXP = !bleeding
-	case panel.NowStage == 2:
-		if gameLevel < 8 {
-			targetLv = 8
-			lvReserve = 20
-			allowSurplusXP = true
-		} else if gameLevel == 8 && panel.HP >= 75 {
-			// 阶段 2-6~2-10 血量健康时全力速 9（2-9/3-1 带着 40~60 金进 9 级搜 40% 高费！）
-			targetLv = 9
-			lvReserve = 20
-			allowSurplusXP = true
+	case PlanFast9:
+		allowSurplusXP = true
+		if panel.NowRound < 6 {
+			lvReserve = minInt32(30, econ.InterestCapGold)
+		} else {
+			lvReserve = minInt32(20, econ.InterestCapGold)
 		}
-	default: // 阶段 3
+	case PlanStabilizeLv8:
 		if gameLevel < 8 {
-			targetLv = 8
+			lvReserve = minInt32(20, econ.InterestCapGold)
+			allowSurplusXP = true
+		} else {
+			lvReserve = econ.InterestCapGold // 先在 8 级稳血
+		}
+	case PlanStage3Cap:
+		if gameLevel < 8 {
 			lvReserve = 0
-		} else if gameLevel == 8 && (panel.HP >= 70 || stabLv8) && !critical {
-			// 阶段 3 只要血量健康或 8 级已稳，且拉完 9 级还能剩 >=12 金币立刻开搜，果断拉 9！
-			targetLv = 9
-			lvReserve = 12
-			allowSurplusXP = panel.HP >= 75
-		} else if gameLevel == 9 && panel.NowRound <= 7 && stabS3 && panel.HP >= 70 && !justLost {
-			targetLv = 10
-			lvReserve = 20
+		} else if gameLevel == 8 {
+			lvReserve = minInt32(12, econ.InterestCapGold)
+			allowSurplusXP = panel.HP >= 75 || econ.InterestCapGold == 0
+		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
+			lvReserve = minInt32(20, econ.InterestCapGold)
 		}
+	case PlanFinalBossAllIn:
+		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口！
+		lvReserve = 0
 	}
 
-	for lvStep := 0; lvStep < 22 && gameLevel < targetLv && ctx.Err() == nil; lvStep++ {
-		_, goldToLevel := ExpToNextLevel(gameLevel, panel.GameExp)
-		if goldToLevel <= 0 {
+	for lvStep := 0; lvStep < 22 && gameLevel < horizon.TargetLevel && ctx.Err() == nil; lvStep++ {
+		lvCost, lvDelta, lvEV := EvaluateLevelUpEV(panel, comp, econ, ready.CurrentPower)
+		if lvCost <= 0 || coin < econ.BuyExpCost {
 			break
 		}
-		canCrossNow := coin-goldToLevel >= lvReserve
-		// 1-4~1-6 早期连胜节奏仅允许补 <=8 金跨级，防止掏空开局利息
-		if panel.NowStage == 1 && lvReserve < 50 && goldToLevel > 8 {
-			canCrossNow = false
+		// 决战或阶段3急缺战力时，若升级边际 EV 明显不如 D 牌 (Outs 高)，把钱留给 D 牌！
+		if horizon.Type == PlanFinalBossAllIn {
+			_, rollEV := CountRollOuts(panel, comp, econ)
+			if coin < lvCost || (lvDelta < 350 && lvEV < rollEV) {
+				break
+			}
 		}
-		canSpendSurplus := allowSurplusXP && coin >= 54
+		canCrossNow := coin-lvCost >= lvReserve
+		if horizon.Type == PlanEconEarly && lvReserve < econ.InterestCapGold && lvCost > econ.BuyExpCost*2 {
+			canCrossNow = false // 1-4~1-6 连胜节奏仅补 <=2 手经验跨级
+		}
+		canSpendSurplus := allowSurplusXP && (econ.InterestCapGold == 0 || coin >= econ.InterestCapGold+econ.BuyExpCost)
 		if !canCrossNow && !canSpendSurplus {
-			break
-		}
-		if coin < 4 {
 			break
 		}
 		resp, err := caller.Call(protocol.BuildXianYiBuyExpPacket(), protocol.ActionIDXianYiBuyExp)
 		if err != nil || resp == nil || len(resp.Payload) < 1 || resp.Payload[0] != protocol.XianYiSuccess {
 			break
 		}
-		coin -= 4
+		coin -= econ.BuyExpCost
 		changed = true
 		refreshMainPanel()
+		econ, q, ready, horizon, _, _, _ = evalState()
 	}
 
-	// 3. 免费刷新 + 动态节奏 D 牌循环
+	// 3. 免费刷新 + 基于「Outs × ArrShop EV」与「打得过即停」的动态 D 牌循环
 	maxRefreshes := 12
-	if isFinalBoss {
+	if horizon.Type == PlanFinalBossAllIn {
 		maxRefreshes = 24
 	} else if panel.NowStage >= 3 {
 		maxRefreshes = 20
@@ -954,9 +1009,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	curShop := firstShop
 	refreshesUsed := 0
 	for loop := 0; loop <= maxRefreshes && ctx.Err() == nil; loop++ {
-		interestFloor, rollFloor, allowPaidRoll := computeFloors()
+		eNow, _, rNow, hNow, interestFloor, rollFloor, allowPaidRoll := evalState()
 		if loop > 0 {
-			curShop, _ = buyFromShop(interestFloor, false)
+			curShop, _ = buyFromShop(interestFloor, rNow.CurrentPower, !rNow.CanBeat && rNow.MustWinNow)
+			if curShop != nil {
+				eNow, _, rNow, hNow, interestFloor, rollFloor, allowPaidRoll = evalState()
+			}
 		}
 		if curShop == nil {
 			break
@@ -966,7 +1024,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if curShop.FreeRefresh > 0 {
 			wantRefresh = true
 		} else if allowPaidRoll && refreshesUsed < maxRefreshes && coin >= rollFloor+2 {
-			wantRefresh = true
+			outs, rollEV := CountRollOuts(panel, comp, eNow)
+			// 决战/必须赢的局直接 D；常规稳态/冗余资金局要求有足够听牌或高费概率 EV 才花钱 D！
+			if hNow.Type == PlanFinalBossAllIn || (!rNow.CanBeat && rNow.MustWinNow) {
+				wantRefresh = true
+			} else if outs >= 1 || rollEV >= 24 || gameLevel >= 9 {
+				wantRefresh = true
+			}
 		}
 		if !wantRefresh {
 			break
@@ -982,7 +1046,49 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		changed = true
 	}
 
+	// 4. 回合末「模 10 凑整吃息」：当前打得过且距下一整十利息档仅差 <=4 金时，卖掉 1 张备战席闲置散件卡上利息！
+	econEnd := ComputeEconProfile(panel)
+	readyEnd := AssessCombatReadiness(panel, comp, diffID, justLost)
+	if econEnd.InterestCapGold > 0 && coin < econEnd.InterestCapGold && readyEnd.CanBeat && !isLastTwo {
+		needSnap := 10 - (coin % 10)
+		if needSnap > 0 && needSnap <= 4 {
+			bt := boardTypes()
+			snapIdx := -1
+			for i, u := range panel.Units {
+				if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+					continue
+				}
+				meta, ok := protocol.XianYiChampions[u.YiZiID]
+				if !ok || meta.YiZiType == protocol.XianYiTypeLingLong || meta.Cost >= 5 {
+					continue
+				}
+				c1, c2 := sameTypeCounts(meta.YiZiType)
+				if bt[meta.YiZiType] > 0 || c1 >= 2 || c2 >= 2 {
+					continue
+				}
+				refund := meta.Cost
+				if u.Star == 2 && refund > 1 {
+					refund = meta.Cost * 2
+				}
+				if refund >= needSnap && (meta.Cost <= 3 || (panel.NowStage >= 3 && benchCount() >= 5)) {
+					snapIdx = i
+					break
+				}
+			}
+			if snapIdx >= 0 {
+				sellBenchAt(snapIdx)
+			}
+		}
+	}
+
 	return changed
+}
+
+func minInt32(a, b int32) int32 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate) bool {
