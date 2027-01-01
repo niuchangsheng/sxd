@@ -322,7 +322,11 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 		return HorizonPlan{Type: PlanStage3Cap, TargetLevel: tLv}
 	}
 	if panel.NowStage <= 1 {
-		return HorizonPlan{Type: PlanEconEarly, TargetLevel: 6, RoundsToS3: int(11-panel.NowRound) + 10}
+		tLv := int8(6)
+		if panel.NowRound >= 8 {
+			tLv = 7 // 1-8~1-10 满息溢出资金 (60~90金) 提前消化到 7 级，避免揣着 90 金 6 级挨 1-10/2-1 毒打！
+		}
+		return HorizonPlan{Type: PlanEconEarly, TargetLevel: tLv, RoundsToS3: int(11-panel.NowRound) + 10}
 	}
 
 	// 阶段 2（2-1 ~ 2-10）：精确向 3-1 倒推上 9 级预算！

@@ -1001,11 +1001,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				lvReserve = minInt32(30, effCap)
 			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
-			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0直接跨级拿红利，否则留 8 金直接上 9 吃 10% 5费！
+			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0立刻跨级拿红利；
+			// 否则需留 >=16 金有余力搜牌才在 2-10 提前跨 9（避免花光剩 4 金白丢 5 金利息，宁可吃满息在 3-1 带多 7 金跨 9 大搜！）
 			if hasLv9Windfall {
 				lvReserve = 0
 			} else {
-				lvReserve = minInt32(8, effCap)
+				lvReserve = minInt32(16, effCap)
 			}
 		} else {
 			lvReserve = minInt32(20, effCap)
