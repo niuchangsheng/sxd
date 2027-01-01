@@ -363,12 +363,18 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 	}
 	projSpare := panel.Coin + int32(roundsToS3)*expectedIncomePerRound + lv9Windfall - goldFor9
 
-	// 只要血量健康且倒推到 3-1 上 9 级后有足够搜牌余量（高血>=80放宽至12金，或含九转红利/0利息局），果断走 Fast-9，绝不卡死在 8 级！
+	// 只要血量健康且倒推到 3-1 上 9 级后有足够搜牌余量（D21+两败即掉至66血，放宽至HP>=60；含九转红利放宽至HP>=52），果断走 Fast-9！
 	spareReq := int32(24)
 	if panel.HP >= 80 {
 		spareReq = 12
+	} else if panel.HP >= 60 {
+		spareReq = 18
 	}
-	if panel.HP >= 68 && (projSpare >= spareReq || econ.InterestCapGold == 0 || (hasLv9PowerSpike && projSpare >= 0)) {
+	minFast9HP := int32(60)
+	if hasLv9PowerSpike {
+		minFast9HP = 52
+	}
+	if panel.HP >= minFast9HP && (projSpare >= spareReq || econ.InterestCapGold == 0 || (hasLv9PowerSpike && projSpare >= 0)) {
 		tLv := int8(9)
 		if panel.NowRound < 6 && panel.GameLevel < 7 {
 			tLv = 7
@@ -383,10 +389,15 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 		}
 	}
 
-	// 预算偏紧或血量已承压：不裸赌 9 级，先在 8 级 D 出 4 费 2★ 稳过 3-1~3-4！
+	// 预算偏紧或血量已承压：先在 8 级稳血；但一旦已达 8 级且手里溢出 54+ 金或已有九转红利/基本成型，
+	// 开放 TargetLevel=9 让超 50 金冗余资金平滑买经验，杜绝揣着 64~91 金卡在 8 级发呆！
+	stabTarget := int8(8)
+	if panel.GameLevel >= 8 && (panel.Coin >= 54 || hasLv9PowerSpike || (q.DeployedHi45 >= 4 && q.Deployed2Star >= 4)) {
+		stabTarget = 9
+	}
 	return HorizonPlan{
 		Type:               PlanStabilizeLv8,
-		TargetLevel:        8,
+		TargetLevel:        stabTarget,
 		RoundsToS3:         roundsToS3,
 		ProjectedSpareAtS3: projSpare,
 	}

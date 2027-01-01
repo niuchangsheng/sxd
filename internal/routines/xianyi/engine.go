@@ -1019,6 +1019,14 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				lvReserve = minInt32(10, effCap)
 			}
 			allowSurplusXP = true
+		} else if horizon.TargetLevel >= 9 {
+			// 已在 8 级稳住并开放上 9 级：用超 50 金冗余买经验，2-10 含九转红利时直接归 0 跨级！
+			allowSurplusXP = true
+			if hasLv9Windfall && panel.NowRound >= 9 {
+				lvReserve = 0
+			} else {
+				lvReserve = minInt32(20, effCap)
+			}
 		} else {
 			lvReserve = econ.InterestCapGold // 先在 8 级稳血
 		}

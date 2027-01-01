@@ -180,3 +180,23 @@ func TestAssessCombatReadiness_Stage2WinStreakOverridesHighDiffStaticTarget(t *t
 		t.Fatalf("expected CanBeat=false when justLost=true, got %+v", rLost)
 	}
 }
+
+func TestPlanHorizon_D25TwoLossesHP66DoesNotFreezeAtLv8(t *testing.T) {
+	// 复现 s0 D25 实盘：两连败后 hp=66 (低于旧68门槛)，在 2-10 揣着 64 金 + 九转加冠(89) 必须冲 9 级，绝不可卡死 TargetLevel=8！
+	p := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 10, HP: 66, Coin: 64, GameLevel: 8, GameExp: 174,
+		StrategyIDs: []int32{89},
+	}
+	plan := PlanHorizon(p, ComputeEconProfile(p), AssessBoardQuality(p))
+	if plan.TargetLevel != 9 {
+		t.Fatalf("expected TargetLevel=9 at 2-10 with hp=66 coin=64 Strat 89, got %+v", plan)
+	}
+	// 即便没有九转策略、血量跌至 55，已 8 级且溢出 60 金时也必须开放 TargetLevel=9 消化冗余资金
+	p2 := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 8, HP: 55, Coin: 60, GameLevel: 8, GameExp: 170,
+	}
+	plan2 := PlanHorizon(p2, ComputeEconProfile(p2), AssessBoardQuality(p2))
+	if plan2.TargetLevel != 9 {
+		t.Fatalf("expected StabilizeLv8 with lv=8 coin=60 to allow TargetLevel=9 surplus XP, got %+v", plan2)
+	}
+}
