@@ -187,7 +187,7 @@ func classifyEquip(itemID int32) int {
 // isTeamUniqueEquip 判断装备的团队唯一光环（全队穿 1 件即可，避免重复合成/浪费槽位）。
 func isTeamUniqueEquip(itemID int32) bool {
 	switch itemID {
-	case 11098, 11113, 11100, 11115: // 玄黄宝塔、紫金铃
+	case 11098, 11113, 11100, 11115, 11104, 11119: // 玄黄宝塔、紫金铃、三宝玉如意（全队唯一光环/易损/虚弱，不可叠加！）
 		return true
 	}
 	return false
@@ -1487,13 +1487,12 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 			ownedEquips[eq.ItemID]++
 		}
 	}
-	// 团队唯一光环装的基础版/金炼版成对去重（同款光环不可叠加，绝不从自选箱里重复拿第2件！）
+	// 团队唯一光环装的基础版/金炼版成对去重（同款全队光环不可叠加，绝不从自选箱里重复拿第2件！）
+	// 注意：山河社稷图(11099/11114) 为单体承伤唯一效果，不同前排（如黑无常+圣玄武）可各穿一件，D27+ 极强！
 	hasTeamUniqueFamily := func(id int32) bool {
 		switch id {
 		case 11098, 11113: // 玄黄宝塔
 			return ownedEquips[11098]+ownedEquips[11113] > 0
-		case 11099, 11114: // 山河社稷图
-			return ownedEquips[11099]+ownedEquips[11114] > 0
 		case 11100, 11115: // 紫金铃
 			return ownedEquips[11100]+ownedEquips[11115] > 0
 		case 11104, 11119: // 三宝玉如意
@@ -1501,6 +1500,7 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 		}
 		return isTeamUniqueEquip(id) && ownedEquips[id] > 0
 	}
+	tankEqCount := ownedEquips[11099] + ownedEquips[11114] + ownedEquips[11102] + ownedEquips[11117] + ownedEquips[11101] + ownedEquips[11116]
 
 	for _, opt := range chest.StashItems {
 		sc := 10
@@ -1531,9 +1531,11 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 			case 2: // 基础法宝
 				sc += 78
 				if hasTeamUniqueFamily(eq.ID) {
-					sc -= 50 // 避免自选箱重复拿第2件团队唯一装
+					sc -= 65 // 避免自选箱重复拿第2件团队唯一装
+				} else if (eq.ID == 11099 || eq.ID == 11102) && tankEqCount < 2 {
+					sc += 42 // 前排缺山河社稷图/八卦仙衣时 T0 优先补承伤！
 				} else if eq.ID == 11098 || eq.ID == 11099 || eq.ID == 11100 || eq.ID == 11104 || eq.ID == 11096 || eq.ID == 11093 || eq.ID == 11107 || eq.ID == 11097 {
-					sc += 22
+					sc += 24
 				}
 				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) {
 					sc += 30
