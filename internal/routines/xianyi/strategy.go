@@ -1304,7 +1304,13 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 			// 召唤类羁绊真实战力补偿：SelectBestLineupAt 评估候选阵容时未传入 0 人口幻象，
 			// 若不给 2 召唤师(白嫖玲珑) 与 2 龙守(白嫖神龙幻象) 补偿底分，3-10 前极易误拆羁绊导致幻象消失！
 			if bid == 2 && !hasLingLongUnit {
-				pts += 320 + tier*140 // 2/4/6 召唤师对应 +460/+600/+740，避免误拆 2 召唤丢掉玲珑
+				// 阶段 2/3 免费 0 人口 3★ 玲珑等同白嫖 1 名带 2~3 件成品装的 2★ 高费主战（实盘 D28/D29 通关率极高），
+				// 必须给足底分 (+840/+1000) 彻底杜绝 3-10 首领前为凑杂羁绊拆掉 2 召唤师导致 10 打变 9 打！
+				if stage >= 2 {
+					pts += 680 + tier*160
+				} else {
+					pts += 320 + tier*140
+				}
 			} else if bid == 6 {
 				pts += 220 // 2 龙守起即召唤神龙幻象
 			}
