@@ -113,7 +113,11 @@ func maxTime(ts ...time.Time) time.Time {
 
 func isTransientCoolingReason(reason string) bool {
 	r := strings.TrimSpace(reason)
-	return r == "已停止挂机，恢复后继续" || r == "等待会话重连后重试"
+	return r == "已停止挂机，恢复后继续" ||
+		r == "等待会话重连后重试" ||
+		r == "进程重启中断，重启后继续" ||
+		r == "任务执行被取消，等待重试" ||
+		strings.Contains(r, "context canceled")
 }
 
 func (s *DailyStateStore) now() time.Time {
@@ -458,12 +462,16 @@ func (s *RoleScheduler) ExportDailyState(now time.Time) *RoleDailyStateDisk {
 			continue
 		}
 
+		nextRunAt := it.nextRun
+		if status == StatusQueued {
+			nextRunAt = time.Time{}
+		}
 		entry := PersistedRoutineState{
 			Status:         status,
 			Reason:         reason,
 			LastRunAt:      it.lastRun,
 			LastDurationMs: it.lastDuration.Milliseconds(),
-			NextRunAt:      it.nextRun,
+			NextRunAt:      nextRunAt,
 			RunCount:       it.runCount,
 			InferredFuncID: it.inferredFuncID,
 			Progress:       it.progress.Clone(),

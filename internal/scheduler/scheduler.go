@@ -420,7 +420,26 @@ func (s *RoleScheduler) runLoop() {
 		if cancelActive != nil {
 			cancelActive()
 		}
+		shuttingDown := s.ctx.Err() != nil
 		pausedDuringRun := s.session != nil && s.session.IsPaused()
+		// 若因进程重启/调度器停止 (SIGTERM -> s.ctx canceled) 中断正在执行的例程，
+		// 绝不能把 ScheduleCron 任务的 nextRun 推迟 24 小时或写入 context canceled 冷却状态；
+		// 直接将其重置为待执行态以便重启后立刻续跑。
+		if shuttingDown && execErr != nil && (errors.Is(execErr, context.Canceled) || errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed)) {
+			s.itemsMu.Lock()
+			item.running = false
+			item.lastStatus = StatusQueued
+			item.lastReason = "进程重启中断，重启后继续"
+			item.coolingUntil = time.Time{}
+			item.holdUntil = time.Time{}
+			item.nextRun = time.Now()
+			s.itemsMu.Unlock()
+			slog.Info("调度器停止中断在途例程，已保留就绪态待重启后继续",
+				"role_id", s.roleID,
+				"routine", routineName,
+			)
+			return
+		}
 		// 例程内部可能把「断线」当成普通查询失败而 return nil（例如
 		// IsFunctionOpen 报 session is not active 后直接跳过），Cron 任务就会
 		// 直接等到次日。这里统一兜底：返回 nil 但会话已不在激活态，按断线
@@ -482,6 +501,14 @@ func (s *RoleScheduler) runLoop() {
 				slog.Info("用户停止挂机，已中断当前例程，恢复挂机后继续",
 					"role_id", s.roleID,
 					"routine", routineName,
+				)
+			} else if errors.Is(execErr, context.Canceled) {
+				// 任意上下文取消均属于中断而非当日完成，绝不按 24h Cron 推迟至次日。
+				retrySoon = true
+				slog.Info("任务上下文被取消，将在短间隔后重试",
+					"role_id", s.roleID,
+					"routine", routineName,
+					"retry_in", sessionLostRetryInterval,
 				)
 			} else if errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed) {
 				// 执行中途断线：本轮确实没做完（可能还有剩余次数），
@@ -652,6 +679,9 @@ func (s *RoleScheduler) runLoop() {
 			case pausedDuringRun && (errors.Is(execErr, context.Canceled) || errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed)):
 				item.lastStatus = StatusCooling
 				item.lastReason = "已停止挂机，恢复后继续"
+			case errors.Is(execErr, context.Canceled):
+				item.lastStatus = StatusCooling
+				item.lastReason = "任务执行被取消，等待重试"
 			case errors.Is(execErr, client.ErrNotConnected) || errors.Is(execErr, client.ErrSessionClosed):
 				item.lastStatus = StatusCooling
 				item.lastReason = "等待会话重连后重试"

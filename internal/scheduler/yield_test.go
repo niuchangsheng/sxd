@@ -168,3 +168,83 @@ func TestRoleScheduler_IdleFillerYieldsAndResumesAfterHigherPriority(t *testing.
 		}
 	}
 }
+
+func TestRoleScheduler_ShutdownCancelDoesNotDelayCron24h(t *testing.T) {
+	s := NewRoleScheduler("role-shutdown-cancel", nil, NewJitter(JitterConfig{MinDuration: time.Millisecond, MaxDuration: 2 * time.Millisecond}))
+	started := make(chan struct{})
+	xianyi := NewBaseRoutine("xian_yi_dao_zheng", "dungeon", ScheduleCron, PhasePriority(PhaseIdle, 0), 0,
+		func(ctx context.Context, _ *client.RoleSession, _ *Jitter) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	)
+	_ = s.Register(xianyi)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.Start(ctx)
+	<-started
+	cancel()
+	s.Stop()
+
+	now := time.Now()
+	exported := s.ExportDailyState(now)
+	if exported != nil {
+		if st, ok := exported.Routines["xian_yi_dao_zheng"]; ok {
+			if st.NextRunAt.After(now.Add(time.Minute)) {
+				t.Fatalf("shutdown cancel poisoned NextRunAt into the future: %s (status=%s reason=%q)", st.NextRunAt, st.Status, st.Reason)
+			}
+			if st.Status != StatusQueued {
+				t.Fatalf("expected StatusQueued after shutdown cancel, got %q (reason=%q)", st.Status, st.Reason)
+			}
+		}
+	}
+
+	// 恢复到新调度器后必须立刻就绪，不得推迟 24 小时
+	s2 := NewRoleScheduler("role-shutdown-cancel", nil, NewJitter(JitterConfig{MinDuration: time.Millisecond, MaxDuration: 2 * time.Millisecond}))
+	_ = s2.Register(xianyi)
+	s2.RestoreDailyState(exported, now)
+	s2.itemsMu.RLock()
+	defer s2.itemsMu.RUnlock()
+	for _, it := range s2.items {
+		if it.routine.Name() == "xian_yi_dao_zheng" {
+			if it.nextRun.After(now.Add(time.Second)) {
+				t.Fatalf("restored xian_yi_dao_zheng should be immediately ready, got nextRun=%s", it.nextRun)
+			}
+		}
+	}
+}
+
+func TestRestoreDailyState_SelfHealsLegacyContextCanceled(t *testing.T) {
+	now := time.Now()
+	s := NewRoleScheduler("role-heal", nil, NewJitter(JitterConfig{MinDuration: time.Millisecond, MaxDuration: 2 * time.Millisecond}))
+	xianyi := NewBaseRoutine("xian_yi_dao_zheng", "dungeon", ScheduleCron, PhasePriority(PhaseIdle, 0), 0, nil)
+	_ = s.Register(xianyi)
+
+	saved := &RoleDailyStateDisk{
+		Level: 300,
+		Routines: map[string]PersistedRoutineState{
+			"xian_yi_dao_zheng": {
+				Status:    StatusCooling,
+				Reason:    "context canceled",
+				LastRunAt: now.Add(-10 * time.Minute),
+				NextRunAt: now.Add(23*time.Hour + 50*time.Minute),
+				RunCount:  72,
+			},
+		},
+	}
+	s.RestoreDailyState(saved, now)
+
+	s.itemsMu.RLock()
+	defer s.itemsMu.RUnlock()
+	for _, it := range s.items {
+		if it.routine.Name() == "xian_yi_dao_zheng" {
+			if it.lastStatus != StatusQueued {
+				t.Fatalf("expected self-healed status=%q, got %q", StatusQueued, it.lastStatus)
+			}
+			if it.nextRun.After(now.Add(time.Second)) {
+				t.Fatalf("expected self-healed nextRun <= now, got %s", it.nextRun)
+			}
+		}
+	}
+}
