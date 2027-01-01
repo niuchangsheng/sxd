@@ -1597,14 +1597,27 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 	//    B. 持有重复团队唯一装（2+件三宝玉如意/玄黄宝塔/紫金铃）或非核心弈徽且手里有重铸器 -> 拆回背包立刻重铸！
 	//    C. 主坦(4/5费)未满3装时，拆下非主坦（如后排姜子牙穿八卦仙衣、辅战穿太极符印/混元金斗）身上的纯坦装！
 	//    D. 阶段3任一 2★5费核弹主C(帝俊/干将/梦瑶/羲和/姜子牙)未满3装时，拆下低优先级(<=4费或1★)弈子身上的输出神装转移！
-	maxDisTries := 2
-	if panel.NowStage >= 3 {
-		maxDisTries = 3
+	hasFill3Equip := func(u protocol.XianYiUnit) bool {
+		for _, we := range u.Equips {
+			if we.ItemID == 11105 || we.ItemID == 11120 {
+				return true
+			}
+		}
+		return false
 	}
+
+	// 1. 拆卸器精准重优换装（892/12 use_dismantle）：
+	//    关键防死循环铁律：
+	//      1) 严禁拆戴着「七宝妙树(11105/11120)」的弈子（其2/3号槽为系统每回合随机临时装，拆了会无限消耗拆卸器！）；
+	//      2) 每回合场上重优（C+D）最多触发 1 次（且 3-1~3-7 至少保留 2 个拆卸器留给 3-8~3-10 决战），绝不把 9 个拆卸器乒乓烧光；
+	//      3) 若第一主C(2★5费)被紫金铃/三宝玉如意堵死格子，允许拆一次清槽，再由 Step 3(-260) 将光环转给工具人、输出装给主C！
+	maxDisTries := 2
 	dismantledThisRound := make(map[int32]bool)
+	boardReoptUsed := false
 	for disTry := 0; disTry < maxDisTries && panel.DismantleNum > 0 && len(panel.Bag) <= 7 && ctx.Err() == nil; disTry++ {
 		targetID := int32(0)
-		// A. 备战席带装备单位
+		usedBoardReopt := false
+		// A. 备战席带装备单位（高费/高星未出售者）
 		bestBenchEq := 0
 		for _, u := range panel.Units {
 			if u.Zone == protocol.XianYiZoneBench && len(u.Equips) > bestBenchEq && !dismantledThisRound[u.PlayerYiZiID] {
@@ -1615,98 +1628,99 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				}
 			}
 		}
-		// B. 重铸器喂料：拆下重复团队唯一装 / 非核心羁绊弈徽给下一步 use_reforge 变废为宝！
-		if targetID == 0 && panel.NowStage >= 2 && panel.ReforgeNum > 0 {
-			for _, u := range panel.Units {
-				if (u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist) || len(u.Equips) == 0 || dismantledThisRound[u.PlayerYiZiID] {
-					continue
-				}
-				um := protocol.XianYiChampions[u.YiZiID]
-				if um.YiZiType == protocol.XianYiTypeLingLong {
-					continue
-				}
-				for _, we := range u.Equips {
-					em, ok := protocol.XianYiEquips[we.ItemID]
-					if !ok {
-						continue
-					}
-					if (isTeamUniqueEquip(we.ItemID) && teamEquipCount(we.ItemID) >= 2) ||
-						(panel.NowStage >= 3 && em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] == 0) {
-						targetID = u.PlayerYiZiID
-						break
-					}
-				}
-				if targetID != 0 {
-					break
-				}
-			}
+		// B+C+D. 场上高费主坦 / 2★5费核弹主C 装备拯救与集中（每回合最多 1 次，3-8 前保留 >=2 个拆卸器）
+		minKeepDis := int32(2)
+		if panel.NowStage == 3 && panel.NowRound >= 8 {
+			minKeepDis = 0
 		}
-		// C+D. 场上高费主坦 / 2★5费核弹主C 装备拯救与集中
-		if targetID == 0 && panel.NowStage >= 2 {
+		if targetID == 0 && panel.NowStage >= 2 && !boardReoptUsed && panel.DismantleNum > minKeepDis {
 			carry := PickMainCarry(panel.Units, comp)
 			tank := PickMainTank(panel.Units)
 			tankNeedsGear := tank != nil && len(tank.Equips) < 3 && protocol.XianYiChampions[tank.YiZiID].Cost >= 4
-			// 统计阶段 3 是否有未满 3 装的 2★5费核弹主C（帝俊/干将/梦瑶/羲和/姜子牙）
-			starved2Star5Carry := false
-			for _, u := range panel.Units {
-				if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
-					continue
-				}
-				um := protocol.XianYiChampions[u.YiZiID]
-				if um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2) && len(u.Equips) < 3 {
-					starved2Star5Carry = true
-					break
+
+			// 检查 2★5费核弹主C 是否被光环工具装(紫金铃/三宝玉如意)堵槽
+			if panel.NowStage >= 3 && carry != nil && !hasFill3Equip(*carry) && !dismantledThisRound[carry.PlayerYiZiID] {
+				cm := protocol.XianYiChampions[carry.YiZiID]
+				if cm.Cost >= 5 && carry.Star >= 2 {
+					auraOnCarry := 0
+					for _, we := range carry.Equips {
+						if classifyEquip(we.ItemID) == equipRoleAura {
+							auraOnCarry++
+						}
+					}
+					if auraOnCarry >= 1 && len(carry.Equips) >= 2 {
+						targetID = carry.PlayerYiZiID
+						usedBoardReopt = true
+					}
 				}
 			}
-			carryNeedsGear := (carry != nil && len(carry.Equips) < 3 && protocol.XianYiChampions[carry.YiZiID].Cost >= 4) || (panel.NowStage >= 3 && starved2Star5Carry)
 
-			if tankNeedsGear || carryNeedsGear {
-				bestScore := 0
+			if targetID == 0 {
+				// 统计阶段 3 是否有未满 3 装（且未戴七宝妙树）的 2★5费核弹主C（帝俊/干将/梦瑶/羲和/姜子牙）
+				starved2Star5Carry := false
 				for _, u := range panel.Units {
-					if (u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist) || len(u.Equips) == 0 || dismantledThisRound[u.PlayerYiZiID] {
-						continue
-					}
-					if (carry != nil && u.PlayerYiZiID == carry.PlayerYiZiID) || (tank != nil && u.PlayerYiZiID == tank.PlayerYiZiID) {
+					if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
 						continue
 					}
 					um := protocol.XianYiChampions[u.YiZiID]
-					if um.YiZiType == protocol.XianYiTypeLingLong {
-						continue
+					if um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2) && len(u.Equips) < 3 && !hasFill3Equip(u) {
+						starved2Star5Carry = true
+						break
 					}
-					// 不动另一位已成型的 2★5费非坦核弹主C
-					is2Star5Carry := um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2)
-					hasTankEq := false
-					hasFrontHitOnAssist := false
-					dpsCnt := 0
-					for _, we := range u.Equips {
-						r := classifyEquip(we.ItemID)
-						if r == equipRoleTank {
-							hasTankEq = true
+				}
+				carryNeedsGear := (carry != nil && len(carry.Equips) < 3 && !hasFill3Equip(*carry) && protocol.XianYiChampions[carry.YiZiID].Cost >= 4) || (panel.NowStage >= 3 && starved2Star5Carry)
+
+				if tankNeedsGear || carryNeedsGear {
+					bestScore := 0
+					for _, u := range panel.Units {
+						if (u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist) || len(u.Equips) == 0 || dismantledThisRound[u.PlayerYiZiID] {
+							continue
 						}
-						if u.Zone == protocol.XianYiZoneAssist && (r == equipRoleTank || we.ItemID == 11095 || we.ItemID == 11110) {
-							hasFrontHitOnAssist = true
+						if hasFill3Equip(u) {
+							continue // 绝不拆七宝妙树携带者！
 						}
-						if r == equipRoleDPS {
-							dpsCnt++
+						if (carry != nil && u.PlayerYiZiID == carry.PlayerYiZiID) || (tank != nil && u.PlayerYiZiID == tank.PlayerYiZiID) {
+							continue
 						}
-					}
-					candScore := 0
-					if hasFrontHitOnAssist {
-						candScore = 100 + len(u.Equips)*10
-					} else if tankNeedsGear && hasTankEq && (u.Zone == protocol.XianYiZoneAssist || um.LocType != 3) {
-						// 非纯坦（如 1★姜子牙穿八卦仙衣）占了主坦承伤装 -> 立刻拆给 2★黑无常/圣玄武/夸父！
-						candScore = 95 + len(u.Equips)*10
-					} else if um.Cost <= 2 && len(u.Equips) >= 1 {
-						candScore = 85 + len(u.Equips)*10
-					} else if panel.NowStage >= 3 && um.Cost == 3 && len(u.Equips) >= 1 {
-						candScore = 75 + len(u.Equips)*10
-					} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && dpsCnt >= 1 && (um.Cost <= 4 || u.Star == 1) && panel.DismantleNum >= 2 {
-						// 2★5费核弹主C(540万/351万三攻)未满3装时，把4费(如圣青龙/祝融/荆轲)或1★弈子身上的输出装集中给5费主C！
-						candScore = 60 + dpsCnt*15
-					}
-					if candScore > bestScore {
-						bestScore = candScore
-						targetID = u.PlayerYiZiID
+						um := protocol.XianYiChampions[u.YiZiID]
+						if um.YiZiType == protocol.XianYiTypeLingLong {
+							continue
+						}
+						is2Star5Carry := um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2)
+						hasTankEq := false
+						hasFrontHitOnAssist := false
+						dpsCnt := 0
+						for _, we := range u.Equips {
+							r := classifyEquip(we.ItemID)
+							if r == equipRoleTank {
+								hasTankEq = true
+							}
+							if u.Zone == protocol.XianYiZoneAssist && (r == equipRoleTank || we.ItemID == 11095 || we.ItemID == 11110) {
+								hasFrontHitOnAssist = true
+							}
+							if r == equipRoleDPS {
+								dpsCnt++
+							}
+						}
+						candScore := 0
+						if hasFrontHitOnAssist {
+							candScore = 100 + len(u.Equips)*10
+						} else if tankNeedsGear && hasTankEq && (u.Zone == protocol.XianYiZoneAssist || um.LocType != 3) {
+							// 非纯坦（如 1★姜子牙/荆轲穿八卦仙衣/山河图）占了主坦承伤装 -> 立刻拆给主坦！
+							candScore = 95 + len(u.Equips)*10
+						} else if um.Cost <= 2 && len(u.Equips) >= 1 && (dpsCnt >= 1 || (tankNeedsGear && hasTankEq)) {
+							candScore = 85 + len(u.Equips)*10
+						} else if panel.NowStage >= 3 && um.Cost == 3 && (dpsCnt >= 1 || (tankNeedsGear && hasTankEq)) {
+							candScore = 75 + len(u.Equips)*10
+						} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && dpsCnt >= 2 && (um.Cost <= 4 || u.Star == 1) {
+							// 仅当低层级弈子至少占了 2 件输出神装时才拆给未满装的 2★5费核弹主C，防止反复单件乒乓！
+							candScore = 65 + dpsCnt*15
+						}
+						if candScore > bestScore {
+							bestScore = candScore
+							targetID = u.PlayerYiZiID
+							usedBoardReopt = true
+						}
 					}
 				}
 			}
@@ -1719,6 +1733,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			break
 		}
 		dismantledThisRound[targetID] = true
+		if usedBoardReopt {
+			boardReoptUsed = true
+		}
 		changed = true
 		refreshPanel()
 	}
@@ -1764,6 +1781,11 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		}
 		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetEquipID), protocol.ActionIDXianYiUseReforge)
 		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
+			code := byte(255)
+			if rResp != nil && len(rResp.Payload) > 0 {
+				code = rResp.Payload[0]
+			}
+			slog.Debug("仙弈道争重铸装备返回非成功", "equip_id", targetEquipID, "code", code, "reason", protocol.XianYiResultName(code))
 			break
 		}
 		changed = true
@@ -1866,7 +1888,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		mainTank := PickMainTank(panel.Units)
 
 		bestScore := 0
-		survivalMode := (panel.NowStage == 3 && panel.NowRound >= 8) || panel.HP <= 40
+		// 仅在 3-9/3-10 决战或一击必死生死线(HP<=20)才穿裸灵材，避免 3-1~3-4 在 HP=35 时把灵材塞满主坦/主C的3号槽阻断合成与神装！
+		survivalMode := (panel.NowStage == 3 && panel.NowRound >= 9) || panel.HP <= 20
 		for bi, bagIt := range panel.Bag {
 			em, ok := protocol.XianYiEquips[bagIt.ItemID]
 			if !ok {
@@ -1888,11 +1911,12 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				if role == equipRoleFill3 && len(u.Equips) > 0 {
 					continue
 				}
-				// 单体唯一效果不给已有同款装备的弈子重复穿戴
+				// 单体唯一效果（含同系列金炼+基础，如金炼·紫金铃+紫金铃）绝不给同一弈子重复穿戴！
 				if isSelfUniqueEquip(em.ID) {
 					dup := false
+					emFam := equipFamilyID(em.ID)
 					for _, worn := range u.Equips {
-						if worn.ItemID == em.ID {
+						if worn.ItemID == em.ID || equipFamilyID(worn.ItemID) == emFam {
 							dup = true
 							break
 						}
@@ -1992,13 +2016,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 65
 						}
 					case equipRoleAura:
-						// 紫金铃/三宝玉如意：强绑定非主C辅战工具人（伏羲/祝融/嫦娥），绝不挤占 540 万三攻第一主C与主坦的核心槽！
+						// 紫金铃/三宝玉如意：强绑定非主C辅战工具人（伏羲/祝融/嫦娥），重罚主C(-260)防止金炼紫金铃挤占540万三攻主C槽！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
-							sc -= 95
+							sc -= 260
 						} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
-							sc -= 60
+							sc -= 140
 						} else if u.Zone == protocol.XianYiZoneAssist {
-							sc += 130
+							sc += 140
 						} else {
 							sc += 45
 						}
