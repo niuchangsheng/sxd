@@ -110,12 +110,27 @@ func AssessBoardQuality(panel *protocol.XianYiMainPanel) BoardQuality {
 	return q
 }
 
+// xianYiCumLevelExp 官方 r398-01 ObjLevel 累计升级经验门槛（实测 main_panel_info.game_exp 为累计总经验）：
+// 每级增量 = [2:2, 3:4, 4:8, 5:16, 6:28, 7:42, 8:60, 9:78, 10:98]。
+var xianYiCumLevelExp = map[int8]int32{
+	1:  0,
+	2:  2,
+	3:  6,
+	4:  14,
+	5:  30,
+	6:  58,
+	7:  100,
+	8:  160,
+	9:  238,
+	10: 336,
+}
+
 // ExpToNextLevel 计算当前等级升到下一级还需多少经验（以及对应所需金币，每 4 金币 = 4 经验）。
 func ExpToNextLevel(level int8, gameExp int32) (needExp int32, goldNeeded int32) {
 	if level >= 10 {
 		return 0, 0
 	}
-	req, ok := protocol.XianYiLevelExp[level+1]
+	req, ok := xianYiCumLevelExp[level+1]
 	if !ok || req <= 0 {
 		return 0, 0
 	}

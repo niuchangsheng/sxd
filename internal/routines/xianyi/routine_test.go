@@ -460,13 +460,13 @@ func TestDynamicFlexPivotByShopAndEmblem(t *testing.T) {
 }
 
 func TestExpToNextLevelAndAntiClutter(t *testing.T) {
-	need, gold := ExpToNextLevel(7, 28) // Lv.8 requires 56 -> need 28 -> 7 clicks = 28g
+	need, gold := ExpToNextLevel(5, 30) // Lv.6 cumulative = 58 -> need 28 -> 7 clicks = 28g
 	if need != 28 || gold != 28 {
-		t.Fatalf("ExpToNextLevel(7,28) = (%d,%d), want (28,28)", need, gold)
+		t.Fatalf("ExpToNextLevel(5,30) = (%d,%d), want (28,28)", need, gold)
 	}
-	need2, gold2 := ExpToNextLevel(8, 61) // Lv.9 requires 64 -> need 3 -> 1 click = 4g
+	need2, gold2 := ExpToNextLevel(8, 235) // Lv.9 cumulative = 238 -> need 3 -> 1 click = 4g
 	if need2 != 3 || gold2 != 4 {
-		t.Fatalf("ExpToNextLevel(8,61) = (%d,%d), want (3,4)", need2, gold2)
+		t.Fatalf("ExpToNextLevel(8,235) = (%d,%d), want (3,4)", need2, gold2)
 	}
 
 	// 阶段 3 备战席拥挤时，不搭界且无听牌的 1★ 4 费应被压低到不买 (<60)
