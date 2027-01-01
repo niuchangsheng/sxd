@@ -994,8 +994,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			if gameLevel == 7 && (justLost || panel.HP <= 82) {
-				// D16+ 阶段2刚掉血(-14HP)且有钱跨8级：立刻跨8多上1人+解锁22%4费，绝不因差1金在7级连跪！
+			if panel.EnvID == 17 && gameLevel < 7 {
+				// 七转问道(Env 17)：升到7级后每回合白嫖+8经验(共+32经验)，必须 2-1 第一时间跨 7 级启动引擎！
+				lvReserve = minInt32(10, effCap)
+			} else if (gameLevel == 6 || gameLevel == 7) && (justLost || panel.HP <= 82) {
+				// D16+ 阶段2刚掉血(-14HP)且有钱跨7/8级：立刻跨级多上1人止血，绝不揣60金在6/7级连跪！
 				lvReserve = minInt32(10, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
