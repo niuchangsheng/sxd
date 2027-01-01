@@ -77,11 +77,18 @@ func TestPlanHorizon_Fast9VsStabilizeLv8(t *testing.T) {
 		t.Fatalf("预算不足/低血应选 PlanStabilizeLv8, got %+v", hPoor)
 	}
 
-	// 3-9 决战 -> PlanFinalBossAllIn
-	pBoss := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 9, HP: 60, Coin: 30, GameLevel: 9}
+	// 3-9 决战（经验远不够上10）-> PlanFinalBossAllIn, TargetLevel=9
+	pBoss := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 9, HP: 60, Coin: 30, GameLevel: 9, GameExp: 250}
 	hBoss := PlanHorizon(pBoss, ComputeEconProfile(pBoss), q)
-	if hBoss.Type != PlanFinalBossAllIn {
-		t.Fatalf("3-9 应为 PlanFinalBossAllIn, got %+v", hBoss)
+	if hBoss.Type != PlanFinalBossAllIn || hBoss.TargetLevel != 9 {
+		t.Fatalf("3-9 经验不足上10时应保持 TargetLevel=9, got %+v", hBoss)
+	}
+
+	// 3-10 决战（exp=330，仅差6经验=8金即可上10人口！）-> TargetLevel=10
+	pBoss10 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 10, HP: 34, Coin: 9, GameLevel: 9, GameExp: 330}
+	hBoss10 := PlanHorizon(pBoss10, ComputeEconProfile(pBoss10), q)
+	if hBoss10.Type != PlanFinalBossAllIn || hBoss10.TargetLevel != 10 {
+		t.Fatalf("3-10 差8金上10人口时应设 TargetLevel=10, got %+v", hBoss10)
 	}
 }
 

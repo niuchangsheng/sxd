@@ -282,7 +282,14 @@ func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuali
 		return HorizonPlan{Type: PlanEconEarly, TargetLevel: 6}
 	}
 	if panel.NowStage >= 3 && panel.NowRound >= 8 {
-		return HorizonPlan{Type: PlanFinalBossAllIn, TargetLevel: maxInt8(panel.GameLevel, 9)}
+		tLv := maxInt8(panel.GameLevel, 9)
+		if panel.GameLevel == 9 {
+			_, gTo10 := ExpGoldNeeded(9, panel.GameExp, econ.BuyExpCost)
+			if gTo10 > 0 && gTo10 <= panel.Coin && gTo10 <= 24 {
+				tLv = 10
+			}
+		}
+		return HorizonPlan{Type: PlanFinalBossAllIn, TargetLevel: tLv}
 	}
 	if panel.NowStage >= 3 {
 		tLv := int8(9)
