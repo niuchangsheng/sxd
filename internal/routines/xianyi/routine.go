@@ -48,7 +48,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 
 			maxGames := cfg.MaxGamesPerRun
 			if maxGames <= 0 {
-				maxGames = 3
+				maxGames = 10
 			}
 			targetWeek := int32(cfg.TargetWeekScore)
 			if targetWeek <= 0 {
@@ -132,22 +132,33 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				"summary", summary,
 			)
 
+			needWeek := snap.Main != nil && snap.Main.WeekScore < targetWeek
+			notMaxed := snap.Main != nil &&
+				(snap.Main.MatchLevel < 100 || countActiveSkillNodes(snap) < len(protocol.XianYiSkillBookNodes))
+			// 在外围等级未满 Lv.100 或秘籍节点未满 54/54 之前，非 farm_week 模式始终持续挑战；
+			// 开启 ContinueAfterWeekCap 后即使满级满秘籍也可继续冲境/收割剩余挑战。
+			needGrowth := cfg.Mode != "farm_week" && snap.Main != nil &&
+				(notMaxed || (cfg.ContinueAfterWeekCap && (len(snap.UnfinishedChallenge) > 0 || cfg.Mode == "climb")))
+
 			cooldownMins := cfg.CooldownMinutes
 			if cooldownMins <= 0 {
-				cooldownMins = 30
-			} else if cooldownMins < 3 {
+				if needWeek || notMaxed {
+					cooldownMins = 1 // 未满级/未满秘籍仅短暂让出 1 分钟给其他日常任务，随后立刻续打
+				} else {
+					cooldownMins = 15
+				}
+			} else if cooldownMins < 1 {
+				cooldownMins = 1
+			}
+			// 连续失利 3 局或本轮未成功开局时仅短暂冷却重试，绝不提前标记当日完成而停打整天！
+			if recentLosses >= 3 && cooldownMins < 3 {
 				cooldownMins = 3
+			} else if gamesPlayed == 0 && cooldownMins < 5 {
+				cooldownMins = 5
 			}
 			cooldownDur := time.Duration(cooldownMins) * time.Minute
 
-			needWeek := snap.Main != nil && snap.Main.WeekScore < targetWeek
-			needGrowth := cfg.ContinueAfterWeekCap && cfg.Mode != "farm_week" && snap.Main != nil &&
-				(snap.Main.MatchLevel < 100 ||
-					countActiveSkillNodes(snap) < len(protocol.XianYiSkillBookNodes) ||
-					len(snap.UnfinishedChallenge) > 0 ||
-					cfg.Mode == "climb")
-
-			if (needWeek || needGrowth) && gamesPlayed > 0 && recentLosses < 3 {
+			if needWeek || needGrowth {
 				reasonTag := fmt.Sprintf("（%d分钟后续刷周分）", cooldownMins)
 				if !needWeek {
 					reasonTag = fmt.Sprintf("（%d分钟后续刷等级/秘籍/境界与成就）", cooldownMins)

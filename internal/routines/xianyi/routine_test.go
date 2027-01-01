@@ -2,6 +2,7 @@ package xianyi
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sort"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/config"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 func TestPlanRunGoalAndAIHeuristics(t *testing.T) {
@@ -324,8 +326,13 @@ func TestXianYiDaoZhengRoutine_FullGameAndOutsideClaims(t *testing.T) {
 	}
 
 	r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{Mode: "auto", MaxGamesPerRun: 1})
-	if err := r.Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("Execute err: %v", err)
+	err := r.Execute(context.Background(), sess, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("expected CooldownError for continuous grind while Lv.5<100 & skill_nodes=2/54, got %v", err)
+	}
+	if time.Until(cd.Until) > 2*time.Minute {
+		t.Fatalf("expected short 1m cooldown while not maxed, got %v", time.Until(cd.Until))
 	}
 
 	mu.Lock()
