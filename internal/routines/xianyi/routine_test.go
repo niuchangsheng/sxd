@@ -700,30 +700,32 @@ func TestSkillBookN54SpineAndReset(t *testing.T) {
 }
 
 func TestPlanRunGoal_PermanentNodesD1FastFarm(t *testing.T) {
-	// 常驻秘籍 8/15 < 15 且周分已满、有未完成挑战时：自动切难度 1 速刷无弈徽简单挑战，且跳过强身者(B10, id=19)！
-	perm8 := map[int32]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true}
+	// 1) 新手指南第 4 章 #26(20挑战) + #20(80策略) 未完成时：优先 D1 速刷无弈徽简单挑战(跳过强身B10)并开启策略强收录！
 	snap := &OutsideSnapshot{
 		Main:                 &protocol.DaoZhengMainPanel{WeekScore: 10000, MatchLevel: 100, JingJieID: 30},
-		SkillBook:            &protocol.DaoZhengSkillBookPanel{ActiveNodes: perm8},
-		GuidePendingMissions: map[int32]bool{26: true},
+		GuideChapter:         4,
+		GuidePendingMissions: map[int32]bool{26: true, 20: true, 25: true},
 		UnfinishedChallenge:  map[int32]bool{19: true, 12: true}, // 19=强身(需徽跳过), 12=修者(4人必可完成)
 	}
 	cfg := config.XianYiDaoZhengConfig{Mode: "auto", ContinueAfterWeekCap: true}
 	diffs := []int32{1, 10, 20, 30}
-	gFarm := PlanRunGoal(cfg, snap, diffs, 0)
-	if gFarm.DifficultyID != 1 || gFarm.Comp == nil || !gFarm.Comp.LockedGoal || gFarm.Comp.PrimaryBonds[3] < 12 {
-		t.Fatalf("expected D1 fast farm for B3 修者 when perm nodes=8/15, got %+v", gFarm)
+	gCh := PlanRunGoal(cfg, snap, diffs, 0)
+	if gCh.DifficultyID != 1 || gCh.Comp == nil || !gCh.Comp.LockedGoal || gCh.Comp.PrimaryBonds[3] < 12 || !gCh.HuntUncollectedStrategies {
+		t.Fatalf("expected D1 guide #26 B3 修者 + HuntUncollectedStrategies, got %+v", gCh)
 	}
 
-	// 常驻秘籍满 15/15 后：立即恢复纯战力冲最高难度 maxDiff=30！
-	perm15 := make(map[int32]bool)
-	for i := int32(1); i <= 15; i++ {
-		perm15[i] = true
+	// 2) #26 已完成，剩余 #20(80策略) + #25(20次极评价)：切 D1 纯战力灵活拼多多(不锁弱卡)同时刷 100 血极评与未收录策略！
+	snap.GuidePendingMissions = map[int32]bool{20: true, 25: true}
+	gS := PlanRunGoal(cfg, snap, diffs, 0)
+	if gS.DifficultyID != 1 || gS.Comp == nil || gS.Comp.LockedGoal || !gS.HuntUncollectedStrategies {
+		t.Fatalf("expected D1 flexible combat + HuntUncollectedStrategies for #20/#25, got %+v", gS)
 	}
-	snap.SkillBook.ActiveNodes = perm15
+
+	// 3) 全部新手指南完成后：立即恢复纯战力冲最高难度 maxDiff=30！
+	snap.GuidePendingMissions = map[int32]bool{}
 	gClimb := PlanRunGoal(cfg, snap, diffs, 0)
 	if gClimb.DifficultyID != 30 || gClimb.PreferCollection {
-		t.Fatalf("expected resume pure climb to maxDiff=30 once perm nodes=15/15, got %+v", gClimb)
+		t.Fatalf("expected resume pure climb to maxDiff=30 once all guide missions complete, got %+v", gClimb)
 	}
 }
 

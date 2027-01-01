@@ -365,18 +365,24 @@ func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, goa
 		if pErr != nil || len(envPanel.Options) == 0 {
 			return false
 		}
-		// 找出最高分环境
+		// 找出最高分环境（新手指南 #19 搜环境模式：未收录环境直接 +240 强优先！）
 		bestID := envPanel.Options[0].EnvID
-		bestScore := -1
+		bestScore := -1 << 30
+		hasUncollected := false
 		for _, opt := range envPanel.Options {
 			sc := ScoreEnv(opt.EnvID, goal.PreferCollection, collected)
+			if goal.HuntUncollectedEnvs && (collected == nil || !collected[opt.EnvID]) {
+				sc += 240
+				hasUncollected = true
+			}
 			if sc > bestScore {
 				bestScore = sc
 				bestID = opt.EnvID
 			}
 		}
-		// 若最优环境偏弱(含定品全彩/首彩/三彩等敌强增幅陷阱)且还有免费刷新次数，先刷新一次
-		if bestScore < 88 && envPanel.RefreshLeft > 0 && try == 0 {
+		// 搜环境模式若全部已收录且有免费刷新，优先刷一次找新环境；常规模式若最优环境偏弱(<88)刷新一次
+		wantEnvRefresh := (bestScore < 88) || (goal.HuntUncollectedEnvs && !hasUncollected)
+		if wantEnvRefresh && envPanel.RefreshLeft > 0 && try == 0 {
 			rResp, _ := caller.Call(protocol.BuildXianYiRefreshEnvPacket(), protocol.ActionIDXianYiRefreshEnv)
 			if rResp != nil && len(rResp.Payload) > 0 && rResp.Payload[0] == protocol.XianYiSuccess {
 				continue
@@ -408,20 +414,42 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 		return false
 	}
 
-	// 1. 若有陷阱或低分策略且有独立刷新次数，逐项刷新
+	scoreChoice := func(sid int32) int {
+		sc := ScoreStrategy(sid, panel.NowStage, goal.PreferCollection, collected)
+		// 新手指南 #20 搜策略模式（D1 低难度）：除阶段3主动扣血的「舍身待宝(92)」外，
+		// 凡是尚未收录的策略一律 +260 强优先拿下（每局 D1 可稳定收录 3~6 个全新策略且不掉 S 极评！）
+		if goal.HuntUncollectedStrategies && (collected == nil || !collected[sid]) {
+			if !(sid == 92 && panel.NowStage >= 3) {
+				sc += 260
+			}
+		}
+		return sc
+	}
+
+	// 1. 免费刷新：搜策略模式下凡是已收录的槽位全部免费刷新搏未收录新策略；常规模式按阶段分数线刷新
 	for i := 0; i < len(choices) && ctx.Err() == nil; i++ {
 		c := choices[i]
 		if c.IsSelected || c.RefreshLeft <= 0 {
 			continue
 		}
-		sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
-		refreshThreshold := 88
-		if panel.NowStage == 2 {
-			refreshThreshold = 96
-		} else if panel.NowStage >= 3 {
-			refreshThreshold = 108 // 阶段3充分利用免费刷新博取削劫/五转蓄势/阵缘共鸣/四御护主/天诛斩魁/冠冕！
+		wantRefresh := false
+		if goal.HuntUncollectedStrategies {
+			if collected != nil && collected[c.StrategyID] {
+				wantRefresh = true // 已收录策略直接用免费刷新博新图鉴！
+			} else if c.StrategyID == 92 && panel.NowStage >= 3 {
+				wantRefresh = true // 阶段3避开扣血策略保 100 血极评价
+			}
+		} else {
+			sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
+			refreshThreshold := 88
+			if panel.NowStage == 2 {
+				refreshThreshold = 96
+			} else if panel.NowStage >= 3 {
+				refreshThreshold = 108 // 阶段3充分利用免费刷新博取削劫/五转蓄势/阵缘共鸣/四御护主/天诛斩魁/冠冕！
+			}
+			wantRefresh = sc < refreshThreshold
 		}
-		if sc < refreshThreshold {
+		if wantRefresh {
 			rResp, rErr := caller.Call(protocol.BuildXianYiRefreshStrategyPacket(c.Index), protocol.ActionIDXianYiRefreshStrategy)
 			if rErr == nil && rResp != nil {
 				if code, updated, pErr := protocol.ParseXianYiRefreshStrategy(rResp.Payload); pErr == nil && code == protocol.XianYiSuccess && len(updated) > 0 {
@@ -435,7 +463,7 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 	bestChoice := choices[0]
 	bestScore := -1 << 30
 	for _, c := range choices {
-		sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
+		sc := scoreChoice(c.StrategyID)
 		if sc > bestScore {
 			bestScore = sc
 			bestChoice = c

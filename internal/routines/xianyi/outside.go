@@ -6,6 +6,7 @@ package xianyi
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sort"
 
@@ -213,10 +214,10 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 		if !chapterAdvanced && claimedThisPass == 0 {
 			snap.GuideChapter = gp.NowChapter
 			if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 {
-				var pending []int32
+				var pending []string
 				for _, m := range gp.Missions {
 					if m.IsGet == 0 {
-						pending = append(pending, m.MissionID)
+						pending = append(pending, fmt.Sprintf("%d:%d", m.MissionID, m.Value))
 						snap.GuidePendingMissions[m.MissionID] = true
 					}
 				}

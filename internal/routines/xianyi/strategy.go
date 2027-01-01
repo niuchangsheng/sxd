@@ -1,6 +1,7 @@
 package xianyi
 
 import (
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,11 +23,13 @@ type CompTemplate struct {
 
 // RunGoal 描述单局对弈的宏观收益目标。
 type RunGoal struct {
-	DifficultyID     int32
-	Reason           string
-	Comp             *CompTemplate
-	PreferCollection bool
-	WantEndless      bool
+	DifficultyID              int32
+	Reason                    string
+	Comp                      *CompTemplate
+	PreferCollection          bool
+	HuntUncollectedEnvs       bool // 新手指南 #19：D1 强优先收录未收集环境
+	HuntUncollectedStrategies bool // 新手指南 #20：D1 强优先刷新并收录未收集策略
+	WantEndless               bool
 }
 
 // BoardQuality 描述当前棋盘真实战力成熟度（用于决定 8 级稳血 vs 冲 9 级 vs 3 阶段锁血）。
@@ -448,6 +451,52 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 			PreferCollection: true,
 		}
 	default: // auto
+		// 最高优先级：优先完成新手指南第 1~4 章全部任务（唯一常驻秘籍点 item 11301 来源，全通后永久切回周分/冲境！）
+		if snap != nil && snap.GuideChapter > 0 && len(snap.GuidePendingMissions) > 0 {
+			minDiff := int32(1)
+			if len(unlockedDiffs) > 0 {
+				minDiff = unlockedDiffs[0]
+				for _, id := range unlockedDiffs[1:] {
+					if id < minDiff {
+						minDiff = id
+					}
+				}
+			}
+			huntEnv := snap.GuidePendingMissions[19]
+			huntStrat := snap.GuidePendingMissions[20]
+			// 1) 指南 #26 (累计完成20个挑战)：优先在 D1 用无弈徽必满级天缘速刷挑战，同时兼顾收录策略/环境
+			if snap.GuidePendingMissions[26] {
+				if achComp, reason := pickAchievementComp(true); achComp != nil {
+					return RunGoal{
+						DifficultyID:              minDiff,
+						Reason:                    "新手指南优先(#26挑战): D1速刷" + reason,
+						Comp:                      achComp,
+						PreferCollection:          true,
+						HuntUncollectedEnvs:       huntEnv,
+						HuntUncollectedStrategies: huntStrat,
+					}
+				}
+			}
+			// 2) 指南 #19(20环境) / #20(80策略) / #25(20次极评价S=100血) 或第 1~3 章/21/22 任务：
+			//    在 D1（初始满血 100，无高难降血词条！）使用纯战力灵活拼多多碾压 3-10 拿 100血极(S)，同时高效收录未收集策略与环境！
+			hasD1Guide := false
+			for mid := range snap.GuidePendingMissions {
+				if mid != 23 && mid != 24 { // 23=段位宗师、24=弈手Lv.50 需要正常冲高难
+					hasD1Guide = true
+					break
+				}
+			}
+			if hasD1Guide {
+				return RunGoal{
+					DifficultyID:              minDiff,
+					Reason:                    fmt.Sprintf("新手指南优先(第%d章): D1纯战力速刷极(S)评价与策略/环境图鉴", snap.GuideChapter),
+					Comp:                      defaultComp,
+					PreferCollection:          true,
+					HuntUncollectedEnvs:       huntEnv,
+					HuntUncollectedStrategies: huntStrat,
+				}
+			}
+		}
 		if weekScore < targetWeek {
 			if recentLosses > 0 {
 				return RunGoal{
@@ -462,27 +511,6 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 				Reason:           "周积分未满且状态良好，边冲境边拿满周分",
 				Comp:             defaultComp,
 				PreferCollection: true,
-			}
-		}
-		// 仅当指南第 4 章「累计完成 20 个弈局挑战 (#26)」仍未完成（奖励常驻秘籍点 item 11301）时，
-		// 在难度 1 速刷无弈徽必满级的简单天缘挑战（100% 胜率不掉星），完成后立刻永久恢复最高难度冲境！
-		if snap != nil && snap.GuidePendingMissions[26] && PermanentSkillNodesActive(snap) < 13 {
-			if achComp, reason := pickAchievementComp(true); achComp != nil {
-				minDiff := int32(1)
-				if len(unlockedDiffs) > 0 {
-					minDiff = unlockedDiffs[0]
-					for _, id := range unlockedDiffs[1:] {
-						if id < minDiff {
-							minDiff = id
-						}
-					}
-				}
-				return RunGoal{
-					DifficultyID:     minDiff,
-					Reason:           "常驻秘籍未满15/15，D1速刷补齐N10~N15(" + reason + ")",
-					Comp:             achComp,
-					PreferCollection: true,
-				}
 			}
 		}
 		if recentLosses == 0 {
