@@ -420,12 +420,14 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 				PreferCollection: true,
 			}
 		}
-		if achComp, reason := pickAchievementComp(); achComp != nil {
-			return RunGoal{
-				DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
-				Reason:           reason + "（顺刷秘籍经验）",
-				Comp:             achComp,
-				PreferCollection: true,
+		if recentLosses == 1 {
+			if achComp, reason := pickAchievementComp(); achComp != nil {
+				return RunGoal{
+					DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
+					Reason:           reason + "（顺刷秘籍经验）",
+					Comp:             achComp,
+					PreferCollection: true,
+				}
 			}
 		}
 		if snap != nil && (len(snap.CollectedEnvs) < len(protocol.XianYiEnvs) || len(snap.CollectedStrategies) < 70) {
@@ -770,9 +772,9 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	case 3:
 		score = 30
 	case 4:
-		score = 54
+		score = 64
 	case 5:
-		score = 84
+		score = 92
 	}
 
 	// 统计辅战缺口、前排主坦缺口、备战席拥挤度与场上羁绊
@@ -895,11 +897,17 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		score += 45
 	}
 
-	// 反备战席堵塞规则：阶段 2-6 起，不搭界且无听牌的 1★ 4 费散件不要乱屯！
+	// 统计场上已有高费数量：高费不足 5 张时全力拿任意 4/5 费拉战力并保留转阵弹性；
+	// 仅当场上高费已成型 (>=5 张) 或备战席拥挤 (>=5) 时，屏蔽不搭界且无听牌的 1★ 4 费孤立散件！
+	deployedHi45 := 0
+	for _, u := range panel.Units {
+		if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && protocol.XianYiChampions[u.YiZiID].Cost >= 4 {
+			deployedHi45++
+		}
+	}
 	isOffTraitSingle := bondHits == 0 && threshBonus < 30 && same1 == 0 && same2 == 0 && !onBoard
 	if isOffTraitSingle && meta.Cost == 4 {
-		if panel.NowStage >= 3 || (panel.NowStage == 2 && panel.NowRound >= 6 && benchCnt >= 5) {
-			// 除非缺主坦或缺辅战，否则压低到不买，防止塞死 9 格备战席 + 吞光 D 牌金币
+		if (panel.NowStage >= 3 && (deployedHi45 >= 4 || benchCnt >= 5)) || (panel.NowStage == 2 && panel.NowRound >= 6 && benchCnt >= 6) {
 			if !(!hasStrongTank && tankPriority(meta) >= 2) && !(meta.PosType == 2 && distinctAssist < needAssist) {
 				score = 32
 			}

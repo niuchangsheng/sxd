@@ -222,7 +222,8 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 				}
 			}
 
-			// 4.1.5 多窗口动态转阵：1-6（前期意向）/ 2-2（中期来牌）/ 2-6（8级4费定阵）/ 3-1（5费终极定阵）
+			// 4.1.5 后期高费动态转阵：阶段 1 与 2 前期保持「高费拼多多」自由打工；
+			// 仅在 2-6（8级来4费）与 3-1/3-2（9级大搜4/5费）按真实高费核心与弈徽定阵！
 			tryPivot := func(winKey int) {
 				if pivotChecked[winKey] {
 					return
@@ -234,11 +235,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 					res.CompName = comp.Name
 				}
 			}
-			if panel.NowStage == 1 && panel.NowRound >= 6 {
-				tryPivot(106)
-			} else if panel.NowStage == 2 && panel.NowRound >= 2 && panel.NowRound < 6 {
-				tryPivot(202)
-			} else if panel.NowStage == 2 && panel.NowRound >= 6 {
+			if panel.NowStage == 2 && panel.NowRound >= 6 {
 				tryPivot(206)
 			} else if panel.NowStage == 3 && panel.NowRound <= 2 {
 				tryPivot(301)
@@ -531,7 +528,6 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 
 	isFinalBoss := panel.NowStage == 3 && panel.NowRound >= 8
 	isLastTwo := panel.NowStage == 3 && panel.NowRound >= 9
-	isBoss := panel.NowRound == 10
 	bleeding := justLost || panel.HP <= 75
 	critical := panel.HP <= 52 || (panel.NowStage >= 3 && panel.HP <= 65)
 
@@ -585,10 +581,18 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
 			return 1 << 29
 		}
+		// 阶段 2-6+ 与阶段 3：已退场的 1~2 费备战席弈子（哪怕 2★）一律视为淘汰品，优先卖掉腾格换钱！
+		if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 && len(u.Equips) == 0 {
+			return -100 + int(meta.Cost)*5
+		}
+		// 阶段 3：已退场的 3 费备战席弈子同样低优先，绝不阻挡 4/5 费！
+		if panel.NowStage >= 3 && meta.Cost == 3 && bt[meta.YiZiType] == 0 && len(u.Equips) == 0 {
+			return -20 + int(u.Star)*10
+		}
 		cnt1, cnt2 := sameTypeCounts(meta.YiZiType)
 		val := UnitBuyScore(u.YiZiID, comp, panel) + int(u.Star)*55
 		if meta.Cost >= 4 {
-			val += 50
+			val += 60
 		}
 		if cnt1 >= 2 || cnt2 >= 2 {
 			val += 70 // 听牌升星保护
@@ -689,7 +693,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 						}
 					}
 				}
-				if panel.NowStage >= 3 && meta.Cost <= 2 && u.Star == 1 && bt[meta.YiZiType] == 0 {
+				// 阶段 2-6+ 与阶段 3：彻底清掉所有已退场的 1~2 费（包含 2★ 退役打工仔与 1★ 对子），变现冲 9 级！
+				if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 {
+					pruneIdx = i
+					break
+				}
+				// 阶段 3：清掉所有已退场的 3 费散件（备战席 >=6 时连 2★ 退场 3 费也变现）
+				if panel.NowStage >= 3 && meta.Cost == 3 && bt[meta.YiZiType] == 0 && (u.Star == 1 || benchCount() >= 6) {
 					pruneIdx = i
 					break
 				}
@@ -738,30 +748,40 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return 50, 50, false
 		case panel.NowStage == 2:
-			// 阶段 2 后期 (2-6~2-10)：8 级先 D 成型（hi45>=4, 2s>=4, 2s_hi>=2），未成型前不裸冲 9 级！
-			if gameLevel >= 8 && !stabLv8 {
-				if bleeding || isBoss {
-					return 10, 10, true
+			// 阶段 2 后期 (2-6~2-10)：
+			//   - 血量健康 (HP>=75)：绝不在 8 级 (5费仅3%) 空耗金币 D 牌！全力速 9 级吃 40% 高费概率！
+			//   - 已经掉血 (HP<75) 或已到 9 级：再开启 D 牌锁血/搜 5 费！
+			if gameLevel >= 9 {
+				if bleeding || !stabS3 {
+					return 20, 20, true
 				}
-				return 20, 20, true
+				if coin >= 54 {
+					return 50, 50, true
+				}
+				return 50, 50, false
 			}
-			if gameLevel >= 9 && coin >= 54 {
-				return 50, 50, true
-			}
-			if bleeding && !stabLv8 {
+		if panel.HP < 75 && !stabLv8 {
 				return 20, 20, true
 			}
 			return 50, 50, false
 		default:
-			// 阶段 3-1 ~ 3-5：最容易暴毙区间！质量不达标或刚掉血立刻 D 干锁血，绝不捏着 30~50 金币死在 3-4！
+			// 阶段 3-1 ~ 3-5：
+			//   - 已到 9 级：立刻开 D (rollFloor=0~10) 用 40% 高费概率瞬间成型！
+			//   - 还在 8 级但血量健康 (>=75) 且差 <=36 金就能上 9：忍 1 回合上 9 再 D；否则立刻 8 级锁血！
 			if panel.NowRound <= 5 {
-				if critical || bleeding || !stabS3 {
-					return 0, 0, true
-				}
 				if gameLevel >= 9 {
+					if critical || bleeding || !stabS3 {
+						return 0, 0, true
+					}
 					return 10, 10, true
 				}
-				// Lv.8 已稳血且健康：留钱准备跨门槛上 Lv.9
+				_, gTo9 := ExpToNextLevel(gameLevel, panel.GameExp)
+				if panel.HP >= 75 && !justLost && gTo9 <= 36 {
+					return 30, 50, false
+				}
+				if critical || bleeding || !stabLv8 {
+					return 0, 0, true
+				}
 				return 20, 50, false
 			}
 			// 阶段 3-6 ~ 3-7：全力冲全员 2★ 高费
@@ -876,8 +896,8 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			targetLv = 8
 			lvReserve = 20
 			allowSurplusXP = true
-		} else if gameLevel == 8 && stabLv8 && panel.HP >= 70 && !justLost {
-			// 8 级已成型且血量健康，才攒钱冲 9 级！
+		} else if gameLevel == 8 && panel.HP >= 75 {
+			// 阶段 2-6~2-10 血量健康时全力速 9（2-9/3-1 带着 40~60 金进 9 级搜 40% 高费！）
 			targetLv = 9
 			lvReserve = 20
 			allowSurplusXP = true
@@ -886,10 +906,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if gameLevel < 8 {
 			targetLv = 8
 			lvReserve = 0
-		} else if gameLevel == 8 && stabLv8 && panel.HP >= 60 && !critical {
-			// 阶段 3 仅当 8 级成型且冲完 9 级还能剩 >=16 金币立刻搜 5 费时才拉 9！
+		} else if gameLevel == 8 && (panel.HP >= 70 || stabLv8) && !critical {
+			// 阶段 3 只要血量健康或 8 级已稳，且拉完 9 级还能剩 >=12 金币立刻开搜，果断拉 9！
 			targetLv = 9
-			lvReserve = 16
+			lvReserve = 12
+			allowSurplusXP = panel.HP >= 75
 		} else if gameLevel == 9 && panel.NowRound <= 7 && stabS3 && panel.HP >= 70 && !justLost {
 			targetLv = 10
 			lvReserve = 20
