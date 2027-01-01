@@ -972,9 +972,16 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		return shop, boughtAny
 	}
 
-	// 1. 先扫一遍当前免费商店里的确定性高 EV 升星/核心牌（绝不被买经验抢光买牌钱！）
+	// 1. 先扫一遍当前免费商店里的确定性高 EV 升星/核心牌；
+	//    但若在 2-10 / 3-1~3-3 处于 8 级且手里金币已经足够本回合直接跨上 9 级，锁住冲 9 资金不被 8 级商店买散件花穿！
 	econ, q, ready, horizon, initInterest, _, _ := evalState()
-	firstShop, _ := buyFromShop(initInterest, ready.CurrentPower, !ready.CanBeat && ready.MustWinNow)
+	shopFloor := initInterest
+	if gameLevel == 8 && horizon.TargetLevel >= 9 && ((panel.NowStage == 2 && panel.NowRound == 10) || (panel.NowStage == 3 && panel.NowRound <= 3)) {
+		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9 && gTo9 > shopFloor {
+			shopFloor = gTo9
+		}
+	}
+	firstShop, _ := buyFromShop(shopFloor, ready.CurrentPower, !ready.CanBeat && ready.MustWinNow)
 
 	// 2. 跨门槛边际 EV 买经验：对比「升级 EV」vs「D 牌 Outs EV」，按未来节点预算精准升级！
 	econ, q, ready, horizon, _, _, _ = evalState()
@@ -1012,8 +1019,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				lvReserve = minInt32(30, effCap)
 			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
-			// 2-9/2-10 冲 9 级临门一脚：含九转赐金/加冠底线归0，常规恢复为 8 金直接上 9 打 2-10 首领！
-			if hasLv9Windfall {
+			// 2-10 首领当回合（或 2-9 含九转红利）只要金币够直接跨 9 级，底线归 0 直接上 9！
+			// 多 1 人口打 2-10 首领省 19 血 + 3-1 自动白嫖 5 格 9 级高概率商店，远超 4 金单回合利息！
+			if hasLv9Windfall || panel.NowRound == 10 {
 				lvReserve = 0
 			} else {
 				lvReserve = minInt32(8, effCap)
@@ -1715,8 +1723,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							candScore = 85 + len(u.Equips)*10
 						} else if panel.NowStage >= 3 && um.Cost == 3 && (dpsCnt >= 1 || (tankNeedsGear && hasTankEq)) {
 							candScore = 75 + len(u.Equips)*10
-						} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && dpsCnt >= 2 && (um.Cost <= 4 || u.Star == 1) {
-							// 仅当低层级弈子至少占了 2 件输出神装时才拆给未满装的 2★5费核弹主C，防止反复单件乒乓！
+						} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && (dpsCnt >= 2 || (panel.NowRound >= 8 && starved2Star5Assist && dpsCnt >= 1 && um.Cost <= 4)) && (um.Cost <= 4 || u.Star == 1) {
+							// 3-1~3-7 需占 >=2 件输出装防乒乓；3-8~3-10 决战若 2★5费辅战核弹(帝俊/干将/梦瑶)未满 3 装，允许从 4 费身上抽调单件输出神装！
 							candScore = 65 + dpsCnt*15
 						} else if panel.NowStage >= 3 && starved2Star5Assist && u.Zone == protocol.XianYiZoneFront && dpsCnt >= 2 && panel.DismantleNum >= 3 {
 							// D29+ 决战关键：2★5费辅战(帝俊/干将/梦瑶 540万三攻+1800暴必不死)未满装时，从前排(含2★姜子牙/羲和)抽调 2+ 件通用输出装集中给5费辅战核弹！
