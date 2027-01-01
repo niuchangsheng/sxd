@@ -1041,6 +1041,41 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		lvReserve = 0
 	}
 
+	// 2-10 / 3-1~3-3 冲 9 级「卖闲置备战卡凑整跨级」：
+	// 若距离直接跨上 9 级仅差 <=12 金（如 3-1 差 3 金），卖掉备战席非对子闲置散件当回合直接上 9 级（避免再白挨 -31 血）！
+	if gameLevel == 8 && horizon.TargetLevel >= 9 && ((panel.NowStage == 2 && panel.NowRound == 10) || (panel.NowStage == 3 && panel.NowRound <= 3)) {
+		_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, econ.BuyExpCost)
+		shortfall := gTo9 - coin
+		if shortfall > 0 && shortfall <= 12 {
+			for sellTry := 0; sellTry < 4 && coin < gTo9 && ctx.Err() == nil; sellTry++ {
+				bt := boardTypes()
+				bestIdx := -1
+				bestVal := 1 << 30
+				for i, u := range panel.Units {
+					if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+						continue
+					}
+					meta, ok := protocol.XianYiChampions[u.YiZiID]
+					if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+						continue
+					}
+					c1, c2 := sameTypeCounts(meta.YiZiType)
+					if c1 >= 2 || c2 >= 2 {
+						continue // 保留听牌对子
+					}
+					v := benchKeepVal(u, bt)
+					if v < bestVal {
+						bestVal = v
+						bestIdx = i
+					}
+				}
+				if bestIdx < 0 || !sellBenchAt(bestIdx) {
+					break
+				}
+			}
+		}
+	}
+
 	for lvStep := 0; lvStep < 22 && gameLevel < horizon.TargetLevel && ctx.Err() == nil; lvStep++ {
 		lvCost, lvDelta, lvEV := EvaluateLevelUpEV(panel, comp, econ, ready.CurrentPower)
 		if lvCost <= 0 || coin < econ.BuyExpCost {

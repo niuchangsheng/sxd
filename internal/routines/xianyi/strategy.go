@@ -692,6 +692,9 @@ func MaybePivotComp(current *CompTemplate, panel *protocol.XianYiMainPanel) *Com
 		need := curScore + curScore*15/100 + 18
 		if current.ID == "flex_high_cost" {
 			need = curScore + 12
+		} else if panel.NowStage >= 3 {
+			// 阶段 3 已经成型定阵并投入了 5 回合买牌与装备，严禁因微弱契合度波动在 3-1/3-2 临阵换帅！
+			need = curScore + curScore*30/100 + 40
 		}
 		if sc >= need && sc > bestScore {
 			bestScore = sc
