@@ -277,6 +277,7 @@ func BuildDaoZhengSkillBookActivePacket(nodeID int32) *Packet {
 	w.WriteInt32(nodeID)
 	return NewPacket(ActionIDDaoZhengSkillBookActive, w.Bytes())
 }
+func BuildDaoZhengSkillBookResetPacket() *Packet { return NewPacket(ActionIDDaoZhengSkillBookReset, nil) }
 func BuildDaoZhengCollectionInfoPacket() *Packet { return NewPacket(ActionIDDaoZhengCollectionInfo, nil) }
 
 // ── Mod 893 Extension Parsers ───────────────────────────────────────────────

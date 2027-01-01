@@ -310,10 +310,10 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	if panel.NowStage >= 3 && panel.NowRound >= 8 {
 		tLv := maxInt8(panel.GameLevel, 9)
 		if panel.GameLevel == 9 {
-			_, gTo10 := ExpGoldNeeded(9, panel.GameExp, econ.BuyExpCost)
-			maxLv10Gold := int32(24)
+			_, gTo10 := ExpGoldNeededForDiff(9, panel.GameExp, econ.BuyExpCost, diffID)
+			maxLv10Gold := int32(28)
 			if q.Deployed2StarHi >= 5 {
-				maxLv10Gold = 36
+				maxLv10Gold = 44
 			}
 			if gTo10 > 0 && gTo10 <= panel.Coin && gTo10 <= maxLv10Gold {
 				tLv = 10
@@ -323,7 +323,8 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	}
 	if panel.NowStage >= 3 {
 		tLv := int8(9)
-		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 && q.Deployed2StarHi >= 3 && panel.HP >= 72 {
+		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 &&
+			((q.Deployed2StarHi >= 5 && panel.HP >= 55) || (q.Deployed2StarHi >= 4 && panel.HP >= 68)) {
 			tLv = 10
 		}
 		return HorizonPlan{Type: PlanStage3Cap, TargetLevel: tLv}

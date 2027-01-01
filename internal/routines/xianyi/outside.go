@@ -33,7 +33,7 @@ func skillBookNodePriority(n protocol.XianYiSkillBookNode) int {
 		base = 1000
 	}
 	switch n.ID {
-	// 常驻关键功能/经济/回血/气势节点
+	// 常驻 15 节点 (BookType==1, 总需 300 点，最终全部点满)
 	case 1: // 环境刷新+1
 		return base + 95
 	case 10: // 0连胜仍得1金
@@ -44,7 +44,7 @@ func skillBookNodePriority(n protocol.XianYiSkillBookNode) int {
 		return base + 88
 	case 9: // 策略各独立刷新1次
 		return base + 86
-	case 15: // 每回合回2血（保S评级神器）
+	case 15: // 每回合回2血（整局+60血，保S/容错神器！）
 		return base + 85
 	case 8: // 初始气势+10/能量+5
 		return base + 80
@@ -52,17 +52,74 @@ func skillBookNodePriority(n protocol.XianYiSkillBookNode) int {
 		return base + 78
 	case 12, 13: // 全体增伤/减伤+5%
 		return base + 72
-	// 赛季关键经济/回血/气势节点
-	case 20: // 每阶段开始额外+2/4/6金
-		return base + 95
-	case 16, 34: // 首领剩余≥7回合回20/30血
-		return base + 90
-	case 30: // 血量首次≤50得5金
-		return base + 85
-	case 26, 39, 52: // 初始气势+10
-		return base + 80
-	case 25, 40, 43, 53: // 回合气势恢复+1
-		return base + 76
+
+	// 赛季秘籍 (BookType==2, Lv.100 最多 545 点 = 27/39 节点)：
+	// 第一优先级：14 节点最短主干直冲 N54「坚毅不倒」(280点，免死回1血，整局多一条命！)
+	// 按拓扑顺序 220->207 递减，保证单轮顺序打通主干且绝不被旁支抢点！
+	case 16: // 首领>=7回合回20血
+		return base + 220
+	case 17: // 三攻+3%
+		return base + 219
+	case 20: // 每阶段开始+2/4/6金
+		return base + 218
+	case 24: // 防御概率+25
+		return base + 217
+	case 27: // 三攻+3%
+		return base + 216
+	case 30: // 血量首次<=50得5金
+		return base + 215
+	case 31: // 三攻+3%
+		return base + 214
+	case 34: // 阶段3首领>=7回合回30血
+		return base + 213
+	case 38: // 伤害减免+2%
+		return base + 212
+	case 41: // 攻击概率+25
+		return base + 211
+	case 44: // 阶段2开始+1重铸器
+		return base + 210
+	case 48: // 生命上限+3%
+		return base + 209
+	case 51: // 三防+3%
+		return base + 208
+	case 54: // 坚毅不倒：致命伤恢复至1血（每局1次！）
+		return base + 207
+
+	// 第二优先级：剩余 13 节点 (260点) 精准拿满全部 3 个「初始气势+10」(N52/N26/N39) + 增伤/减伤/回气！
+	case 52: // 初始气势+10/能量+5（主干 N48 已直接解锁，仅需20点！）
+		return base + 185
+	case 45: // 伤害加成+2%（前置 N44）
+		return base + 180
+	case 47: // 三攻+3%（前置 N45）
+		return base + 179
+	case 46: // 伤害减免+2%（前置 N44）
+		return base + 175
+	case 49: // 攻击概率+25（前置 N46）
+		return base + 174
+	case 53: // 回合气势恢复+1（前置 N49）
+		return base + 173
+	case 21: // 伤害加成+2%（前置 N20）
+		return base + 170
+	case 23: // 攻击概率+25（前置 N21）
+		return base + 169
+	case 26: // 初始气势+10/能量+5（前置 N23）
+		return base + 168
+	case 22: // 伤害减免+2%（前置 N20）
+		return base + 165
+	case 25: // 回合气势恢复+1（前置 N22）
+		return base + 164
+	case 36: // 防御概率+25（前置 N34）
+		return base + 160
+	case 39: // 初始气势+10/能量+5（前置 N36）
+		return base + 159
+	case 43: // 回合气势恢复+1（前置 N39）
+		return base + 155
+	case 35: // 攻击概率+25（前置 N34）
+		return base + 150
+	case 37: // 伤害加成+2%（前置 N35）
+		return base + 149
+	case 40: // 回合气势恢复+1（前置 N37）
+		return base + 148
 	default:
 		return base + 50 - int(n.ID%50)
 	}
@@ -121,19 +178,37 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 		}
 	}
 
-	// 3. 指引任务/章节奖励 (893/5 -> 893/6, 893/7)
-	if gpResp, gErr := caller.Call(protocol.BuildDaoZhengGuidePanelPacket(), protocol.ActionIDDaoZhengGuidePanel); gErr == nil && gpResp != nil {
-		if gp, pErr := protocol.ParseDaoZhengGuidePanel(gpResp.Payload); pErr == nil {
-			for _, mid := range gp.UnclaimedMissions {
-				if r, rErr := caller.Call(protocol.BuildDaoZhengGuideMissionAwardPacket(mid), protocol.ActionIDDaoZhengGuideMissionAw); rErr == nil && r != nil && len(r.Payload) >= 1 && r.Payload[0] == protocol.DaoZhengSuccess {
-					snap.AwardsClaimed++
-				}
+	// 3. 指引任务/章节奖励 (893/5 -> 893/6, 893/7)，每章完成后送 100 常驻秘籍点 (item 3345)！
+	for guidePass := 0; guidePass < 2 && ctx.Err() == nil; guidePass++ {
+		gpResp, gErr := caller.Call(protocol.BuildDaoZhengGuidePanelPacket(), protocol.ActionIDDaoZhengGuidePanel)
+		if gErr != nil || gpResp == nil {
+			break
+		}
+		gp, pErr := protocol.ParseDaoZhengGuidePanel(gpResp.Payload)
+		if pErr != nil {
+			break
+		}
+		claimedThisPass := 0
+		for _, mid := range gp.UnclaimedMissions {
+			if r, rErr := caller.Call(protocol.BuildDaoZhengGuideMissionAwardPacket(mid), protocol.ActionIDDaoZhengGuideMissionAw); rErr == nil && r != nil && len(r.Payload) >= 1 && r.Payload[0] == protocol.DaoZhengSuccess {
+				snap.AwardsClaimed++
+				claimedThisPass++
+				slog.Info("仙弈道争指南任务奖励领取成功", "role_id", roleID, "chapter", gp.NowChapter, "mission_id", mid)
 			}
-			if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 && len(gp.UnclaimedMissions) == 0 {
-				if r, rErr := caller.Call(protocol.BuildDaoZhengGuideChapterAwardPacket(gp.NowChapter), protocol.ActionIDDaoZhengGuideChapterAw); rErr == nil && r != nil && len(r.Payload) >= 1 && r.Payload[0] == protocol.DaoZhengSuccess {
-					snap.AwardsClaimed++
-				}
+		}
+		chapterAdvanced := false
+		if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 {
+			if r, rErr := caller.Call(protocol.BuildDaoZhengGuideChapterAwardPacket(gp.NowChapter), protocol.ActionIDDaoZhengGuideChapterAw); rErr == nil && r != nil && len(r.Payload) >= 1 && r.Payload[0] == protocol.DaoZhengSuccess {
+				snap.AwardsClaimed++
+				chapterAdvanced = true
+				slog.Info("仙弈道争指南章节大奖领取成功(+100常驻秘籍点)", "role_id", roleID, "chapter", gp.NowChapter)
 			}
+		}
+		if !chapterAdvanced && claimedThisPass == 0 {
+			if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 {
+				slog.Info("仙弈道争指南进度", "role_id", roleID, "chapter", gp.NowChapter, "unclaimed_candidates", len(gp.UnclaimedMissions))
+			}
+			break
 		}
 	}
 
@@ -199,6 +274,32 @@ func autoActivateSkillBook(ctx context.Context, caller *kit.Caller, roleID strin
 	}
 	snap.SkillBook = sb
 
+	// 赛季秘籍智能免费重置 (893/10, 0元宝)：
+	// 若赛季总点数 >= 280 (足够沿 14 节点最短主干直达 N54「坚毅不倒」) 但 N54 尚未激活，
+	// 立即免费重置赛季节点并按「N54主干 + 3个初始气势+10」最优路线重新激活！
+	activeSeasonPts := int32(0)
+	for _, node := range protocol.XianYiSkillBookNodes {
+		if node.BookType == 2 && sb.ActiveNodes[node.ID] {
+			activeSeasonPts += node.Cost
+		}
+	}
+	totalSeasonBudget := activeSeasonPts + sb.SeasonItemNum
+	if !sb.ActiveNodes[54] && activeSeasonPts > 0 && totalSeasonBudget >= 280 {
+		if rResp, rErr := caller.Call(protocol.BuildDaoZhengSkillBookResetPacket(), protocol.ActionIDDaoZhengSkillBookReset); rErr == nil && rResp != nil && len(rResp.Payload) >= 1 && rResp.Payload[0] == protocol.DaoZhengSuccess {
+			slog.Info("仙弈道争赛季秘籍免费重置成功，重点 N54 坚毅不倒最优路线",
+				"role_id", roleID,
+				"active_season_pts", activeSeasonPts,
+				"season_budget", totalSeasonBudget,
+			)
+			if sb2Resp, err2 := caller.Call(protocol.BuildDaoZhengSkillBookPanelPacket(), protocol.ActionIDDaoZhengSkillBookPanel); err2 == nil && sb2Resp != nil {
+				if sb2, pErr2 := protocol.ParseDaoZhengSkillBookPanel(sb2Resp.Payload); pErr2 == nil {
+					sb = sb2
+					snap.SkillBook = sb2
+				}
+			}
+		}
+	}
+
 	// 拷贝一份节点列表按优先级排序
 	nodes := make([]protocol.XianYiSkillBookNode, len(protocol.XianYiSkillBookNodes))
 	copy(nodes, protocol.XianYiSkillBookNodes)
@@ -212,8 +313,8 @@ func autoActivateSkillBook(ctx context.Context, caller *kit.Caller, roleID strin
 
 	activated := 0
 	blocked := make(map[int32]bool)
-	// 多轮尝试以处理解锁父节点后新开放的子节点
-	for pass := 0; pass < 8 && ctx.Err() == nil; pass++ {
+	// 多轮尝试以处理解锁父节点后新开放的子节点（N16->N54 最短主干 14 跳，给足 20 轮）
+	for pass := 0; pass < 20 && ctx.Err() == nil; pass++ {
 		progressed := false
 		for _, node := range nodes {
 			if sb.ActiveNodes[node.ID] || blocked[node.ID] {
@@ -278,6 +379,28 @@ func autoActivateSkillBook(ctx context.Context, caller *kit.Caller, roleID strin
 		if !progressed {
 			break
 		}
+	}
+	permCnt, seasonCnt := 0, 0
+	for nid, on := range sb.ActiveNodes {
+		if !on {
+			continue
+		}
+		if nid <= 15 {
+			permCnt++
+		} else {
+			seasonCnt++
+		}
+	}
+	if activated > 0 {
+		slog.Info("仙弈道争秘籍点亮汇总",
+			"role_id", roleID,
+			"activated", activated,
+			"perm_nodes", permCnt,
+			"season_nodes", seasonCnt,
+			"has_n54", sb.ActiveNodes[54],
+			"common_left", sb.CommonItemNum,
+			"season_left", sb.SeasonItemNum,
+		)
 	}
 	return activated
 }

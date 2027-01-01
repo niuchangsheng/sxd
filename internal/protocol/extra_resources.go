@@ -347,7 +347,7 @@ func ParseDaoZhengMainPanel(payload []byte) (*DaoZhengMainPanel, error) {
 }
 
 func ParseDaoZhengGuidePanel(payload []byte) (*DaoZhengGuidePanel, error) {
-	r := bytes.NewReader(payload)
+	r := bytes.NewReader(DecompressPayloadIfNeeded(payload))
 	if r.Len() < 10 {
 		return nil, fmt.Errorf("protocol/extra_resources: daozheng guide_panel short")
 	}

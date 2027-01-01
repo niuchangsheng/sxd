@@ -2,6 +2,7 @@ package xianyi
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 
 	"sxd-pie-ng/internal/config"
@@ -34,6 +35,7 @@ type BoardQuality struct {
 	DeployedFront   int
 	DeployedAssist  int
 	DeployedHi45    int
+	Deployed1StarHi int
 	Deployed2Star   int
 	Deployed2StarHi int
 	BenchCount      int
@@ -71,6 +73,9 @@ func AssessBoardQuality(panel *protocol.XianYiMainPanel) BoardQuality {
 		}
 		if meta.Cost >= 4 {
 			q.DeployedHi45++
+			if u.Star < 2 {
+				q.Deployed1StarHi++
+			}
 		}
 		if u.Star >= 2 {
 			q.Deployed2Star++
@@ -319,6 +324,20 @@ func BuildBondComp(bondID int32) *CompTemplate {
 	}
 }
 
+// PermanentSkillNodesActive 统计当前已点亮的常驻秘籍节点数 (BookType==1, ID 1..15，上限 15)。
+func PermanentSkillNodesActive(snap *OutsideSnapshot) int {
+	if snap == nil || snap.SkillBook == nil {
+		return 0
+	}
+	cnt := 0
+	for nid, on := range snap.SkillBook.ActiveNodes {
+		if on && nid >= 1 && nid <= 15 {
+			cnt++
+		}
+	}
+	return cnt
+}
+
 // PlanRunGoal 结合配置、周积分、境界进度、图鉴缺口与未完成挑战规划本局最优目标。
 func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlockedDiffs []int32, recentLosses int) RunGoal {
 	mode := strings.ToLower(strings.TrimSpace(cfg.Mode))
@@ -370,16 +389,31 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 	// 初始开局使用「高费拼多多」作为中性起点，让阶段 1~2 完全按发牌员与弈徽自然定阵！
 	defaultComp := cores[len(cores)-1]
 
-	pickAchievementComp := func() (*CompTemplate, string) {
+	pickAchievementComp := func(noEmblemOnly bool) (*CompTemplate, string) {
 		if snap == nil || len(snap.UnfinishedChallenge) == 0 {
 			return nil, ""
 		}
-		bondOrder := []int32{6, 5, 7, 11, 2, 9, 10, 12, 3, 4, 8, 1}
+		// 优先挑选无弈徽必可单局满级的简单天缘：4人羁绊(修者3/神通4) -> 6人宽池(御剑9/征服8/禁地7/气修12/天将5/龙守6/护卫11) -> 8人(召唤2/御兽1)
+		// 注意：强身者(B10)商店全主战最多上5人，无弈徽无法凑6强身，D1速刷跳过！
+		bondOrder := []int32{3, 4, 9, 8, 7, 12, 5, 6, 11, 2, 1}
+		if !noEmblemOnly {
+			bondOrder = []int32{6, 5, 7, 11, 2, 9, 10, 12, 3, 4, 8, 1}
+		}
 		for _, bid := range bondOrder {
 			wantType := int32(9) + bid
 			for mid := range snap.UnfinishedChallenge {
 				if meta, ok := protocol.XianYiChallengeMissions[mid]; ok && meta.Type == wantType {
 					return BuildBondComp(bid), "冲挑战·满级" + protocol.XianYiBonds[bid].Name
+				}
+			}
+		}
+		// 兜底检查低难度极易完成的常规挑战（1=10级, 2=400金, 3=12装, 9=阵容价值100, 22=7天缘）
+		if noEmblemOnly {
+			for _, easyType := range []int32{1, 3, 22, 9, 2} {
+				for mid := range snap.UnfinishedChallenge {
+					if meta, ok := protocol.XianYiChallengeMissions[mid]; ok && meta.Type == easyType {
+						return defaultComp, "冲挑战·常规成就#" + strconv.Itoa(int(mid))
+					}
 				}
 			}
 		}
@@ -402,7 +436,7 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 			PreferCollection: false,
 		}
 	case "achievement":
-		achComp, reason := pickAchievementComp()
+		achComp, reason := pickAchievementComp(false)
 		if achComp == nil {
 			achComp = defaultComp
 			reason = "刷图鉴与剩余成就"
@@ -430,6 +464,27 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 				PreferCollection: true,
 			}
 		}
+		// 常驻秘籍 (N1~N15) 未满 15/15 时：在难度 1 速刷极易完成的挑战成就 (+20 常驻点/个) 与图鉴奖励，
+		// 5~7 局 (~4分钟, 100% 胜率不掉星) 即可永久解锁 N10~N15（含 N15 每回合+2血 = 整局+60血、增伤/减伤+5%、回气+3）！
+		if snap != nil && snap.SkillBook != nil && PermanentSkillNodesActive(snap) < 15 {
+			if achComp, reason := pickAchievementComp(true); achComp != nil {
+				minDiff := int32(1)
+				if len(unlockedDiffs) > 0 {
+					minDiff = unlockedDiffs[0]
+					for _, id := range unlockedDiffs[1:] {
+						if id < minDiff {
+							minDiff = id
+						}
+					}
+				}
+				return RunGoal{
+					DifficultyID:     minDiff,
+					Reason:           "常驻秘籍未满15/15，D1速刷补齐N10~N15(" + reason + ")",
+					Comp:             achComp,
+					PreferCollection: true,
+				}
+			}
+		}
 		if recentLosses == 0 {
 			return RunGoal{
 				DifficultyID:     maxDiff,
@@ -440,7 +495,7 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 		}
 		if recentLosses == 1 && maxDiff <= 5 {
 			// 仅在中低难度 (maxDiff<=5) 顺带锁定冲满级天缘成就；高难 (D6+) 严禁锁死阵容导致翻车掉境！
-			if achComp, reason := pickAchievementComp(); achComp != nil {
+			if achComp, reason := pickAchievementComp(false); achComp != nil {
 				return RunGoal{
 					DifficultyID:     pickSafeDiff(int32(recentLosses * 2)),
 					Reason:           reason + "（顺刷秘籍经验）",
@@ -801,7 +856,14 @@ func officialUnitStatPower(meta protocol.XianYiChampionMeta, star int8) int {
 	case 2:
 		starNum = 160 // 1.5x 血攻 + 技能阶位跃升
 	case 3:
-		starNum = 250 // 2.25x 血攻 + 满级技能
+		switch {
+		case meta.Cost >= 5:
+			starNum = 800 // 官方 ArrYiZiAttr: 3★5费 9999万血 / 1820万~4860万三攻 = 无脑通杀
+		case meta.Cost == 4:
+			starNum = 340 // 官方 ArrYiZiAttr: 3★4费辅战 1035万三攻 (近 2倍 2★帝俊), 主战 673万三攻
+		default:
+			starNum = 250 // 1~3费 3★ 2.25x 血攻 + 满级技能
+		}
 	}
 	p := costBase * starNum / 100
 	if meta.LocType == 2 && meta.Cost >= 4 {
@@ -923,6 +985,10 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 	bonus := 0
 	for _, bid := range meta.Bonds {
 		if bid <= 0 {
+			continue
+		}
+		// 3-9~3-10 决战波：禁地守卫(B7)官方局内 0 战斗属性（纯宝箱经济羁绊），决战期不给买牌凑羁绊加分！
+		if stage >= 3 && round >= 9 && bid == 7 && !(comp != nil && comp.LockedGoal && comp.PrimaryBonds[7] >= 12) {
 			continue
 		}
 		bm, ok := protocol.XianYiBonds[bid]
@@ -1093,32 +1159,107 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	}
 
+	// 统计当前正在定向追 3★ 的高费目标数（已有 4+ 张同名 4/5 费，即双2★ 或 2★+1★），最多同时聚焦 2 名防爆备战席！
+	typeCopies := make(map[int32]int)
+	for _, u := range panel.Units {
+		if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && um.Cost >= 4 {
+			switch u.Star {
+			case 1:
+				typeCopies[um.YiZiType]++
+			case 2:
+				typeCopies[um.YiZiType] += 3
+			default:
+				typeCopies[um.YiZiType] += 9
+			}
+		}
+	}
+	active3StarTargets := 0
+	active3Star5Cost := 0
+	for yt, cnt := range typeCopies {
+		if cnt >= 4 && cnt < 9 {
+			active3StarTargets++
+			for _, u := range panel.Units {
+				if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && um.YiZiType == yt && um.Cost >= 5 {
+					active3Star5Cost++
+					break
+				}
+			}
+		}
+	}
+
 	// 已有 2★ 时的追 3★ 门控：
-	// 若场上仍有 >=2 名 1★ 高费待升 2★，或阶段 3 资金偏紧 (<24金)，仅在已双 2★ (same2>=2) 时追 3★；
-	// 单 2★ (same2==1) 距离 3★ 还差 5~6 张，绝不花 4~5 金买第 4/5/6 张挤占 D 牌资金与备战席！
+	//   - 场上仍有 >=2 名 1★ 高费待升 2★ 时，严禁买单 2★ 的第 4 张挤占 2★ 搜牌资金；
+	//   - 一旦 9/10 级全队基本全 2★ (deployed2StarHi>=5 && deployed1StarHi<=1)，精准解锁「定向追 1~2 名核心 4/5 费 3★」：
+	//     3★ 5 费 = 9999 万血 / 4860 万攻（无脑通杀），3★ 4 费辅战 = 1035 万攻（近 2 倍 2★ 帝俊）！
 	if same2 == 1 {
-		readyFor3Star := deployed1StarHi <= 1 && deployed2StarHi >= 5 && panel.Coin >= 20 && meta.Cost >= 4 && (bondHits > 0 || onBoard)
+		minCoin3 := int32(20)
+		if panel.NowStage >= 3 && panel.GameLevel >= 9 {
+			if same1 >= 1 {
+				minCoin3 = 5 // 已投入追梦的第 5/6 张，有钱必拿
+			} else if meta.Cost >= 5 && onBoard {
+				minCoin3 = 8
+				if panel.GameLevel >= 10 || panel.NowRound >= 7 {
+					minCoin3 = 5
+				}
+			} else if meta.Cost == 4 && onBoard && meta.PosType == 2 {
+				minCoin3 = 10 // 4 费辅战 3★ 拥有 1035 万三攻核弹
+			} else {
+				minCoin3 = 16
+			}
+		}
+		focusOK := true
+		if same1 == 0 {
+			// 开启新 4/5 费 3★ 目标：需备战席留有合成空位 (<=7) 且聚焦目标不超过 2 名
+			if benchCnt >= 8 {
+				focusOK = false
+			} else if active3StarTargets >= 2 && !(meta.Cost >= 5 && onBoard && active3Star5Cost < 2 && benchCnt <= 6) {
+				focusOK = false
+			}
+		}
+		readyFor3Star := deployed1StarHi <= 1 && deployed2StarHi >= 5 && panel.Coin >= minCoin3 && meta.Cost >= 4 && (bondHits > 0 || onBoard) && focusOK
 		if !readyFor3Star {
 			return 0
 		}
-		// 场上高费已基本全 2★ 成型：允许稳步追核心 4/5 费 3★，但不抢夺常规 2★ 升级权重
 		if same1 >= 2 {
-			score += 65
+			if meta.Cost >= 5 {
+				score += 110 // 第 6 张立合双 2★ 5 费！
+			} else {
+				score += 85
+			}
 		} else if same1 == 1 {
-			score += 25
+			if meta.Cost >= 5 {
+				score += 65
+			} else {
+				score += 48
+			}
 		} else {
-			score -= 10
+			if meta.Cost >= 5 && onBoard {
+				score += 35 // 第 4 张定向开启 5 费追 3★
+			} else if meta.Cost == 4 && onBoard && meta.PosType == 2 {
+				score += 20
+			} else {
+				score += 5
+			}
 		}
 	} else if same1 >= 2 && same2 >= 2 {
 		// 差一张合三星！
-		if meta.Cost >= 4 {
-			score += 260
+		if meta.Cost >= 5 {
+			score += 420 // 3★ 5 费 = 直接终结比赛！
+		} else if meta.Cost == 4 {
+			score += 300
 		} else if meta.Cost == 3 {
 			score += 160
 		} else if panel.NowStage <= 2 {
 			score += 100
 		} else {
 			score += 45
+		}
+	} else if same2 >= 2 && same1 == 1 && meta.Cost >= 4 && (bondHits > 0 || onBoard) {
+		// 第 8 张（距 3★ 仅差 1 张！）
+		if meta.Cost >= 5 {
+			score += 210
+		} else {
+			score += 145
 		}
 	} else if same1 >= 2 {
 		// 差一张合二星（且目前尚未拥有 2★ -> 确定性即时战力质变！）
@@ -1144,7 +1285,11 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 			score += 34 // 阶段 1 积极拿对子保连胜
 		}
 	} else if same2 >= 2 && meta.Cost >= 4 && (bondHits > 0 || onBoard) {
-		score += 75 // 4/5 费双 2★ 追 3★
+		if meta.Cost >= 5 {
+			score += 135 // 第 7 张（双 2★ 5 费冲 3★）
+		} else {
+			score += 95
+		}
 	} else if same2 >= 2 && meta.Cost == 3 && onBoard && panel.NowStage <= 2 {
 		score += 45
 	}
@@ -1174,18 +1319,23 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	}
 
+	// 成就锁羁绊模式（D1 速刷满级天缘）：凡是目标羁绊尚未拥有的新角色，无视费用直接高优收齐！
+	isLockedNewMember := comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && !onBoard && same1 == 0 && same2 == 0
+	if isLockedNewMember {
+		score += 85
+	}
+
 	// 阶段 2 中后期与阶段 3：严格屏蔽 1~2 费非核心低价值牌
 	if panel.NowStage >= 3 && meta.Cost <= 2 {
 		if !onBoard || same1 < 2 {
-			// 仅当成就锁羁绊且能立刻凑阶位跃迁时放行
-			if !(comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && threshBonus > 0) {
+			if !(isLockedNewMember || (comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && threshBonus > 0)) {
 				return 0
 			}
 		}
 	}
 	if panel.NowStage == 2 && panel.NowRound >= 5 && meta.Cost == 1 {
 		if !onBoard || same1 < 2 {
-			if !(comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && threshBonus > 0) {
+			if !(isLockedNewMember || (comp != nil && comp.LockedGoal && primaryHitWeight >= 12 && threshBonus > 0)) {
 				return 0
 			}
 		}
@@ -1279,6 +1429,15 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 		bm, ok := protocol.XianYiBonds[bid]
 		if !ok {
 			continue
+		}
+		// 3-9~3-10 决战波：禁地守卫(B7)官方局内 0 战斗属性（仅充能宝箱），常规冲境直接清零让位于真战斗羁绊
+		// （6御剑/4龙守/4护卫/4修者/2召唤）；成就锁 6禁地 局保留！
+		if stage >= 3 && round >= 9 && bid == 7 && !(comp != nil && comp.LockedGoal && comp.PrimaryBonds[7] >= 12) {
+			continue
+		}
+		// 成就锁羁绊模式（D1 速刷满级天缘）：按唯一人数线性加权确保全部目标羁绊弈子优先上阵！
+		if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
+			total += int(cnt) * 140
 		}
 		tier := 0
 		for _, th := range bm.Thresholds {

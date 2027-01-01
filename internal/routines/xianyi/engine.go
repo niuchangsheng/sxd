@@ -736,13 +736,19 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				c1, c2 := sameTypeCounts(meta.YiZiType)
 				isPair := c1 >= 2 || c2 >= 2
 				inComp := false
+				isLockedGoalUnit := false
 				if comp != nil {
 					for _, bid := range meta.Bonds {
 						if comp.PrimaryBonds[bid] > 0 {
 							inComp = true
-							break
+						}
+						if comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
+							isLockedGoalUnit = true
 						}
 					}
+				}
+				if isLockedGoalUnit {
+					continue // 成就锁羁绊模式保留备战席中的目标羁绊卡
 				}
 				if ((panel.NowStage == 2 && panel.NowRound >= 6) || panel.NowStage >= 3) && meta.Cost <= 2 && bt[meta.YiZiType] == 0 {
 					pruneIdx = i
@@ -809,6 +815,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if !cr.CanBeat && cr.MustWinNow {
 			if panel.NowStage >= 3 {
 				if gameLevel >= 9 {
+					// 阶段 3 前中期 (3-1~3-6) 已在 9 级全队基本 2★ 且实盘连胜 (>=2 连胜、未刚输、血量 >=55)：
+					// 打破「9 级无限空 D」死循环，停付费 D 牌攒利息 + 冗余买经验直冲 10 级（+1 人口 + 25% 五费商店！）
+					if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 6 && !justLost &&
+						panel.WinStreak >= 2 && panel.HP >= 55 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 1 {
+						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+					}
 					return e, bq, cr, hp, 0, 0, true
 				}
 				// 阶段 3 前期 (3-1~3-6) 仍在 8 级：打破「8级死循环」！
@@ -877,7 +889,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				return e, bq, cr, hp, minInt32(20, capGold), minInt32(20, capGold), true
 			}
 			return e, bq, cr, hp, capGold, capGold, false
-		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费）
+		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
+			if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 6 && !justLost &&
+				panel.HP >= 55 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 1 {
+				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+			}
 			if gameLevel >= 9 && !stabS3 {
 				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
 			}
@@ -980,6 +996,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9 && gTo9 > shopFloor {
 			shopFloor = gTo9
 		}
+	} else if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowStage == 3 && panel.NowRound <= 7 {
+		if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10 && gTo10 > shopFloor {
+			shopFloor = gTo10
+		}
 	}
 	firstShop, _ := buyFromShop(shopFloor, ready.CurrentPower, !ready.CanBeat && ready.MustWinNow)
 
@@ -1059,7 +1079,15 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			lvReserve = 0
 			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0 || (!justLost && panel.WinStreak >= 2)
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
-			lvReserve = minInt32(20, effCap)
+			allowSurplusXP = true
+			if (!justLost && panel.WinStreak >= 2 && panel.HP >= 55 && q.Deployed2StarHi >= 5 && q.Deployed1StarHi <= 1) || panel.NowRound >= 6 {
+				lvReserve = minInt32(10, effCap)
+				if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10 {
+					lvReserve = 0 // 一口跨上 10 级（+1 人口 + 25% 5费商店）！
+				}
+			} else {
+				lvReserve = minInt32(20, effCap)
+			}
 		}
 	case PlanFinalBossAllIn:
 		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口！

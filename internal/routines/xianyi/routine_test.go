@@ -3,6 +3,7 @@ package xianyi
 import (
 	"context"
 	"net"
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -610,5 +611,201 @@ func TestPickMainCarry_PrefersAssistHypercarryAndClassifiesEquips(t *testing.T) 
 	}
 	if classifyEquip(11099) != equipRoleTank || classifyEquip(11102) != equipRoleTank {
 		t.Fatalf("山河社稷图/八卦仙衣 must classify as equipRoleTank")
+	}
+}
+
+func TestSkillBookN54SpineAndReset(t *testing.T) {
+	// 验证 14 节点最短主干直冲 N54「坚毅不倒」的拓扑优先级：
+	// 给定 280 赛季点 (14*20) 时，按 skillBookNodePriority 排序激活必须 100% 激活 N54！
+	nodes := make([]protocol.XianYiSkillBookNode, len(protocol.XianYiSkillBookNodes))
+	copy(nodes, protocol.XianYiSkillBookNodes)
+	sort.Slice(nodes, func(i, j int) bool {
+		pi, pj := skillBookNodePriority(nodes[i]), skillBookNodePriority(nodes[j])
+		if pi != pj {
+			return pi > pj
+		}
+		return nodes[i].ID < nodes[j].ID
+	})
+	active := make(map[int32]bool)
+	budget := int32(280)
+	for pass := 0; pass < 20; pass++ {
+		progressed := false
+		for _, n := range nodes {
+			if n.BookType != 2 || active[n.ID] || budget < n.Cost {
+				continue
+			}
+			if len(n.Prereqs) > 0 {
+				ok := false
+				for _, pre := range n.Prereqs {
+					if active[pre] {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			active[n.ID] = true
+			budget -= n.Cost
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	if !active[54] {
+		t.Fatalf("expected N54 坚毅不倒 active within 280 season pts, active=%v", active)
+	}
+	// 再补足至 Lv.100 满额 540 赛季点 (27 节点)，必须全部拿满 3 个「初始气势+10」(N52/N26/N39)！
+	budget += 260
+	for pass := 0; pass < 20; pass++ {
+		progressed := false
+		for _, n := range nodes {
+			if n.BookType != 2 || active[n.ID] || budget < n.Cost {
+				continue
+			}
+			if len(n.Prereqs) > 0 {
+				ok := false
+				for _, pre := range n.Prereqs {
+					if active[pre] {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			active[n.ID] = true
+			budget -= n.Cost
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	for _, want := range []int32{54, 52, 26, 39, 20, 30, 34, 44} {
+		if !active[want] {
+			t.Fatalf("expected Lv.100 27-node optimal build to include N%d, active=%v", want, active)
+		}
+	}
+}
+
+func TestPlanRunGoal_PermanentNodesD1FastFarm(t *testing.T) {
+	// 常驻秘籍 8/15 < 15 且周分已满、有未完成挑战时：自动切难度 1 速刷无弈徽简单挑战，且跳过强身者(B10, id=19)！
+	perm8 := map[int32]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true}
+	snap := &OutsideSnapshot{
+		Main:                &protocol.DaoZhengMainPanel{WeekScore: 10000, MatchLevel: 100, JingJieID: 30},
+		SkillBook:           &protocol.DaoZhengSkillBookPanel{ActiveNodes: perm8},
+		UnfinishedChallenge: map[int32]bool{19: true, 12: true}, // 19=强身(需徽跳过), 12=修者(4人必可完成)
+	}
+	cfg := config.XianYiDaoZhengConfig{Mode: "auto", ContinueAfterWeekCap: true}
+	diffs := []int32{1, 10, 20, 30}
+	gFarm := PlanRunGoal(cfg, snap, diffs, 0)
+	if gFarm.DifficultyID != 1 || gFarm.Comp == nil || !gFarm.Comp.LockedGoal || gFarm.Comp.PrimaryBonds[3] < 12 {
+		t.Fatalf("expected D1 fast farm for B3 修者 when perm nodes=8/15, got %+v", gFarm)
+	}
+
+	// 常驻秘籍满 15/15 后：立即恢复纯战力冲最高难度 maxDiff=30！
+	perm15 := make(map[int32]bool)
+	for i := int32(1); i <= 15; i++ {
+		perm15[i] = true
+	}
+	snap.SkillBook.ActiveNodes = perm15
+	gClimb := PlanRunGoal(cfg, snap, diffs, 0)
+	if gClimb.DifficultyID != 30 || gClimb.PreferCollection {
+		t.Fatalf("expected resume pure climb to maxDiff=30 once perm nodes=15/15, got %+v", gClimb)
+	}
+}
+
+func TestStage3Lv10HorizonAndFocused3StarChase(t *testing.T) {
+	// 1) 阶段 3 前中期 (3-3) 已达 9 级且全队 5+ 个 2★ 高费 + 血量>=55 -> PlanHorizonForDiff 目标升 10 级！
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 3, GameLevel: 9, GameExp: 248, HP: 68, Coin: 12, PopMax: 9,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 帝俊 (5费)
+			{PlayerYiZiID: 2, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 黑无常 (5费)
+			{PlayerYiZiID: 3, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 羲和 (5费)
+			{PlayerYiZiID: 4, YiZiID: 11258, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 4费
+			{PlayerYiZiID: 5, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 4费
+		},
+	}
+	econ := ComputeEconProfile(panel)
+	q := AssessBoardQuality(panel)
+	if q.Deployed2StarHi != 5 || q.Deployed1StarHi != 0 {
+		t.Fatalf("unexpected BoardQuality: %+v", q)
+	}
+	hp := PlanHorizonForDiff(panel, econ, q, 30)
+	if hp.TargetLevel != 10 {
+		t.Fatalf("expected TargetLevel=10 at 3-3 with 5x2★ hi-cost & HP=68, got %+v", hp)
+	}
+
+	// 2) 全队成型后即使金币仅 12 金，也应放行第 4 张已上阵 5 费核弹帝俊 (11282) 开启定向追 3★！
+	sc4th5 := UnitBuyScore(11282, buildCoreComps()[0], panel)
+	if sc4th5 < 80 {
+		t.Fatalf("expected high buy score for 4th copy of deployed 2★ 5-cost carry at coin=12, got %d", sc4th5)
+	}
+
+	// 3) 若备战席已有 2 名正在追 3★ 的目标 (4+ 张)，则拒绝第 3 名非聚焦 4 费的第 4 张防爆备战席！
+	panel.Units = append(panel.Units,
+		protocol.XianYiUnit{PlayerYiZiID: 11, YiZiID: 11282, Star: 1, Zone: protocol.XianYiZoneBench},
+		protocol.XianYiUnit{PlayerYiZiID: 12, YiZiID: 11285, Star: 1, Zone: protocol.XianYiZoneBench},
+	)
+	sc3rdTarget := UnitBuyScore(11258, buildCoreComps()[0], panel)
+	if sc3rdTarget != 0 {
+		t.Fatalf("expected 0 score for starting a 3rd 3★ target when 2 targets are already active, got %d", sc3rdTarget)
+	}
+
+	// 4) officialUnitStatPower: 3★ 5 费估值远高于 2★ 5 费 (8.0x vs 1.6x)
+	p2 := officialUnitStatPower(protocol.XianYiChampions[11282], 2)
+	p3 := officialUnitStatPower(protocol.XianYiChampions[11282], 3)
+	if p3 < p2*4 {
+		t.Fatalf("expected 3★ 5-cost power (%d) >= 4x 2★ 5-cost power (%d)", p3, p2)
+	}
+}
+
+func TestEvaluateBoardAt_FinalBossDropsB7ForbiddenGuard(t *testing.T) {
+	// 找 2 名禁地守卫(B7)弈子构造阵容，验证 3-5 保留 B7 经济分，3-9/3-10 常规模式自动清零 B7 战斗分！
+	var b7Units []protocol.XianYiUnit
+	seen := make(map[int32]bool)
+	var uid int32 = 1
+	for id, m := range protocol.XianYiChampions {
+		if !m.IsShop || m.Star != 1 || seen[m.YiZiType] {
+			continue
+		}
+		hasB7 := false
+		for _, b := range m.Bonds {
+			if b == 7 {
+				hasB7 = true
+			}
+		}
+		if hasB7 {
+			seen[m.YiZiType] = true
+			zone := protocol.XianYiZoneFront
+			if m.PosType == 2 {
+				zone = protocol.XianYiZoneAssist
+			}
+			b7Units = append(b7Units, protocol.XianYiUnit{PlayerYiZiID: uid, YiZiID: id, Star: 2, Zone: zone})
+			uid++
+			if len(b7Units) == 2 {
+				break
+			}
+		}
+	}
+	if len(b7Units) < 2 {
+		t.Fatalf("failed to find 2 B7 units")
+	}
+	comp := buildCoreComps()[0]
+	scoreMid := EvaluateBoardAt(b7Units, comp, 3, 5)
+	scoreBoss := EvaluateBoardAt(b7Units, comp, 3, 10)
+	if scoreBoss >= scoreMid {
+		t.Fatalf("expected 3-10 final boss score (%d) < 3-5 score (%d) after dropping zero-combat B7", scoreBoss, scoreMid)
+	}
+	// 而若是 D1 锁 6禁地成就模式 (LockedGoal)，3-10 仍保留 B7 分数以完成挑战！
+	b7Comp := BuildBondComp(7)
+	scoreBossLocked := EvaluateBoardAt(b7Units, b7Comp, 3, 10)
+	if scoreBossLocked <= scoreBoss {
+		t.Fatalf("expected LockedGoal B7 comp to preserve B7 score at 3-10: locked=%d normal=%d", scoreBossLocked, scoreBoss)
 	}
 }
