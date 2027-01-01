@@ -22,7 +22,7 @@ const (
 	ActionIDXianYiRefreshStrategy   uint32 = 0x037C0007 // 892/7  refresh_strategy [Int index]
 	ActionIDXianYiMoveYiZi          uint32 = 0x037C0008 // 892/8  move_yi_zi [Int id, Byte zone, Byte pos]
 	ActionIDXianYiEquipItem         uint32 = 0x037C0009 // 892/9  equip_item [Int player_equip_id, Int player_yi_zi_id]
-	ActionIDXianYiUseReforge        uint32 = 0x037C000B // 892/11 use_reforge [Int player_equip_id]
+	ActionIDXianYiUseReforge        uint32 = 0x037C000B // 892/11 use_reforge [Int player_yizi_id]
 	ActionIDXianYiUseDismantle      uint32 = 0x037C000C // 892/12 use_dismantle [Int player_yi_zi_id]
 	ActionIDXianYiSelectStrategy    uint32 = 0x037C000D // 892/13 select_strategy [Int index]
 	ActionIDXianYiStartChallenge    uint32 = 0x037C000E // 892/14 start_challenge
@@ -214,9 +214,9 @@ func BuildXianYiEquipItemPacket(playerYiZiID, playerEquipID int32) *Packet {
 	w.WriteInt32(playerYiZiID)
 	return NewPacket(ActionIDXianYiEquipItem, w.Bytes())
 }
-func BuildXianYiUseReforgePacket(playerEquipID int32) *Packet {
+func BuildXianYiUseReforgePacket(playerYiZiID int32) *Packet {
 	w := NewWriter()
-	w.WriteInt32(playerEquipID)
+	w.WriteInt32(playerYiZiID)
 	return NewPacket(ActionIDXianYiUseReforge, w.Bytes())
 }
 func BuildXianYiUseDismantlePacket(playerYiZiID int32) *Packet {

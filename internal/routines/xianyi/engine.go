@@ -1867,80 +1867,6 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 2.5 重铸器利用（892/11 use_reforge，必须在合成成品装之后、穿戴上身之前执行！）：
-	//   - 若拥有策略 46「淬器造宝」(对灵材使用重铸器直接变基础法宝)，优先重铸背包灵材白嫖成品装！
-	//   - 阶段2/3 若背包有非核心羁绊弈徽、多余的团队唯一光环装，或非 T0 基础法宝（如七宝妙树/太极符印/飞龙/混元/紫金铃等），
-	//     主动使用重铸器博取 T0 核弹/主坦神装，同时自然推进指南第 3 章「累计使用 3 次重铸器 (#13)」解锁第 4 章常驻秘籍点！
-	hasStrat46 := false
-	for _, sid := range panel.StrategyIDs {
-		if sid == 46 {
-			hasStrat46 = true
-			break
-		}
-	}
-	isT0CoreBase := func(itemID int32) bool {
-		switch itemID {
-		case 11093, 11094, 11099, 11102, 11103, 11106: // 南明/猎魂/山河/八卦/神火柱/盘古幡
-			return true
-		}
-		return false
-	}
-	for refTry := 0; refTry < 3 && panel.ReforgeNum > 0 && len(panel.Bag) > 0 && ctx.Err() == nil; refTry++ {
-		targetEquipID := int32(0)
-		if hasStrat46 {
-			for _, b := range panel.Bag {
-				if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.TypeID == 1 && b.ItemID != 11123 && b.ItemID != 11124 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		if targetEquipID == 0 && panel.NowStage >= 2 {
-			for _, b := range panel.Bag {
-				em, ok := protocol.XianYiEquips[b.ItemID]
-				if !ok {
-					continue
-				}
-				if em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] == 0 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-				if isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		// 兜底重铸背包中的非 T0 基础法宝 (TypeID==2)，把弱功能装洗成 T0 输出/坦装并消耗 N44 免费重铸器！
-		if targetEquipID == 0 && panel.NowStage >= 2 {
-			for _, b := range panel.Bag {
-				em, ok := protocol.XianYiEquips[b.ItemID]
-				if !ok {
-					continue
-				}
-				if em.TypeID == 2 && !isT0CoreBase(b.ItemID) {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		if targetEquipID == 0 {
-			break
-		}
-		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetEquipID), protocol.ActionIDXianYiUseReforge)
-		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
-			code := byte(255)
-			if rResp != nil && len(rResp.Payload) > 0 {
-				code = rResp.Payload[0]
-			}
-			slog.Debug("仙弈道争重铸装备返回非成功", "equip_id", targetEquipID, "code", code, "reason", protocol.XianYiResultName(code))
-			break
-		}
-		slog.Info("仙弈道争重铸装备成功", "equip_id", targetEquipID, "stage", panel.NowStage, "round", panel.NowRound)
-		changed = true
-		refreshPanel()
-	}
-
 	// 3. 分定位穿戴成品装备（主坦吃玄黄宝塔/山河图/八卦仙衣，主C吃南明离火剑/盘古幡/飞龙宝杖/九霄雷符/崆峒龙印，七宝妙树仅给0装备位，唯一效果不重复叠）
 	failedPairs := make(map[[2]int32]bool)
 	for eqTry := 0; eqTry < 16 && ctx.Err() == nil; eqTry++ {
@@ -2153,6 +2079,92 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			failedPairs[[2]int32{pickedUnitID, eid}] = true
 			continue
 		}
+		changed = true
+		refreshPanel()
+	}
+
+	// 4. 重铸器利用（892/11 use_reforge [Int player_yizi_id] —— 官方 SWF 实证入参为弈子 ID，对弈子身上全部装备生效！）：
+	//   安全原则：仅对「身上不含任何金炼装 / T0 核弹主坦装 / 核心羁绊弈徽」的弈子使用重铸器，
+	//   把非核心弈徽、重复团队唯一光环装或单件非 T0 弱基础装（如七宝妙树/太极符印/飞龙/紫金铃）重铸成更强神装，
+	//   同时自动完成指南第 3 章「累计使用 3 次重铸器 (#13)」解锁第 4 章永久秘籍点 (item 11301 -> N11/N14/N15 每回合+2血)！
+	hasStrat46 := false
+	for _, sid := range panel.StrategyIDs {
+		if sid == 46 {
+			hasStrat46 = true
+			break
+		}
+	}
+	isProtectedEquip := func(itemID int32) bool {
+		em, ok := protocol.XianYiEquips[itemID]
+		if !ok {
+			return true
+		}
+		if em.TypeID == 3 || em.TypeID == 5 || em.TypeID == 6 {
+			return true // 保护所有金炼法宝、神通与冠冕
+		}
+		if em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] > 0 {
+			return true // 保护核心羁绊弈徽
+		}
+		if em.TypeID == 1 && !hasStrat46 {
+			return true // 无淬器造宝时不重铸裸灵材
+		}
+		switch itemID {
+		case 11093, 11094, 11099, 11102, 11103, 11106: // 南明/猎魂/山河/八卦/神火柱/盘古幡 (除非唯一装重复)
+			if isTeamUniqueEquip(itemID) && teamEquipCount(itemID) >= 2 {
+				return false
+			}
+			return true
+		}
+		return false
+	}
+	for refTry := 0; refTry < 2 && panel.ReforgeNum > 0 && panel.NowStage >= 2 && ctx.Err() == nil; refTry++ {
+		targetUnitID := int32(0)
+		bestScore := 0
+		for _, u := range panel.Units {
+			if len(u.Equips) == 0 {
+				continue
+			}
+			meta, ok := protocol.XianYiChampions[u.YiZiID]
+			if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+				continue
+			}
+			hasProtected := false
+			wantScore := 0
+			for _, eq := range u.Equips {
+				if isProtectedEquip(eq.ItemID) {
+					hasProtected = true
+					break
+				}
+				em := protocol.XianYiEquips[eq.ItemID]
+				switch {
+				case hasStrat46 && em.TypeID == 1:
+					wantScore += 90
+				case em.TypeID == 4 && (comp == nil || comp.PrimaryBonds[em.BondID] == 0):
+					wantScore += 80
+				case isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2:
+					wantScore += 75
+				case em.TypeID == 2 && len(u.Equips) == 1:
+					wantScore += 45 // 单件非 T0 基础装安全重铸博 T0
+				}
+			}
+			if !hasProtected && wantScore > bestScore {
+				bestScore = wantScore
+				targetUnitID = u.PlayerYiZiID
+			}
+		}
+		if targetUnitID == 0 {
+			break
+		}
+		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetUnitID), protocol.ActionIDXianYiUseReforge)
+		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
+			code := byte(255)
+			if rResp != nil && len(rResp.Payload) > 0 {
+				code = rResp.Payload[0]
+			}
+			slog.Info("仙弈道争重铸装备返回非成功", "unit_id", targetUnitID, "code", code, "reason", protocol.XianYiResultName(code))
+			break
+		}
+		slog.Info("仙弈道争重铸装备成功", "unit_id", targetUnitID, "stage", panel.NowStage, "round", panel.NowRound)
 		changed = true
 		refreshPanel()
 	}
