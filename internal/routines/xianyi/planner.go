@@ -146,13 +146,16 @@ func ComputeEconProfile(panel *protocol.XianYiMainPanel) EconProfile {
 
 // ExpGoldNeeded 使用本局真实 BuyExpCost（3或4金）计算升到下一级所需精确金币。
 func ExpGoldNeeded(level int8, gameExp int32, buyExpCost int32) (needExp int32, goldNeeded int32) {
+	return ExpGoldNeededForDiff(level, gameExp, buyExpCost, 0)
+}
+
+func ExpGoldNeededForDiff(level int8, gameExp int32, buyExpCost int32, diffID int32) (needExp int32, goldNeeded int32) {
 	if buyExpCost <= 0 {
 		buyExpCost = 4
 	}
-	need, _ := ExpToNextLevel(level, gameExp)
+	need, _ := ExpToNextLevelForDiff(level, gameExp, diffID)
 	if need <= 0 {
-		// 兼容 D29+ 词条「升级惩罚」(4级起每级经验上限额外+2)：
-		// 若累计经验已达到常规表上限但服务器等级尚未跳级，至少补 1 手买经验避免卡死！
+		// 兼容更高难度额外升级惩罚：若累计经验已达上限但服务器等级尚未跳级，至少补 1 手买经验避免卡死！
 		if level >= 4 && level < 10 {
 			return 4, buyExpCost
 		}

@@ -126,11 +126,25 @@ var xianYiCumLevelExp = map[int8]int32{
 }
 
 // ExpToNextLevel 计算当前等级升到下一级还需多少经验（以及对应所需金币，每 4 金币 = 4 经验）。
+// xianYiCumLevelExpD29 对应 D29+ 词条 #6「升级惩罚1」(从第4级开始升级所需经验+2/级) 精确累计经验表：
+// Lv.4->5: 18(32), Lv.5->6: 30(62), Lv.6->7: 44(106), Lv.7->8: 62(168), Lv.8->9: 80(248), Lv.9->10: 100(348)。
+var xianYiCumLevelExpD29 = map[int8]int32{
+	1: 0, 2: 2, 3: 6, 4: 14, 5: 32, 6: 62, 7: 106, 8: 168, 9: 248, 10: 348,
+}
+
 func ExpToNextLevel(level int8, gameExp int32) (needExp int32, goldNeeded int32) {
+	return ExpToNextLevelForDiff(level, gameExp, 0)
+}
+
+func ExpToNextLevelForDiff(level int8, gameExp int32, diffID int32) (needExp int32, goldNeeded int32) {
 	if level >= 10 {
 		return 0, 0
 	}
-	req, ok := xianYiCumLevelExp[level+1]
+	tbl := xianYiCumLevelExp
+	if diffID >= 29 {
+		tbl = xianYiCumLevelExpD29
+	}
+	req, ok := tbl[level+1]
 	if !ok || req <= 0 {
 		return 0, 0
 	}

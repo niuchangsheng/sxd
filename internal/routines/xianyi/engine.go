@@ -813,7 +813,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				}
 				// 阶段 3 前期 (3-1~3-4) 仍在 8 级：打破「8级死循环」！
 				// 只要血量够扛 1 波 (>=60，含九转红利放宽至 >=45) 且 1 回合内就能跨上 9 级，绝不在 8 级把钱 D 光！
-				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
+				_, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, e.BuyExpCost, diffID)
 				if gameLevel == 8 && panel.NowRound <= 4 && gTo9 > 0 {
 					if (hasLv9Bonus && panel.HP >= 45 && gTo9 <= coin+24) ||
 						(panel.HP >= 70 && panel.NowRound <= 3 && gTo9 <= coin+28) ||
@@ -827,7 +827,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			// 只要血量健康 (>=68)，或含九转加冠/赐金红利 (>=48血且距9级差<=32金)，或 3-1 直接跨 9 级 (>=56血且差<=22金)，
 			// 绝不在 2-10 的 8 级 (3% 5费) 把上 9 的钱 D 光导致阶段 3 卡死在 8 级！
 			if panel.NowStage == 2 && panel.NowRound >= 9 && gameLevel == 8 {
-				_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, e.BuyExpCost)
+				_, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, e.BuyExpCost, diffID)
 				if panel.HP >= 68 ||
 					(hasLv9Bonus && panel.HP >= 48 && gTo9 > 0 && gTo9 <= coin+32) ||
 					(panel.HP >= 56 && gTo9 > 0 && gTo9 <= coin+22) {
@@ -1044,13 +1044,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if gameLevel < 8 {
 			lvReserve = 0
 		} else if gameLevel == 8 {
-			// 阶段 3 仍在 8 级：只要跨 9 级不破产（或有九转红利），立刻买经验跨上 9 级解锁 5 费 10% 概率！
-			if hasLv9Windfall || panel.HP >= 55 {
-				lvReserve = 0
-			} else {
-				lvReserve = minInt32(10, effCap)
-			}
-			allowSurplusXP = panel.HP >= 60 || hasLv9Windfall || econ.InterestCapGold == 0
+			// 阶段 3 仍在 8 级：无论血量高低，只要金币够跨 9 级一律归 0 直接跨上 9 级（+1 人口 + 10% 五费概率），
+			// 绝不再为保 10 金 1 块利息卡在 244/248 经验差 4 点止步 8 级被团灭（D29 实盘血泪教训）！
+			lvReserve = 0
+			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
 			lvReserve = minInt32(20, effCap)
 		}
@@ -1062,7 +1059,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	// 2-10 / 3-1~3-3 冲 9 级「卖闲置备战卡凑整跨级」：
 	// 若距离直接跨上 9 级仅差 <=12 金（如 3-1 差 3 金），卖掉备战席非对子闲置散件当回合直接上 9 级（避免再白挨 -31 血）！
 	if gameLevel == 8 && horizon.TargetLevel >= 9 && ((panel.NowStage == 2 && panel.NowRound == 10) || (panel.NowStage == 3 && panel.NowRound <= 3)) {
-		_, gTo9 := ExpGoldNeeded(gameLevel, panel.GameExp, econ.BuyExpCost)
+		_, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID)
 		shortfall := gTo9 - coin
 		if shortfall > 0 && shortfall <= 12 {
 			for sellTry := 0; sellTry < 4 && coin < gTo9 && ctx.Err() == nil; sellTry++ {
@@ -2016,13 +2013,15 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 65
 						}
 					case equipRoleAura:
-						// 紫金铃/三宝玉如意：强绑定非主C辅战工具人（伏羲/祝融/嫦娥），重罚主C(-260)防止金炼紫金铃挤占540万三攻主C槽！
+						// 紫金铃/三宝玉如意：强绑定 4 费辅战工具人（伏羲/祝融/嫦娥），重罚第一主C(-260)与其余 5 费辅战核弹(-150)保护输出槽！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
 							sc -= 260
 						} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
 							sc -= 140
+						} else if u.Zone == protocol.XianYiZoneAssist && um.Cost >= 5 {
+							sc -= 150
 						} else if u.Zone == protocol.XianYiZoneAssist {
-							sc += 140
+							sc += 155
 						} else {
 							sc += 45
 						}
