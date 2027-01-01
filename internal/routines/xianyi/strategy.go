@@ -1148,6 +1148,7 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 	seenType := make(map[int32]bool)
 	total := 0
 	tankCount := 0
+	hasLingLongUnit := false
 
 	for _, u := range units {
 		meta, ok := protocol.XianYiChampions[u.YiZiID]
@@ -1155,11 +1156,25 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 			continue
 		}
 		if meta.YiZiType == protocol.XianYiTypeLingLong {
+			hasLingLongUnit = true
 			total += 1200 // 玲珑幻象不占人口
 			continue
 		}
 		total += officialUnitStatPower(meta, u.Star)
-		total += len(u.Equips) * 55
+		for _, eq := range u.Equips {
+			if em, eok := protocol.XianYiEquips[eq.ItemID]; eok {
+				switch em.TypeID {
+				case 3: // 金炼法宝
+					total += 140
+				case 2, 4, 5: // 基础法宝/弈徽/神通
+					total += 85
+				default:
+					total += 30
+				}
+			} else {
+				total += 60
+			}
+		}
 		if meta.PosType == 1 && tankPriority(meta) >= 2 {
 			tankCount++
 		}
@@ -1226,6 +1241,13 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 				w += 180 // 龙守/护卫/天将/召唤/禁地 实战收益最高
 			}
 			pts := w * tier * tier / (maxTier * maxTier)
+			// 召唤类羁绊真实战力补偿：SelectBestLineupAt 评估候选阵容时未传入 0 人口幻象，
+			// 若不给 2 召唤师(白嫖玲珑) 与 2 龙守(白嫖神龙幻象) 补偿底分，3-10 前极易误拆羁绊导致幻象消失！
+			if bid == 2 && !hasLingLongUnit {
+				pts += 320 + tier*140 // 2/4/6 召唤师对应 +460/+600/+740，避免误拆 2 召唤丢掉玲珑
+			} else if bid == 6 {
+				pts += 220 // 2 龙守起即召唤神龙幻象
+			}
 			if tier == maxTier {
 				// 成就锁定目标羁绊保留保底质变分，常规局按真实满级天缘价值表区分真假质变！
 				if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
@@ -1409,8 +1431,29 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 	bestScore := -1
 	carry := PickMainCarry(panel.Units, comp)
 	bagMats := make(map[int32]int)
+	ownedEquips := make(map[int32]int)
 	for _, b := range panel.Bag {
 		bagMats[b.ItemID]++
+		ownedEquips[b.ItemID]++
+	}
+	for _, u := range panel.Units {
+		for _, eq := range u.Equips {
+			ownedEquips[eq.ItemID]++
+		}
+	}
+	// 团队唯一光环装的基础版/金炼版成对去重（同款光环不可叠加，绝不从自选箱里重复拿第2件！）
+	hasTeamUniqueFamily := func(id int32) bool {
+		switch id {
+		case 11098, 11113: // 玄黄宝塔
+			return ownedEquips[11098]+ownedEquips[11113] > 0
+		case 11099, 11114: // 山河社稷图
+			return ownedEquips[11099]+ownedEquips[11114] > 0
+		case 11100, 11115: // 紫金铃
+			return ownedEquips[11100]+ownedEquips[11115] > 0
+		case 11104, 11119: // 三宝玉如意
+			return ownedEquips[11104]+ownedEquips[11119] > 0
+		}
+		return isTeamUniqueEquip(id) && ownedEquips[id] > 0
 	}
 
 	for _, opt := range chest.StashItems {
@@ -1422,8 +1465,10 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 			switch eq.TypeID {
 			case 3: // 金炼法宝
 				sc += 105
-				if eq.ID == 11113 || eq.ID == 11114 || eq.ID == 11111 || eq.ID == 11108 || eq.ID == 11122 {
-					sc += 25
+				if hasTeamUniqueFamily(eq.ID) {
+					sc -= 55 // 已有同款团队唯一光环装，改拿可叠加的输出金炼神装！
+				} else if eq.ID == 11113 || eq.ID == 11114 || eq.ID == 11115 || eq.ID == 11119 || eq.ID == 11111 || eq.ID == 11108 || eq.ID == 11122 || eq.ID == 11112 {
+					sc += 28
 				}
 			case 4: // 弈徽：解锁 6龙守/6强身/早6禁地/6御剑/8召唤 的关键弈徽极高优先！
 				sc += 68
@@ -1439,8 +1484,10 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 				}
 			case 2: // 基础法宝
 				sc += 78
-				if eq.ID == 11098 || eq.ID == 11099 || eq.ID == 11096 || eq.ID == 11093 || eq.ID == 11107 {
-					sc += 20
+				if hasTeamUniqueFamily(eq.ID) {
+					sc -= 50 // 避免自选箱重复拿第2件团队唯一装
+				} else if eq.ID == 11098 || eq.ID == 11099 || eq.ID == 11100 || eq.ID == 11104 || eq.ID == 11096 || eq.ID == 11093 || eq.ID == 11107 || eq.ID == 11097 {
+					sc += 22
 				}
 				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) {
 					sc += 30

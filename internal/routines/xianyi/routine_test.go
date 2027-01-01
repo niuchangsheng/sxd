@@ -531,3 +531,23 @@ func TestEnvAndStrategyOfficialEnemyStrengthScoring(t *testing.T) {
 		}
 	}
 }
+
+func TestChooseChestItem_DeduplicatesTeamUniqueEquips(t *testing.T) {
+	// 场上已佩戴玄黄宝塔(11098)，金炼法宝自选箱同时提供 金炼玄黄宝塔(11113) 与 金炼盘古幡(11111) 时，必须避开重复光环转拿输出金炼！
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 1,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11258, Star: 2, Zone: protocol.XianYiZoneFront, Equips: []protocol.XianYiEquippedItem{{PlayerEquipID: 10, ItemID: 11098}}},
+		},
+	}
+	chest := protocol.XianYiLootChest{
+		StashItems: []protocol.XianYiItemPair{
+			{ItemID: 11113}, // 金炼玄黄宝塔 (重复团队唯一)
+			{ItemID: 11111}, // 金炼盘古幡 (强力输出)
+		},
+	}
+	got := ChooseChestItem(chest, buildCoreComps()[0], panel)
+	if got != 11111 {
+		t.Fatalf("expected ChooseChestItem to pick non-duplicate DPS gold equip 11111 over duplicate aura 11113, got %d", got)
+	}
+}
