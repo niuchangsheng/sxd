@@ -450,7 +450,7 @@ func TestDynamicFlexPivotByShopAndEmblem(t *testing.T) {
 		t.Fatalf("召唤高费+弈徽应切到 summoner_linglong, got %s (%s)", got.ID, got.Name)
 	}
 
-	// 场景 C：发牌员给 2★ 黑无常(11285) + 2★ 夸父(11246) + 2★ 伏羲(11267) -> 应切到 御兽护卫
+	// 场景 C：2★ 黑无常 + 2★ 夸父 + 2★ 伏羲 -> 不再陷进纯肉御兽坑，自然转入高胜率 天将强攻！
 	pBeast := &protocol.XianYiMainPanel{
 		NowStage: 2, NowRound: 6,
 		Units: []protocol.XianYiUnit{
@@ -459,8 +459,21 @@ func TestDynamicFlexPivotByShopAndEmblem(t *testing.T) {
 			{PlayerYiZiID: 3, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist},
 		},
 	}
-	if got := MaybePivotComp(flex, pBeast); got.ID != "beast_guard_tank" {
-		t.Fatalf("御兽护卫高费核心应切到 beast_guard_tank, got %s (%s)", got.ID, got.Name)
+	if got := MaybePivotComp(flex, pBeast); got.ID != "tianjiang_carry" {
+		t.Fatalf("黑无常+夸父+伏羲应转入 tianjiang_carry, got %s (%s)", got.ID, got.Name)
+	}
+
+	// 场景 D：2★ 轩辕黄帝(11261) + 2★ 梦瑶(11291) + 2★ 唐僧(11273) -> 应切到 修者御剑
+	pXiuZhe := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11261, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 2, YiZiID: 11291, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 3, YiZiID: 11273, Star: 2, Zone: protocol.XianYiZoneFront},
+		},
+	}
+	if got := MaybePivotComp(flex, pXiuZhe); got.ID != "xiuzhe_sword_burst" {
+		t.Fatalf("修者气修高费核心应切到 xiuzhe_sword_burst, got %s (%s)", got.ID, got.Name)
 	}
 }
 

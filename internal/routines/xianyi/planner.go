@@ -151,6 +151,11 @@ func ExpGoldNeeded(level int8, gameExp int32, buyExpCost int32) (needExp int32, 
 	}
 	need, _ := ExpToNextLevel(level, gameExp)
 	if need <= 0 {
+		// 兼容 D29+ 词条「升级惩罚」(4级起每级经验上限额外+2)：
+		// 若累计经验已达到常规表上限但服务器等级尚未跳级，至少补 1 手买经验避免卡死！
+		if level >= 4 && level < 10 {
+			return 4, buyExpCost
+		}
 		return 0, 0
 	}
 	clicks := (need + 3) / 4
