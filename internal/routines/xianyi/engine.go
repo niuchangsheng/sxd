@@ -828,7 +828,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			} else if panel.HP <= 58 || cr.RoundType == RoundTypeBoss {
 				emergFloor = minInt32(10, capGold)
 			}
-			allowRoll := panel.NowStage >= 2 && (gameLevel >= 7 || panel.HP <= 60)
+			// 阶段 2 处于 6/7 级且血量 >45 时，严禁恐慌性在低概率池把钱 D 光导致 3-1 还在 7 级！
+			// 必须优先攒钱升 8 级（4费概率翻 2.2 倍 + 多 1 人口），仅在 HP<=45 生死线才允许 6/7 级急 D 救命。
+			allowRoll := panel.NowStage >= 2 && (gameLevel >= 8 || panel.HP <= 45)
 			return e, bq, cr, hp, emergFloor, emergFloor, allowRoll
 		}
 

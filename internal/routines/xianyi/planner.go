@@ -208,11 +208,20 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 		baseTarget = baseTarget * 116 / 100
 	}
 
-	// 按难度系数修正（D1=1.00, D3=1.12, D5=1.24, D6=1.30）
+	// 按难度系数修正（D1..D12 每档 +6%，D13+ 配合局外秘籍边际收敛为每档 +2.5%，上限 210%）
 	if diffID < 1 {
 		diffID = 1
 	}
-	targetPower := baseTarget * (100 + int(diffID-1)*6) / 100
+	diffPct := 100
+	if diffID <= 12 {
+		diffPct += int(diffID-1) * 6
+	} else {
+		diffPct += 11*6 + int(diffID-12)*5/2
+	}
+	if diffPct > 210 {
+		diffPct = 210
+	}
+	targetPower := baseTarget * diffPct / 100
 
 	// 闭环反馈：若上一场刚输，按 LastRemainMon（敌方残怪数）动态抬高需求校准实际强度！
 	if justLost {
@@ -242,6 +251,11 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 		if deficit < minDef {
 			deficit = minDef
 		}
+	}
+	// 真实战绩闭环覆盖：阶段 1/2 非首领波若刚刚 2+ 连胜且上波未败，说明当前战力足以稳吃本波！
+	// 防止高难 (D15+) 下静态估算值虚高导致在 2-2..2-9 连胜期间恐慌锁死在 6/7 级把经济 D 光！
+	if panel.NowStage <= 2 && rt != RoundTypeBoss && !justLost && panel.WinStreak >= 2 {
+		deficit = 0
 	}
 	canBeat := deficit == 0
 

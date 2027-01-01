@@ -161,3 +161,22 @@ func TestPlanHorizon_Lv9WindfallPreventsLv8Trap(t *testing.T) {
 		t.Fatalf("expected PlanFast9(Target=9) with Strat 64 windfall, got %+v", plan)
 	}
 }
+
+func TestAssessCombatReadiness_Stage2WinStreakOverridesHighDiffStaticTarget(t *testing.T) {
+	// 复现 s0 D18 实盘：2-5 hp=58 但已连胜 3 场且上波未败，不得被静态高难估算误判为打不过而在7级狂D！
+	p := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 5, HP: 58, WinStreak: 3, GameLevel: 7, PopMax: 7,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneFront},
+		},
+	}
+	r := AssessCombatReadiness(p, buildCoreComps()[0], 18, false)
+	if !r.CanBeat {
+		t.Fatalf("expected CanBeat=true on Stage 2 non-boss win streak (streak=3, !justLost), got %+v", r)
+	}
+	// 但若上波刚败 (justLost=true)，即便曾有连胜也必须判定为 CanBeat=false
+	rLost := AssessCombatReadiness(p, buildCoreComps()[0], 18, true)
+	if rLost.CanBeat {
+		t.Fatalf("expected CanBeat=false when justLost=true, got %+v", rLost)
+	}
+}
