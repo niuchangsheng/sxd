@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"sxd-pie-ng/internal/protocol"
@@ -144,7 +145,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			}
 			res.Cleared = false
 			res.Rating = "D"
-			slog.Info("仙弈道争战败结算完成", "role_id", roleID, "diff_id", res.DifficultyID, "stage", panel.NowStage, "round", panel.NowRound, "jing_jie", res.JingJie)
+			slog.Info("仙弈道争战败结算完成", "role_id", roleID, "diff_id", res.DifficultyID, "stage", panel.NowStage, "round", panel.NowRound, "jing_jie", res.JingJie, "comp", comp.Name, "xray", formatBoardXRay(panel))
 			return res
 		}
 
@@ -272,6 +273,10 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 				if next, err := fetchMain(); err == nil {
 					panel = next
 				}
+			}
+
+			if panel.NowStage == 3 && panel.NowRound == 10 {
+				slog.Info("仙弈道争决战阵容快照", "role_id", roleID, "diff_id", res.DifficultyID, "comp", comp.Name, "hp", panel.HP, "xray", formatBoardXRay(panel))
 			}
 
 			// 4.5 再次确保主战区非空后开战 (892/14 start_challenge)
@@ -1500,9 +1505,40 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		}
 	}
 
+	// 0.9 零消耗回收备战席低费打工仔身上的装备：直接出售备战席的 1~2 费（或阶段3的 1★ 3费）带装废卡，
+	//     自动把成品装无损退回背包并拿回金币，省下宝贵的拆卸器留给场上 4/5 费核心换装（且即使拆卸器=0也能回收）！
+	for sellEqTry := 0; sellEqTry < 3 && ctx.Err() == nil; sellEqTry++ {
+		victimID := int32(0)
+		for _, u := range panel.Units {
+			if u.Zone != protocol.XianYiZoneBench || len(u.Equips) == 0 {
+				continue
+			}
+			if len(panel.Bag)+len(u.Equips) > 10 {
+				continue
+			}
+			um, ok := protocol.XianYiChampions[u.YiZiID]
+			if !ok || um.YiZiType == protocol.XianYiTypeLingLong {
+				continue
+			}
+			if (panel.NowStage >= 2 && um.Cost <= 2) || (panel.NowStage >= 3 && um.Cost == 3 && u.Star == 1) {
+				victimID = u.PlayerYiZiID
+				break
+			}
+		}
+		if victimID == 0 {
+			break
+		}
+		sResp, sErr := caller.Call(protocol.BuildXianYiSellYiZiPacket(victimID), protocol.ActionIDXianYiSellYiZi)
+		if sErr != nil || sResp == nil || len(sResp.Payload) < 1 || sResp.Payload[0] != protocol.XianYiSuccess {
+			break
+		}
+		changed = true
+		refreshPanel()
+	}
+
 	// 1. 拆卸器无损换装（892/12 use_dismantle）：
-	//    优先级 A：被换下到备战席却仍穿着装备的单位（绝不让任何成品装在备战席发呆！）
-	//    优先级 B：阶段2/3已有高费主C/主坦有空槽时，拆下低费打工仔(<=2费，或阶段3的1星3费)身上的装备转移！
+	//    优先级 A：被换下到备战席却仍穿着装备的高费/高星单位（绝不让任何成品装在备战席发呆！）
+	//    优先级 B：阶段2/3已有高费主C/主坦有空槽时，拆下低费打工仔、辅战错穿纯坦装、或1★4费身上的多余输出装转移给 2★5费核弹主C！
 	for disTry := 0; disTry < 2 && panel.DismantleNum > 0 && len(panel.Bag) <= 7 && ctx.Err() == nil; disTry++ {
 		targetID := int32(0)
 		// A. 备战席带装备单位
@@ -1551,7 +1587,18 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							}
 						}
 					}
-					if um.Cost <= 2 || (panel.NowStage >= 3 && (um.Cost == 3 || hasMisplacedFrontOnlyEq)) {
+					carryIs2Star5 := carry != nil && carry.Star >= 2 && len(carry.Equips) < 3 && protocol.XianYiChampions[carry.YiZiID].Cost >= 5
+					hasIdleDPSOn1Star4 := false
+					if panel.NowStage >= 3 && carryIs2Star5 && um.Cost == 4 && u.Star == 1 && len(u.Equips) >= 2 {
+						dpsCnt := 0
+						for _, we := range u.Equips {
+							if classifyEquip(we.ItemID) == equipRoleDPS {
+								dpsCnt++
+							}
+						}
+						hasIdleDPSOn1Star4 = dpsCnt >= 2
+					}
+					if um.Cost <= 2 || (panel.NowStage >= 3 && (um.Cost == 3 || hasMisplacedFrontOnlyEq || hasIdleDPSOn1Star4)) {
 						if len(u.Equips) > bestEq {
 							bestEq = len(u.Equips)
 							targetID = u.PlayerYiZiID
@@ -1930,4 +1977,112 @@ func formatBoardTelemetry(units []protocol.XianYiUnit) string {
 		}
 	}
 	return fmt.Sprintf("F%d/A%d/B%d hi45=%d 2s=%d eq=%d/%d", front, assist, bench, hi45, star2p, wornBoard, wornBench)
+}
+
+// formatBoardXRay 输出高可读单行棋盘 X 光快照（主战/辅战弈子+星级+站位+所穿装备+激活羁绊+背包/拆重计数），
+// 用于 3-10 决战与战败复盘精准定位阵容与装备瓶颈。
+func formatBoardXRay(panel *protocol.XianYiMainPanel) string {
+	if panel == nil {
+		return ""
+	}
+	shortEq := func(id int32) string {
+		if em, ok := protocol.XianYiEquips[id]; ok {
+			s := strings.TrimPrefix(em.Name, "仙弈·")
+			return s
+		}
+		return fmt.Sprintf("%d", id)
+	}
+	fmtUnit := func(u protocol.XianYiUnit, withPos bool) string {
+		nm := fmt.Sprintf("%d", u.YiZiID)
+		if m, ok := protocol.XianYiChampions[u.YiZiID]; ok {
+			nm = m.Name
+			if len(nm) > 0 {
+				nm = strings.TrimPrefix(nm, fmt.Sprintf("%d星", u.Star))
+			}
+		}
+		eqs := make([]string, 0, len(u.Equips))
+		for _, e := range u.Equips {
+			eqs = append(eqs, shortEq(e.ItemID))
+		}
+		posStr := ""
+		if withPos {
+			posStr = fmt.Sprintf("@%d", u.Pos)
+		}
+		if len(eqs) > 0 {
+			return fmt.Sprintf("%d★%s%s(%s)", u.Star, nm, posStr, strings.Join(eqs, ","))
+		}
+		return fmt.Sprintf("%d★%s%s", u.Star, nm, posStr)
+	}
+	var frontU, assistU []protocol.XianYiUnit
+	for _, u := range panel.Units {
+		if u.Zone == protocol.XianYiZoneFront {
+			frontU = append(frontU, u)
+		} else if u.Zone == protocol.XianYiZoneAssist {
+			assistU = append(assistU, u)
+		}
+	}
+	sort.Slice(frontU, func(i, j int) bool { return frontU[i].Pos < frontU[j].Pos })
+	sort.Slice(assistU, func(i, j int) bool { return assistU[i].Pos < assistU[j].Pos })
+
+	fStrs := make([]string, 0, len(frontU))
+	for _, u := range frontU {
+		fStrs = append(fStrs, fmtUnit(u, true))
+	}
+	aStrs := make([]string, 0, len(assistU))
+	for _, u := range assistU {
+		aStrs = append(aStrs, fmtUnit(u, false))
+	}
+
+	// 计算已激活羁绊
+	bondTypes := make(map[int32]map[int32]bool)
+	emblemCounts := make(map[int32]int)
+	for _, u := range append(frontU, assistU...) {
+		if m, ok := protocol.XianYiChampions[u.YiZiID]; ok && m.YiZiType != protocol.XianYiTypeLingLong {
+			for _, bid := range m.Bonds {
+				if bondTypes[bid] == nil {
+					bondTypes[bid] = make(map[int32]bool)
+				}
+				bondTypes[bid][m.YiZiType] = true
+			}
+		}
+		for _, eq := range u.Equips {
+			if em, ok := protocol.XianYiEquips[eq.ItemID]; ok && em.TypeID == 4 && em.BondID > 0 {
+				emblemCounts[em.BondID]++
+			}
+		}
+	}
+	type bPair struct {
+		name string
+		cnt  int
+	}
+	bPairs := make([]bPair, 0)
+	for bid, bm := range protocol.XianYiBonds {
+		cnt := len(bondTypes[bid]) + emblemCounts[bid]
+		if cnt > 0 && len(bm.Thresholds) > 0 && cnt >= int(bm.Thresholds[0]) {
+			bPairs = append(bPairs, bPair{name: bm.Name, cnt: cnt})
+		}
+	}
+	sort.Slice(bPairs, func(i, j int) bool {
+		if bPairs[i].cnt != bPairs[j].cnt {
+			return bPairs[i].cnt > bPairs[j].cnt
+		}
+		return bPairs[i].name < bPairs[j].name
+	})
+	bStrs := make([]string, 0, len(bPairs))
+	for _, bp := range bPairs {
+		bStrs = append(bStrs, fmt.Sprintf("%s:%d", bp.name, bp.cnt))
+	}
+
+	bagStrs := make([]string, 0, len(panel.Bag))
+	for _, b := range panel.Bag {
+		bagStrs = append(bagStrs, shortEq(b.ItemID))
+	}
+	return fmt.Sprintf("F=[%s] A=[%s] B=[%s] bag=[%s] dis=%d ref=%d",
+		strings.Join(fStrs, " "),
+		strings.Join(aStrs, " "),
+		strings.Join(bStrs, ","),
+		strings.Join(bagStrs, ","),
+		panel.DismantleNum,
+		panel.ReforgeNum,
+	)
 }
