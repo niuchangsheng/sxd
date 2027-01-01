@@ -20,8 +20,10 @@ type OutsideSnapshot struct {
 	SkillBook           *protocol.DaoZhengSkillBookPanel
 	CollectedEnvs       map[int32]bool
 	CollectedStrategies map[int32]bool
-	UnfinishedChallenge map[int32]bool // mission_id -> true
-	ActivatedSkillNodes int
+	UnfinishedChallenge  map[int32]bool // mission_id -> true
+	GuideChapter         int32
+	GuidePendingMissions map[int32]bool // 未完成的指南任务 ID
+	ActivatedSkillNodes  int
 	AwardsClaimed       int
 }
 
@@ -33,25 +35,28 @@ func skillBookNodePriority(n protocol.XianYiSkillBookNode) int {
 		base = 1000
 	}
 	switch n.ID {
-	// 常驻 15 节点 (BookType==1, 总需 300 点，最终全部点满)
+	// 常驻 15 节点 (BookType==1, 指南任务提供 260 点 item 11301 = 13/15 节点)：
+	// N1~N8 激活后，第一时间沿 N11(开局+1灵材) -> N14(回气+3) -> N15(每回合回2血=+60血/局!) 直冲核心质变节点！
 	case 1: // 环境刷新+1
-		return base + 95
-	case 10: // 0连胜仍得1金
-		return base + 92
-	case 11: // 开局1随机灵材
-		return base + 90
+		return base + 99
 	case 5: // 阶段1/2首领各送1灵材
-		return base + 88
-	case 9: // 策略各独立刷新1次
-		return base + 86
-	case 15: // 每回合回2血（整局+60血，保S/容错神器！）
-		return base + 85
+		return base + 98
 	case 8: // 初始气势+10/能量+5
-		return base + 80
-	case 14: // 回合气势恢复+3
-		return base + 78
-	case 12, 13: // 全体增伤/减伤+5%
-		return base + 72
+		return base + 97
+	case 11: // 开局1随机灵材（前置 N8，解锁 N14）
+		return base + 96
+	case 14: // 回合气势恢复+3（前置 N11，解锁 N15！）
+		return base + 95
+	case 15: // 每回合回2血（整局+60血，保S/容错第一神器！）
+		return base + 94
+	case 10: // 0连胜仍得1金（解锁 N13 减伤+5%）
+		return base + 91
+	case 13: // 全体伤害减免+5%
+		return base + 90
+	case 9: // 策略各独立刷新1次（解锁 N12 增伤+5%）
+		return base + 88
+	case 12: // 全体伤害加成+5%
+		return base + 87
 
 	// 赛季秘籍 (BookType==2, Lv.100 最多 545 点 = 27/39 节点)：
 	// 第一优先级：14 节点最短主干直冲 N54「坚毅不倒」(280点，免死回1血，整局多一条命！)
@@ -130,7 +135,8 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 	snap := &OutsideSnapshot{
 		CollectedEnvs:       make(map[int32]bool),
 		CollectedStrategies: make(map[int32]bool),
-		UnfinishedChallenge: make(map[int32]bool),
+		UnfinishedChallenge:  make(map[int32]bool),
+		GuidePendingMissions: make(map[int32]bool),
 	}
 
 	// 1. 查询活动阶段 893/0 get_step
@@ -205,11 +211,13 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 			}
 		}
 		if !chapterAdvanced && claimedThisPass == 0 {
+			snap.GuideChapter = gp.NowChapter
 			if gp.NowChapter > 0 && gp.IsGetChapterAward == 0 {
 				var pending []int32
 				for _, m := range gp.Missions {
 					if m.IsGet == 0 {
 						pending = append(pending, m.MissionID)
+						snap.GuidePendingMissions[m.MissionID] = true
 					}
 				}
 				slog.Info("仙弈道争指南进度", "role_id", roleID, "chapter", gp.NowChapter, "pending_missions", pending)

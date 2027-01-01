@@ -1789,76 +1789,6 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 1.5 重铸器利用（892/11 use_reforge）：
-	//   - 若拥有策略 46「淬器造宝」(对灵材使用重铸器直接变基础法宝)，优先重铸背包灵材白嫖成品装！
-	//   - 阶段2/3 若背包有非核心羁绊弈徽或多余的团队唯一光环装，重铸博取核心弈徽/输出神装！
-	hasStrat46 := false
-	for _, sid := range panel.StrategyIDs {
-		if sid == 46 {
-			hasStrat46 = true
-			break
-		}
-	}
-	for refTry := 0; refTry < 3 && panel.ReforgeNum > 0 && len(panel.Bag) > 0 && ctx.Err() == nil; refTry++ {
-		targetEquipID := int32(0)
-		if hasStrat46 {
-			for _, b := range panel.Bag {
-				if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.TypeID == 1 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		if targetEquipID == 0 && panel.NowStage >= 2 {
-			for _, b := range panel.Bag {
-				em, ok := protocol.XianYiEquips[b.ItemID]
-				if !ok {
-					continue
-				}
-				if em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] == 0 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-				if isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		// 兜底利用闲置重铸器（如 N44 阶段 2 白嫖重铸器，既可把非核心散件灵材/弱基础装洗成神装，又能自动完成指南第 3 章「累计使用3次重铸器」白拿 +100 常驻秘籍点！）：
-		// 仅重铸普通灵材 (TypeID==1 且非仙棋11123/神棋11124) 或低优先级基础装 (七宝妙树/太极符印)
-		if targetEquipID == 0 && (panel.NowStage >= 3 || (panel.NowStage == 2 && panel.ReforgeNum >= 2)) {
-			for _, b := range panel.Bag {
-				em, ok := protocol.XianYiEquips[b.ItemID]
-				if !ok {
-					continue
-				}
-				if em.TypeID == 1 && b.ItemID != 11123 && b.ItemID != 11124 {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-				if em.TypeID == 2 && (b.ItemID == 11105 || b.ItemID == 11100) {
-					targetEquipID = b.PlayerEquipID
-					break
-				}
-			}
-		}
-		if targetEquipID == 0 {
-			break
-		}
-		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetEquipID), protocol.ActionIDXianYiUseReforge)
-		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
-			code := byte(255)
-			if rResp != nil && len(rResp.Payload) > 0 {
-				code = rResp.Payload[0]
-			}
-			slog.Debug("仙弈道争重铸装备返回非成功", "equip_id", targetEquipID, "code", code, "reason", protocol.XianYiResultName(code))
-			break
-		}
-		changed = true
-		refreshPanel()
-	}
-
 	// 2. 合成冠冕（仙棋 11123 / 神棋 11124）与核心神装 (892/24 merge_equip)
 	for craftTry := 0; craftTry < 6 && ctx.Err() == nil; craftTry++ {
 		if len(panel.Bag) < 2 {
@@ -1933,6 +1863,80 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			slog.Debug("仙弈道争合成装备返回非成功", "e1", panel.Bag[bestI].PlayerEquipID, "i1", panel.Bag[bestI].ItemID, "e2", panel.Bag[bestJ].PlayerEquipID, "i2", panel.Bag[bestJ].ItemID, "code", resp.Payload[0], "reason", protocol.XianYiResultName(resp.Payload[0]))
 			break
 		}
+		changed = true
+		refreshPanel()
+	}
+
+	// 2.5 重铸器利用（892/11 use_reforge，必须在合成成品装之后、穿戴上身之前执行！）：
+	//   - 若拥有策略 46「淬器造宝」(对灵材使用重铸器直接变基础法宝)，优先重铸背包灵材白嫖成品装！
+	//   - 阶段2/3 若背包有非核心羁绊弈徽、多余的团队唯一光环装，或非 T0 基础法宝（如七宝妙树/太极符印/飞龙/混元/紫金铃等），
+	//     主动使用重铸器博取 T0 核弹/主坦神装，同时自然推进指南第 3 章「累计使用 3 次重铸器 (#13)」解锁第 4 章常驻秘籍点！
+	hasStrat46 := false
+	for _, sid := range panel.StrategyIDs {
+		if sid == 46 {
+			hasStrat46 = true
+			break
+		}
+	}
+	isT0CoreBase := func(itemID int32) bool {
+		switch itemID {
+		case 11093, 11094, 11099, 11102, 11103, 11106: // 南明/猎魂/山河/八卦/神火柱/盘古幡
+			return true
+		}
+		return false
+	}
+	for refTry := 0; refTry < 3 && panel.ReforgeNum > 0 && len(panel.Bag) > 0 && ctx.Err() == nil; refTry++ {
+		targetEquipID := int32(0)
+		if hasStrat46 {
+			for _, b := range panel.Bag {
+				if em, ok := protocol.XianYiEquips[b.ItemID]; ok && em.TypeID == 1 && b.ItemID != 11123 && b.ItemID != 11124 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		if targetEquipID == 0 && panel.NowStage >= 2 {
+			for _, b := range panel.Bag {
+				em, ok := protocol.XianYiEquips[b.ItemID]
+				if !ok {
+					continue
+				}
+				if em.TypeID == 4 && comp != nil && comp.PrimaryBonds[em.BondID] == 0 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+				if isTeamUniqueEquip(em.ID) && teamEquipCount(em.ID) >= 2 {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		// 兜底重铸背包中的非 T0 基础法宝 (TypeID==2)，把弱功能装洗成 T0 输出/坦装并消耗 N44 免费重铸器！
+		if targetEquipID == 0 && panel.NowStage >= 2 {
+			for _, b := range panel.Bag {
+				em, ok := protocol.XianYiEquips[b.ItemID]
+				if !ok {
+					continue
+				}
+				if em.TypeID == 2 && !isT0CoreBase(b.ItemID) {
+					targetEquipID = b.PlayerEquipID
+					break
+				}
+			}
+		}
+		if targetEquipID == 0 {
+			break
+		}
+		rResp, rErr := caller.Call(protocol.BuildXianYiUseReforgePacket(targetEquipID), protocol.ActionIDXianYiUseReforge)
+		if rErr != nil || rResp == nil || len(rResp.Payload) < 1 || rResp.Payload[0] != protocol.XianYiSuccess {
+			code := byte(255)
+			if rResp != nil && len(rResp.Payload) > 0 {
+				code = rResp.Payload[0]
+			}
+			slog.Debug("仙弈道争重铸装备返回非成功", "equip_id", targetEquipID, "code", code, "reason", protocol.XianYiResultName(code))
+			break
+		}
+		slog.Info("仙弈道争重铸装备成功", "equip_id", targetEquipID, "stage", panel.NowStage, "round", panel.NowRound)
 		changed = true
 		refreshPanel()
 	}

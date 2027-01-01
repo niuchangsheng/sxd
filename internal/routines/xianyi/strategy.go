@@ -464,9 +464,9 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 				PreferCollection: true,
 			}
 		}
-		// 常驻秘籍 (N1~N15) 未满 15/15 时：在难度 1 速刷极易完成的挑战成就 (+20 常驻点/个) 与图鉴奖励，
-		// 5~7 局 (~4分钟, 100% 胜率不掉星) 即可永久解锁 N10~N15（含 N15 每回合+2血 = 整局+60血、增伤/减伤+5%、回气+3）！
-		if snap != nil && snap.SkillBook != nil && PermanentSkillNodesActive(snap) < 15 {
+		// 仅当指南第 4 章「累计完成 20 个弈局挑战 (#26)」仍未完成（奖励常驻秘籍点 item 11301）时，
+		// 在难度 1 速刷无弈徽必满级的简单天缘挑战（100% 胜率不掉星），完成后立刻永久恢复最高难度冲境！
+		if snap != nil && snap.GuidePendingMissions[26] && PermanentSkillNodesActive(snap) < 13 {
 			if achComp, reason := pickAchievementComp(true); achComp != nil {
 				minDiff := int32(1)
 				if len(unlockedDiffs) > 0 {

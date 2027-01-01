@@ -696,9 +696,10 @@ func TestPlanRunGoal_PermanentNodesD1FastFarm(t *testing.T) {
 	// 常驻秘籍 8/15 < 15 且周分已满、有未完成挑战时：自动切难度 1 速刷无弈徽简单挑战，且跳过强身者(B10, id=19)！
 	perm8 := map[int32]bool{1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true, 8: true}
 	snap := &OutsideSnapshot{
-		Main:                &protocol.DaoZhengMainPanel{WeekScore: 10000, MatchLevel: 100, JingJieID: 30},
-		SkillBook:           &protocol.DaoZhengSkillBookPanel{ActiveNodes: perm8},
-		UnfinishedChallenge: map[int32]bool{19: true, 12: true}, // 19=强身(需徽跳过), 12=修者(4人必可完成)
+		Main:                 &protocol.DaoZhengMainPanel{WeekScore: 10000, MatchLevel: 100, JingJieID: 30},
+		SkillBook:            &protocol.DaoZhengSkillBookPanel{ActiveNodes: perm8},
+		GuidePendingMissions: map[int32]bool{26: true},
+		UnfinishedChallenge:  map[int32]bool{19: true, 12: true}, // 19=强身(需徽跳过), 12=修者(4人必可完成)
 	}
 	cfg := config.XianYiDaoZhengConfig{Mode: "auto", ContinueAfterWeekCap: true}
 	diffs := []int32{1, 10, 20, 30}
