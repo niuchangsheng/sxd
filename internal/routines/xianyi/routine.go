@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -26,6 +27,41 @@ const (
 
 // xianYiNow 可在单元测试中替换，默认使用系统当前本地时间。
 var xianYiNow = time.Now
+
+type stuckRoundKey struct {
+	diffID int32
+	stage  int8
+	round  int8
+}
+
+var (
+	stuckFightMu     sync.Mutex
+	stuckFightCounts = make(map[string]struct {
+		key   stuckRoundKey
+		count int
+	})
+)
+
+func recordFightTimeout(roleID string, diffID int32, stage, round int8) int {
+	stuckFightMu.Lock()
+	defer stuckFightMu.Unlock()
+	k := stuckRoundKey{diffID: diffID, stage: stage, round: round}
+	cur := stuckFightCounts[roleID]
+	if cur.key == k {
+		cur.count++
+	} else {
+		cur.key = k
+		cur.count = 1
+	}
+	stuckFightCounts[roleID] = cur
+	return cur.count
+}
+
+func clearFightTimeout(roleID string) {
+	stuckFightMu.Lock()
+	delete(stuckFightCounts, roleID)
+	stuckFightMu.Unlock()
+}
 
 // midnightBlackoutUntil 判断给定时间是否处于零点重置避让窗 (23:58 ~ 00:20)。
 // 若命中，返回本次避让截止时间（对应自然日 00:20:00）与 true。
@@ -208,13 +244,28 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 					// 功能未开放或不在赛季期
 					break
 				}
-				// 若对局中途因网络超时（如 892/14 无回包）未完成结算，标记为中断待短冷却续打，绝不误判为当日已完成！
+				// 若对局中途因网络超时（如 892/14 无回包）未完成结算：
+				// - 首次超时保留残局、2分钟后重试（兼容偶发网络抖动）；
+				// - 同一局同一回合连续 2 次 892/14 无回包（服务端战斗引擎卡死死局）时，自动调用 892/15 quit_game 止损脱困并开启新局！
 				if !gs.Cleared && gs.FinalHP > 0 && gs.Rating == "" {
+					if gs.FightTimeout {
+						strikes := recordFightTimeout(roleID, gs.DifficultyID, gs.Stage, gs.Round)
+						if strikes >= 2 {
+							slog.Warn("仙弈道争同一回合连续开战无回包，判定服务端死局并自动结算脱困",
+								"role_id", roleID, "diff_id", gs.DifficultyID, "stage", gs.Stage, "round", gs.Round, "strikes", strikes)
+							_, _ = caller.Call(protocol.BuildXianYiQuitGamePacket(), protocol.ActionIDXianYiQuitGame)
+							clearFightTimeout(roleID)
+							lastDetail = fmt.Sprintf("难度%d(%s) %d-%d卡死已止损脱困", gs.DifficultyID, gs.CompName, gs.Stage, gs.Round)
+							interrupted = true
+							break
+						}
+					}
 					interrupted = true
 					lastDetail = fmt.Sprintf("难度%d(%s) %d-%d中途超时 余血%d", gs.DifficultyID, gs.CompName, gs.Stage, gs.Round, gs.FinalHP)
 					slog.Warn("仙弈道争对局中途超时，将在短冷却后自动续打", "role_id", roleID, "detail", lastDetail)
 					break
 				}
+				clearFightTimeout(roleID)
 				gamesPlayed++
 				if gs.Cleared {
 					gamesCleared++

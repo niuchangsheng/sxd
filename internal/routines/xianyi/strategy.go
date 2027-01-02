@@ -1413,6 +1413,7 @@ func EvaluateBoard(units []protocol.XianYiUnit, comp *CompTemplate) int {
 func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, round int8) int {
 	bondCounts := make(map[int32]int32)
 	emblemCounts := make(map[int32]int)
+	bondLowCost := make(map[int32]int)
 	seenType := make(map[int32]bool)
 	total := 0
 	tankCount := 0
@@ -1451,6 +1452,9 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 			for _, bid := range meta.Bonds {
 				if bid > 0 {
 					bondCounts[bid]++
+					if meta.Cost <= 2 {
+						bondLowCost[bid]++
+					}
 				}
 			}
 		}
@@ -1547,7 +1551,12 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 				if comp != nil && comp.LockedGoal && comp.PrimaryBonds[bid] >= 12 {
 					pts += 2500
 				} else {
-					pts += maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
+					spike := maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
+					// 阶段 3 无御剑弈徽时，若强行塞入 1~2 费低费卡（如金明成/后羿）硬凑 6 御剑，取消满级质变溢价避免踢掉羲和！
+					if stage >= 3 && bid == 9 && emblemCounts[bid] == 0 && bondLowCost[bid] > 0 {
+						spike = 0
+					}
+					pts += spike
 				}
 			}
 			total += pts

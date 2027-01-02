@@ -387,8 +387,12 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 		spareReq = 18
 	}
 	minFast9HP := int32(60)
-	if hasLv9PowerSpike {
+	if diffID >= 30 {
+		// D30+ 阶段2输两波常见落至 52~58 血，强锁 8 级反而因 5 费概率过低死在 3-2~3-3，适当放宽走 Fast-9 抢 9 级！
 		minFast9HP = 52
+	}
+	if hasLv9PowerSpike {
+		minFast9HP -= 8
 	}
 	if panel.HP >= minFast9HP && (projSpare >= spareReq || econ.InterestCapGold == 0 || (hasLv9PowerSpike && projSpare >= 0)) {
 		tLv := int8(9)
@@ -408,7 +412,9 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	// 预算偏紧或血量已承压：先在 8 级稳血；但一旦已达 8 级且手里溢出 54+ 金或已有九转红利/基本成型，
 	// 开放 TargetLevel=9 让超 50 金冗余资金平滑买经验，杜绝揣着 64~91 金卡在 8 级发呆！
 	stabTarget := int8(8)
-	if panel.GameLevel >= 8 && (panel.Coin >= 54 || hasLv9PowerSpike || (q.DeployedHi45 >= 4 && q.Deployed2Star >= 4)) {
+	if panel.GameLevel >= 8 && (panel.Coin >= 54 || hasLv9PowerSpike ||
+		(q.DeployedHi45 >= 4 && q.Deployed2Star >= 4) ||
+		(panel.NowRound >= 8 && (panel.Coin >= 42 || (q.DeployedHi45 >= 4 && q.Deployed2Star >= 3)))) {
 		stabTarget = 9
 	}
 	return HorizonPlan{

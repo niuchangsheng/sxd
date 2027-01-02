@@ -30,6 +30,7 @@ type GameSummary struct {
 	MatchLevel   int32
 	Cleared      bool // 通过 3-10 进入过关结算
 	Rating       string
+	FightTimeout bool // 892/14 start_challenge 无回包超时（用于识别服务端卡死死局）
 	AbortErr     error
 }
 
@@ -283,7 +284,8 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			fResp, fErr := caller.Call(protocol.BuildXianYiStartChallengePacket(), protocol.ActionIDXianYiStartChallenge, xianYiFightTimeout)
 			if fErr != nil || fResp == nil || len(fResp.Payload) < 1 {
 				res.AbortErr = caller.AbortErr()
-				slog.Warn("仙弈道争开战无回包", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "err", fErr)
+				res.FightTimeout = true
+				slog.Warn("仙弈道争开战无回包", "role_id", roleID, "diff_id", res.DifficultyID, "stage", panel.NowStage, "round", panel.NowRound, "hp", panel.HP, "err", fErr, "xray", formatBoardXRay(panel))
 				return res
 			}
 			fCode := fResp.Payload[0]

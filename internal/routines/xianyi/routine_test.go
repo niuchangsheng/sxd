@@ -977,3 +977,42 @@ func TestOfficialUnitStatPower_HeiWuchangTankPriority(t *testing.T) {
 		t.Fatalf("expected 黑无常 buy score (%d) >> 圣玄武 (%d)", bHei, bXuan)
 	}
 }
+
+func TestRecordFightTimeout_TracksSameRoundAndResets(t *testing.T) {
+	const rid = "test-stuck-role"
+	clearFightTimeout(rid)
+	if n := recordFightTimeout(rid, 34, 2, 10); n != 1 {
+		t.Fatalf("expected 1st strike=1, got %d", n)
+	}
+	if n := recordFightTimeout(rid, 34, 2, 10); n != 2 {
+		t.Fatalf("expected 2nd strike on same round=2, got %d", n)
+	}
+	if n := recordFightTimeout(rid, 34, 3, 1); n != 1 {
+		t.Fatalf("expected new round reset strike=1, got %d", n)
+	}
+	clearFightTimeout(rid)
+}
+
+func TestEvaluateBoardAt_Stage3BlocksLowCost6SwordOverXihe(t *testing.T) {
+	comp := buildCoreComps()[0]
+	core := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★黑无常
+		{PlayerYiZiID: 2, YiZiID: 11249, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★荆轲(御剑)
+		{PlayerYiZiID: 3, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊(御剑)
+		{PlayerYiZiID: 4, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★干将(御剑)
+		{PlayerYiZiID: 5, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★伏羲(御剑)
+	}
+	trash6Sword := append(append([]protocol.XianYiUnit(nil), core...),
+		protocol.XianYiUnit{PlayerYiZiID: 6, YiZiID: 11162, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★金明成(1费御剑)
+		protocol.XianYiUnit{PlayerYiZiID: 7, YiZiID: 11198, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★后羿(2费御剑)
+	)
+	xiheDragon := append(append([]protocol.XianYiUnit(nil), core...),
+		protocol.XianYiUnit{PlayerYiZiID: 8, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★羲和
+		protocol.XianYiUnit{PlayerYiZiID: 9, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★圣青龙
+	)
+	scTrash := EvaluateBoardAt(trash6Sword, comp, 3, 4)
+	scXihe := EvaluateBoardAt(xiheDragon, comp, 3, 4)
+	if scXihe <= scTrash+600 {
+		t.Fatalf("expected 2★羲和+2★圣青龙 (%d) to massively outscore 1/2-cost 6-Sword (%d)", scXihe, scTrash)
+	}
+}
