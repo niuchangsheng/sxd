@@ -170,6 +170,15 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 			if abort := caller.AbortErr(); abort != nil {
 				return abort
 			}
+			if !snap.StepQueried {
+				msg := "仙弈道争：局外状态查询超时，2分钟后自动重试"
+				slog.Warn("仙弈道争局外 893/0 查询无回包，转短冷却重试而非误判未开放", "role_id", roleID)
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusCooling,
+					Summary:    msg,
+				})
+				return scheduler.NewCooldown(2*time.Minute, msg)
+			}
 			if !snap.SeasonActive {
 				scheduler.ReportNotOpen(ctx, "仙弈道争当前不在赛季开放期或功能未开放")
 				return nil

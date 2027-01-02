@@ -16,6 +16,7 @@ import (
 
 // OutsideSnapshot 汇总 Mod 893 局外完整快照，供目标规划与图鉴/成就追踪使用。
 type OutsideSnapshot struct {
+	StepQueried         bool // 893/0 get_step 是否成功收到服务端回包（区分网络超时与真正未开季）
 	SeasonActive        bool
 	Main                *protocol.DaoZhengMainPanel
 	SkillBook           *protocol.DaoZhengSkillBookPanel
@@ -145,6 +146,7 @@ func SyncOutsideAndClaimAll(ctx context.Context, caller *kit.Caller, roleID stri
 	if err != nil || stepResp == nil {
 		return snap
 	}
+	snap.StepQueried = true
 	if st, pErr := protocol.ParseDaoZhengStep(stepResp.Payload); pErr == nil {
 		// now_step > 0 或 flag > 0 表示赛季开放中
 		snap.SeasonActive = st.NowStep > 0 || st.Flag > 0 || st.SettleTS > 0

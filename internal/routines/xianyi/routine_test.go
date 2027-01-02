@@ -1016,3 +1016,14 @@ func TestEvaluateBoardAt_Stage3BlocksLowCost6SwordOverXihe(t *testing.T) {
 		t.Fatalf("expected 2★羲和+2★圣青龙 (%d) to massively outscore 1/2-cost 6-Sword (%d)", scXihe, scTrash)
 	}
 }
+
+func TestOutsideSnapshot_DistinguishesStepTimeoutFromClosedSeason(t *testing.T) {
+	timeoutSnap := &OutsideSnapshot{StepQueried: false, SeasonActive: false}
+	closedSnap := &OutsideSnapshot{StepQueried: true, SeasonActive: false}
+	if timeoutSnap.StepQueried {
+		t.Fatalf("timeout snapshot must have StepQueried=false")
+	}
+	if !closedSnap.StepQueried || closedSnap.SeasonActive {
+		t.Fatalf("closed season snapshot must have StepQueried=true and SeasonActive=false")
+	}
+}

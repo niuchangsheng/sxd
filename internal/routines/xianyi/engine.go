@@ -1939,8 +1939,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				} else if crafted.ID == 11103 {
 					// 通天神火柱（生命+暴击）在阶段 1~3-7 严禁提前合成，留生命灵材等山河社稷图、留暴击灵材等盘古幡/九霄雷符；
 					// 仅在 3-8 决战冲刺、残血(<=25) 或背包满溢(>=5) 时作为最后兜底合成！
-					if (panel.NowStage >= 3 && panel.NowRound >= 8) || panel.HP <= 25 || len(panel.Bag) >= 5 {
-						sc = 32
+					if (panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6 {
+						sc = 28
 					} else {
 						sc = 0
 					}
@@ -1954,9 +1954,10 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				// 严禁优先重复合成团队唯一装（三宝玉如意/紫金铃/玄黄宝塔）；
 				// 仅在 3-6+ / 残血 / 背包积压且无任何其他可合成配方时，以最低兜底权重(8)合成吃基础 60% 三防/减伤属性，避免 2 件三防灵材烂在包里！
 				if isTeamUniqueEquip(crafted.ID) && teamEquipCount(crafted.ID) > 0 {
-					sc -= 140
-					if sc <= 0 && ((panel.NowStage == 3 && panel.NowRound >= 6) || panel.HP <= 40 || len(panel.Bag) >= 4) {
-						sc = 8
+					sc -= 180
+					// 仅在 3-9/3-10 决战波或背包严重满溢(>=6)时才允许重复合成唯一装，杜绝中期掉血时合出 3~4 件三宝玉如意浪费生命/气势灵材！
+					if sc <= 0 && ((panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6) {
+						sc = 6
 					}
 				}
 				// 惩罚合成占3槽的七宝妙树（若场上没有合适的空槽高费卡）
