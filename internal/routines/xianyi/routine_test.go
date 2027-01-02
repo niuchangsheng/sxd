@@ -1314,3 +1314,19 @@ func TestStage3RollAmmoStrategiesBeatEquipStrategies(t *testing.T) {
 		t.Fatalf("expected S+ anti-diff(21=%d) > crown(16=%d) > roll ammo(51=%d)", scAntiDiff, scCrown, scRoll11)
 	}
 }
+
+func TestLv10CrossRollReserve_NoSunkXPAbandonmentAt38(t *testing.T) {
+	q := BoardQuality{DeployedHi45: 8, Deployed2StarHi: 6, Deployed1StarHi: 2}
+	// 模拟实盘 s0-tongchen 15:27 现场：3-8 已有 exp=324（差 24 金上 10 级，已沉没 76 金经验），手里 60 金（净剩 36 金 + 后续 26 金 = 62+ 金弹药）-> 必须批准升 10 级！
+	p := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 94, Coin: 60}
+	hp := PlanHorizonForDiff(p, ComputeEconProfile(p), q, 37)
+	if hp.TargetLevel != 10 {
+		t.Fatalf("expected 3-8 exp=324 coin=60 (36g cash left) to approve Lv.10 without abandoning sunk XP, got TargetLevel=%d", hp.TargetLevel)
+	}
+	// 距 10 级仅差 16 金 (exp=332) 且手里 42 金 (净剩 26 金 >=24g) -> 必须批准冲线！
+	pClose := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 332, HP: 80, Coin: 42}
+	hpClose := PlanHorizonForDiff(pClose, ComputeEconProfile(pClose), q, 38)
+	if hpClose.TargetLevel != 10 {
+		t.Fatalf("expected 3-8 exp=332 (gTo10=16) coin=42 to cross Lv.10 finish line, got TargetLevel=%d", hpClose.TargetLevel)
+	}
+}

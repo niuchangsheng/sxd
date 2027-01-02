@@ -1307,11 +1307,19 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if lvCost <= 0 || coin < econ.BuyExpCost {
 			break
 		}
-		// 决战或阶段3急缺战力时，若升级边际 EV 明显不如 D 牌 (Outs 高)，把钱留给 D 牌！
+		// 决战或阶段3急缺战力时：
+		//   - 若 PlanHorizonForDiff 已通过概率+留钱门控批准冲 10 级 (gameLevel==9 && TargetLevel>=10)，直接放行跨 10，
+		//     绝不再被仅算+1人口增量的旧 lvDelta<350 逻辑一票否决（该矛盾曾导致 exp=314/323 沉没 60+ 金经验在 3-8 功亏一篑）！
+		//   - 其余等级 (<9) 维持原边际 EV 对比。
 		if horizon.Type == PlanFinalBossAllIn {
-			_, rollEV := CountRollOuts(panel, comp, econ)
-			if coin < lvCost || (lvDelta < 350 && lvEV < rollEV) {
+			if coin < lvCost {
 				break
+			}
+			if !(gameLevel == 9 && horizon.TargetLevel >= 10) {
+				_, rollEV := CountRollOuts(panel, comp, econ)
+				if lvDelta < 350 && lvEV < rollEV {
+					break
+				}
 			}
 		}
 		canCrossNow := coin-lvCost >= lvReserve

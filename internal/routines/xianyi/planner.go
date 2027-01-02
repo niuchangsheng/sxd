@@ -388,7 +388,7 @@ func Lv10CrossRollReserve(panel *protocol.XianYiMainPanel, econ EconProfile, dif
 		if effCap == 0 {
 			return 28
 		}
-		target := int32(40)
+		target := int32(36)
 		if chase.SingleLock && need80 < target {
 			target = need80
 		}
@@ -398,28 +398,42 @@ func Lv10CrossRollReserve(panel *protocol.XianYiMainPanel, econ EconProfile, dif
 		return target
 	}
 	if panel.NowStage >= 3 && panel.NowRound == 8 {
-		// 3-8 后续 3-9/3-10 仍可自然入账约 26 金 + 备战席变现；净现金底线按缺牌数 k 动态计算 [22..44]
+		// 3-8 后续 3-9/3-10 仍可自然入账约 26 金 + 备战席变现；结合多目标并行概率，净现金上限收敛为 34 金（34+26+20=80g 总弹药！）
+		// 若已沉没 80+ 金经验（距 10 级 <=20 金），最低底线放宽至 20 金，杜绝在 exp=328 功亏一篑浪费已买经验！
+		_, gTo10 := ExpGoldNeededForDiff(9, panel.GameExp, econ.BuyExpCost, diffID)
 		minCash := need80 - 26 - benchGold
 		floorCash := int32(24)
 		if k == 1 {
 			floorCash = 22
 		}
+		if gTo10 > 0 && gTo10 <= 20 {
+			floorCash = 20
+		}
 		if minCash < floorCash {
 			minCash = floorCash
 		}
-		if minCash > 44 {
-			minCash = 44
+		maxCap := int32(34)
+		if gTo10 > 0 && gTo10 <= 20 {
+			maxCap = 24
+		}
+		if minCash > maxCap {
+			minCash = maxCap
 		}
 		return minCash
 	}
 	if panel.NowStage >= 3 && panel.NowRound == 9 {
-		// 3-9 后续仅剩 3-10 (+13 金) + 备战席变现
+		// 3-9 后续仅剩 3-10 (+13 金) + 备战席变现，净现金封顶 36 金
+		_, gTo10 := ExpGoldNeededForDiff(9, panel.GameExp, econ.BuyExpCost, diffID)
 		minCash := need80 - 13 - benchGold
 		if minCash < 22 {
 			minCash = 22
 		}
-		if minCash > 44 {
-			minCash = 44
+		maxCap := int32(36)
+		if gTo10 > 0 && gTo10 <= 16 {
+			maxCap = 22
+		}
+		if minCash > maxCap {
+			minCash = maxCap
 		}
 		return minCash
 	}
