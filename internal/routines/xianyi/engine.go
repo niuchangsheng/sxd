@@ -1021,8 +1021,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return e, bq, cr, hp, capGold, capGold, false
 		case PlanStabilizeLv8:
-			// 倒推预算不足以裸上 9：到 8 级后先 D 成型（底线 20 金）再图 9 级
-			if gameLevel >= 8 && !stabLv8 {
+			// 倒推预算偏紧需在 8 级稳血：
+			//   - 若当前已打得过 (Branch D) 且未掉血并处于连胜(>=2)或健康血线(>=55)，严禁在 8 级(仅3%五费)盲目把钱 D 穿到 20 金，
+			//     必须守住 50 满息并把溢出资金平滑买经验保 2-10 上 9 级（124 局实盘 3-1 9级胜率 71% vs 8级 33%！）；
+			//   - 仅当刚输或低血未连胜 (HP<55 && WinStreak<2) 时才在 8 级保底 20 金 D 成型。
+			if gameLevel >= 8 && !stabLv8 && (justLost || (panel.HP < 55 && panel.WinStreak < 2)) {
 				return e, bq, cr, hp, minInt32(20, capGold), minInt32(20, capGold), true
 			}
 			return e, bq, cr, hp, capGold, capGold, false
@@ -1039,8 +1042,14 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			if gameLevel >= 9 && !stabS3 {
 				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
 			}
-			if gameLevel >= 9 && coin >= minInt32(20, capGold) {
-				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
+			if gameLevel >= 9 {
+				// 阶段 3 已打得过且已稳住 (stabS3)：严禁把 50 金 D 穿到 10 金毁掉利息与 3-8 决战弹药！
+				// 血量 >=40 时守住 40 金吃息慢 D，低血 (<40) 时守住 20 金慢 D 补强防翻车。
+				slowCap := minInt32(40, capGold)
+				if panel.HP < 40 {
+					slowCap = minInt32(20, capGold)
+				}
+				return e, bq, cr, hp, slowCap, slowCap, true
 			}
 			return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 		}
@@ -1154,8 +1163,21 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	econ, q, ready, horizon, initInterest, _, _ := evalState()
 	shopFloor := initInterest
 	if gameLevel == 8 && horizon.TargetLevel >= 9 && ((panel.NowStage == 2 && panel.NowRound == 10) || (panel.NowStage == 3 && panel.NowRound <= 3)) {
-		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9 && gTo9 > shopFloor {
-			shopFloor = gTo9
+		lv9Buf := int32(0)
+		if panel.NowStage == 2 && panel.NowRound == 10 && diffID >= 38 && panel.HP >= 78 {
+			hasWindfall := false
+			for _, sid := range panel.StrategyIDs {
+				if sid == 64 || sid == 89 {
+					hasWindfall = true
+					break
+				}
+			}
+			if !hasWindfall {
+				lv9Buf = minInt32(14, econ.InterestCapGold)
+			}
+		}
+		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9+lv9Buf && gTo9+lv9Buf > shopFloor {
+			shopFloor = gTo9 + lv9Buf
 		}
 	} else if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowStage == 3 && panel.NowRound <= 9 {
 		rollKeep := Lv10CrossRollReserve(panel, econ, diffID)
@@ -1193,9 +1215,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			// 严格护住 30~50 金利息雪球（绝不在 2-1~2-3 为冲 7 级把经济砸穿到 9~23 金导致 2-10 没钱上 9！）
-			// 仅当已 7 级且掉血时放宽至 16 金跨 8 级止血。
-			if gameLevel == 7 && (justLost || panel.HP <= 82) {
+			// 严格护住 30~50 金利息雪球（绝不在 2-1~2-5 仅输 1 波还有 72~82 血时把 75 金一口气砸成 14 金冲 8 级毁掉 5 回合利息！）
+			// 仅当已 7 级且血量真正承压 (HP<=64) 时才放宽至 16 金跨 8 级止血。
+			if gameLevel == 7 && panel.HP <= 64 {
 				lvReserve = minInt32(16, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
@@ -1230,10 +1252,16 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			allowSurplusXP = true
 		} else if horizon.TargetLevel >= 9 {
-			// 已在 8 级稳住并开放上 9 级：用超 50 金冗余买经验，2-10 含九转红利时直接归 0 跨级！
+			// 已在 8 级稳住并开放上 9 级：用超 50 金冗余买经验；2-10 跨 9 级与 Fast-9 保持统一底线！
 			allowSurplusXP = true
 			if hasLv9Windfall && panel.NowRound >= 9 {
 				lvReserve = 0
+			} else if panel.NowRound == 10 {
+				if diffID >= 38 && panel.HP >= 78 {
+					lvReserve = minInt32(14, effCap)
+				} else {
+					lvReserve = 0
+				}
 			} else {
 				lvReserve = minInt32(20, effCap)
 			}
@@ -2054,8 +2082,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						} else if xiheNeedsShanHe && hasShanHe && um.Cost <= 4 {
 							// 阶段3 羲和缺少山河社稷图时，优先拆下牡丹仙子/圣青龙/圣玄武等<=4费弈子身上的山河社稷图转交给羲和！
 							candScore = 96 + len(u.Equips)*10
-						} else if tankNeedsGear && hasTankEq && (u.Zone == protocol.XianYiZoneAssist || um.LocType != 3) {
-							// 非纯坦（如 1★姜子牙/荆轲穿八卦仙衣/山河图）占了主坦承伤装 -> 立刻拆给主坦！
+						} else if tankNeedsGear && hasTankEq && shouldDismantleTankFrom(u, um, tank) {
+							// 非纯坦或低星/低费过渡坦（如 1★夸父占满 3 件坦克装而 2★黑无常裸奔）-> 立刻拆给第一主坦！
 							candScore = 95 + len(u.Equips)*10
 						} else if um.Cost <= 2 && len(u.Equips) >= 1 && (dpsCnt >= 1 || (tankNeedsGear && hasTankEq)) {
 							candScore = 85 + len(u.Equips)*10
@@ -2794,6 +2822,27 @@ func formatBoardXRay(panel *protocol.XianYiMainPanel) string {
 // Branch C (!CanBeat) 要求实盘连胜 >=2 才停 D，Branch D (CanBeat) 仅要求未刚输；
 // 绿灯经济局放宽至 HP>=46 + 4个2★高费，高难副本 (diffID>=38) 稳血连胜局放宽至 HP>=52 + 4个2★高费提前蓄水冲 10，
 // 输掉任意 1 波或 HP<46 立刻撤回 9 级 D 牌保命，严防暴毙！
+// shouldDismantleTankFrom 判断当第一主坦缺少承伤装时，是否应从另一名带坦装的弈子 u 上拆卸转移：
+//   - 辅战位或非护卫 (LocType != 3) 错穿纯坦装：一律拆给主坦；
+//   - 若第一主坦已是 2★ 5费核坦（如 2★黑无常），允许从低费或 1★ 过渡坦（如 1★夸父/2★金吒）回收坦克装；
+//   - 若第一主坦已是 2★ 4费护卫，允许从同费/更低费的 1★ 坦回收。
+func shouldDismantleTankFrom(u protocol.XianYiUnit, um protocol.XianYiChampionMeta, mainTank *protocol.XianYiUnit) bool {
+	if mainTank == nil || u.PlayerYiZiID == mainTank.PlayerYiZiID {
+		return false
+	}
+	if u.Zone == protocol.XianYiZoneAssist || um.LocType != 3 {
+		return true
+	}
+	tm, ok := protocol.XianYiChampions[mainTank.YiZiID]
+	if !ok {
+		return false
+	}
+	if tm.Cost >= 5 && mainTank.Star >= 2 && (um.Cost < tm.Cost || u.Star < mainTank.Star) {
+		return true
+	}
+	return mainTank.Star >= 2 && u.Star == 1 && um.Cost <= tm.Cost
+}
+
 func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile, hp HorizonPlan, bq BoardQuality, diffID int32, justLost bool, requireWinStreak bool) bool {
 	if panel == nil || panel.GameLevel != 9 || hp.TargetLevel < 10 || panel.NowStage < 3 || panel.NowRound > 7 || justLost {
 		return false
@@ -2801,18 +2850,24 @@ func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile,
 	if requireWinStreak && panel.WinStreak < 2 {
 		return false
 	}
-	if (panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
-		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2) {
+	// 消除 9 级/冠冕满编高费(9~11人口)被 Deployed1StarHi<=2 误杀的结构性 BUG：
+	// 已有 6+ 个 2★ 高费且 HP>=46 时场上主力已彻底成型，不论余槽/冠冕带了多少 1★ 5费一律蓄水冲 10！
+	if panel.HP >= 46 && bq.Deployed2StarHi >= 6 {
 		return true
 	}
-	if diffID >= 38 && panel.HP >= 52 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2 {
+	if (panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 4) ||
+		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 3) {
 		return true
 	}
-	return HasLv10EconGreenLight(panel, econ) && panel.HP >= 46 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2
+	if diffID >= 38 && panel.HP >= 52 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 3 {
+		return true
+	}
+	return HasLv10EconGreenLight(panel, econ) && panel.HP >= 46 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 3
 }
 
 // shouldLv10SlowRollAboveCap 判断 10 级在 3-4~3-7 是否应「守住 50 金满息慢 D」积蓄 3-8 核弹弹药：
 //   - 仅在健康连胜 (!justLost, HP>=48, 5+个2★高费) 且有满息机制 (capGold>=50) 时触发；
+//   - 兼容 10~12 人口全高费/冠冕阵容：6+个2★高费不受 1★ 数量限制，5个2★允许 <=4 个 1★ 高费；
 //   - 若已触发 SingleLock (>=6 张) 且「手头现金 + 备战席可变现 >= 80% 必成预算 Lv10FiveCostRollBudget(k)」，
 //     立刻返回 false 解除 50 金锁，当回合全仓梭哈直接锁定三星五费！
 //   - 若刚输掉任意一波或 HP<48，立刻返回 false 破息 D 牌防暴毙！
@@ -2820,7 +2875,7 @@ func shouldLv10SlowRollAboveCap(panel *protocol.XianYiMainPanel, econ EconProfil
 	if panel == nil || panel.GameLevel < 10 || panel.NowStage != 3 || panel.NowRound > 7 || justLost {
 		return 0, false
 	}
-	if econ.InterestCapGold < 50 || panel.HP < 48 || bq.Deployed2StarHi < 5 || bq.Deployed1StarHi > 2 {
+	if econ.InterestCapGold < 50 || panel.HP < 48 || bq.Deployed2StarHi < 5 || (bq.Deployed2StarHi < 6 && bq.Deployed1StarHi > 4) {
 		return 0, false
 	}
 	if requireWinStreak && panel.WinStreak < 2 {

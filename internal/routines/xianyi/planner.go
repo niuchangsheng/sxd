@@ -479,7 +479,8 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 		tLv := int8(9)
 		greenLight := HasLv10EconGreenLight(panel, econ)
 		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 &&
-			((q.Deployed2StarHi >= 5 && panel.HP >= 50) ||
+			((q.Deployed2StarHi >= 6 && panel.HP >= 46) ||
+				(q.Deployed2StarHi >= 5 && panel.HP >= 50) ||
 				(q.Deployed2StarHi >= 4 && panel.HP >= 62) ||
 				(greenLight && q.Deployed2StarHi >= 4 && panel.HP >= 46) ||
 				(diffID >= 38 && q.Deployed2StarHi >= 4 && panel.HP >= 52)) {
@@ -570,7 +571,7 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	// 预算偏紧或血量已承压：先在 8 级稳血；但一旦已达 8 级且手里溢出 54+ 金或已有九转红利/基本成型，
 	// 开放 TargetLevel=9 让超 50 金冗余资金平滑买经验，杜绝揣着 64~91 金卡在 8 级发呆！
 	stabTarget := int8(8)
-	if panel.GameLevel >= 8 && (panel.Coin >= 54 || hasLv9PowerSpike ||
+	if panel.GameLevel >= 8 && (panel.Coin >= 54 || hasLv9PowerSpike || panel.WinStreak >= 2 ||
 		(q.DeployedHi45 >= 4 && q.Deployed2Star >= 4) ||
 		(panel.NowRound >= 8 && (panel.Coin >= 42 || (q.DeployedHi45 >= 4 && q.Deployed2Star >= 3)))) {
 		stabTarget = 9

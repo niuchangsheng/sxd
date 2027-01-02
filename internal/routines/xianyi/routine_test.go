@@ -1330,3 +1330,61 @@ func TestLv10CrossRollReserve_NoSunkXPAbandonmentAt38(t *testing.T) {
 		t.Fatalf("expected 3-8 exp=332 (gTo10=16) coin=42 to cross Lv.10 finish line, got TargetLevel=%d", hpClose.TargetLevel)
 	}
 }
+
+func TestPopInvariantLv10HoldAndSlowRoll_CrownBoardsNotBlocked(t *testing.T) {
+	// 实盘 9 级+冠冕满编 10~11 人口阵容（如 7~8 个 2★ 高费 + 3 个 1★ 5费）：Deployed1StarHi=3 绝不能再误杀冲 10 蓄水与 10 级慢 D！
+	bqCrown := BoardQuality{DeployedHi45: 10, Deployed2StarHi: 7, Deployed1StarHi: 3}
+	p9 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, GameLevel: 9, HP: 83, WinStreak: 4, Coin: 42}
+	econ9 := ComputeEconProfile(p9)
+	hp9 := PlanHorizonForDiff(p9, econ9, bqCrown, 38)
+	if hp9.TargetLevel != 10 {
+		t.Fatalf("expected healthy 7x2*+3x1* Lv.9 board to target Lv.10, got %d", hp9.TargetLevel)
+	}
+	if !shouldHoldLv9GoldForLv10(p9, econ9, hp9, bqCrown, 38, false, true) {
+		t.Fatalf("expected 7x2*+3x1* Lv.9 crown board to hold gold for Lv.10 (must not be blocked by Deployed1StarHi=3)")
+	}
+	// 即使无绿灯且 HP=48，只要已有 6+ 个 2★ 高费且健康连胜，也应同步批准冲 10
+	bq6 := BoardQuality{DeployedHi45: 10, Deployed2StarHi: 6, Deployed1StarHi: 4}
+	p9Low := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, GameLevel: 9, HP: 48, WinStreak: 3, EnvID: 19}
+	hpLow := PlanHorizonForDiff(p9Low, ComputeEconProfile(p9Low), bq6, 35)
+	if hpLow.TargetLevel != 10 || !shouldHoldLv9GoldForLv10(p9Low, ComputeEconProfile(p9Low), hpLow, bq6, 35, false, true) {
+		t.Fatalf("expected 6x2*+4x1* HP=48 winstreak Lv.9 board to hold for Lv.10, hp=%+v", hpLow)
+	}
+	// 红灯防暴毙依然铁律生效：输 1 波立刻解除冲 10 蓄水！
+	if shouldHoldLv9GoldForLv10(p9, econ9, hp9, bqCrown, 38, true, true) {
+		t.Fatalf("must immediately abort Lv.10 hold on justLost even with 7x2*")
+	}
+	// 10 级 11 人口阵容（7x2* + 3x1* 5费）同样允许 50 金慢 D
+	p10 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 6, GameLevel: 10, HP: 76, WinStreak: 3, Coin: 56}
+	if fl, ok := shouldLv10SlowRollAboveCap(p10, ComputeEconProfile(p10), bqCrown, false, true); !ok || fl != 50 {
+		t.Fatalf("expected Lv.10 7x2*+3x1* board to slow-roll above 50g, got ok=%v floor=%d", ok, fl)
+	}
+}
+
+func TestStage2StabilizeLv8_WinStreakKeepsTargetLv9AndTankReclaim(t *testing.T) {
+	// 2-6 刚上 8 级资金偏紧进入 StabilizeLv8，但已打出 2+ 连胜：必须立即开放 TargetLevel=9 吃满息冲 9，不再卡死在 8 级空 D！
+	p := &protocol.XianYiMainPanel{NowStage: 2, NowRound: 7, GameLevel: 8, GameExp: 172, HP: 58, Coin: 26, WinStreak: 3}
+	q := BoardQuality{DeployedHi45: 3, Deployed2Star: 3, Deployed2StarHi: 1}
+	hp := PlanHorizonForDiff(p, ComputeEconProfile(p), q, 38)
+	if hp.TargetLevel != 9 {
+		t.Fatalf("expected winning Lv.8 board (WinStreak=3) to unlock TargetLevel=9, got %+v", hp)
+	}
+
+	// 2★黑无常 (5费主坦) 必须能从 1★夸父 (4费纯坦) 回收坦克神装，且不会从同级 2★黑无常自身误拆
+	hei2 := &protocol.XianYiUnit{PlayerYiZiID: 10, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}
+	kua1 := protocol.XianYiUnit{PlayerYiZiID: 11, YiZiID: 11245, Star: 1, Zone: protocol.XianYiZoneFront}
+	kuaMeta, ok := protocol.XianYiChampions[kua1.YiZiID]
+	if !ok || kuaMeta.LocType != 3 {
+		t.Fatalf("expected 11245 to be 1* 夸父 LocType=3, got %+v ok=%v", kuaMeta, ok)
+	}
+	if !shouldDismantleTankFrom(kua1, kuaMeta, hei2) {
+		t.Fatalf("expected 2* 黑无常 mainTank to reclaim tank equips from 1* 夸父")
+	}
+	kua2 := protocol.XianYiUnit{PlayerYiZiID: 12, YiZiID: 11246, Star: 2, Zone: protocol.XianYiZoneFront}
+	if !shouldDismantleTankFrom(kua2, protocol.XianYiChampions[kua2.YiZiID], hei2) {
+		t.Fatalf("expected 2* 黑无常 (5-cost) mainTank to reclaim tank equips from 2* 夸父 (4-cost)")
+	}
+	if shouldDismantleTankFrom(*hei2, protocol.XianYiChampions[hei2.YiZiID], hei2) {
+		t.Fatalf("must never dismantle mainTank itself")
+	}
+}
