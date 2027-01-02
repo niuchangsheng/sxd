@@ -341,6 +341,93 @@ func HasLv10EconGreenLight(panel *protocol.XianYiMainPanel, econ EconProfile) bo
 	return len(b7Types)+b7Emblems >= 4
 }
 
+
+// Lv10CrossRollReserve 从概率 + 手上缺牌数 k + 备战席可变现金币 + 剩余回合自然收入，
+// 精确推导跨上 10 级后必须保留的最低手头 D 牌现金（绝不光杆空升 10 级，也绝不早早打断 50 金利息引擎！）：
+//   - 3-1~3-6 蓄水期：守住 50 金满息（只用 >50 金溢出买经验），不降息提前空升；
+//   - 3-7 过渡期：默认留 40 金（若已单锁 k<=2 则按 80% 概率公式留 22~38 金）；
+//   - 3-8/3-9 决战窗口：按 Lv10FiveCostRollBudget(k) 扣除后续自然收入(3-8=+26g, 3-9=+13g)与备战席变现金，要求净现金落在 [22, 44]g；
+//   - 3-10 终局：无后续回合，仅在距 10 级 <=12 金（便宜+1人口）或手头净现金直达 80% 赌牌线时升 10。
+func Lv10CrossRollReserve(panel *protocol.XianYiMainPanel, econ EconProfile, diffID int32) int32 {
+	if panel == nil {
+		return 36
+	}
+	effCap := econ.InterestCapGold
+	chase := AnalyzeLv10FiveCostChase(panel)
+	best5 := BestFiveCostCopies(panel)
+	if chase.LeadCopies > best5 {
+		best5 = chase.LeadCopies
+	}
+	k := 9 - best5
+	if k < 1 {
+		k = 1
+	}
+	if k > 6 {
+		k = 6
+	}
+	need80 := Lv10FiveCostRollBudget(k)
+	benchGold := EstimateBenchLiquidationGold(panel, chase.LeadType)
+
+	if panel.NowStage == 3 && panel.NowRound <= 6 {
+		if effCap == 0 {
+			return 32 // 斩息问道无利息，至少留 32 金上 10 即 D
+		}
+		target := int32(50)
+		if effCap < target {
+			target = effCap
+		}
+		return target
+	}
+	if panel.NowStage == 3 && panel.NowRound == 7 {
+		if effCap == 0 {
+			return 28
+		}
+		target := int32(40)
+		if chase.SingleLock && need80 < target {
+			target = need80
+		}
+		if effCap < target {
+			target = effCap
+		}
+		return target
+	}
+	if panel.NowStage >= 3 && panel.NowRound == 8 {
+		// 3-8 后续 3-9/3-10 仍可自然入账约 26 金 + 备战席变现；净现金底线按缺牌数 k 动态计算 [22..44]
+		minCash := need80 - 26 - benchGold
+		floorCash := int32(24)
+		if k == 1 {
+			floorCash = 22
+		}
+		if minCash < floorCash {
+			minCash = floorCash
+		}
+		if minCash > 44 {
+			minCash = 44
+		}
+		return minCash
+	}
+	if panel.NowStage >= 3 && panel.NowRound == 9 {
+		// 3-9 后续仅剩 3-10 (+13 金) + 备战席变现
+		minCash := need80 - 13 - benchGold
+		if minCash < 22 {
+			minCash = 22
+		}
+		if minCash > 44 {
+			minCash = 44
+		}
+		return minCash
+	}
+	// 3-10 终局：无下一回合
+	needNow := need80 - benchGold
+	if needNow < 16 {
+		needNow = 16
+	}
+	if needNow > 38 {
+		needNow = 38
+	}
+	return needNow
+}
+
 // PlanHorizon 从当前回合向 3-1 断崖与 3-10 首领精确倒推预算，自动决定 Fast-9 还是 8 级稳血。
 func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuality) HorizonPlan {
 	return PlanHorizonForDiff(panel, econ, q, 0)
@@ -354,17 +441,13 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 		tLv := maxInt8(panel.GameLevel, 9)
 		if panel.GameLevel == 9 {
 			_, gTo10 := ExpGoldNeededForDiff(9, panel.GameExp, econ.BuyExpCost, diffID)
-			maxLv10Gold := int32(28)
-			if q.Deployed2StarHi >= 5 {
-				maxLv10Gold = 44
+			maxLv10Gold := int32(32)
+			if q.Deployed2StarHi >= 5 || diffID >= 38 {
+				maxLv10Gold = 56 // 高难蓄满 80~95 金在 3-8 跨 10 后依然保有 36~44+ 金现金+备战席全仓赌三星五费！
 			}
-			// 冲 10 级必须留足 D 牌钱（3-8/3-9 留 >=16 金吃 25% 五费商店；3-10 决战留 >=8 金或已距10级<=12金直接上第10人）！
-			rollBuf := int32(16)
-			if panel.NowRound >= 10 {
-				rollBuf = 8
-				if gTo10 <= 12 {
-					rollBuf = 0
-				}
+			rollBuf := Lv10CrossRollReserve(panel, econ, diffID)
+			if panel.NowRound >= 10 && gTo10 <= 12 {
+				rollBuf = 0
 			}
 			if gTo10 > 0 && panel.Coin >= gTo10+rollBuf && gTo10 <= maxLv10Gold {
 				tLv = 10
@@ -378,7 +461,8 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 &&
 			((q.Deployed2StarHi >= 5 && panel.HP >= 50) ||
 				(q.Deployed2StarHi >= 4 && panel.HP >= 62) ||
-				(greenLight && q.Deployed2StarHi >= 4 && panel.HP >= 46)) {
+				(greenLight && q.Deployed2StarHi >= 4 && panel.HP >= 46) ||
+				(diffID >= 38 && q.Deployed2StarHi >= 4 && panel.HP >= 52)) {
 			tLv = 10
 		}
 		return HorizonPlan{Type: PlanStage3Cap, TargetLevel: tLv}

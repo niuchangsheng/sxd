@@ -1104,34 +1104,76 @@ func TestShouldHoldLv9GoldForLv10_SharedAcrossBranches(t *testing.T) {
 	bq := BoardQuality{DeployedHi45: 7, Deployed2StarHi: 5, Deployed1StarHi: 2}
 	p := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, GameLevel: 9, HP: 58, WinStreak: 3}
 	econ := ComputeEconProfile(p)
-	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, true) {
+	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, 35, false, true) {
 		t.Fatalf("expected healthy winstreak Lv.9 board with 2x 1*hi45 to hold gold for Lv.10 in Branch C")
 	}
-	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, true, true) {
+	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, 35, true, true) {
 		t.Fatalf("must immediately resume Lv.9 rolling after losing a round")
 	}
 	p.WinStreak = 1
-	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, true) {
+	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, 35, false, true) {
 		t.Fatalf("Branch C must require WinStreak>=2 before stopping Lv.9 rolls")
 	}
-	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, false) {
+	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, 35, false, false) {
 		t.Fatalf("Branch D (CanBeat) should allow holding gold without WinStreak>=2")
 	}
 }
 
 func TestPlanHorizonForDiff_Lv10LeavesRollGoldInStage3(t *testing.T) {
 	q := BoardQuality{DeployedHi45: 8, Deployed2StarHi: 6, Deployed1StarHi: 2}
-	// 3-8 距 10 级还差 24 金（exp=324/348），若手里只有 28 金（跨完仅剩 4 金不够 D 牌），不应强跨 10 级！
-	pBroke := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 28}
-	hpBroke := PlanHorizonForDiff(pBroke, ComputeEconProfile(pBroke), q, 38)
-	if hpBroke.TargetLevel != 9 {
-		t.Fatalf("expected 3-8 with only 4g leftover after Lv.10 to stay Lv.9 and roll, got TargetLevel=%d", hpBroke.TargetLevel)
+	// 验证 80% 概率公式：k=1->22g, k=2->38g, k=3->54g
+	if Lv10FiveCostRollBudget(1) != 22 || Lv10FiveCostRollBudget(2) != 38 || Lv10FiveCostRollBudget(3) != 54 {
+		t.Fatalf("unexpected Lv10FiveCostRollBudget curve: %d/%d/%d", Lv10FiveCostRollBudget(1), Lv10FiveCostRollBudget(2), Lv10FiveCostRollBudget(3))
 	}
-	// 同样条件但手里有 44 金（跨完还剩 20 金立刻 D 25% 五费商店），应果断升 10 级！
-	pRich := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 44}
-	hpRich := PlanHorizonForDiff(pRich, ComputeEconProfile(pRich), q, 38)
-	if hpRich.TargetLevel != 10 {
-		t.Fatalf("expected 3-8 with 20g leftover after Lv.10 to target Lv.10, got TargetLevel=%d", hpRich.TargetLevel)
+	// 3-8 距 10 级差 24 金（exp=324/348），若手里只有 44 金（净剩 20 金）且无任何听牌/备战席 -> 概率过低不强跨 10 级！
+	pThin := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 44}
+	if hpThin := PlanHorizonForDiff(pThin, ComputeEconProfile(pThin), q, 38); hpThin.TargetLevel != 9 {
+		t.Fatalf("expected 3-8 with only 20g leftover & 0 copies to stay Lv.9, got TargetLevel=%d", hpThin.TargetLevel)
+	}
+	// 同样 3-8 距 10 级差 24 金，但已有 6 张帝俊 (k=3, 需 54g) + 备战席 10 金 + 3-9/3-10 收入 26 金，手里 56 金（净剩 32 金） -> 果断跨 10 级！
+	pLoaded := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 56,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊 (3张)
+			{PlayerYiZiID: 2, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneBench},  // 2★帝俊 (共6张)
+			{PlayerYiZiID: 3, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneBench},  // 非目标备战 2★ (可变现10金)
+		},
+	}
+	if hpLoaded := PlanHorizonForDiff(pLoaded, ComputeEconProfile(pLoaded), q, 38); hpLoaded.TargetLevel != 10 {
+		t.Fatalf("expected 3-8 with 6-copy 帝俊 + 32g cash + bench to target Lv.10, got TargetLevel=%d", hpLoaded.TargetLevel)
+	}
+	// 验证 10 级 3-6 健康连胜时守住 50 金满息慢 D；一旦单锁弹药达到 80% 线立刻破息梭哈；刚输立刻破息保命！
+	pSlow := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 6, GameLevel: 10, HP: 72, WinStreak: 4, Coin: 54,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 3张帝俊
+			{PlayerYiZiID: 2, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench},  // 第4张 (未单锁)
+		},
+	}
+	if fl, ok := shouldLv10SlowRollAboveCap(pSlow, ComputeEconProfile(pSlow), q, false, true); !ok || fl != 50 {
+		t.Fatalf("expected healthy Lv.10 3-6 board to slow-roll above 50g, got ok=%v floor=%d", ok, fl)
+	}
+	if _, ok := shouldLv10SlowRollAboveCap(pSlow, ComputeEconProfile(pSlow), q, true, true); ok {
+		t.Fatalf("must break 50g slow-roll immediately on justLost to prevent death")
+	}
+	// 已有 7 张帝俊 (k=2, 80% 预算=38g) 且手头 54g >= 38g -> 立刻解除 50 金慢 D 锁，当回合直接梭哈出三星五费！
+	pTrigger := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 6, GameLevel: 10, HP: 72, WinStreak: 4, Coin: 54,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 2, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneBench},
+			{PlayerYiZiID: 3, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench}, // 共7张!
+		},
+	}
+	if _, ok := shouldLv10SlowRollAboveCap(pTrigger, ComputeEconProfile(pTrigger), q, false, true); ok {
+		t.Fatalf("expected 7-copy SingleLock with 54g (>=38g 80%% budget) to break 50g cap and all-in immediately")
+	}
+	// 高难副本 D38+ 稳血连胜局 (HP=54, 4x2*) 允许提前蓄水冲 10
+	bq4 := BoardQuality{DeployedHi45: 6, Deployed2StarHi: 4, Deployed1StarHi: 2}
+	pD38 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 4, GameLevel: 9, HP: 54, WinStreak: 3, EnvID: 19}
+	hp10 := HorizonPlan{Type: PlanStage3Cap, TargetLevel: 10}
+	if !shouldHoldLv9GoldForLv10(pD38, ComputeEconProfile(pD38), hp10, bq4, 38, false, true) {
+		t.Fatalf("expected high-diff D38 healthy winstreak board (HP=54, 4x2*) to bank for Lv.10")
 	}
 }
 
@@ -1142,21 +1184,21 @@ func TestLv10GreenLightEconAndRedLightSafety(t *testing.T) {
 	if HasLv10EconGreenLight(pNormal, ComputeEconProfile(pNormal)) {
 		t.Fatalf("normal env 19 without econ boosters must not trigger green light")
 	}
-	if shouldHoldLv9GoldForLv10(pNormal, ComputeEconProfile(pNormal), hp, bq, false, true) {
+	if shouldHoldLv9GoldForLv10(pNormal, ComputeEconProfile(pNormal), hp, bq, 35, false, true) {
 		t.Fatalf("normal non-green-light game at HP=48 with 4x2* must keep rolling at Lv.9")
 	}
 	pGreen := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 4, GameLevel: 9, HP: 48, WinStreak: 3, EnvID: 3}
 	if !HasLv10EconGreenLight(pGreen, ComputeEconProfile(pGreen)) {
 		t.Fatalf("EnvID=3 (三境赐金) must trigger Lv.10 green light")
 	}
-	if !shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, false, true) {
+	if !shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, 35, false, true) {
 		t.Fatalf("green-light game at HP=48 with 4x2* and WinStreak=3 should hold gold for Lv.10")
 	}
-	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, true, true) {
+	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, 35, true, true) {
 		t.Fatalf("green-light game must abort Lv.10 hold immediately on justLost")
 	}
 	pGreen.HP = 44
-	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, false, true) {
+	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, 35, false, true) {
 		t.Fatalf("green-light game must abort Lv.10 hold when HP<46")
 	}
 }

@@ -1173,6 +1173,81 @@ func AnalyzeLv10FiveCostChase(panel *protocol.XianYiMainPanel) FiveCostChaseInfo
 	return info
 }
 
+
+// Lv10FiveCostRollBudget 基于官方 r398-01 10级商店 25% 五费概率 (6种五费 => 单格命中 1/24，期望 14.6金/张)
+// 与 10,000 次蒙特卡洛负二项分位数，返回「还差 k 张三星五费」达到 ~80% 成功率所需的精确 D 牌+买卡总预算：
+//   k=1(8张): 22g | k=2(7张): 38g | k=3(6张): 54g | k=4(5张): 70g | k=5(4张): 86g | k=6(3张): 102g
+func Lv10FiveCostRollBudget(missingCopies int) int32 {
+	if missingCopies < 1 {
+		missingCopies = 1
+	}
+	if missingCopies > 6 {
+		missingCopies = 6
+	}
+	return int32(16*missingCopies + 6)
+}
+
+// BestFiveCostCopies 返回当前场上+备战席任意 5 费弈子的最高持有张数 (0..9)。
+func BestFiveCostCopies(panel *protocol.XianYiMainPanel) int {
+	if panel == nil {
+		return 0
+	}
+	copies := make(map[int32]int)
+	best := 0
+	for _, u := range panel.Units {
+		um, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || um.Cost < 5 || um.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		switch u.Star {
+		case 1:
+			copies[um.YiZiType]++
+		case 2:
+			copies[um.YiZiType] += 3
+		default:
+			copies[um.YiZiType] += 9
+		}
+		if copies[um.YiZiType] > best {
+			best = copies[um.YiZiType]
+		}
+	}
+	return best
+}
+
+// EstimateBenchLiquidationGold 估算当前备战席可安全变现的金币总额（排除目标 5 费、带装备卡、玲珑及场上 1★ 核心三神听牌）。
+func EstimateBenchLiquidationGold(panel *protocol.XianYiMainPanel, leadType int32) int32 {
+	if panel == nil {
+		return 0
+	}
+	board1StarCore := make(map[int32]bool)
+	for _, u := range panel.Units {
+		if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && u.Star == 1 {
+			if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40) {
+				board1StarCore[um.YiZiType] = true
+			}
+		}
+	}
+	var total int32
+	for _, u := range panel.Units {
+		if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+			continue
+		}
+		um, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || um.YiZiType == protocol.XianYiTypeLingLong || (leadType > 0 && um.YiZiType == leadType) {
+			continue
+		}
+		if board1StarCore[um.YiZiType] {
+			continue
+		}
+		refund := um.Cost
+		if u.Star == 2 && refund > 1 {
+			refund = um.Cost * 2
+		}
+		total += refund
+	}
+	return total
+}
+
 func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPanel) int {
 	meta, ok := protocol.XianYiChampions[yiZiID]
 	if !ok {

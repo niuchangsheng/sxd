@@ -906,10 +906,15 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if !cr.CanBeat && cr.MustWinNow {
 			if panel.NowStage >= 3 {
 				if gameLevel >= 9 {
-					// 阶段 3 前中期 (3-1~3-6) 已在 9 级全队基本 2★ 且实盘连胜 (>=2 连胜、未刚输、血量 >=55)：
-					// 打破「9 级无限空 D」死循环，停付费 D 牌攒利息 + 冗余买经验直冲 10 级（+1 人口 + 25% 五费商店！）
-					if shouldHoldLv9GoldForLv10(panel, e, hp, bq, justLost, true) {
+					// 阶段 3 前中期 (3-1~3-7) 已在 9 级全队基本 2★ 且实盘连胜：
+					// 打破「9 级无限空 D」死循环，守住 50 金满息 + 溢出买经验直冲 10 级！
+					if shouldHoldLv9GoldForLv10(panel, e, hp, bq, diffID, justLost, true) {
 						return e, bq, cr, hp, capGold, capGold, false
+					}
+					// 已到 10 级且在 3-4~3-7 健康连胜：守住 50 金吃息慢 D（用 >50 金溢出钱滚 25% 五费商店），
+					// 把 65~90 金现金弹药完整保留到 3-8 决战或「单锁达到 80% 必成预算」再一口梭哈，绝不提前打干利息！
+					if slowFloor, ok := shouldLv10SlowRollAboveCap(panel, e, bq, justLost, true); ok {
+						return e, bq, cr, hp, slowFloor, slowFloor, true
 					}
 					return e, bq, cr, hp, 0, 0, true
 				}
@@ -980,11 +985,14 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return e, bq, cr, hp, capGold, capGold, false
 		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
-			if shouldHoldLv9GoldForLv10(panel, e, hp, bq, justLost, false) {
+			if shouldHoldLv9GoldForLv10(panel, e, hp, bq, diffID, justLost, false) {
 				return e, bq, cr, hp, capGold, capGold, false
 			}
+			if slowFloor, ok := shouldLv10SlowRollAboveCap(panel, e, bq, justLost, false); ok {
+				return e, bq, cr, hp, slowFloor, slowFloor, true
+			}
 			if gameLevel >= 10 && panel.NowStage >= 3 && panel.NowRound >= 6 && AnalyzeLv10FiveCostChase(panel).SingleLock {
-				return e, bq, cr, hp, 0, 0, true // 10 级单锁 (>=6 张) 全力冲刺 3★ 5 费！
+				return e, bq, cr, hp, 0, 0, true // 10 级单锁达到 80% 弹药线或已过慢 D 窗口，全仓冲刺 3★ 5 费！
 			}
 			if gameLevel >= 9 && !stabS3 {
 				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
@@ -1107,11 +1115,8 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9 && gTo9 > shopFloor {
 			shopFloor = gTo9
 		}
-	} else if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowStage == 3 && panel.NowRound <= 7 {
-		rollKeep := minInt32(20, econ.InterestCapGold)
-		if panel.NowRound >= 7 {
-			rollKeep = minInt32(16, econ.InterestCapGold)
-		}
+	} else if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowStage == 3 && panel.NowRound <= 9 {
+		rollKeep := Lv10CrossRollReserve(panel, econ, diffID)
 		if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10+rollKeep && gTo10+rollKeep > shopFloor {
 			shopFloor = gTo10 + rollKeep
 		}
@@ -1194,19 +1199,16 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			lvReserve = 0
 			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0 || (!justLost && panel.WinStreak >= 2)
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
-			// 冲 10 级绝不砸成 0 金光杆上 10！3-1~3-6 跨 10 至少留 20 金、3-7 至少留 16 金当回合立刻 D 25% 五费商店；
-			// 未凑够「跨级金+留D金」前，只用超 50 金利息上限的冗余钱稳步买经验，吃满每回合 +5 金利息！
+			// 概率推导动态跨 10 底线：3-1~3-6 保持 50 金满息不降息（用超 50 金溢出买经验），
+			// 3-7 留 40 金（或单锁 80% 预算），确保带着充裕弹药上 10！
 			allowSurplusXP = true
-			lvReserve = minInt32(20, effCap)
-			if panel.NowRound >= 7 {
-				lvReserve = minInt32(16, effCap)
-			}
+			lvReserve = Lv10CrossRollReserve(panel, econ, diffID)
 		}
 	case PlanFinalBossAllIn:
-		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口；3-8/3-9 跨 10 同样留 >=16 金 D 牌！
+		// 3-8~3-9 按缺牌数 k 精确留足 D 牌净现金（22~44 金）；3-10 仅便宜跨级或达标才升 10！
 		lvReserve = 0
 		if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowRound < 10 {
-			lvReserve = minInt32(16, effCap)
+			lvReserve = Lv10CrossRollReserve(panel, econ, diffID)
 		}
 	}
 
@@ -2664,8 +2666,9 @@ func formatBoardXRay(panel *protocol.XianYiMainPanel) string {
 
 // shouldHoldLv9GoldForLv10 判断阶段 3 的 9 级稳血阵容是否应停付费 D 牌攒钱直冲 10 级。
 // Branch C (!CanBeat) 要求实盘连胜 >=2 才停 D，Branch D (CanBeat) 仅要求未刚输；
-// 绿灯经济局(三境赐金/七转问道/积机易价/九转赐金/高利息上限/4禁地) 放宽至 HP>=46 + 4个2★高费 提前蓄水，输波或 HP<46 立刻撤回 9 级 D 牌保命！
-func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile, hp HorizonPlan, bq BoardQuality, justLost bool, requireWinStreak bool) bool {
+// 绿灯经济局放宽至 HP>=46 + 4个2★高费，高难副本 (diffID>=38) 稳血连胜局放宽至 HP>=52 + 4个2★高费提前蓄水冲 10，
+// 输掉任意 1 波或 HP<46 立刻撤回 9 级 D 牌保命，严防暴毙！
+func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile, hp HorizonPlan, bq BoardQuality, diffID int32, justLost bool, requireWinStreak bool) bool {
 	if panel == nil || panel.GameLevel != 9 || hp.TargetLevel < 10 || panel.NowStage < 3 || panel.NowRound > 7 || justLost {
 		return false
 	}
@@ -2676,6 +2679,39 @@ func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile,
 		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2) {
 		return true
 	}
+	if diffID >= 38 && panel.HP >= 52 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2 {
+		return true
+	}
 	return HasLv10EconGreenLight(panel, econ) && panel.HP >= 46 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2
+}
+
+// shouldLv10SlowRollAboveCap 判断 10 级在 3-4~3-7 是否应「守住 50 金满息慢 D」积蓄 3-8 核弹弹药：
+//   - 仅在健康连胜 (!justLost, HP>=48, 5+个2★高费) 且有满息机制 (capGold>=50) 时触发；
+//   - 若已触发 SingleLock (>=6 张) 且「手头现金 + 备战席可变现 >= 80% 必成预算 Lv10FiveCostRollBudget(k)」，
+//     立刻返回 false 解除 50 金锁，当回合全仓梭哈直接锁定三星五费！
+//   - 若刚输掉任意一波或 HP<48，立刻返回 false 破息 D 牌防暴毙！
+func shouldLv10SlowRollAboveCap(panel *protocol.XianYiMainPanel, econ EconProfile, bq BoardQuality, justLost bool, requireWinStreak bool) (int32, bool) {
+	if panel == nil || panel.GameLevel < 10 || panel.NowStage != 3 || panel.NowRound > 7 || justLost {
+		return 0, false
+	}
+	if econ.InterestCapGold < 50 || panel.HP < 48 || bq.Deployed2StarHi < 5 || bq.Deployed1StarHi > 2 {
+		return 0, false
+	}
+	if requireWinStreak && panel.WinStreak < 2 {
+		return 0, false
+	}
+	chase := AnalyzeLv10FiveCostChase(panel)
+	if chase.SingleLock {
+		k := 9 - chase.LeadCopies
+		ammo := panel.Coin + EstimateBenchLiquidationGold(panel, chase.LeadType)
+		if ammo >= Lv10FiveCostRollBudget(k) {
+			return 0, false // 已有 >=80% 成功率弹药，立刻破息全仓终结比赛！
+		}
+	}
+	slowFloor := int32(50)
+	if econ.InterestCapGold < slowFloor {
+		slowFloor = econ.InterestCapGold
+	}
+	return slowFloor, true
 }
 
