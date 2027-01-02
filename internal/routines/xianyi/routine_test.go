@@ -1027,3 +1027,32 @@ func TestOutsideSnapshot_DistinguishesStepTimeoutFromClosedSeason(t *testing.T) 
 		t.Fatalf("closed season snapshot must have StepQueried=true and SeasonActive=false")
 	}
 }
+
+func TestEvaluateBoardAt_LingLongDragon3BeatsEmblemlessDragon4Trash(t *testing.T) {
+	comp := buildCoreComps()[0] // 龙守御剑
+	core := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★黑无常
+		{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★羲和(龙守)
+		{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★圣青龙(龙守)
+		{PlayerYiZiID: 4, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊
+		{PlayerYiZiID: 5, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★干将
+		{PlayerYiZiID: 6, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★伏羲
+	}
+	// 方案 A：2★姜子牙 + 2★嫦娥 (激活 2召唤白嫖3★玲珑) + 2★白虎 (3龙守)
+	withLingLong := append(append([]protocol.XianYiUnit(nil), core...),
+		protocol.XianYiUnit{PlayerYiZiID: 7, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★姜子牙
+		protocol.XianYiUnit{PlayerYiZiID: 8, YiZiID: 11242, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★白虎
+		protocol.XianYiUnit{PlayerYiZiID: 9, YiZiID: 11270, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★嫦娥
+	)
+	// 方案 B：踢掉召唤师玲珑，硬塞 2★十九妹 + 2★仙黄天化 + 2★祝融 凑无徽 4 龙守
+	withDragon4Trash := append(append([]protocol.XianYiUnit(nil), core...),
+		protocol.XianYiUnit{PlayerYiZiID: 10, YiZiID: 11222, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★十九妹(3费龙守)
+		protocol.XianYiUnit{PlayerYiZiID: 11, YiZiID: 11234, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★仙黄天化(3费龙守)
+		protocol.XianYiUnit{PlayerYiZiID: 12, YiZiID: 11264, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★祝融
+	)
+	scA := EvaluateBoardAt(withLingLong, comp, 3, 5)
+	scB := EvaluateBoardAt(withDragon4Trash, comp, 3, 5)
+	if scA <= scB+1000 {
+		t.Fatalf("expected 3★玲珑+3龙守 (%d) >> emblem-less 4-Dragon trash (%d)", scA, scB)
+	}
+}

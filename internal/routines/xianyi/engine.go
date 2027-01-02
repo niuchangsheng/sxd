@@ -2157,8 +2157,16 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 45
 						}
 					case equipRoleFill3:
-						// 七宝妙树：给高费高星但尚未穿装的次核心（主C/主坦已穿装则自动跳过）
-						sc += 95
+						// 七宝妙树占满全部 3 格随机装：严禁优先锁死第一主C(帝俊)、第一主坦(黑无常)与羲和，优先给 0 装备次核/副坦！
+						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+							sc -= 280
+						} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+							sc -= 240
+						} else if um.YiZiType == 38 {
+							sc -= 160
+						} else {
+							sc += 120
+						}
 					default:
 						if isRecommendedEquip(u.YiZiID, em.ID) {
 							sc += 70

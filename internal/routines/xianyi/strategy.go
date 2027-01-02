@@ -1054,8 +1054,8 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 			} else {
 				add = 10 // 非主羁绊 2 件小挂件轻微加分，不压倒反堵塞规则
 			}
-			if bid == 6 && nextTier >= 2 {
-				add += 75 // 3/4 龙守 Lv.8/10 金橙龙珠 + 5/10 次抗伤质变（实盘 3-10 胜率 53%+）
+			if bid == 6 && (nextTier == 2 || (nextTier >= 3 && emblemCounts[6] >= 1)) {
+				add += 75 // 3龙守(或有龙守弈徽冲4/6龙守) Lv.8/10 金橙龙珠质变；无徽不盲追4龙守防塞入十九妹/仙黄天化
 			}
 			if nextTier == len(bm.Thresholds) {
 				spike := maxBondSpikeBonus(bid, emblemCounts[bid], stage, round)
@@ -1533,17 +1533,22 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 					pts += 320 + tier*140
 				}
 			} else if bid == 6 {
-				// 龙守神龙幻象分阶真实战力补偿（官方 ObjBondEffect + 实盘 3-10 验证：3龙守胜率 53.3% vs 2龙守 17.9%）：
-				//   1阶(2人)=3次抗伤+Lv.5龙珠；2阶(3人)=5次抗伤+Lv.8必金橙龙珠；3阶(4人)=10次抗伤+Lv.10必橙龙珠；4阶(6人)=双Lv.10橙龙珠
+				// 龙守神龙幻象分阶真实战力补偿（实盘 442 局 D30+ 验证：3龙守 68~78%，无徽强塞低费凑4龙守 D37+ 反而掉至 46%）：
+				//   1阶(2人)=+220；2阶(3人)=+480（羲和+圣青龙+白虎黄金配比）；
+				//   3阶(4人)：有龙守弈徽给 +780，无弈徽封顶 +520（杜绝踢掉 2召唤3★玲珑/2★黑无常 硬上十九妹+仙黄天化！）
 				switch tier {
 				case 1:
 					pts += 220
 				case 2:
-					pts += 560
+					pts += 480
 				case 3:
-					pts += 920
+					if emblemCounts[6] >= 1 {
+						pts += 780
+					} else {
+						pts += 520
+					}
 				default:
-					pts += 1280
+					pts += 1180
 				}
 			}
 			if tier == maxTier {
