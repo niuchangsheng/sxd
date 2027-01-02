@@ -20,6 +20,9 @@ import type {
   ClearCloudsYamlConfig,
   EraSuperSportStrategy,
   EraSuperSportYamlConfig,
+  XianYiMode,
+  XianYiPriorityPreset,
+  XianYiDaoZhengYamlConfig,
 } from '@/lib/routineYaml'
 import type { RoutineStrategyCatalog, TreasureHouseAwardMeta } from '@/types/api'
 
@@ -35,6 +38,7 @@ export type Tier1RoutineId =
   | 'year_vote'
   | 'clear_clouds'
   | 'era_super_sport'
+  | 'xian_yi_dao_zheng'
 
 const props = defineProps<{
   routineId: Tier1RoutineId
@@ -53,6 +57,7 @@ const props = defineProps<{
   yearVoteConfig: YearVoteYamlConfig
   clearCloudsConfig: ClearCloudsYamlConfig
   eraSuperSportConfig: EraSuperSportYamlConfig
+  xianYiConfig: XianYiDaoZhengYamlConfig
 }>()
 
 const emit = defineEmits<{
@@ -67,6 +72,7 @@ const emit = defineEmits<{
   'update:yearVoteConfig': [val: YearVoteYamlConfig]
   'update:clearCloudsConfig': [val: ClearCloudsYamlConfig]
   'update:eraSuperSportConfig': [val: EraSuperSportYamlConfig]
+  'update:xianYiConfig': [val: XianYiDaoZhengYamlConfig]
   save: []
 }>()
 
@@ -270,6 +276,42 @@ const ZHUFA_MODES: Array<{ id: ZhufaExpeditionMode; title: string; desc: string 
   { id: 'challenge_only', title: '仅正常挑战 (challenge_only)', desc: '跳过斩杀直接走正常战斗挑战流程' },
 ]
 
+
+const XIAN_YI_PRIORITIES: Array<{ id: XianYiPriorityPreset; title: string; badge: string; desc: string }> = [
+  { id: 'idle', title: '空闲填充', badge: '1', desc: '默认 · 最低优，严格让路所有日常与限时任务' },
+  { id: 'low', title: '低优档', badge: '10', desc: '与练功房/矿山同级' },
+  { id: 'normal', title: '常规档', badge: '50', desc: '与常规日常任务同级' },
+  { id: 'high', title: '高优冲榜', badge: '100', desc: '优先于日常轮询，集中连打观察胜率' },
+  { id: 'core', title: '核心主线', badge: '300', desc: '最高业务优先级（仍低于系统保活）' },
+]
+
+const XIAN_YI_MODES: Array<{ id: XianYiMode; title: string; desc: string }> = [
+  { id: 'auto', title: '综合自动 (auto)', desc: '默认 · 指南+周分+秘籍+冲境综合最大化' },
+  { id: 'climb', title: '全力冲境 (climb)', desc: '直接冲击已解锁最高难度' },
+  { id: 'farm_week', title: '稳刷周分 (farm_week)', desc: '周分满 10000 后自动停止' },
+  { id: 'achievement', title: '图鉴成就 (achievement)', desc: '定向补全天缘与策略/环境图鉴' },
+]
+
+function applyXianYiPreset(preset: 'idle' | 'burst') {
+  if (preset === 'burst') {
+    emit('update:xianYiConfig', {
+      ...props.xianYiConfig,
+      priority: 'high',
+      maxGamesPerRun: 20,
+      cooldownMinutes: 1,
+      continueAfterWeekCap: true,
+    })
+  } else {
+    emit('update:xianYiConfig', {
+      ...props.xianYiConfig,
+      priority: 'idle',
+      maxGamesPerRun: 6,
+      cooldownMinutes: 5,
+      continueAfterWeekCap: true,
+    })
+  }
+}
+
 const isInherited = computed(() => {
   switch (props.routineId) {
     case 'phantom_gem_lottery':
@@ -294,6 +336,8 @@ const isInherited = computed(() => {
       return props.clearCloudsConfig.inherited
     case 'era_super_sport':
       return props.eraSuperSportConfig.inherited
+    case 'xian_yi_dao_zheng':
+      return props.xianYiConfig.inherited
   }
 })
 
@@ -321,6 +365,8 @@ const saveButtonLabel = computed(() => {
       return '校验并保存拨云见日配置'
     case 'era_super_sport':
       return '校验并保存戮仙易位台配置'
+    case 'xian_yi_dao_zheng':
+      return '校验并保存仙弈道争配置'
   }
 })
 </script>
@@ -1143,6 +1189,168 @@ const saveButtonLabel = computed(() => {
           </span>
           <span class="text-[11px]" style="color: var(--text-secondary)">
             当当前对手均高于自身纪元等级或均已战败时，自动消耗免费刷新次数换一批对手；绝不调用元宝购买挑战次数。
+          </span>
+        </div>
+      </label>
+    </template>
+
+
+    <!-- ── 仙弈道争（自走棋）配置 ── -->
+    <template v-else-if="routineId === 'xian_yi_dao_zheng'">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="text-[12px] font-medium" style="color: var(--text-primary)">调度优先级 (priority)</div>
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            class="px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+            style="background: var(--bg-surface); border-color: var(--border); color: var(--text-secondary)"
+            @click="applyXianYiPreset('idle')"
+          >
+            日常空闲档 (idle·6局·5分)
+          </button>
+          <button
+            type="button"
+            class="px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors"
+            style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent)"
+            @click="applyXianYiPreset('burst')"
+          >
+            集中冲榜档 (high·20局·1分)
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <button
+          v-for="p in XIAN_YI_PRIORITIES"
+          :key="p.id"
+          type="button"
+          class="p-2 rounded-lg border text-left transition-colors cursor-pointer"
+          :style="
+            xianYiConfig.priority === p.id
+              ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+              : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+          "
+          @click="emit('update:xianYiConfig', { ...xianYiConfig, priority: p.id })"
+        >
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[12px] font-semibold">{{ p.title }}</span>
+            <span class="text-[10.5px] font-mono-num opacity-75">{{ p.badge }}</span>
+          </div>
+          <div class="text-[10px] mt-0.5 leading-snug opacity-80">{{ p.desc }}</div>
+        </button>
+      </div>
+
+      <div class="flex items-center justify-between gap-3 py-0.5">
+        <div>
+          <div class="text-[12px] font-medium" style="color: var(--text-primary)">自定义优先级数值 / 档位</div>
+          <div class="text-[10.5px]" style="color: var(--text-muted)">
+            支持 idle / low / normal / high / core 或 1～490 数字，保存后热更新生效无需重启
+          </div>
+        </div>
+        <input
+          type="text"
+          :value="xianYiConfig.priority"
+          placeholder="idle / high / 100"
+          class="field-input !w-28 !min-h-[34px] text-right font-mono-num"
+          @input="
+            emit('update:xianYiConfig', {
+              ...xianYiConfig,
+              priority: ($event.target as HTMLInputElement).value.trim(),
+            })
+          "
+        />
+      </div>
+
+      <div class="flex flex-col gap-1.5">
+        <div class="text-[12px] font-medium" style="color: var(--text-primary)">对弈目标模式 (mode)</div>
+        <div class="grid grid-cols-2 gap-2">
+          <button
+            v-for="m in XIAN_YI_MODES"
+            :key="m.id"
+            type="button"
+            class="p-2 rounded-lg border text-left transition-colors cursor-pointer"
+            :style="
+              xianYiConfig.mode === m.id
+                ? { background: 'var(--accent-soft)', borderColor: 'var(--accent-border)', color: 'var(--accent)' }
+                : { background: 'var(--bg-surface)', borderColor: 'var(--border)', color: 'var(--text-primary)' }
+            "
+            @click="emit('update:xianYiConfig', { ...xianYiConfig, mode: m.id })"
+          >
+            <div class="text-[12px] font-semibold">{{ m.title }}</div>
+            <div class="text-[10.5px] mt-0.5 opacity-80">{{ m.desc }}</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div
+          class="flex items-center justify-between gap-2 p-2.5 rounded-lg border"
+          style="background: var(--bg-surface); border-color: var(--border)"
+        >
+          <div>
+            <div class="text-[12px] font-medium" style="color: var(--text-primary)">单轮连打局数</div>
+            <div class="text-[10.5px]" style="color: var(--text-muted)">1～50 局（空闲 6 / 冲榜 20）</div>
+          </div>
+          <input
+            type="number"
+            min="1"
+            max="50"
+            :value="xianYiConfig.maxGamesPerRun"
+            class="field-input !w-20 !min-h-[34px] text-right font-mono-num"
+            @input="
+              emit('update:xianYiConfig', {
+                ...xianYiConfig,
+                maxGamesPerRun: Math.min(50, Math.max(1, Number(($event.target as HTMLInputElement).value) || 6)),
+              })
+            "
+          />
+        </div>
+
+        <div
+          class="flex items-center justify-between gap-2 p-2.5 rounded-lg border"
+          style="background: var(--bg-surface); border-color: var(--border)"
+        >
+          <div>
+            <div class="text-[12px] font-medium" style="color: var(--text-primary)">轮间冷却（分钟）</div>
+            <div class="text-[10.5px]" style="color: var(--text-muted)">1～120 分钟（空闲 5 / 冲榜 1）</div>
+          </div>
+          <input
+            type="number"
+            min="1"
+            max="120"
+            :value="xianYiConfig.cooldownMinutes"
+            class="field-input !w-20 !min-h-[34px] text-right font-mono-num"
+            @input="
+              emit('update:xianYiConfig', {
+                ...xianYiConfig,
+                cooldownMinutes: Math.min(120, Math.max(1, Number(($event.target as HTMLInputElement).value) || 5)),
+              })
+            "
+          />
+        </div>
+      </div>
+
+      <label
+        class="flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer"
+        style="background: var(--bg-surface); border-color: var(--border)"
+      >
+        <input
+          type="checkbox"
+          class="mt-0.5 accent-[var(--accent)]"
+          :checked="xianYiConfig.continueAfterWeekCap"
+          @change="
+            emit('update:xianYiConfig', {
+              ...xianYiConfig,
+              continueAfterWeekCap: ($event.target as HTMLInputElement).checked,
+            })
+          "
+        />
+        <div class="flex flex-col gap-0.5">
+          <span class="text-[12px] font-medium" style="color: var(--text-primary)">
+            周分满 10000 后继续连打冲境 / 秘籍 / 成就
+          </span>
+          <span class="text-[11px]" style="color: var(--text-secondary)">
+            保持 0 元宝红线与零点重置避让窗 (23:58～00:20)；未满 Lv.100 或 54 秘籍节点时也会自动持续对弈。
           </span>
         </div>
       </label>

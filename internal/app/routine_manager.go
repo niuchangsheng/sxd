@@ -319,6 +319,17 @@ func tier1StrategySignatures(eff config.SchedulerConfig) map[string]string {
 		wp.WriteByte(',')
 	}
 
+	// 8. 仙弈道争（自走棋）
+	xy := fmt.Sprintf("%s|%d|%d|%t|%t|%d|%s",
+		strings.ToLower(strings.TrimSpace(eff.XianYiDaoZheng.Mode)),
+		eff.XianYiDaoZheng.MaxGamesPerRun,
+		eff.XianYiDaoZheng.TargetWeekScore,
+		eff.XianYiDaoZheng.PlayEndless,
+		eff.XianYiDaoZheng.ContinueAfterWeekCap,
+		eff.XianYiDaoZheng.CooldownMinutes,
+		strings.ToLower(strings.TrimSpace(eff.XianYiDaoZheng.Priority)),
+	)
+
 	return map[string]string{
 		"phantom_gem_lottery": pgl,
 		"spirit_pool":         sp,
@@ -327,6 +338,7 @@ func tier1StrategySignatures(eff config.SchedulerConfig) map[string]string {
 		"six_realms":          sr,
 		"pilgrimage":          pil,
 		"weekend_practice":    wp.String(),
+		"xian_yi_dao_zheng":   xy,
 	}
 }
 

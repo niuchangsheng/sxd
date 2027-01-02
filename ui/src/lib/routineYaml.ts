@@ -20,6 +20,7 @@ export const INLINE_CONFIG_ROUTINE_IDS = new Set<string>([
   'year_vote',
   'clear_clouds',
   'era_super_sport',
+  'xian_yi_dao_zheng',
 ])
 
 export interface DungeonQuestConfigView {
@@ -1315,5 +1316,121 @@ export function applyEraSuperSportConfig(
   const strategy = normalizeEraSuperSportStrategy(cfg.strategy) ?? 'balanced'
   doc.setIn([...basePath, 'strategy'], strategy)
   doc.setIn([...basePath, 'use_free_refresh'], Boolean(cfg.useFreeRefresh))
+  return doc.toString({ indent: 2, lineWidth: 120 })
+}
+
+
+// 12. 仙弈道争（自走棋） (scheduler.xian_yi_dao_zheng)
+export type XianYiMode = 'auto' | 'climb' | 'farm_week' | 'achievement'
+export type XianYiPriorityPreset = 'idle' | 'low' | 'normal' | 'high' | 'core'
+
+export interface XianYiDaoZhengYamlConfig {
+  mode: XianYiMode
+  priority: string
+  maxGamesPerRun: number
+  cooldownMinutes: number
+  continueAfterWeekCap: boolean
+  inherited: boolean
+}
+
+function normalizeXianYiMode(v: unknown): XianYiMode | null {
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (s === 'auto' || s === 'climb' || s === 'farm_week' || s === 'achievement') return s
+  return null
+}
+
+function normalizeXianYiPriority(v: unknown): string | null {
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const n = Math.min(490, Math.max(1, Math.floor(v)))
+    return String(n)
+  }
+  if (typeof v !== 'string') return null
+  const s = v.trim().toLowerCase()
+  if (!s) return null
+  if (s === 'idle' || s === 'low' || s === 'normal' || s === 'standard' || s === 'high' || s === 'core') {
+    return s === 'standard' ? 'normal' : s
+  }
+  if (/^\d+$/.test(s)) {
+    const n = Math.min(490, Math.max(1, Number(s)))
+    return String(n)
+  }
+  return null
+}
+
+export function extractXianYiDaoZhengConfig(
+  rawYaml: string,
+  scopeServerId: string,
+): XianYiDaoZhengYamlConfig {
+  const fallback: XianYiDaoZhengYamlConfig = {
+    mode: 'auto',
+    priority: 'idle',
+    maxGamesPerRun: 6,
+    cooldownMinutes: 5,
+    continueAfterWeekCap: true,
+    inherited: Boolean(scopeServerId),
+  }
+  if (!rawYaml.trim()) return fallback
+  try {
+    const doc = parseDocument(rawYaml)
+    const root = asObj(doc.toJS())
+    const sched = asObj(root.scheduler)
+    const g = asObj(sched.xian_yi_dao_zheng)
+
+    const base: XianYiDaoZhengYamlConfig = {
+      mode: normalizeXianYiMode(g.mode) ?? 'auto',
+      priority: normalizeXianYiPriority(g.priority) ?? 'idle',
+      maxGamesPerRun: Math.min(50, Math.max(1, asInt(g.max_games_per_run) ?? 6)),
+      cooldownMinutes: Math.min(120, Math.max(1, asInt(g.cooldown_minutes) ?? 5)),
+      continueAfterWeekCap: asBool(g.continue_after_week_cap) ?? true,
+      inherited: false,
+    }
+    if (!scopeServerId) return base
+
+    const overrides = asObj(sched.server_overrides)
+    const ov = asObj(overrides[scopeServerId])
+    const ovXy = asObj(ov.xian_yi_dao_zheng)
+    const ovMode = normalizeXianYiMode(ovXy.mode)
+    const ovPrio = normalizeXianYiPriority(ovXy.priority)
+    const ovMax = asInt(ovXy.max_games_per_run)
+    const ovCd = asInt(ovXy.cooldown_minutes)
+    const ovCont = asBool(ovXy.continue_after_week_cap)
+    const hasOverride =
+      ovMode !== null || ovPrio !== null || ovMax !== null || ovCd !== null || ovCont !== null
+
+    return {
+      mode: ovMode ?? base.mode,
+      priority: ovPrio ?? base.priority,
+      maxGamesPerRun: Math.min(50, Math.max(1, ovMax ?? base.maxGamesPerRun)),
+      cooldownMinutes: Math.min(120, Math.max(1, ovCd ?? base.cooldownMinutes)),
+      continueAfterWeekCap: ovCont ?? base.continueAfterWeekCap,
+      inherited: !hasOverride,
+    }
+  } catch {
+    return fallback
+  }
+}
+
+export function applyXianYiDaoZhengConfig(
+  rawYaml: string,
+  scopeServerId: string,
+  cfg: Omit<XianYiDaoZhengYamlConfig, 'inherited'>,
+): string {
+  const doc = parseDocument(rawYaml.trim() ? rawYaml : '{}')
+  const basePath = scopeServerId
+    ? ['scheduler', 'server_overrides', scopeServerId, 'xian_yi_dao_zheng']
+    : ['scheduler', 'xian_yi_dao_zheng']
+
+  doc.setIn([...basePath, 'mode'], normalizeXianYiMode(cfg.mode) ?? 'auto')
+  doc.setIn([...basePath, 'priority'], normalizeXianYiPriority(cfg.priority) ?? 'idle')
+  doc.setIn(
+    [...basePath, 'max_games_per_run'],
+    Math.min(50, Math.max(1, Math.floor(Number(cfg.maxGamesPerRun) || 6))),
+  )
+  doc.setIn(
+    [...basePath, 'cooldown_minutes'],
+    Math.min(120, Math.max(1, Math.floor(Number(cfg.cooldownMinutes) || 5))),
+  )
+  doc.setIn([...basePath, 'continue_after_week_cap'], Boolean(cfg.continueAfterWeekCap))
   return doc.toString({ indent: 2, lineWidth: 120 })
 }

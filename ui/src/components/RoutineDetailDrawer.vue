@@ -32,6 +32,7 @@ import {
   applyYearVoteConfig,
   applyClearCloudsConfig,
   applyEraSuperSportConfig,
+  applyXianYiDaoZhengConfig,
   applyPilgrimageConfig,
   applySixRealmsConfig,
   applySpiritPoolConfig,
@@ -48,6 +49,7 @@ import {
   extractYearVoteConfig,
   extractClearCloudsConfig,
   extractEraSuperSportConfig,
+  extractXianYiDaoZhengConfig,
   extractPilgrimageConfig,
   extractSixRealmsConfig,
   extractSpiritPoolConfig,
@@ -62,6 +64,7 @@ import {
   type YearVoteYamlConfig,
   type ClearCloudsYamlConfig,
   type EraSuperSportYamlConfig,
+  type XianYiDaoZhengYamlConfig,
   type PilgrimageYamlConfig,
   type SixRealmsYamlConfig,
   type SpiritPoolYamlConfig,
@@ -168,6 +171,7 @@ const zfCfg = ref<ZhufaExpeditionYamlConfig>({ mode: 'auto', claimChest: true, i
 const yvCfg = ref<YearVoteYamlConfig>({ partnerName: '玲珑', inherited: false })
 const ccCfg = ref<ClearCloudsYamlConfig>({ bigAwardIds: [], inherited: false })
 const esCfg = ref<EraSuperSportYamlConfig>({ strategy: 'balanced', useFreeRefresh: true, inherited: false })
+const xyCfg = ref<XianYiDaoZhengYamlConfig>({ mode: 'auto', priority: 'idle', maxGamesPerRun: 6, cooldownMinutes: 5, continueAfterWeekCap: true, inherited: false })
 const spCfg = ref<SpiritPoolYamlConfig>({ refineTarget: 'xuantie', inherited: false })
 const thCfg = ref<TreasureHouseYamlConfig>({
   selectionMode: 'rarity',
@@ -309,6 +313,7 @@ const TIER1_IDS = new Set<Tier1RoutineId>([
   'year_vote',
   'clear_clouds',
   'era_super_sport',
+  'xian_yi_dao_zheng',
 ])
 
 const activeTier1Id = computed<Tier1RoutineId | null>(() => {
@@ -500,6 +505,8 @@ function syncFieldsFromYaml() {
     ccCfg.value = extractClearCloudsConfig(rawYaml.value, sid)
   } else if (id === 'era_super_sport') {
     esCfg.value = extractEraSuperSportConfig(rawYaml.value, sid)
+  } else if (id === 'xian_yi_dao_zheng') {
+    xyCfg.value = extractXianYiDaoZhengConfig(rawYaml.value, sid)
   } else if (id === 'spirit_pool') {
     spCfg.value = extractSpiritPoolConfig(rawYaml.value, sid)
   } else if (id === 'treasure_house') {
@@ -602,6 +609,8 @@ async function saveInlineConfig() {
       nextYaml = applyClearCloudsConfig(rawYaml.value, sid, ccCfg.value)
     } else if (props.routine.id === 'era_super_sport') {
       nextYaml = applyEraSuperSportConfig(rawYaml.value, sid, esCfg.value)
+    } else if (props.routine.id === 'xian_yi_dao_zheng') {
+      nextYaml = applyXianYiDaoZhengConfig(rawYaml.value, sid, xyCfg.value)
     } else if (props.routine.id === 'spirit_pool') {
       nextYaml = applySpiritPoolConfig(rawYaml.value, sid, spCfg.value)
     } else if (props.routine.id === 'treasure_house') {
@@ -1233,6 +1242,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
                   v-model:year-vote-config="yvCfg"
                   v-model:clear-clouds-config="ccCfg"
                   v-model:era-super-sport-config="esCfg"
+                  v-model:xian-yi-config="xyCfg"
                   @save="saveInlineConfig"
                 />
               </template>
