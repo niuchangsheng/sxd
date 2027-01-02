@@ -173,11 +173,14 @@ const (
 	equipRoleFill3        = 4 // 七宝妙树（占用全部 3 格装备槽，只能给 0 装备单位）
 	equipRoleFrontOnlyDPS = 5 // 前排限定受击/气势输出装（混元金斗受击叠伤、崆峒龙印回气势连击，仅主战位生效）
 	equipRoleShield       = 6 // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾 -> 给全队最高血弈子：黑无常4.2M / 帝俊干将梦瑶3.0M不死！）
+	equipRoleShentong     = 7 // 神通法宝（虎啸/灵刃/祈愿/根性/见切/本气，享神通者全属性加成且带镜像/复活/绝对防御质变）
 )
 
 // classifyEquip 根据官方 ObjEquip 机制与 ArrYiZiAttr 数值划分装备定位。
 func classifyEquip(itemID int32) int {
 	switch itemID {
+	case 11135, 11136, 11137, 11138, 11139, 11140: // 见切/本气/祈愿/根性/灵刃/虎啸神通
+		return equipRoleShentong
 	case 11105, 11120: // 七宝妙树 / 金炼·七宝妙树（占3槽）
 		return equipRoleFill3
 	case 11098, 11113: // 玄黄宝塔（全队减伤+按携带者最大生命8%/16%每回合加盾）
@@ -1414,6 +1417,8 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 	bondCounts := make(map[int32]int32)
 	emblemCounts := make(map[int32]int)
 	bondLowCost := make(map[int32]int)
+	summonerLowCost := 0
+	hasJiangZiya, hasChangE, hasJingKe := false, false, false
 	seenType := make(map[int32]bool)
 	total := 0
 	tankCount := 0
@@ -1449,6 +1454,19 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 		}
 		if !seenType[meta.YiZiType] {
 			seenType[meta.YiZiType] = true
+			switch meta.YiZiType {
+			case 37:
+				hasJiangZiya = true
+			case 35:
+				hasChangE = true
+			case 28:
+				hasJingKe = true
+			}
+			for _, bid := range meta.Bonds {
+				if bid == 2 && meta.Cost <= 3 {
+					summonerLowCost++
+				}
+			}
 			for _, bid := range meta.Bonds {
 				if bid > 0 {
 					bondCounts[bid]++
@@ -1565,6 +1583,15 @@ func EvaluateBoardAt(units []protocol.XianYiUnit, comp *CompTemplate, stage, rou
 				}
 			}
 			total += pts
+		}
+	}
+	// 官方 ObjBondEffect[5] 机制：玲珑的基础属性 = 己方召唤师属性均值！
+	// 当召唤师卡在 3 人（未达 4 召唤档位，0 额外羁绊收益）时，额外挂低费召唤师或荆轲会稀释姜子牙(5费)+嫦娥(4费)赋予玲珑的均值三攻！
+	if stage >= 2 && bondCounts[2] == 3 && !(comp != nil && comp.LockedGoal && comp.PrimaryBonds[2] >= 12) {
+		if summonerLowCost > 0 {
+			total -= 160
+		} else if hasJiangZiya && hasChangE && hasJingKe {
+			total -= 95
 		}
 	}
 	return total

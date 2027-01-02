@@ -1056,3 +1056,45 @@ func TestEvaluateBoardAt_LingLongDragon3BeatsEmblemlessDragon4Trash(t *testing.T
 		t.Fatalf("expected 3★玲珑+3龙守 (%d) >> emblem-less 4-Dragon trash (%d)", scA, scB)
 	}
 }
+
+func TestEvaluateBoardAt_Pure2SummonerBeatsDiluted3Summoner(t *testing.T) {
+	comp := buildCoreComps()[0]
+	base := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★黑无常
+		{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★羲和
+		{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★圣青龙
+		{PlayerYiZiID: 4, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★姜子牙(召唤)
+		{PlayerYiZiID: 5, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊
+		{PlayerYiZiID: 6, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★干将
+		{PlayerYiZiID: 7, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★伏羲
+		{PlayerYiZiID: 8, YiZiID: 11270, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★嫦娥(召唤)
+	}
+	pure2SummonWithBaihu := append(append([]protocol.XianYiUnit(nil), base...),
+		protocol.XianYiUnit{PlayerYiZiID: 9, YiZiID: 11242, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★白虎 -> 3龙守+4御剑+3天将+纯2召唤
+	)
+	diluted3SummonWithJingke := append(append([]protocol.XianYiUnit(nil), base...),
+		protocol.XianYiUnit{PlayerYiZiID: 10, YiZiID: 11249, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★荆轲 -> 3召唤稀释玲珑且仅2龙守
+	)
+	scPure := EvaluateBoardAt(pure2SummonWithBaihu, comp, 3, 5)
+	scDiluted := EvaluateBoardAt(diluted3SummonWithJingke, comp, 3, 5)
+	if scPure <= scDiluted+300 {
+		t.Fatalf("expected 8-bond pure 2-Summoner + 3-Dragon (%d) >> diluted 3-Summoner (%d)", scPure, scDiluted)
+	}
+}
+
+func TestClassifyEquip_ShentongRoleAndLv10ConditionalPush(t *testing.T) {
+	for _, id := range []int32{11135, 11136, 11137, 11138, 11139, 11140} {
+		if got := classifyEquip(id); got != equipRoleShentong {
+			t.Fatalf("equip %d should classify as equipRoleShentong (%d), got %d", id, equipRoleShentong, got)
+		}
+	}
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 4, GameLevel: 9, GameExp: 260, HP: 56, Coin: 45,
+	}
+	econ := ComputeEconProfile(panel)
+	q := BoardQuality{DeployedHi45: 7, Deployed2StarHi: 5, Deployed1StarHi: 2}
+	hp := PlanHorizonForDiff(panel, econ, q, 38)
+	if hp.TargetLevel != 10 {
+		t.Fatalf("expected healthy 5x2*hi45 Stage 3 Lv.9 board to target Lv.10, got %d", hp.TargetLevel)
+	}
+}

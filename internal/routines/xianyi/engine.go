@@ -927,8 +927,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return e, bq, cr, hp, capGold, capGold, false
 		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
-			if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 6 && !justLost &&
-				panel.HP >= 55 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 1 {
+			if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 7 && !justLost &&
+				((panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
+					(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2)) {
 				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 			}
 			if gameLevel >= 9 && !stabS3 {
@@ -1117,7 +1118,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0 || (!justLost && panel.WinStreak >= 2)
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
 			allowSurplusXP = true
-			if (!justLost && panel.WinStreak >= 2 && panel.HP >= 55 && q.Deployed2StarHi >= 5 && q.Deployed1StarHi <= 1) || panel.NowRound >= 6 {
+			if (!justLost && ((panel.HP >= 50 && q.Deployed2StarHi >= 5 && q.Deployed1StarHi <= 2) || (panel.HP >= 62 && q.Deployed2StarHi >= 4 && q.Deployed1StarHi <= 2))) || panel.NowRound >= 6 {
 				lvReserve = minInt32(10, effCap)
 				if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10 {
 					lvReserve = 0 // 一口跨上 10 级（+1 人口 + 25% 5费商店）！
@@ -2166,6 +2167,69 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc -= 160
 						} else {
 							sc += 120
+						}
+					case equipRoleShentong:
+						// 神通专属高优穿戴（虎啸/灵刃/祈愿/根性/见切/本气），杜绝神通烂在背包并最大化双神镜像/复活/绝对防御收益！
+						sc += 140
+						switch em.ID {
+						case 11140: // 虎啸神通：出场召唤自身全属性幻象 -> 最高优先给 2★羲和(38)/黑无常(40) 复制 5 费双神！
+							if u.Zone == protocol.XianYiZoneFront {
+								if um.YiZiType == 38 || um.YiZiType == 40 {
+									sc += 240
+								} else if um.Cost >= 5 {
+									sc += 170
+								} else {
+									sc += 110
+								}
+							} else {
+								sc -= 100
+							}
+						case 11139: // 灵刃神通：阵亡召唤绝对防御镜像放战法 2 回合 -> 优先羲和/姜子牙等 5 费主战
+							if u.Zone == protocol.XianYiZoneFront {
+								if um.YiZiType == 38 || um.YiZiType == 37 {
+									sc += 220
+								} else if um.Cost >= 4 {
+									sc += 150
+								} else {
+									sc += 90
+								}
+							} else {
+								sc -= 90
+							}
+						case 11138: // 根性神通：每受击2次减伤+叠闪避格挡 -> 强绑主坦/前排
+							if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+								sc += 210
+							} else if u.Zone == protocol.XianYiZoneFront {
+								sc += 120 + tankPriority(um)*30
+							} else {
+								sc -= 140
+							}
+						case 11137: // 祈愿神通：绝技后为下一顺位加绝对防御护盾+全属性 -> 优先高频绝技前排
+							if u.Zone == protocol.XianYiZoneFront {
+								if um.YiZiType == 38 || um.YiZiType == 36 || um.YiZiType == 37 || um.YiZiType == 30 {
+									sc += 195
+								} else {
+									sc += 110
+								}
+							} else {
+								sc += 60
+							}
+						case 11135: // 见切神通：普攻破防+连击 -> 优先强身者前排(姜子牙/圣青龙/盘古)
+							if u.Zone == protocol.XianYiZoneFront && unitHasBond(u, um, 10) {
+								sc += 190
+							} else if u.Zone == protocol.XianYiZoneFront {
+								sc += 120
+							}
+						default: // 11136 本气神通
+							if u.Zone == protocol.XianYiZoneFront && um.LocType == 2 {
+								sc += 150
+							} else if u.Zone == protocol.XianYiZoneFront {
+								sc += 95
+							}
+						}
+						// 神通者羁绊携带神通时全属性加成翻倍(+10%/+16%/+30%)
+						if unitHasBond(u, um, 4) {
+							sc += 65
 						}
 					default:
 						if isRecommendedEquip(u.YiZiID, em.ID) {

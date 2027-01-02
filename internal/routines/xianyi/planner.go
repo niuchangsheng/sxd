@@ -324,7 +324,7 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	if panel.NowStage >= 3 {
 		tLv := int8(9)
 		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 &&
-			((q.Deployed2StarHi >= 5 && panel.HP >= 55) || (q.Deployed2StarHi >= 4 && panel.HP >= 68)) {
+			((q.Deployed2StarHi >= 5 && panel.HP >= 50) || (q.Deployed2StarHi >= 4 && panel.HP >= 62)) {
 			tLv = 10
 		}
 		return HorizonPlan{Type: PlanStage3Cap, TargetLevel: tLv}
