@@ -855,7 +855,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 					// 阶段 3 前中期 (3-1~3-6) 已在 9 级全队基本 2★ 且实盘连胜 (>=2 连胜、未刚输、血量 >=55)：
 					// 打破「9 级无限空 D」死循环，停付费 D 牌攒利息 + 冗余买经验直冲 10 级（+1 人口 + 25% 五费商店！）
 					if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, true) {
-						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+						return e, bq, cr, hp, capGold, capGold, false
 					}
 					return e, bq, cr, hp, 0, 0, true
 				}
@@ -927,7 +927,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			return e, bq, cr, hp, capGold, capGold, false
 		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
 			if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, false) {
-				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
+				return e, bq, cr, hp, capGold, capGold, false
 			}
 			if gameLevel >= 9 && !stabS3 {
 				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
@@ -2014,7 +2014,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 
 	// 3. 分定位穿戴成品装备（主坦吃玄黄宝塔/山河图/八卦仙衣，主C吃南明离火剑/盘古幡/飞龙宝杖/九霄雷符/崆峒龙印，七宝妙树仅给0装备位，唯一效果不重复叠）
 	failedPairs := make(map[[2]int32]bool)
-	for eqTry := 0; eqTry < 16 && ctx.Err() == nil; eqTry++ {
+	failedEquips := make(map[int32]bool)
+	shentongFails := make(map[int32]int)
+	for eqTry := 0; eqTry < 24 && ctx.Err() == nil; eqTry++ {
 		pickedBag := -1
 		pickedUnitID := int32(0)
 
@@ -2039,6 +2041,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		// 仅在 3-9/3-10 决战或一击必死生死线(HP<=20)才穿裸灵材，避免 3-1~3-4 在 HP=35 时把灵材塞满主坦/主C的3号槽阻断合成与神装！
 		survivalMode := (panel.NowStage == 3 && panel.NowRound >= 9) || panel.HP <= 20
 		for bi, bagIt := range panel.Bag {
+			if failedEquips[bagIt.PlayerEquipID] {
+				continue
+			}
 			em, ok := protocol.XianYiEquips[bagIt.ItemID]
 			if !ok {
 				continue
@@ -2214,8 +2219,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 120
 						}
 					case equipRoleShentong:
-						// 神通专属高优穿戴（虎啸/灵刃/祈愿/根性/见切/本气），杜绝神通烂在背包并最大化双神镜像/复活/绝对防御收益！
-						sc += 140
+						// 神通专项定向穿戴（虎啸/灵刃/祈愿/根性/见切/本气）：排在核心 T0 成品装之后执行，避免未解锁神通抢占第 1 顺位！
+						sc -= 40
 						switch em.ID {
 						case 11140: // 虎啸神通：出场召唤自身全属性幻象 -> 最高优先给 2★羲和(38)/黑无常(40) 复制 5 费双神！
 							if u.Zone == protocol.XianYiZoneFront {
@@ -2295,13 +2300,25 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			break
 		}
 		eid := panel.Bag[pickedBag].PlayerEquipID
+		itemID := panel.Bag[pickedBag].ItemID
 		resp, err := caller.Call(protocol.BuildXianYiEquipItemPacket(pickedUnitID, eid), protocol.ActionIDXianYiEquipItem)
 		if err != nil || resp == nil || len(resp.Payload) < 1 {
-			break
+			if ctx.Err() != nil || caller.AbortErr() != nil {
+				break
+			}
+			slog.Warn("仙弈道争穿戴装备无回包，跳过该装备继续穿戴其余装备", "unit_id", pickedUnitID, "equip_id", eid, "item_id", itemID, "err", err)
+			failedEquips[eid] = true
+			continue
 		}
 		if resp.Payload[0] != protocol.XianYiSuccess {
-			slog.Debug("仙弈道争穿戴装备返回非成功", "unit_id", pickedUnitID, "equip_id", eid, "item_id", panel.Bag[pickedBag].ItemID, "code", resp.Payload[0], "reason", protocol.XianYiResultName(resp.Payload[0]))
+			slog.Debug("仙弈道争穿戴装备返回非成功", "unit_id", pickedUnitID, "equip_id", eid, "item_id", itemID, "code", resp.Payload[0], "reason", protocol.XianYiResultName(resp.Payload[0]))
 			failedPairs[[2]int32{pickedUnitID, eid}] = true
+			if em, ok := protocol.XianYiEquips[itemID]; ok && em.TypeID == 5 {
+				shentongFails[eid]++
+				if shentongFails[eid] >= 2 {
+					failedEquips[eid] = true // 未解锁或不可穿戴神通在 2 个单位失败后立即跳过，不阻塞其余成品装！
+				}
+			}
 			continue
 		}
 		changed = true
