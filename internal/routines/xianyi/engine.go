@@ -239,7 +239,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 					return
 				}
 				pivotChecked[winKey] = true
-				if next := MaybePivotComp(comp, panel); next != comp {
+				if next := MaybePivotCompForDiff(comp, panel, res.DifficultyID); next != comp {
 					slog.Info("仙弈道争自适应切换阵容", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "from", comp.Name, "to", next.Name)
 					comp = next
 					res.CompName = comp.Name
@@ -690,7 +690,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		board1StarCore := make(map[int32]bool)
 		for _, u := range panel.Units {
 			if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && u.Star == 1 {
-				if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40) {
+				if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40 || um.YiZiType == 41) {
 					board1StarCore[um.YiZiType] = true
 				}
 			}
@@ -1163,19 +1163,14 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	econ, q, ready, horizon, initInterest, _, _ := evalState()
 	shopFloor := initInterest
 	if gameLevel == 8 && horizon.TargetLevel >= 9 && ((panel.NowStage == 2 && panel.NowRound == 10) || (panel.NowStage == 3 && panel.NowRound <= 3)) {
-		lv9Buf := int32(0)
-		if panel.NowStage == 2 && panel.NowRound == 10 && diffID >= 38 && panel.HP >= 78 {
-			hasWindfall := false
-			for _, sid := range panel.StrategyIDs {
-				if sid == 64 || sid == 89 {
-					hasWindfall = true
-					break
-				}
-			}
-			if !hasWindfall {
-				lv9Buf = minInt32(14, econ.InterestCapGold)
+		hasWindfall := false
+		for _, sid := range panel.StrategyIDs {
+			if sid == 64 || sid == 89 {
+				hasWindfall = true
+				break
 			}
 		}
+		lv9Buf := lv9CrossReserveAt210(panel, econ, diffID, hasWindfall)
 		if _, gTo9 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo9 > 0 && coin >= gTo9+lv9Buf && gTo9+lv9Buf > shopFloor {
 			shopFloor = gTo9 + lv9Buf
 		}
@@ -1208,6 +1203,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			allowSurplusXP = true
 			if gameLevel < 5 && panel.NowRound <= 6 {
 				lvReserve = minInt32(10, econ.InterestCapGold)
+			} else if gameLevel < 6 && panel.NowRound >= 9 {
+				// 1-9/1-10 必跨 Lv.6：最多放宽 1 档利息 (40金底线)，消灭卡 5 级输 1-10 首领并带 Lv.5 进 2-1 的掉血陷阱（207 局实盘 2-1 Lv.5 胜率仅 48.6%）
+				lvReserve = minInt32(40, effCap)
 			} else {
 				lvReserve = econ.InterestCapGold
 			}
@@ -1215,26 +1213,26 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	case PlanFast9:
 		allowSurplusXP = true
 		if panel.NowRound < 6 {
-			// 严格护住 30~50 金利息雪球（绝不在 2-1~2-5 仅输 1 波还有 72~82 血时把 75 金一口气砸成 14 金冲 8 级毁掉 5 回合利息！）
-			// 仅当已 7 级且血量真正承压 (HP<=64) 时才放宽至 16 金跨 8 级止血。
+			// 207 局实盘：2-1~2-4 零败胜率 87.7%(D37+ 95.0%)，3 败跌至 23.1%，4 败 0.0%！
+			//   - 健康未连丢血时仍守 30 金利息雪球，绝不因 2-1/2-2 偶输 1 波毁经济；
+			//   - 2-2 仍卡 6 级且刚输/HP<=80 时放宽至 20 金跨 7 级（避免 2-2 Lv.6 32% 胜率陷阱）；
+			//   - 7 级血量承压 (HP<=64) 放宽至 16 金，或 2-3~2-5 刚战败且 HP<=74 放宽至 18 金提前跨 8 级止血！
 			if gameLevel == 7 && panel.HP <= 64 {
 				lvReserve = minInt32(16, effCap)
+			} else if gameLevel == 7 && justLost && panel.NowRound >= 3 && panel.HP <= 74 {
+				lvReserve = minInt32(18, effCap)
+			} else if gameLevel == 6 && panel.NowRound >= 2 && (justLost || panel.HP <= 80) {
+				lvReserve = minInt32(20, effCap)
 			} else {
 				lvReserve = minInt32(30, effCap)
 			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
-			// 2-10 首领跨 9 级：
-			//   - 高难 D38+ 且血量极健康(>=78)且无九转红利时，至少留 14 金再在 2-10 跨 9，避免 0 金光杆跨 9 丢 +5 息导致 3-1 没钱搜 2★ 暴毙；
-			//     （不跨则吃满 2-10 的 50 息 + 自然经验，3-1 立刻以 lvReserve=0 带着更充裕搜牌金稳上 9 级！）
-			//   - 其余情况（低血保命 / 有九转红利 / 低难 / 手钱充裕）2-10 照常归 0 直接上 9！
+			// 2-10 首领跨 9 级与 shopFloor 1:1 共用 lv9CrossReserveAt210：
+			// 高难血量健康且无九转红利时留 12~14 金搜牌缓冲，否则 2-10 吃满利息+自然经验，3-1 富贵跨 9！
 			if hasLv9Windfall {
 				lvReserve = 0
 			} else if panel.NowRound == 10 {
-				if diffID >= 38 && panel.HP >= 78 {
-					lvReserve = minInt32(14, effCap)
-				} else {
-					lvReserve = 0
-				}
+				lvReserve = lv9CrossReserveAt210(panel, econ, diffID, hasLv9Windfall)
 			} else {
 				lvReserve = minInt32(8, effCap)
 			}
@@ -1252,16 +1250,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			allowSurplusXP = true
 		} else if horizon.TargetLevel >= 9 {
-			// 已在 8 级稳住并开放上 9 级：用超 50 金冗余买经验；2-10 跨 9 级与 Fast-9 保持统一底线！
+			// 已在 8 级稳住并开放上 9 级：用超 50 金冗余买经验；2-10 跨 9 级与 Fast-9 / shopFloor 保持统一底线！
 			allowSurplusXP = true
 			if hasLv9Windfall && panel.NowRound >= 9 {
 				lvReserve = 0
 			} else if panel.NowRound == 10 {
-				if diffID >= 38 && panel.HP >= 78 {
-					lvReserve = minInt32(14, effCap)
-				} else {
-					lvReserve = 0
-				}
+				lvReserve = lv9CrossReserveAt210(panel, econ, diffID, hasLv9Windfall)
 			} else {
 				lvReserve = minInt32(20, effCap)
 			}
@@ -1351,8 +1345,8 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 		}
 		canCrossNow := coin-lvCost >= lvReserve
-		if horizon.Type == PlanEconEarly && lvReserve < econ.InterestCapGold && lvCost > econ.BuyExpCost*2 {
-			canCrossNow = false // 1-4~1-6 连胜节奏仅补 <=2 手经验跨级
+		if horizon.Type == PlanEconEarly && panel.NowRound <= 6 && lvReserve < econ.InterestCapGold && lvCost > econ.BuyExpCost*2 {
+			canCrossNow = false // 1-4~1-6 连胜节奏仅补 <=2 手经验跨级；1-9/1-10 跨 6 级不受此限
 		}
 		canSpendSurplus := allowSurplusXP && (econ.InterestCapGold == 0 || coin >= effCap+econ.BuyExpCost)
 		if !canCrossNow && !canSpendSurplus {
@@ -2841,6 +2835,28 @@ func shouldDismantleTankFrom(u protocol.XianYiUnit, um protocol.XianYiChampionMe
 		return true
 	}
 	return mainTank.Star >= 2 && u.Star == 1 && um.Cost <= tm.Cost
+}
+
+// lv9CrossReserveAt210 返回 2-10 首领前在 8 级跨 9 级时需保留的搜牌余钱缓冲（shopFloor / PlanFast9 / PlanStabilizeLv8 统一口径）：
+//   - 含九转赐金(64)/九转加冠(89)：返回 0（升 9 立返 40 金或白嫖冠冕，无脑直接跨 9）；
+//   - 高难 D38+ 且血量健康 (>=76)：至少留 14 金再在 2-10 跨 9；
+//   - 高难 D34~37 且血量健康 (>=78)：至少留 12 金再在 2-10 跨 9（消除 3-1 穷鬼 9 级 <=14g 仅 44.4% 胜率陷阱）；
+//   - 其余（低血需 2-10 抢 9 保命 / 低难 D1~33）：返回 0 直接跨 9。
+func lv9CrossReserveAt210(panel *protocol.XianYiMainPanel, econ EconProfile, diffID int32, hasLv9Windfall bool) int32 {
+	if panel == nil || hasLv9Windfall || panel.NowStage != 2 || panel.NowRound != 10 {
+		return 0
+	}
+	effCap := econ.InterestCapGold
+	if effCap > 50 {
+		effCap = 50
+	}
+	if diffID >= 38 && panel.HP >= 76 {
+		return minInt32(14, effCap)
+	}
+	if diffID >= 34 && panel.HP >= 78 {
+		return minInt32(12, effCap)
+	}
+	return 0
 }
 
 func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile, hp HorizonPlan, bq BoardQuality, diffID int32, justLost bool, requireWinStreak bool) bool {

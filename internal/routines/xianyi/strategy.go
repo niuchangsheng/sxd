@@ -565,32 +565,32 @@ func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int 
 func ScoreEnvForDiff(envID int32, diffID int32, preferCollection bool, collected map[int32]bool) int {
 	base := 65
 	switch envID {
-	case 19: // 定品金章 (3金策略 + 敌人策略增幅减半，总敌强仅 +12)
+	case 3: // 三境赐金 (+6/8/12金 = +26金，无额外敌强；207局实盘 82.6% 全场断层第1)
+		base = 104
+	case 19: // 定品金章 (3金策略 + 敌人策略增幅减半，总敌强仅 +12；实盘 61.5%)
 		base = 102
-	case 3: // 三境赐金 (+6/8/12金 = +26金，无额外敌强)
-		base = 100
-	case 17: // 七转问道 (7级后每回合+8经验×4 = +32经验，直通Lv.9/10)
-		base = 99
-	case 20: // 定品银章 (3银策略 + 敌人策略增幅减半，总敌强仅 +6，高难最稳)
-		base = 98
-	case 21: // 六胜加冠 (6连胜送神仙冠冕 +1人口)
-		base = 96
+	case 20: // 定品银章 (3银策略 + 敌人策略增幅减半，总敌强仅 +6；实盘 69.6% 高难最稳)
+		base = 102
+	case 17: // 七转问道 (7级后每回合+8经验×4 = +32经验，直通Lv.9/10；实盘 67.9%)
+		base = 101
 	case 18: // 积势叠阵 (每回合叠+2%三攻/+1%增伤，后期战力滚雪球)
 		base = 94
 	case 1: // 开局双箓 (2灵材自选箱)
 		base = 92
-	case 2: // 二阶金箓 (阶段2送金炼法宝自选箱)
-		base = 91
+	case 2: // 二阶金箓 (阶段2送金炼法宝自选箱；实盘 62.5%)
+		base = 92
 	case 15: // 神棋启箓 (神棋+灵材自选箱)
 		base = 91
-	case 14: // 仙棋启箓 (仙棋+灵材自选箱)
-		base = 90
+	case 21: // 六胜加冠 (6连胜送神仙冠冕 +1人口；实盘 50.0%，前期高难保连胜承压)
+		base = 91
 	case 9: // 三徽启局 (开局3随机弈徽，极大加速满级天缘与高羁绊)
 		base = 90
-	case 11: // 积机易价 (刷30次后+10金且1金刷新)
-		base = 89
 	case 4: // 积机得金 (刷20次得30金)
 		base = 88
+	case 14: // 仙棋启箓 (仙棋+灵材自选箱；实盘 41.7% 回调)
+		base = 84
+	case 11: // 积机易价 (刷30次后+10金且1金刷新；前期白板导致207局实盘仅 25.0%，显著下调)
+		base = 76
 	case 5: // 天元赐子 (开局随机4费1星)
 		base = 86
 	case 22: // 弈徽随缘 (1弈徽 + 每回合白送同羁绊1星)
@@ -612,20 +612,24 @@ func ScoreEnvForDiff(envID int32, diffID int32, preferCollection bool, collected
 	}
 	if diffID >= 38 {
 		switch envID {
-		case 19, 20: // 定品金章/银章：敌人策略增幅减半，高难价值断档领先
+		case 20: // 定品银章：敌人策略增幅减半且3银总敌强仅+6，高难稳健之王
+			base += 18
+		case 19, 3: // 定品金章 / 三境赐金：高难稳健/经济核弹引擎
 			base += 16
-		case 3, 17: // 三境赐金 / 七转问道：冲 10 级赌三星五费核心引擎
+		case 17: // 七转问道：直通 Lv.9/10 引擎
 			base += 14
-		case 11, 4: // 积机易价 / 积机得金：后期大搜五费引擎
-			base += 8
+		case 4: // 积机得金：后期大搜补充（移除实盘仅 25% 的积机易价 11 加权）
+			base += 4
 		case 12, 13, 7: // 高敌强彩策略陷阱在高难更致命
 			base -= 14
 		}
 	} else if diffID >= 30 {
 		switch envID {
-		case 19, 20:
+		case 20:
+			base += 10
+		case 19, 3:
 			base += 8
-		case 3, 17:
+		case 17:
 			base += 6
 		case 12, 13, 7:
 			base -= 6
@@ -674,7 +678,7 @@ var strategyStageScores = map[int32][3]int{
 	77: {88, 114, 130},  // 阵缘共鸣 (银, 每激活1羁绊全队+3%三攻三防，后期5~7羁绊=+15~21%)
 	78: {82, 110, 128},  // 四御护主 (银, 辅战>=4主战+12%三攻三防，8/9人口稳触发)
 	94: {92, 114, 128},  // 天诛斩魁 (银, 每波开局对最高血敌人造成1000%最高三攻伤害，Boss杀手)
-	79: {86, 102, 114},  // 开局起势 (银, +20气势/+10辅战能量)
+	79: {94, 110, 120},  // 开局起势 (银, +20气势/+10辅战能量；207局实盘 78.6% 胜率)
 	58: {84, 98, 108},   // 天元镇位 (银, 主战1号位+12%伤+12%血)
 	88: {102, 106, 104}, // 利势大振 (银, +15金 & 全队三攻+1%)
 	87: {92, 96, 94},    // 利势初振 (银, +9金 & 全队三攻+1%)
@@ -687,7 +691,7 @@ var strategyStageScores = map[int32][3]int{
 	1:  {132, 102, 52},  // 聚金守一 (+10金 利息上限9 零花费满息)
 	7:  {130, 104, 66},  // 聚金盈满 (+25金 利息上限10)
 	15: {116, 116, 110}, // 炼器双灵 (2灵材 + 1金炼装备)
-	9:  {118, 104, 126}, // 金衍小成 (+26金 + 超50金白嫖刷新；阶段3净分102)
+	9:  {124, 112, 130}, // 金衍小成 (+26金 + 超50金白嫖刷新；207局实盘 83.3% 胜率)
 	8:  {98, 86, 56},    // 斩息问道 (无利息换+16金+8经验+每回合4经验，会毁滚雪球利息)
 	18: {102, 92, 66},   // 灵泉五转 (1灵材+后续5回合各1灵材，阶段3太慢)
 	17: {96, 88, 72},    // 妙树赐灵 (七宝妙树必出推荐+3暴击灵材，修复此前160分关键词误触)
@@ -699,9 +703,9 @@ var strategyStageScores = map[int32][3]int{
 	19: {88, 84, 72},    // 易器金箓 (1金炼+装备席随机变)
 
 	// === 优质金/银经济与成长策略 ===
-	43: {104, 120, 120}, // 天元择仙 (金, 2个5费1星随机箱+1灵材，中后期极强)
-	35: {108, 116, 104}, // 渡星成双 (金, +12金+下个4费升2星)
-	41: {96, 108, 114},  // 固本回春 (金, +8金+10血/上限+战后回血)
+	43: {102, 114, 114}, // 天元择仙 (金, 2个5费1星自选箱+1灵材；实盘 50.0% 微调回调)
+	35: {114, 122, 110}, // 渡星成双 (金, +12金+下个4费升2星；207局实盘 73.3% 胜率)
+	41: {90, 98, 102},   // 固本回春 (金, +8金+10血/上限+战后回血；实盘 33.3% 回调防过度高估)
 	64: {114, 116, 48},  // 九转赐金 (银, 升到9级得40金；阶段3通常已9级)
 	29: {116, 108, 124}, // 三花满聚 (金, 连给36金；阶段3净分112，直冲10级三星五费弹药)
 	28: {110, 102, 114}, // 三花初聚 (金, 连给28金；阶段3净分102)
@@ -715,9 +719,13 @@ var strategyStageScores = map[int32][3]int{
 	54: {88, 100, 100},  // 四象上阵 (银, 4个随机4费1星)
 	73: {92, 98, 94},    // 灵赐天元 (银, 1灵材+1个4费+6金)
 	85: {92, 98, 94},    // 金丹四转 (银, 2个4费+5金)
-	61: {94, 96, 90},    // 灵金盈赐 (银, 1灵材+8金)
+	84: {102, 102, 92},  // 金丹三转 (银, 3费+金币前期稳血滚雪球；207局实盘 76.5% 胜率)
+	83: {100, 104, 96},  // 残局护元 (银, 生命灵材+存活主战产金；207局实盘 75.0% 胜率)
+	61: {100, 100, 92},  // 灵金盈赐 (银, 1灵材+8金；207局实盘 83.3% 胜率，阶段3维持低于纯弹药卡)
 	60: {88, 88, 82},    // 灵金初赐 (银, 1灵材+4金)
 	51: {84, 92, 118},   // 天机十一 (银, 0敌强税白送11次免费刷新=22金弹药，阶段3净分118)
+	46: {86, 86, 76},    // 淬器造宝 (金, 重铸/拆卸器；实盘 42.9% 回调)
+	40: {88, 86, 74},    // 残局拾金 (金, 战后按剩余回合产金；高难回合短实盘 42.9% 回调)
 
 	// === 明确降权：仅1费生效/后期废卡/破坏阵型类 ===
 	20: {82, 64, 46}, // 借星耀阵 (彩, value1=1 仅随机1费临时4星！Fast-9后期几乎无1费)
@@ -811,7 +819,7 @@ func ScoreStrategyForDiff(strategyID int32, stage int8, diffID int32, preferColl
 		switch strategyID {
 		case 21, 47, 95: // 削劫九重/六重/三重：高难直接压低怪物词缀/倍率，收益指数放大
 			score += 18
-		case 2, 64, 89, 1, 4, 14: // 探囊摄子 / 九转赐金加冠 / 聚金 / 散财：高难冲 10 追三星五费核心引擎
+		case 2, 64, 89, 1, 7, 14: // 探囊摄子 / 九转赐金加冠 / 聚金守一盈满 / 散财：高难冲 10 追三星五费核心引擎（修正原 4 点化授宝误写）
 			if stage <= 2 {
 				score += 15
 			}
@@ -821,8 +829,8 @@ func ScoreStrategyForDiff(strategyID int32, stage int8, diffID int32, preferColl
 			} else if strategyID == 10 || strategyID == 9 {
 				score += 4
 			}
-		case 41: // 固本回春：高难 3-1~3-4 防暴毙保血
-			score += 10
+		case 41: // 固本回春：高难仅小幅保血加权，避免挤掉顶级经济/战力策略（实盘仅 33.3%）
+			score += 4
 		default:
 			if meta.Quality == 1 && strategyID != 16 { // 高难普通彩策略叠加战场规则敌强更痛
 				score -= 8
@@ -853,14 +861,34 @@ func ScoreStrategyForDiff(strategyID int32, stage int8, diffID int32, preferColl
 	return score
 }
 
-// MaybePivotComp 根据已到手的高星 4/5 费核心与弈徽，动态切到最契合的核心流派。
-// 支持在 1-6 / 2-2 / 2-6 / 3-1 多次评估，并使用滞回阈值防止来回震荡。
+// MaybePivotComp 根据已到手的高星 4/5 费核心与弈徽，动态切到最契合的核心流派（默认低/中难口径）。
 func MaybePivotComp(current *CompTemplate, panel *protocol.XianYiMainPanel) *CompTemplate {
+	return MaybePivotCompForDiff(current, panel, 0)
+}
+
+// MaybePivotCompForDiff 结合副本难度动态转阵：
+//   - 高难 (D35+) 对实盘弱势模板（天将强攻 25% / 召唤师玲珑 33% / 修者御剑 45%）施加契合度折扣，
+//     引导阵容优先落入龙守御剑 (51%) / 禁地御剑 (47%) / 高费拼多多，除非确实手握压倒性弈徽与高星核心！
+func MaybePivotCompForDiff(current *CompTemplate, panel *protocol.XianYiMainPanel, diffID int32) *CompTemplate {
 	if current == nil || current.LockedGoal || panel == nil {
 		return current
 	}
+	adjAffinity := func(c *CompTemplate) int {
+		sc := compAffinity(c, panel)
+		if diffID >= 35 {
+			switch c.ID {
+			case "tianjiang_carry":
+				sc = sc * 82 / 100
+			case "summoner_linglong":
+				sc = sc * 86 / 100
+			case "xiuzhe_sword_burst":
+				sc = sc * 90 / 100
+			}
+		}
+		return sc
+	}
 	cores := buildCoreComps()
-	curScore := compAffinity(current, panel)
+	curScore := adjAffinity(current)
 	best := current
 	bestScore := curScore
 
@@ -869,7 +897,7 @@ func MaybePivotComp(current *CompTemplate, panel *protocol.XianYiMainPanel) *Com
 		if c.ID == current.ID {
 			continue
 		}
-		sc := compAffinity(c, panel)
+		sc := adjAffinity(c)
 		need := curScore + curScore*15/100 + 18
 		if current.ID == "flex_high_cost" {
 			need = curScore + 12
@@ -981,10 +1009,14 @@ func officialUnitStatPower(meta protocol.XianYiChampionMeta, star int8) int {
 	switch meta.YiZiType {
 	case 38: // 羲和（5费主战，龙守+征服者，3-10 必带核心）
 		p = p * 122 / 100
-	case 39: // 帝俊（5费辅战，天将+御剑者，3-10 必带核弹）
-		p = p * 115 / 100
 	case 40: // 黑无常（5费护卫主坦，420万血+196万防，D35+ 2★实盘胜率 71.9% vs 41.5%）
 		p = p * 118 / 100
+	case 39: // 帝俊（5费辅战，天将+御剑者，3-10 必带核弹）
+		p = p * 115 / 100
+	case 41: // 干将（5费辅战，禁地+御剑者；207局实盘 3-10 胜负差全场第一 +45.4%！）
+		p = p * 114 / 100
+	case 42: // 梦瑶（5费辅战，修者+气修，全队高速回气发动绝技）
+		p = p * 106 / 100
 	case 32: // 轩辕黄帝（4费主战脆皮，避免挤占圣青龙/白虎/羲和主战席位）
 		p = p * 88 / 100
 	}
@@ -1173,11 +1205,11 @@ func fiveCostChaseTieRank(yt int32) int {
 		return 6
 	case 39: // 帝俊
 		return 5
-	case 40: // 黑无常
+	case 41: // 干将（207局 3-10 胜负差第一 +45.4%）
 		return 4
-	case 37: // 姜子牙
+	case 40: // 黑无常
 		return 3
-	case 41: // 干将
+	case 37: // 姜子牙
 		return 2
 	case 42: // 梦瑶
 		return 1
@@ -1299,7 +1331,7 @@ func EstimateBenchLiquidationGold(panel *protocol.XianYiMainPanel, leadType int3
 	board1StarCore := make(map[int32]bool)
 	for _, u := range panel.Units {
 		if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && u.Star == 1 {
-			if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40) {
+			if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40 || um.YiZiType == 41) {
 				board1StarCore[um.YiZiType] = true
 			}
 		}
@@ -1355,6 +1387,10 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 			score += 22
 		case 40: // 黑无常：5费 T0 主坦（D35+ 2★实盘胜率 71.9%）
 			score += 24
+		case 41: // 干将：5费辅战御剑核心（207局 3-10 胜负差第一 77.2% vs 31.8% = +45.4%！）
+			score += 22
+		case 42: // 梦瑶：5费气修回气辅战
+			score += 14
 		case 30: // 圣青龙：4费龙守主力
 			score += 12
 		case 26: // 白虎：3费三羁绊(天将/龙守/御剑)，3龙守关键拼图
@@ -1494,19 +1530,30 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	}
 
-	// 10 级 25% 五费商店专属单轨追三星五费控制：
-	//   - 10 级停追 4 费三星（除非已听 8 张差 1 张），把全部备战席与金币让给 1 亿血 / 9× 攻核弹三星五费；
-	//   - 任一 5 费达到 6 张 (SingleLock) 后立刻由 2 候选收敛为「单锁 1 名」，拒绝再分心买其他已 2★ 弈子！
+	// 5 费追三星严格单核纪律（9 级与 10 级全程生效）：
+	//   - 5 费卡池极深且单张成本高昂 (~14.6金/张)，即使到了 10 级也严禁同时开 2 个 5 费追 3★（防双向抽干金币+爆备战席）；
+	//   - 一旦任意 5 费已开始追三 (LeadCopies >= 4) 且尚未合出 3★ 5 费，禁止再买其他已 2★ 5 费的第 4+ 张
+	//     （仅豁免：直接差 1 张合 3★ 的第 9 张，或 4 vs 4 并列时直接合双 2★ 跃升 6 张反超单锁）；
+	//   - 10 级停追全新 4 费三星（除非已听 8 张差 1 张）；主目标达 6 张 (SingleLock) 后彻底封禁所有非目标已 2★ 卡！
 	lv10FiveMode := panel.NowStage >= 3 && panel.GameLevel >= 10
 	chase := AnalyzeLv10FiveCostChase(panel)
-	if lv10FiveMode && !chase.HasCompleted3Star5 {
-		if chase.SingleLock && same2 >= 1 && meta.YiZiType != chase.LeadType {
-			if !(meta.Cost == 4 && same2 >= 2 && same1 >= 2) {
+	if !chase.HasCompleted3Star5 {
+		if chase.LeadType > 0 && chase.LeadCopies >= 4 && meta.Cost >= 5 && same2 >= 1 && meta.YiZiType != chase.LeadType {
+			instant3Star := same2 >= 2 && same1 >= 2
+			canLeapToSingleLock := chase.LeadCopies < 5 && same2 == 1 && same1 >= 2
+			if !instant3Star && !canLeapToSingleLock {
 				return 0
 			}
 		}
-		if !chase.SingleLock && same2 == 1 && meta.Cost == 4 {
-			return 0
+		if lv10FiveMode {
+			if chase.SingleLock && same2 >= 1 && meta.YiZiType != chase.LeadType {
+				if !(meta.Cost == 4 && same2 >= 2 && same1 >= 2) {
+					return 0
+				}
+			}
+			if !chase.SingleLock && same2 == 1 && meta.Cost == 4 {
+				return 0
+			}
 		}
 	}
 
@@ -1534,11 +1581,9 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		if same1 == 0 {
 			if benchCnt >= 8 {
 				focusOK = false
-			} else if lv10FiveMode && meta.Cost >= 5 {
-				if active3Star5Cost >= 2 {
-					focusOK = false
-				}
-			} else if active3StarTargets >= 2 && !(meta.Cost >= 5 && onBoard && active3Star5Cost < 2 && benchCnt <= 6) {
+			} else if meta.Cost >= 5 && active3Star5Cost >= 1 {
+				focusOK = false // 5 费严禁同时追 2 名 3★（无论 9 级还是 10 级）
+			} else if active3StarTargets >= 2 {
 				focusOK = false
 			}
 		}

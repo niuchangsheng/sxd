@@ -1388,3 +1388,123 @@ func TestStage2StabilizeLv8_WinStreakKeepsTargetLv9AndTankReclaim(t *testing.T) 
 		t.Fatalf("must never dismantle mainTank itself")
 	}
 }
+
+
+func TestLv10FiveCostSingleTargetDiscipline_NeverChasesTwo5Costs(t *testing.T) {
+	comp := buildCoreComps()[0]
+	// 10 级场景：场上全 2★ 高费 + 1★ 干将，帝俊已有 4 张 (2★场上 + 1★备战)
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 6, GameLevel: 10, HP: 66, Coin: 30, PopMax: 10,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 黑无常
+			{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 羲和 (3张)
+			{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 圣青龙
+			{PlayerYiZiID: 4, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 姜子牙
+			{PlayerYiZiID: 5, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 帝俊 (3张)
+			{PlayerYiZiID: 6, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 伏羲
+			{PlayerYiZiID: 7, YiZiID: 11287, Star: 1, Zone: protocol.XianYiZoneAssist}, // 1★ 干将 (待升2★)
+			{PlayerYiZiID: 8, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench},  // 备战第 4 张帝俊
+		},
+	}
+
+	// 1) 继续买主追目标帝俊第 5 张：必须放行高分
+	if scDijun5 := UnitBuyScore(11281, comp, panel); scDijun5 < 150 {
+		t.Fatalf("expected 5th copy of lead 5-cost 帝俊 score >=150, got %d", scDijun5)
+	}
+	// 2) 严禁对另一名已 2★ 5 费 (羲和) 开第 2 个追三坑位（第 4 张必须为 0！）
+	if scXihe4 := UnitBuyScore(11278, comp, panel); scXihe4 != 0 {
+		t.Fatalf("expected 0 score for starting 2nd 5-cost 3* chase (羲和 4th) at Lv.10, got %d", scXihe4)
+	}
+	// 3) 但场上 1★ 干将升 2★ 不受单核追三拦截，必须继续高优买！
+	if scGanJiang2 := UnitBuyScore(11287, comp, panel); scGanJiang2 < 120 {
+		t.Fatalf("expected 1* on-board 干将 upgrade to 2* NOT blocked by single-target 3* discipline, got %d", scGanJiang2)
+	}
+
+	// 4) 主目标领先至 5 张后，即使备战席因宝箱意外多出 1 张 1★ 羲和 (共 4 张)，仍严禁继续买第 5 张羲和！
+	panel.Units = append(panel.Units,
+		protocol.XianYiUnit{PlayerYiZiID: 9, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench},  // 帝俊 5 张
+		protocol.XianYiUnit{PlayerYiZiID: 10, YiZiID: 11278, Star: 1, Zone: protocol.XianYiZoneBench}, // 羲和 4 张
+	)
+	if scXihe5 := UnitBuyScore(11278, comp, panel); scXihe5 != 0 {
+		t.Fatalf("expected 0 score for trailing 5-cost (羲和 5th) when lead 帝俊 has 5 copies, got %d", scXihe5)
+	}
+
+	// 5) 9 级同样遵守 5 费单核纪律（绝不同时追 2 个 5 费 3★）
+	panel.GameLevel = 9
+	if scHei4 := UnitBuyScore(11284, comp, panel); scHei4 != 0 {
+		t.Fatalf("expected 0 score for starting 2nd 5-cost 3* chase at Lv.9 too, got %d", scHei4)
+	}
+}
+
+func TestLv9CrossReserveAt210_UnifiedGuard(t *testing.T) {
+	econ := EconProfile{InterestCapGold: 50}
+	p := &protocol.XianYiMainPanel{NowStage: 2, NowRound: 10, HP: 80}
+	if got := lv9CrossReserveAt210(p, econ, 34, false); got != 12 {
+		t.Fatalf("expected D34 HP=80 at 2-10 to reserve 12g, got %d", got)
+	}
+	if got := lv9CrossReserveAt210(p, econ, 38, false); got != 14 {
+		t.Fatalf("expected D38 HP=80 at 2-10 to reserve 14g, got %d", got)
+	}
+	if got := lv9CrossReserveAt210(p, econ, 38, true); got != 0 {
+		t.Fatalf("expected Lv9 windfall at 2-10 to reserve 0g, got %d", got)
+	}
+	if got := lv9CrossReserveAt210(p, econ, 30, false); got != 0 {
+		t.Fatalf("expected D30 at 2-10 to reserve 0g, got %d", got)
+	}
+	pLow := &protocol.XianYiMainPanel{NowStage: 2, NowRound: 10, HP: 66}
+	if got := lv9CrossReserveAt210(pLow, econ, 38, false); got != 0 {
+		t.Fatalf("expected low HP=66 at 2-10 to cross Lv.9 immediately (reserve=0), got %d", got)
+	}
+	p31 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 1, HP: 90}
+	if got := lv9CrossReserveAt210(p31, econ, 38, false); got != 0 {
+		t.Fatalf("expected 3-1 reserve=0, got %d", got)
+	}
+}
+
+func TestGanJiangPriorityAndHighDiffCompPivot(t *testing.T) {
+	flex := buildCoreComps()[len(buildCoreComps())-1]
+	panel := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 1, GameLevel: 9, PopMax: 9, HP: 80, Coin: 30}
+	scGanJiang := UnitBuyScore(11287, flex, panel)
+	scJiangZiya := UnitBuyScore(11275, flex, panel)
+	if scGanJiang <= scJiangZiya+15 {
+		t.Fatalf("expected 干将(11287) buy score (%d) >> 姜子牙(11275) (%d)", scGanJiang, scJiangZiya)
+	}
+	if pG, pJ := officialUnitStatPower(protocol.XianYiChampions[11288], 2), officialUnitStatPower(protocol.XianYiChampions[11276], 2); pG <= pJ {
+		t.Fatalf("expected 2* 干将 power (%d) > 2* 姜子牙 (%d)", pG, pJ)
+	}
+
+	// 高难 D37 下，仅有中等天将+龙守混搭时，不应草率切入胜率仅 25% 的天将强攻，应优先落入龙守御剑
+	pMix := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6, GameLevel: 8, PopMax: 8,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11252, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 盘古 (天将/强身)
+			{PlayerYiZiID: 2, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★ 圣青龙 (龙守/强身)
+			{PlayerYiZiID: 3, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneAssist}, // 1★ 帝俊 (天将/御剑)
+			{PlayerYiZiID: 4, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★ 伏羲 (天将/御剑)
+		},
+	}
+	if got := MaybePivotCompForDiff(flex, pMix, 37); got.ID == "tianjiang_carry" {
+		t.Fatalf("expected D37 high-diff pivot to avoid weak tianjiang_carry on mixed board, got %s", got.ID)
+	}
+}
+
+func TestEmpiricalEnvAndStrategyRecalibration(t *testing.T) {
+	// 207 局实盘重校：三境赐金(3, 82.6%) 与 定品银章(20, 69.6%) 必须断层领先 积机易价(11, 25.0%)
+	if ScoreEnvForDiff(3, 38, false, nil) < ScoreEnvForDiff(11, 38, false, nil)+40 {
+		t.Fatalf("expected 三境赐金(3)=%d >> 积机易价(11)=%d on D38+", ScoreEnvForDiff(3, 38, false, nil), ScoreEnvForDiff(11, 38, false, nil))
+	}
+	if ScoreEnvForDiff(20, 38, false, nil) < ScoreEnvForDiff(11, 38, false, nil)+40 {
+		t.Fatalf("expected 定品银章(20)=%d >> 积机易价(11)=%d on D38+", ScoreEnvForDiff(20, 38, false, nil), ScoreEnvForDiff(11, 38, false, nil))
+	}
+	// 207 局实盘策略：开局起势(79, 78.6%)、渡星成双(35, 73.3%) > 固本回春(41, 33.3%) 与 淬器造宝(46, 42.9%)
+	if ScoreStrategyForDiff(79, 2, 38, false, nil) <= ScoreStrategyForDiff(41, 2, 38, false, nil) {
+		t.Fatalf("expected 开局起势(79)=%d > 固本回春(41)=%d on D38+", ScoreStrategyForDiff(79, 2, 38, false, nil), ScoreStrategyForDiff(41, 2, 38, false, nil))
+	}
+	if ScoreStrategyForDiff(35, 2, 38, false, nil) <= ScoreStrategyForDiff(46, 2, 38, false, nil)+20 {
+		t.Fatalf("expected 渡星成双(35)=%d >> 淬器造宝(46)=%d on D38+", ScoreStrategyForDiff(35, 2, 38, false, nil), ScoreStrategyForDiff(46, 2, 38, false, nil))
+	}
+	// 确认修复 typo bug：聚金盈满(7) 在 D38+ Stage 1 获得 +15 经济引擎加权，点化授宝(4) 吃彩税罚分！
+	if ScoreStrategyForDiff(7, 1, 38, false, nil) <= ScoreStrategyForDiff(4, 1, 38, false, nil)+40 {
+		t.Fatalf("expected 聚金盈满(7)=%d >> 点化授宝(4)=%d on D38+ Stage 1", ScoreStrategyForDiff(7, 1, 38, false, nil), ScoreStrategyForDiff(4, 1, 38, false, nil))
+	}
+}
