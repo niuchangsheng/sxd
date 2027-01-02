@@ -1652,3 +1652,166 @@ func TestShieldEquipScoringAndFinalBossDismantle(t *testing.T) {
 		t.Fatalf("expected mid-diff D25 Stage3 阵缘共鸣(77) >= 120, got %d", sc77Mid)
 	}
 }
+
+func TestShouldDeferChoiceChest_LifecycleAndSafety(t *testing.T) {
+	flex := buildCoreComps()[len(buildCoreComps())-1]
+	dragon := buildCoreComps()[0] // 龙守御剑
+	canBeat := CombatReadiness{CanBeat: true}
+	cantBeat := CombatReadiness{CanBeat: false}
+
+	// 1) 随机箱绝不延迟
+	randBox := protocol.XianYiLootChest{PlayerBoxID: 1, ItemID: 11064, ItemNum: 1}
+	p1 := &protocol.XianYiMainPanel{NowStage: 1, NowRound: 3, HP: 94}
+	if ShouldDeferChoiceChest(randBox, p1, flex, canBeat, false, 38) {
+		t.Fatalf("random chest must never be deferred")
+	}
+
+	// 2) 背包已有仙棋(11123)时，含神棋(11124)的自选箱立开合冠冕(+1人口)
+	crownBox := protocol.XianYiLootChest{
+		PlayerBoxID: 2, ItemID: 11296, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11124}, {ItemID: 11096}},
+	}
+	pCrown := &protocol.XianYiMainPanel{
+		NowStage: 1, NowRound: 5, HP: 94,
+		Bag: []protocol.XianYiBagItem{{PlayerEquipID: 1, ItemID: 11123}},
+	}
+	if ShouldDeferChoiceChest(crownBox, pCrown, flex, canBeat, false, 38) {
+		t.Fatalf("chest completing +1 pop Crown must open immediately")
+	}
+
+	// 3) 灵材自选箱(11295)：2-2 背包无配对灵材时延迟；一旦背包有生命灵材(11090)可合山河图(11099)立开！
+	matBox := protocol.XianYiLootChest{
+		PlayerBoxID: 3, ItemID: 11295, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11089}, {ItemID: 11088}, {ItemID: 11091}},
+	}
+	p22Empty := &protocol.XianYiMainPanel{NowStage: 2, NowRound: 2, HP: 80, Chests: []protocol.XianYiLootChest{matBox}}
+	if !ShouldDeferChoiceChest(matBox, p22Empty, flex, canBeat, false, 38) {
+		t.Fatalf("unpaired single component choice chest at 2-2 healthy should defer")
+	}
+	p22Pair := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 2, HP: 80,
+		Bag:    []protocol.XianYiBagItem{{PlayerEquipID: 9, ItemID: 11090}},
+		Chests: []protocol.XianYiLootChest{matBox},
+	}
+	if ShouldDeferChoiceChest(matBox, p22Pair, flex, canBeat, false, 38) {
+		t.Fatalf("component choice chest with T0 craft partner in bag at 2-2 must open immediately")
+	}
+
+	// 4) 弈徽自选箱(11328)：阶段1及未锁阵2-3延迟；阶段3-1立开！
+	var dragonEmb, swordEmb int32
+	for id, em := range protocol.XianYiEquips {
+		if em.TypeID == 4 && em.BondID == 6 {
+			dragonEmb = id
+		}
+		if em.TypeID == 4 && em.BondID == 9 {
+			swordEmb = id
+		}
+	}
+	embBox := protocol.XianYiLootChest{
+		PlayerBoxID: 4, ItemID: 11328, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: dragonEmb}, {ItemID: swordEmb}},
+	}
+	if !ShouldDeferChoiceChest(embBox, &protocol.XianYiMainPanel{NowStage: 2, NowRound: 3, HP: 82}, flex, canBeat, false, 38) {
+		t.Fatalf("emblem choice chest at 2-3 pre-pivot should defer")
+	}
+	if ShouldDeferChoiceChest(embBox, &protocol.XianYiMainPanel{NowStage: 3, NowRound: 1, HP: 82}, dragon, canBeat, false, 38) {
+		t.Fatalf("emblem choice chest at 3-1 post-deploy should open")
+	}
+
+	// 5) 成品/金炼法宝自选箱(11297)：2-2 满血稳赢可短暂观望；一旦掉血/打不过或到 2-6 必须立开防掉血！
+	goldBox := protocol.XianYiLootChest{
+		PlayerBoxID: 5, ItemID: 11297, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11114}, {ItemID: 11111}},
+	}
+	if !ShouldDeferChoiceChest(goldBox, &protocol.XianYiMainPanel{NowStage: 2, NowRound: 2, HP: 90}, flex, canBeat, false, 38) {
+		t.Fatalf("gold equip choice chest at 2-2 HP=90 winning can defer until 2-6")
+	}
+	if ShouldDeferChoiceChest(goldBox, &protocol.XianYiMainPanel{NowStage: 2, NowRound: 2, HP: 90}, flex, cantBeat, false, 38) {
+		t.Fatalf("gold equip choice chest when !CanBeat must open immediately to stop bleeding")
+	}
+	if ShouldDeferChoiceChest(goldBox, &protocol.XianYiMainPanel{NowStage: 2, NowRound: 2, HP: 78}, flex, canBeat, false, 38) {
+		t.Fatalf("gold equip choice chest at HP=78 on D38 must open immediately")
+	}
+	if ShouldDeferChoiceChest(goldBox, &protocol.XianYiMainPanel{NowStage: 2, NowRound: 6, HP: 94}, dragon, canBeat, false, 38) {
+		t.Fatalf("gold equip choice chest at 2-6 comp lock must open immediately")
+	}
+
+	// 6) 5费弈子自选箱：1张时在 2-6 健康延迟；2张(立合2★)立开；3-8 决战一律立开！
+	champBox := protocol.XianYiLootChest{
+		PlayerBoxID: 6, ItemID: 11296, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11281}, {ItemID: 11284}}, // 1★帝俊 / 1★黑无常
+	}
+	p1Copy := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6, HP: 85,
+		Units: []protocol.XianYiUnit{{PlayerYiZiID: 1, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneAssist}},
+	}
+	if !ShouldDeferChoiceChest(champBox, p1Copy, dragon, canBeat, false, 38) {
+		t.Fatalf("5-cost choice chest with only 1 copy at 2-6 healthy should defer")
+	}
+	p2Copies := &protocol.XianYiMainPanel{
+		NowStage: 2, NowRound: 6, HP: 85,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 2, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench},
+		},
+	}
+	if ShouldDeferChoiceChest(champBox, p2Copies, dragon, canBeat, false, 38) {
+		t.Fatalf("5-cost choice chest completing 2* immediately must open now")
+	}
+	p38 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, HP: 94}
+	if ShouldDeferChoiceChest(champBox, p38, dragon, canBeat, false, 38) {
+		t.Fatalf("no chest may be deferred at 3-8 final stretch")
+	}
+}
+
+func TestChooseChestItem_GapAwareDeficitSelection(t *testing.T) {
+	dragon := buildCoreComps()[0] // 龙守御剑
+
+	// 1) 主坦裸奔 (0 坦装) vs 主C已有2输出装：自选箱在 山河社稷图(11099) 与 盘古幡(11096) 间选山河社稷图！
+	pNeedTank := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 1,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}, // 2★黑无常 0 装
+			{PlayerYiZiID: 2, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist, Equips: []protocol.XianYiEquippedItem{{ItemID: 11093}, {ItemID: 11094}}},
+		},
+	}
+	chEquip := protocol.XianYiLootChest{
+		PlayerBoxID: 10, ItemID: 11296, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11096}, {ItemID: 11099}},
+	}
+	if got := ChooseChestItem(chEquip, dragon, pNeedTank); got != 11099 {
+		t.Fatalf("tank bare: expected 山河社稷图(11099), got %d", got)
+	}
+
+	// 2) 主坦已满 3 坦装、主C 0 输出装：在 八卦仙衣(11102) 与 盘古幡(11096) 间选盘古幡！
+	pNeedDPS := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 1,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront, Equips: []protocol.XianYiEquippedItem{{ItemID: 11099}, {ItemID: 11098}, {ItemID: 11102}}},
+			{PlayerYiZiID: 2, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊 0 装
+		},
+	}
+	chEquip2 := protocol.XianYiLootChest{
+		PlayerBoxID: 11, ItemID: 11296, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11102}, {ItemID: 11096}},
+	}
+	if got := ChooseChestItem(chEquip2, dragon, pNeedDPS); got != 11096 {
+		t.Fatalf("tank full & carry bare: expected 盘古幡(11096), got %d", got)
+	}
+
+	// 3) 5费弈子自选箱：已有 2 张帝俊(11281) -> 必选帝俊立合 2★！
+	pTwoDiJun := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 2,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 2, YiZiID: 11281, Star: 1, Zone: protocol.XianYiZoneBench},
+		},
+	}
+	chChamp := protocol.XianYiLootChest{
+		PlayerBoxID: 12, ItemID: 11296, ItemNum: 1,
+		StashItems: []protocol.XianYiItemPair{{ItemID: 11284}, {ItemID: 11281}},
+	}
+	if got := ChooseChestItem(chChamp, dragon, pTwoDiJun); got != 11281 {
+		t.Fatalf("expected 帝俊(11281) to complete 2*, got %d", got)
+	}
+}

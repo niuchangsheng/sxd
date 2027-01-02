@@ -2098,18 +2098,184 @@ func unitIndividualPower(u protocol.XianYiUnit) int {
 	return officialUnitStatPower(meta, u.Star) + len(u.Equips)*55
 }
 
-// ChooseChestItem 为自选宝箱挑选最有价值的选项（冠冕材料 > T0金炼 > 匹配弈徽 > 主C/主坦神装 > 灵材 > 高费弈子）。
-func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *protocol.XianYiMainPanel) int32 {
-	if len(chest.StashItems) == 0 {
-		return 0
+// unitOwnedCopies 统计指定 YiZiType 在场上与备战席的累计张数（1★=1、2★=3、3★=9）。
+func unitOwnedCopies(units []protocol.XianYiUnit, yiziType int32) int {
+	copies := 0
+	for _, u := range units {
+		m, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || m.YiZiType != yiziType {
+			continue
+		}
+		switch u.Star {
+		case 1:
+			copies++
+		case 2:
+			copies += 3
+		case 3:
+			copies += 9
+		}
 	}
-	bestID := chest.StashItems[0].ItemID
-	bestScore := -1
-	carry := PickMainCarry(panel.Units, comp)
+	return copies
+}
+
+// chestEquipDeficitScore 按当前阵容真实缺口（主坦承伤 / 羲和第2件山河图 / 主C输出 / 唯一光环）动态评估装备收益。
+func chestEquipDeficitScore(
+	eqID int32,
+	hasTeamUniqueFamily func(int32) bool,
+	tankCoreCount, carryDpsCount int,
+	xiheNeedsShanHe, hasUtilityUnit bool,
+) int {
+	if hasTeamUniqueFamily(eqID) {
+		return -85 // 已有同款团队唯一光环装（玄黄宝塔/紫金铃/三宝玉如意），绝不重复拿第2件！
+	}
+	switch eqID {
+	case 11099, 11114: // 山河社稷图（主坦核心 + 羲和第2件锁血保活）
+		if tankCoreCount == 0 {
+			return 72
+		}
+		if tankCoreCount == 1 {
+			return 52
+		}
+		if xiheNeedsShanHe {
+			return 46
+		}
+		if tankCoreCount >= 3 && carryDpsCount < 3 {
+			return -24
+		}
+		return 18
+	case 11102, 11117, 11101, 11116: // 八卦仙衣 / 太极符印
+		if tankCoreCount == 0 {
+			return 64
+		}
+		if tankCoreCount == 1 {
+			return 44
+		}
+		if tankCoreCount >= 3 && carryDpsCount < 3 {
+			return -28
+		}
+		return 14
+	case 11098, 11113: // 玄黄宝塔（首件全队减伤+护盾，非重复）
+		if tankCoreCount < 2 {
+			return 66
+		}
+		return 44
+	case 11096, 11111, 11093, 11108, 11094, 11109, 11097, 11112, 11106, 11121: // T0 核弹输出装（盘古幡/南明/猎魂/飞龙/九霄）
+		if carryDpsCount < 3 {
+			return 58
+		}
+		if carryDpsCount < 5 {
+			return 36
+		}
+		return 18
+	case 11104, 11119, 11100, 11115: // 三宝玉如意 / 紫金铃（首件全队易损/虚弱光环）
+		if tankCoreCount >= 2 && carryDpsCount >= 2 && hasUtilityUnit {
+			return 50
+		}
+		return 28
+	case 11107, 11122: // 崆峒龙印
+		if carryDpsCount < 4 {
+			return 30
+		}
+		return 16
+	case 11095, 11110: // 混元金斗
+		if tankCoreCount < 3 {
+			return 22
+		}
+		return 8
+	case 11103, 11118: // 通天神火柱（偏慢热兜底）
+		return 6
+	case 11105, 11120: // 七宝妙树
+		if hasUtilityUnit {
+			return 14
+		}
+		return -20
+	}
+	return 10
+}
+
+// emblemBreakpointBonus 评估新增一枚指定羁绊弈徽是否能立刻跨过真实羁绊档位（如 3→4 / 5→6 质变）。
+func emblemBreakpointBonus(bondID int32, comp *CompTemplate, panel *protocol.XianYiMainPanel) (bonus int, crossesMajor bool) {
+	if bondID <= 0 || panel == nil {
+		return 0, false
+	}
+	bm, ok := protocol.XianYiBonds[bondID]
+	if !ok {
+		return 0, false
+	}
+	bc, _ := boardBondCounts(panel.Units)
+	cur := bc[bondID]
+	next := cur + 1
+	curTier, nextTier := 0, 0
+	for _, th := range bm.Thresholds {
+		if cur >= th {
+			curTier++
+		}
+		if next >= th {
+			nextTier++
+		}
+	}
+	isPrimary := comp != nil && comp.PrimaryBonds[bondID] > 0
+	if nextTier > curTier {
+		if isPrimary && nextTier >= 2 {
+			bonus += 75
+			crossesMajor = true
+		} else if isPrimary {
+			bonus += 38
+		} else if nextTier >= 2 {
+			bonus += 32
+		} else {
+			bonus += 18
+		}
+	} else if curTier >= 2 {
+		// 当前已激活中高档位且加 1 枚不能立刻跳档（如 4→5 卡在 6 之前），扣分防浪费自选弈徽！
+		bonus -= 22
+	}
+	emCnt := countPanelEmblems(panel)[bondID] + 1
+	if spike := maxBondSpikeBonus(bondID, emCnt, panel.NowStage, panel.NowRound); spike >= 300 && cur >= 2 {
+		bonus += 45
+		if isPrimary || cur >= 3 {
+			crossesMajor = true
+		}
+	}
+	return bonus, crossesMajor
+}
+
+// ShouldDeferChoiceChest 判断多选一自选箱是否应延迟到中后期再开，以根据真实阵容/装备/升星缺口最大化收益：
+//   - 仅作用于多选一箱（XianYiBoxSelected && len(StashItems) >= 2）；随机箱/溢出箱/含可立刻合冠冕的仙神棋一律立开；
+//   - 3-8~3-10 决战绝不延迟，全部清箱；
+//   - 弈徽自选箱 (11328)：阶段1及未锁阵阶段2延迟，待 2-6+/3-1 定阵后按真实羁绊档位缺口开启（低血保命或立刻跳主羁绊大档位时提前开）；
+//   - 灵材自选箱 (11295)：背包无配对灵材时延迟（0战力且兼顾虚室生白），一旦背包有配对灵材可立合急缺 T0 神装或攒够 2 个自选灵材箱即开；
+//   - 法宝/金炼自选箱 (11296/11297)：防阶段2掉血红线——仅在阶段1(1-1~1-9 满血稳赢)或阶段2前期(2-1~2-5 极健康且稳赢)短暂观望掉落，一旦掉血/打不过/到 2-6 立刻开启止血；
+//   - 弈子自选箱：延迟至能直接凑出 2★ (已有2张) 或 3★ (已有8张)，或 3-6+ / 低血救命时开启！
+func ShouldDeferChoiceChest(
+	ch protocol.XianYiLootChest,
+	panel *protocol.XianYiMainPanel,
+	comp *CompTemplate,
+	ready CombatReadiness,
+	justLost bool,
+	diffID int32,
+) bool {
+	if panel == nil || ch.PlayerBoxID <= 0 || ch.ItemNum <= 0 || len(ch.StashItems) < 2 {
+		return false
+	}
+	if protocol.XianYiBoxTypes[ch.ItemID] != protocol.XianYiBoxSelected {
+		return false
+	}
+	// 3-8~3-10 决战绝不留箱，全部兑现成终局战力！
+	if panel.NowStage >= 3 && panel.NowRound >= 8 {
+		return false
+	}
+	// 若自选箱内含仙棋(11123)/神棋(11124)且背包已有另一颗可立刻合冠冕(+1人口)，立即开启！
+	bagHasCrownMat := false
 	bagMats := make(map[int32]int)
 	ownedEquips := make(map[int32]int)
 	for _, b := range panel.Bag {
-		bagMats[b.ItemID]++
+		if b.ItemID == 11123 || b.ItemID == 11124 {
+			bagHasCrownMat = true
+		}
+		if eq, ok := protocol.XianYiEquips[b.ItemID]; ok && eq.TypeID == 1 {
+			bagMats[b.ItemID]++
+		}
 		ownedEquips[b.ItemID]++
 	}
 	for _, u := range panel.Units {
@@ -2117,8 +2283,193 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 			ownedEquips[eq.ItemID]++
 		}
 	}
+	for _, opt := range ch.StashItems {
+		if (opt.ItemID == 11123 || opt.ItemID == 11124) && bagHasCrownMat {
+			return false
+		}
+	}
+
+	// 识别多选一箱内容类别
+	hasChamp, hasEmblem, hasMat, hasFinishedEquip := false, false, false, false
+	for _, opt := range ch.StashItems {
+		if _, ok := protocol.XianYiChampions[opt.ItemID]; ok {
+			hasChamp = true
+		} else if eq, ok := protocol.XianYiEquips[opt.ItemID]; ok {
+			switch eq.TypeID {
+			case 4:
+				hasEmblem = true
+			case 1:
+				hasMat = true
+			case 2, 3:
+				hasFinishedEquip = true
+			}
+		}
+	}
+
+	// 1. 弈子自选箱（如 5 费自选箱）：能立合 2★/3★ 立即开；否则健康时留到中后期当万能升星券！
+	if hasChamp && !hasFinishedEquip && !hasEmblem {
+		for _, opt := range ch.StashItems {
+			if cm, ok := protocol.XianYiChampions[opt.ItemID]; ok {
+				copies := unitOwnedCopies(panel.Units, cm.YiZiType)
+				if copies == 2 || copies == 8 {
+					return false // 立刻合 2★ 或 3★！
+				}
+			}
+		}
+		if panel.NowStage <= 2 {
+			return panel.HP > 58
+		}
+		// 阶段 3 (3-1~3-5) 健康稳赢时继续留着等 2★/3★ 听牌；3-6+ 或承压立即开
+		return panel.NowRound <= 5 && panel.HP >= 68 && ready.CanBeat && !justLost
+	}
+
+	// 2. 弈徽自选箱 (11328)：等定阵后再按真实羁绊档位缺口选
+	if ch.ItemID == 11328 || (hasEmblem && !hasFinishedEquip) {
+		if panel.NowStage <= 1 {
+			return panel.HP > 48
+		}
+		if panel.NowStage == 2 {
+			if panel.HP <= 55 {
+				return false
+			}
+			if panel.NowRound <= 5 {
+				return true
+			}
+			// 2-6~2-10：若仍未定阵 (flex_high_cost) 且血量健康则等到 3-1 锁阵后开；
+			// 若已锁阵且能立刻跨过主羁绊大档位，或 2-10 且血量承压，则立即开启！
+			if comp == nil || comp.ID == "flex_high_cost" {
+				return panel.HP >= 60
+			}
+			for _, opt := range ch.StashItems {
+				if eq, ok := protocol.XianYiEquips[opt.ItemID]; ok && eq.TypeID == 4 {
+					if _, major := emblemBreakpointBonus(eq.BondID, comp, panel); major {
+						return false
+					}
+				}
+			}
+			if panel.NowRound == 10 && (panel.HP < 75 || justLost) {
+				return false
+			}
+			return panel.HP >= 72 && !justLost && ready.CanBeat
+		}
+		// 阶段 3 (3-1+) Pass 2 已经在搜完牌、布完阵后执行，直接按真实缺口开启！
+		return false
+	}
+
+	// 3. 灵材自选箱 (11295)：无配对灵材时延迟留箱（0战力+保虚室生白），有配对可立合急缺 T0 装或攒够 2 箱时开
+	if ch.ItemID == 11295 || (hasMat && !hasFinishedEquip) {
+		hasTeamUniqueFamily := func(id int32) bool {
+			switch id {
+			case 11098, 11113:
+				return ownedEquips[11098]+ownedEquips[11113] > 0
+			case 11100, 11115:
+				return ownedEquips[11100]+ownedEquips[11115] > 0
+			case 11104, 11119:
+				return ownedEquips[11104]+ownedEquips[11119] > 0
+			}
+			return isTeamUniqueEquip(id) && ownedEquips[id] > 0
+		}
+		totalMatChests := int32(0)
+		for _, c2 := range panel.Chests {
+			if c2.ItemNum > 0 && c2.ItemID == 11295 {
+				totalMatChests += c2.ItemNum
+			}
+		}
+		canCraftNeededT0 := false
+		for _, opt := range ch.StashItems {
+			for matID := range bagMats {
+				if crafted, ok := protocol.XianYiFindCraftResult(matID, opt.ItemID); ok {
+					if hasTeamUniqueFamily(crafted.ID) {
+						continue
+					}
+					switch crafted.ID {
+					case 11098, 11099, 11102, 11096, 11093, 11094, 11106, 11100, 11104, 11097, 11107:
+						canCraftNeededT0 = true
+					}
+				}
+			}
+		}
+		if canCraftNeededT0 {
+			// 阶段 2+ 一旦能配对合出急缺 T0 成品装立即开；阶段 1 满血稳赢时可稍等，掉血/1-10/背包>=4件立即开
+			if panel.NowStage >= 2 || justLost || panel.HP <= 82 || panel.NowRound == 10 || len(panel.Bag) >= 4 {
+				return false
+			}
+			return true
+		}
+		// 背包无配对灵材：但若手里已攒 >=2 个灵材自选箱且进入中后期或承压，可直接开两箱定做任意 T0 神装！
+		if totalMatChests >= 2 && (panel.NowStage >= 3 || (panel.NowStage == 2 && (panel.NowRound >= 6 || !ready.CanBeat || justLost || panel.HP < 76))) {
+			return false
+		}
+		// 仅 1 个孤立灵材自选箱且背包无配对灵材：单开裸灵材零战力，留到有配对或 3-5+/残血！
+		if panel.NowStage <= 2 {
+			return panel.HP >= 58
+		}
+		return panel.NowRound <= 4 && panel.HP >= 62 && ready.CanBeat
+	}
+
+	// 4. 成品法宝 / 金炼法宝自选箱 (11296 / 11297)：严防阶段 2 掉血！
+	//    仅在阶段 1 (1-1~1-9 极健康稳赢) 或阶段 2 前期 (2-1~2-5 极健康稳赢) 观望自然掉落，
+	//    一旦进入 2-6 定阵、或任何掉血/打不过回合立刻开启，绝不揣着金炼神装掉血！
+	if ch.ItemID == 11296 || ch.ItemID == 11297 || hasFinishedEquip {
+		if panel.NowStage <= 1 && panel.NowRound <= 9 {
+			return panel.HP >= 82 && !justLost && ready.CanBeat
+		}
+		if panel.NowStage == 2 && panel.NowRound <= 5 {
+			hpGate := int32(84)
+			if diffID >= 36 {
+				hpGate = 86
+			}
+			return panel.HP >= hpGate && !justLost && ready.CanBeat
+		}
+		return false
+	}
+
+	return false
+}
+
+// ChooseChestItem 为自选宝箱按当前真实缺口（冠冕 > 缺口主坦/主C/光环神装 > 精准跳档弈徽 > 配对T0灵材 > 听牌升星弈子）挑选最优选项。
+func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *protocol.XianYiMainPanel) int32 {
+	if len(chest.StashItems) == 0 {
+		return 0
+	}
+	bestID := chest.StashItems[0].ItemID
+	bestScore := -1 << 29
+	carry := PickMainCarry(panel.Units, comp)
+	bagMats := make(map[int32]int)
+	ownedEquips := make(map[int32]int)
+	for _, b := range panel.Bag {
+		if eq, ok := protocol.XianYiEquips[b.ItemID]; ok && eq.TypeID == 1 {
+			bagMats[b.ItemID]++
+		}
+		ownedEquips[b.ItemID]++
+	}
+	xiheNeedsShanHe := false
+	hasUtilityUnit := false
+	for _, u := range panel.Units {
+		for _, eq := range u.Equips {
+			ownedEquips[eq.ItemID]++
+		}
+		if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
+			continue
+		}
+		um := protocol.XianYiChampions[u.YiZiID]
+		if um.YiZiType == 38 && len(u.Equips) < 3 {
+			hasSH := false
+			for _, eq := range u.Equips {
+				if eq.ItemID == 11099 || eq.ItemID == 11114 {
+					hasSH = true
+					break
+				}
+			}
+			if !hasSH {
+				xiheNeedsShanHe = true
+			}
+		}
+		if um.YiZiType != protocol.XianYiTypeLingLong && len(u.Equips) < 3 && !(carry != nil && u.PlayerYiZiID == carry.PlayerYiZiID) && !(um.Cost >= 5 && u.Zone == protocol.XianYiZoneAssist) {
+			hasUtilityUnit = true
+		}
+	}
 	// 团队唯一光环装的基础版/金炼版成对去重（同款全队光环不可叠加，绝不从自选箱里重复拿第2件！）
-	// 注意：山河社稷图(11099/11114) 为单体承伤唯一效果，不同前排（如黑无常+圣玄武）可各穿一件，D27+ 极强！
 	hasTeamUniqueFamily := func(id int32) bool {
 		switch id {
 		case 11098, 11113: // 玄黄宝塔
@@ -2130,64 +2481,80 @@ func ChooseChestItem(chest protocol.XianYiLootChest, comp *CompTemplate, panel *
 		}
 		return isTeamUniqueEquip(id) && ownedEquips[id] > 0
 	}
-	tankEqCount := ownedEquips[11099] + ownedEquips[11114] + ownedEquips[11102] + ownedEquips[11117] + ownedEquips[11101] + ownedEquips[11116]
+	tankCoreCount := ownedEquips[11099] + ownedEquips[11114] + ownedEquips[11102] + ownedEquips[11117] + ownedEquips[11101] + ownedEquips[11116] + ownedEquips[11098] + ownedEquips[11113]
+	carryDpsCount := ownedEquips[11096] + ownedEquips[11111] + ownedEquips[11093] + ownedEquips[11108] + ownedEquips[11094] + ownedEquips[11109] + ownedEquips[11097] + ownedEquips[11112] + ownedEquips[11106] + ownedEquips[11121]
 
 	for _, opt := range chest.StashItems {
 		sc := 10
 		if opt.ItemID == 11123 || opt.ItemID == 11124 { // 仙棋 / 神棋
-			sc += 130
+			sc += 160
+			if ownedEquips[11123]+ownedEquips[11124] > 0 {
+				sc += 60 // 立刻凑齐第 2 颗合成 +1 人口冠冕！
+			}
 		}
 		if eq, ok := protocol.XianYiEquips[opt.ItemID]; ok {
 			switch eq.TypeID {
-			case 3: // 金炼法宝
-				sc += 105
-				if hasTeamUniqueFamily(eq.ID) {
-					sc -= 55 // 已有同款团队唯一光环装，改拿可叠加的输出金炼神装！
-				} else if eq.ID == 11113 || eq.ID == 11114 || eq.ID == 11115 || eq.ID == 11119 || eq.ID == 11111 || eq.ID == 11108 || eq.ID == 11122 || eq.ID == 11112 {
-					sc += 28
+			case 3: // 金炼法宝：按当前主坦/主C/光环真实缺口加权 + 团队唯一严格去重
+				sc += 110 + chestEquipDeficitScore(eq.ID, hasTeamUniqueFamily, tankCoreCount, carryDpsCount, xiheNeedsShanHe, hasUtilityUnit)
+				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) && !hasTeamUniqueFamily(eq.ID) {
+					sc += 16
 				}
-			case 4: // 弈徽：解锁 6龙守/6强身/早6禁地/6御剑/8召唤 的关键弈徽极高优先！
+			case 4: // 弈徽：按当前棋盘精确档位跃迁 + 阵容主羁绊动态评分
 				sc += 68
 				if comp != nil && eq.BondID > 0 {
-					sc += comp.PrimaryBonds[eq.BondID] * 9
+					sc += comp.PrimaryBonds[eq.BondID] * 8
 				}
 				if eq.BondID > 0 {
-					bc, _ := boardBondCounts(panel.Units)
-					emCnt := countPanelEmblems(panel)[eq.BondID] + 1
-					if spike := maxBondSpikeBonus(eq.BondID, emCnt, panel.NowStage, panel.NowRound); spike >= 300 && bc[eq.BondID] >= 2 {
-						sc += 55 // 拿这枚弈徽即可直通 S 级真质变满级天缘！
-					}
+					bpBonus, _ := emblemBreakpointBonus(eq.BondID, comp, panel)
+					sc += bpBonus
 				}
-			case 2: // 基础法宝
-				sc += 78
-				if hasTeamUniqueFamily(eq.ID) {
-					sc -= 65 // 避免自选箱重复拿第2件团队唯一装
-				} else if (eq.ID == 11099 || eq.ID == 11102) && tankEqCount < 2 {
-					sc += 42 // 前排缺山河社稷图/八卦仙衣时 T0 优先补承伤！
-				} else if eq.ID == 11098 || eq.ID == 11099 || eq.ID == 11100 || eq.ID == 11104 || eq.ID == 11096 || eq.ID == 11093 || eq.ID == 11107 || eq.ID == 11097 {
-					sc += 24
+			case 2: // 基础法宝：按当前主坦/主C/光环真实缺口加权
+				sc += 78 + chestEquipDeficitScore(eq.ID, hasTeamUniqueFamily, tankCoreCount, carryDpsCount, xiheNeedsShanHe, hasUtilityUnit)
+				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) && !hasTeamUniqueFamily(eq.ID) {
+					sc += 18
 				}
-				if carry != nil && isRecommendedEquip(carry.YiZiID, eq.ID) {
-					sc += 30
-				}
-			case 1: // 灵材
+			case 1: // 灵材：与背包现有灵材逐一试合，按合成成品的真实缺口分取最优！
 				sc += 30
+				bestCraft := -1 << 20
 				for matID := range bagMats {
 					if crafted, ok := protocol.XianYiFindCraftResult(matID, eq.ID); ok {
-						if crafted.ID == 11098 || crafted.ID == 11099 || crafted.ID == 11096 || crafted.ID == 11093 || crafted.ID == 11107 {
-							sc += 42
+						cs := chestEquipDeficitScore(crafted.ID, hasTeamUniqueFamily, tankCoreCount, carryDpsCount, xiheNeedsShanHe, hasUtilityUnit)
+						if cs >= 20 {
+							cs += 35 // 立即可合成急缺成品装加权
 						}
-						if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
-							sc += 35
+						if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) && !hasTeamUniqueFamily(crafted.ID) {
+							cs += 15
+						}
+						if cs > bestCraft {
+							bestCraft = cs
 						}
 					}
 				}
-				if eq.ID == 11088 || eq.ID == 11089 || eq.ID == 11090 {
-					sc += 10
+				if bestCraft > -1<<19 {
+					sc += bestCraft
+				} else {
+					// 尚无配对灵材时，按当前更缺坦装还是输出装选最泛用母材
+					if tankCoreCount < 2 {
+						if eq.ID == 11089 || eq.ID == 11090 { // 三防 / 生命 -> 山河/玄黄/八卦母材
+							sc += 24
+						}
+					} else if eq.ID == 11088 || eq.ID == 11091 { // 三攻 / 暴击 -> 盘古幡/南明/猎魂母材
+						sc += 22
+					}
 				}
 			}
-		} else if _, ok := protocol.XianYiChampions[opt.ItemID]; ok {
+		} else if cm, ok := protocol.XianYiChampions[opt.ItemID]; ok {
 			sc += UnitBuyScore(opt.ItemID, comp, panel)
+			copies := unitOwnedCopies(panel.Units, cm.YiZiType)
+			if copies == 8 {
+				sc += 500 // 直接合成 3★！
+			} else if copies == 2 {
+				sc += 220 // 直接合成 2★！
+			} else if cm.Cost >= 5 && copies == 7 {
+				sc += 120
+			} else if cm.Cost >= 5 && copies == 1 {
+				sc += 65
+			}
 		}
 		if sc > bestScore {
 			bestScore = sc

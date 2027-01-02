@@ -223,9 +223,10 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 					"bag", len(panel.Bag), "board", formatBoardTelemetry(panel.Units))
 			}
 
-			// 4.1 先开全部宝箱（拿到弈徽/高费弈子后再做转阵评估）
+			// 4.1 Pass 1：先开所有随机宝箱/溢出宝箱/单选项箱（第一时间拿金币吃息、随机弈子与灵材）；
+			//     多选一自选箱 (XianYiBoxSelected) 延后到 4.35（搜牌、定阵、布阵之后）再根据真实缺口决定留箱还是开启！
 			if len(panel.Chests) > 0 {
-				if openAllChests(ctx, caller, panel, comp) {
+				if openNonChoiceChests(ctx, caller, panel, comp) {
 					if next, err := fetchMain(); err == nil {
 						panel = next
 					}
@@ -269,6 +270,20 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 				}
 			}
 
+			// 4.35 Pass 2：搜牌与布阵完成后，按当前真实羁绊/装备/升星缺口决定多选一自选箱是继续留箱还是精准开启！
+			if len(panel.Chests) > 0 {
+				readyPost := AssessCombatReadiness(panel, comp, res.DifficultyID, justLost)
+				if openedChoice, openedChamp := openChoiceChests(ctx, caller, &panel, fetchMain, comp, res.DifficultyID, justLost, readyPost, false); openedChoice {
+					if openedChamp {
+						if syncBoard(ctx, caller, panel, comp) {
+							if next, err := fetchMain(); err == nil {
+								panel = next
+							}
+						}
+					}
+				}
+			}
+
 			// 4.4 装备合成、拆卸换装与穿戴
 			if manageEquips(ctx, caller, panel, comp) {
 				if next, err := fetchMain(); err == nil {
@@ -289,6 +304,31 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 				return res
 			}
 			fCode := fResp.Payload[0]
+			if fCode != protocol.XianYiSuccess && hasUnopenedChests(panel) {
+				// 安全兜底：若服务端在特定场景要求先开完自选箱才能开战，立即全开并同步棋盘装备后重试开战一次
+				readyRetry := AssessCombatReadiness(panel, comp, res.DifficultyID, justLost)
+				if openAllChests(ctx, caller, panel, comp) {
+					if next, err := fetchMain(); err == nil {
+						panel = next
+					}
+				}
+				if _, _ = openChoiceChests(ctx, caller, &panel, fetchMain, comp, res.DifficultyID, justLost, readyRetry, true); true {
+					if syncBoard(ctx, caller, panel, comp) {
+						if next, err := fetchMain(); err == nil {
+							panel = next
+						}
+					}
+					if manageEquips(ctx, caller, panel, comp) {
+						if next, err := fetchMain(); err == nil {
+							panel = next
+						}
+					}
+				}
+				if retryResp, rErr := caller.Call(protocol.BuildXianYiStartChallengePacket(), protocol.ActionIDXianYiStartChallenge, xianYiFightTimeout); rErr == nil && retryResp != nil && len(retryResp.Payload) > 0 {
+					fResp = retryResp
+					fCode = fResp.Payload[0]
+				}
+			}
 			if fCode != protocol.XianYiSuccess {
 				frontCnt, assistCnt, benchCnt := 0, 0, 0
 				for _, u := range panel.Units {
@@ -495,6 +535,124 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 		return true
 	}
 	return false
+}
+
+func hasUnopenedChests(panel *protocol.XianYiMainPanel) bool {
+	if panel == nil {
+		return false
+	}
+	for _, ch := range panel.Chests {
+		if ch.ItemNum > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func isMultiChoiceChest(ch protocol.XianYiLootChest) bool {
+	return ch.PlayerBoxID > 0 && protocol.XianYiBoxTypes[ch.ItemID] == protocol.XianYiBoxSelected && len(ch.StashItems) >= 2
+}
+
+// openNonChoiceChests Pass 1：仅开启随机箱、溢出箱与单选项箱；多选一自选箱留给 Pass 2 (布阵后按缺口开启或延迟到中后期)。
+func openNonChoiceChests(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate) bool {
+	opened := false
+	for _, ch := range panel.Chests {
+		if ctx.Err() != nil {
+			break
+		}
+		if ch.ItemNum <= 0 || isMultiChoiceChest(ch) {
+			continue
+		}
+		boxType := protocol.XianYiBoxTypes[ch.ItemID]
+		for k := int32(0); k < ch.ItemNum && k < 10 && ctx.Err() == nil; k++ {
+			var pkt *protocol.Packet
+			if ch.PlayerBoxID > 0 && boxType == protocol.XianYiBoxSelected && len(ch.StashItems) > 0 {
+				pick := ChooseChestItem(ch, comp, panel)
+				pkt = protocol.BuildXianYiOpenChestPacket(ch.PlayerBoxID, 0, pick)
+			} else if ch.PlayerBoxID > 0 {
+				pkt = protocol.BuildXianYiOpenChestPacket(ch.PlayerBoxID, 0, 0)
+			} else {
+				pkt = protocol.BuildXianYiOpenChestPacket(0, ch.ItemID, 0)
+			}
+			resp, err := caller.Call(pkt, protocol.ActionIDXianYiOpenChest)
+			if err != nil || resp == nil || len(resp.Payload) < 1 {
+				break
+			}
+			if resp.Payload[0] == protocol.XianYiBenchFull {
+				if sellWeakestBench(caller, panel, comp) {
+					resp, err = caller.Call(pkt, protocol.ActionIDXianYiOpenChest)
+				}
+			}
+			if err != nil || resp == nil || len(resp.Payload) < 1 || resp.Payload[0] != protocol.XianYiSuccess {
+				break
+			}
+			opened = true
+		}
+	}
+	return opened
+}
+
+// openChoiceChests Pass 2：在搜牌与布阵后逐个评估多选一自选箱；
+// 若 ShouldDeferChoiceChest 为 true 则留箱到中后期，否则按当前最新棋盘/背包缺口精准挑选并每次开箱后刷新面板（确保连开 2 个灵材箱时第 2 箱能看到第 1 箱刚拿的灵材！）。
+func openChoiceChests(
+	ctx context.Context,
+	caller *kit.Caller,
+	panelPtr **protocol.XianYiMainPanel,
+	fetchMain func() (*protocol.XianYiMainPanel, error),
+	comp *CompTemplate,
+	diffID int32,
+	justLost bool,
+	ready CombatReadiness,
+	forceAll bool,
+) (openedAny bool, openedChamp bool) {
+	for step := 0; step < 12 && ctx.Err() == nil; step++ {
+		panel := *panelPtr
+		if panel == nil {
+			break
+		}
+		var chosen *protocol.XianYiLootChest
+		for i := range panel.Chests {
+			ch := &panel.Chests[i]
+			if ch.ItemNum <= 0 || !isMultiChoiceChest(*ch) {
+				continue
+			}
+			if !forceAll && ShouldDeferChoiceChest(*ch, panel, comp, ready, justLost, diffID) {
+				continue
+			}
+			chosen = ch
+			break
+		}
+		if chosen == nil {
+			break
+		}
+		pick := ChooseChestItem(*chosen, comp, panel)
+		pkt := protocol.BuildXianYiOpenChestPacket(chosen.PlayerBoxID, 0, pick)
+		resp, err := caller.Call(pkt, protocol.ActionIDXianYiOpenChest)
+		if err != nil || resp == nil || len(resp.Payload) < 1 {
+			break
+		}
+		if resp.Payload[0] == protocol.XianYiBenchFull {
+			if sellWeakestBench(caller, panel, comp) {
+				resp, err = caller.Call(pkt, protocol.ActionIDXianYiOpenChest)
+			}
+		}
+		if err != nil || resp == nil || len(resp.Payload) < 1 || resp.Payload[0] != protocol.XianYiSuccess {
+			break
+		}
+		openedAny = true
+		if _, isChamp := protocol.XianYiChampions[pick]; isChamp {
+			openedChamp = true
+		}
+		slog.Info("仙弈道争精准开启自选箱",
+			"stage", panel.NowStage, "round", panel.NowRound, "hp", panel.HP,
+			"box_item_id", chosen.ItemID, "pick_id", pick, "force", forceAll)
+		if next, fErr := fetchMain(); fErr == nil && next != nil {
+			*panelPtr = next
+		} else {
+			break
+		}
+	}
+	return openedAny, openedChamp
 }
 
 func openAllChests(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMainPanel, comp *CompTemplate) bool {
