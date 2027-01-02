@@ -331,8 +331,8 @@ func TestXianYiDaoZhengRoutine_FullGameAndOutsideClaims(t *testing.T) {
 	if !errors.As(err, &cd) {
 		t.Fatalf("expected CooldownError for continuous grind while Lv.5<100 & skill_nodes=2/54, got %v", err)
 	}
-	if time.Until(cd.Until) > 2*time.Minute {
-		t.Fatalf("expected short 1m cooldown while not maxed, got %v", time.Until(cd.Until))
+	if rem := time.Until(cd.Until); rem < 4*time.Minute || rem > 6*time.Minute {
+		t.Fatalf("expected smooth 5m default cooldown while not maxed, got %v", rem)
 	}
 
 	mu.Lock()

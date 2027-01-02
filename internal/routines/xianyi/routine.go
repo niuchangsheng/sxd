@@ -15,9 +15,9 @@ import (
 
 const (
 	xianYiRoutineName         = "xian_yi_dao_zheng"
-	defaultXianYiMaxGames     = 3
-	xianYiYieldLookahead      = 2 * time.Minute
-	xianYiYieldWakeBuffer     = 15 * time.Second
+	defaultXianYiMaxGames     = 6
+	xianYiYieldLookahead      = 0 // 仅在局间探测已就绪(readyAt<=now)任务时让路，禁止提前2分钟空转抢让
+	xianYiYieldWakeBuffer     = 60 * time.Second
 	xianYiMidnightPreMinutes  = 58 // 23:58 起停止开新局，避免跨零点占用城镇上下文
 	xianYiMidnightResumeMin   = 20 // 00:20 零点日常重置高峰结束后自动恢复
 )
@@ -94,23 +94,6 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				return scheduler.NewCooldownUntil(until, msg)
 			}
 
-			// 若开局前即检测到有更高优先级任务已就绪或 2 分钟内即将到期，直接让路，不开启新切片。
-			if yield, nextAt, blocker := scheduler.ShouldYieldToOtherRoutine(ctx, xianYiRoutineName, xianYiYieldLookahead); yield {
-				wakeAt := computeYieldWakeAt(xianYiNow(), nextAt)
-				msg := fmt.Sprintf("主动让路给 %s，完成后自动续打", blocker)
-				slog.Info("仙弈道争开局前主动让路",
-					"role_id", session.RoleID(),
-					"blocker", blocker,
-					"blocker_ready_at", nextAt.Format(time.RFC3339),
-					"resume_at", wakeAt.Format(time.RFC3339),
-				)
-				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
-					StatusHint: scheduler.StatusCooling,
-					Summary:    "仙弈道争：" + msg,
-				})
-				return scheduler.NewCooldownUntil(wakeAt, msg)
-			}
-
 			roleID := session.RoleID()
 			caller := kit.NewCaller(ctx, session, xianYiCallTimeout)
 
@@ -170,16 +153,18 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 					)
 					break
 				}
-				if yield, nextAt, blocker := scheduler.ShouldYieldToOtherRoutine(ctx, xianYiRoutineName, xianYiYieldLookahead); yield {
-					yieldedTo = blocker
-					yieldNextAt = nextAt
-					slog.Info("仙弈道争局间主动让路给其他任务",
-						"role_id", roleID,
-						"blocker", blocker,
-						"blocker_ready_at", nextAt.Format(time.RFC3339),
-						"games_played", gamesPlayed,
-					)
-					break
+				if g > 0 {
+					if yield, nextAt, blocker := scheduler.ShouldYieldToOtherRoutine(ctx, xianYiRoutineName, xianYiYieldLookahead); yield {
+						yieldedTo = blocker
+						yieldNextAt = nextAt
+						slog.Info("仙弈道争局间让路给已就绪任务",
+							"role_id", roleID,
+							"blocker", blocker,
+							"blocker_ready_at", nextAt.Format(time.RFC3339),
+							"games_played", gamesPlayed,
+						)
+						break
+					}
 				}
 
 				goal := PlanRunGoal(cfg, snap, unlockedDiffs, recentLosses)
@@ -295,7 +280,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				cooldownMins := cfg.CooldownMinutes
 				if cooldownMins <= 0 {
 					if needWeek || notMaxed {
-						cooldownMins = 1 // 最低优先级空闲填充：短暂间隔 1 分钟，有其他任务时一律优先让路
+						cooldownMins = 5 // 最低优先级空闲填充：每轮连打后平稳休息 5 分钟，避免高频来回切换
 					} else {
 						cooldownMins = 15
 					}

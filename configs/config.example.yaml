@@ -440,9 +440,9 @@ scheduler:
   # 仙弈道争自走棋全闭环配置 (Mod 892 + Mod 893, 严守 0 元宝红线)
   xian_yi_dao_zheng:
     mode: auto                      # auto(周分+冲境+秘籍+成就) / farm_week / climb / achievement
-    max_games_per_run: 3            # 单切片最多连打局数（默认 3，配合最低优先级+局间动态让路避免阻塞阶位赛/定时活动）
+    max_games_per_run: 6            # 单切片连打局数（默认 6，约 5 分钟一轮，局间仅对已就绪高优任务让路，减少频繁切换）
     continue_after_week_cap: true   # 周分满 10000 后继续循环刷外围等级 Lv.100、54 秘籍节点、境界与成就
-    cooldown_minutes: 1             # 空闲填充续打冷却间隔（分钟，默认 1，有其他任务就绪时一律优先让路）
+    cooldown_minutes: 5             # 轮间冷却间隔（分钟，默认 5，配合最低优先级 PhaseIdle 平稳留足其他任务执行窗口）
 
   server_overrides:
     s0:

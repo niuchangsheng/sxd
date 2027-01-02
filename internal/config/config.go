@@ -386,7 +386,7 @@ type EraSuperSportConfig struct {
 type XianYiDaoZhengConfig struct {
 	// Mode 目标策略："auto"（默认：周分+冲境+成就/图鉴综合最大化）/ "farm_week"（稳刷周积分）/ "climb"（冲最高难度升境）/ "achievement"（定向收割天缘与图鉴成就）。
 	Mode string `yaml:"mode,omitempty"`
-	// MaxGamesPerRun 单次调度切片最多连打局数（默认 3；配合最低优先级 PhaseIdle、局间动态让路与零点避让窗，空闲时持续连打不阻塞重型日常/PVP）。
+	// MaxGamesPerRun 单次调度切片最多连打局数（默认 6；配合最低优先级 PhaseIdle、局间已就绪让路与零点避让窗，避免频繁来回切换）。
 	MaxGamesPerRun int `yaml:"max_games_per_run,omitempty"`
 	// TargetWeekScore 目标周积分上限（默认 10000）。
 	TargetWeekScore int `yaml:"target_week_score,omitempty"`
@@ -394,7 +394,7 @@ type XianYiDaoZhengConfig struct {
 	PlayEndless bool `yaml:"play_endless,omitempty"`
 	// ContinueAfterWeekCap 周积分满 10000 后是否继续按冷却循环连打，加速冲外围等级 Lv.100、点满 54 秘籍节点、爬境界与收割成就（默认 false，开启后自动刷至满级满秘籍）。
 	ContinueAfterWeekCap bool `yaml:"continue_after_week_cap,omitempty"`
-	// CooldownMinutes 续打轮次之间的冷却间隔分钟数（未满级/未满秘籍默认 1 分钟，最小 1）。
+	// CooldownMinutes 续打轮次之间的冷却间隔分钟数（未满级/未满秘籍默认 5 分钟，最小 1）。
 	CooldownMinutes int `yaml:"cooldown_minutes,omitempty"`
 }
 
