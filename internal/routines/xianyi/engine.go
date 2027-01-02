@@ -1531,23 +1531,18 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 	for p := int8(1); p <= benchLimit; p++ {
 		benchOrder = append(benchOrder, p)
 	}
-	// 三排战术站位：前排主坦(1,4,7) / 中排半肉战士(2,5,8) / 后排绝伤主C(3,6,9)；同时兼容 1..5 编号
-	frontTankOrder := []int8{1, 4, 7, 2, 5, 8, 3, 6, 9}
-	frontMidOrder := []int8{2, 5, 8, 1, 4, 7, 3, 6, 9}
-	frontBackOrder := []int8{3, 6, 9, 2, 5, 8, 1, 4, 7}
-	frontSimpleOrder := []int8{1, 2, 3, 4, 5}
+	// 官方客户端 (xian_yi_dao_zheng_main_panel.swf & tactics.swf) 真实九宫格纵向三列坐标（我方在左、面向右侧敌人）：
+	//   前排最右列 (x=905): 1(上) / 2(中) / 3(下) -> 专职护卫主坦（1号位吃天元镇位）
+	//   中排中间列 (x=805): 4(上) / 5(中) / 6(下) -> 半肉普攻战士
+	//   后排最左列 (x=705): 7(上) / 8(中) / 9(下) -> 绝伤脆皮主C（最晚受击）
+	frontSimpleOrder := []int8{1, 2, 3, 4, 5, 6, 7, 8, 9}
 	assistOrder := []int8{1, 2, 3, 4, 5, 6}
 
 	changed := false
 
 	deployFront := func(u protocol.XianYiUnit) bool {
 		meta := protocol.XianYiChampions[u.YiZiID]
-		order := frontBackOrder
-		if tp := tankPriority(meta); tp >= 2 {
-			order = frontTankOrder
-		} else if tp == 1 {
-			order = frontMidOrder
-		}
+		order := frontSlotOrderForTankPriority(tankPriority(meta))
 		for _, tryOrder := range [][]int8{order, frontSimpleOrder} {
 			pos, ok := findFreeSlot(usedFront, tryOrder)
 			if !ok {
@@ -1720,39 +1715,51 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 		deployAssist(u)
 	}
 
-	// 4. 主战九宫格前后排重整（阶段 2/3）：避免早期放进前排(1,4,7)的脆皮主C在 3-10 被首领一击秒杀，
-	//    同时把站在后排(3,6,9)的纯坦主坦挪回前排(1,4,7)承伤！（主战最多 5~6 人，九宫格恒有 3~4 个空位可无损挪位）
+	// 4. 主战九宫格前后排重整（阶段 2/3，按官方纵向列坐标 前排=1/2/3、中排=4/5/6、后排=7/8/9）：
+	//    分两趟执行：先撤离卡在前排 1/2/3 的脆皮绝伤主C (羲和/姜子牙/荆轲/唐僧 -> 7/8/9)，
+	//    再把卡在中后排 4..9 的纯坦护卫 (黑无常/圣玄武/夸父) 当回合立刻顶回空闲前排 1/2/3 承伤！
 	if panel.NowStage >= 2 && ctx.Err() == nil {
-		isRow1 := func(p int8) bool { return p == 1 || p == 4 || p == 7 }
-		isRow3 := func(p int8) bool { return p == 3 || p == 6 || p == 9 }
-		for _, u := range front {
+		// Pass 1: 脆皮绝伤输出位 (tp==0) 撤离前排 1/2/3 -> 后排 7/8/9（次选中排 4/5/6）
+		for i := range front {
+			u := front[i]
 			if u.Zone != protocol.XianYiZoneFront || ctx.Err() != nil {
 				continue
 			}
 			meta := protocol.XianYiChampions[u.YiZiID]
-			if meta.YiZiType == protocol.XianYiTypeLingLong {
+			if meta.YiZiType == protocol.XianYiTypeLingLong || tankPriority(meta) != 0 || !isFrontColumnPos(u.Pos) {
 				continue
 			}
-			tp := tankPriority(meta)
-			// 脆皮后排输出位 (tp==0) 若卡在前排 1/4/7 号位，挪到空闲后排 3/6/9 或中排 2/5/8！
-			if tp == 0 && isRow1(u.Pos) {
-				if pos, ok := findFreeSlot(usedFront, []int8{3, 6, 9, 2, 5, 8}); ok {
-					mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
-					if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
-						delete(usedFront, u.Pos)
-						usedFront[pos] = true
-						changed = true
-					}
+			if pos, ok := findFreeSlot(usedFront, []int8{7, 8, 9, 4, 5, 6}); ok {
+				mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
+				if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
+					delete(usedFront, u.Pos)
+					usedFront[pos] = true
+					front[i].Pos = pos
+					changed = true
 				}
-			} else if tp >= 2 && isRow3(u.Pos) {
-				// 纯坦护卫 (tp>=2) 若卡在后排 3/6/9，挪回前排 1/4/7 顶伤害！
-				if pos, ok := findFreeSlot(usedFront, []int8{1, 4, 7, 2, 5, 8}); ok {
-					mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
-					if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
-						delete(usedFront, u.Pos)
-						usedFront[pos] = true
-						changed = true
-					}
+			}
+		}
+		// Pass 2: 纯坦护卫 (tp>=2) 从中/后排 4..9 前顶回空闲前排 1/2/3（前排已满且在后排 7/8/9 时至少前移至中排 4/5/6）
+		for i := range front {
+			u := front[i]
+			if u.Zone != protocol.XianYiZoneFront || ctx.Err() != nil {
+				continue
+			}
+			meta := protocol.XianYiChampions[u.YiZiID]
+			if meta.YiZiType == protocol.XianYiTypeLingLong || tankPriority(meta) < 2 || isFrontColumnPos(u.Pos) {
+				continue
+			}
+			candSlots := []int8{1, 2, 3}
+			if isBackColumnPos(u.Pos) {
+				candSlots = []int8{1, 2, 3, 4, 5, 6}
+			}
+			if pos, ok := findFreeSlot(usedFront, candSlots); ok {
+				mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, pos), protocol.ActionIDXianYiMoveYiZi)
+				if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
+					delete(usedFront, u.Pos)
+					usedFront[pos] = true
+					front[i].Pos = pos
+					changed = true
 				}
 			}
 		}
@@ -2351,7 +2358,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						}
 					case equipRoleFrontOnlyDPS:
 						// 精确拆分混元金斗(受击叠伤)与崆峒龙印(回气势连击)：
-						//   - 混元金斗必须给站在前排承伤的护卫/战士(黑无常/圣玄武/夸父/盘古/圣青龙)，严禁 3 件全堆在后排 3/6/9 的羲和身上！
+						//   - 混元金斗必须给站在前排承伤的护卫/战士(黑无常/圣玄武/夸父/盘古/圣青龙)，严禁 3 件全堆在后排 7/8/9 的羲和身上！
 						//   - 崆峒龙印强绑定前排绝伤主C(羲和/姜子牙/轩辕黄帝/唐僧/荆轲)触发绝技连击！
 						isHunYuan := em.ID == 11095 || em.ID == 11110
 						if u.Zone == protocol.XianYiZoneFront {
@@ -2836,6 +2843,24 @@ func shouldDismantleTankFrom(u protocol.XianYiUnit, um protocol.XianYiChampionMe
 	}
 	return mainTank.Star >= 2 && u.Star == 1 && um.Cost <= tm.Cost
 }
+
+// frontSlotOrderForTankPriority 按官方客户端真实九宫格纵向三列坐标返回优先落位顺序：
+//   前排最右列 (1,2,3, x=905) -> 专职护卫主坦 (tp>=2)，1号位兼吃天元镇位；
+//   中排中间列 (4,5,6, x=805) -> 半肉普攻战士 (tp==1)；
+//   后排最左列 (7,8,9, x=705) -> 脆皮绝伤主C (tp==0)。
+func frontSlotOrderForTankPriority(tp int) []int8 {
+	switch {
+	case tp >= 2:
+		return []int8{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	case tp == 1:
+		return []int8{4, 5, 6, 1, 2, 3, 7, 8, 9}
+	default:
+		return []int8{7, 8, 9, 4, 5, 6, 1, 2, 3}
+	}
+}
+
+func isFrontColumnPos(pos int8) bool { return pos >= 1 && pos <= 3 }
+func isBackColumnPos(pos int8) bool  { return pos >= 7 && pos <= 9 }
 
 // lv9CrossReserveAt210 返回 2-10 首领前在 8 级跨 9 级时需保留的搜牌余钱缓冲（shopFloor / PlanFast9 / PlanStabilizeLv8 统一口径）：
 //   - 含九转赐金(64)/九转加冠(89)：返回 0（升 9 立返 40 金或白嫖冠冕，无脑直接跨 9）；

@@ -1508,3 +1508,41 @@ func TestEmpiricalEnvAndStrategyRecalibration(t *testing.T) {
 		t.Fatalf("expected 聚金盈满(7)=%d >> 点化授宝(4)=%d on D38+ Stage 1", ScoreStrategyForDiff(7, 1, 38, false, nil), ScoreStrategyForDiff(4, 1, 38, false, nil))
 	}
 }
+
+
+func TestFrontGridColumnMajorCoordinates_OfficialSWF(t *testing.T) {
+	// 官方客户端 xian_yi_dao_zheng_main_panel.swf & tactics.swf 真实像素坐标：
+	//   前排最右列 (x=905): 1/2/3  |  中排中间列 (x=805): 4/5/6  |  后排最左列 (x=705): 7/8/9
+	heiMeta := protocol.XianYiChampions[11285]     // 黑无常 (护卫主坦)
+	qingLongMeta := protocol.XianYiChampions[11255] // 圣青龙 (普伤中排战士)
+	xiheMeta := protocol.XianYiChampions[11279]    // 羲和 (绝伤后排主C)
+
+	tankOrd := frontSlotOrderForTankPriority(tankPriority(heiMeta))
+	midOrd := frontSlotOrderForTankPriority(tankPriority(qingLongMeta))
+	backOrd := frontSlotOrderForTankPriority(tankPriority(xiheMeta))
+
+	if tankOrd[0] != 1 || tankOrd[1] != 2 || tankOrd[2] != 3 {
+		t.Fatalf("expected main tank (黑无常) to prefer front column [1,2,3], got %v", tankOrd[:3])
+	}
+	if midOrd[0] != 4 || midOrd[1] != 5 || midOrd[2] != 6 {
+		t.Fatalf("expected mid warrior (圣青龙) to prefer middle column [4,5,6], got %v", midOrd[:3])
+	}
+	if backOrd[0] != 7 || backOrd[1] != 8 || backOrd[2] != 9 {
+		t.Fatalf("expected fragile carry (羲和) to prefer back column [7,8,9], got %v", backOrd[:3])
+	}
+	for _, p := range []int8{1, 2, 3} {
+		if !isFrontColumnPos(p) || isBackColumnPos(p) {
+			t.Fatalf("pos %d must be front column only", p)
+		}
+	}
+	for _, p := range []int8{4, 5, 6} {
+		if isFrontColumnPos(p) || isBackColumnPos(p) {
+			t.Fatalf("pos %d must be middle column (neither front nor back)", p)
+		}
+	}
+	for _, p := range []int8{7, 8, 9} {
+		if isFrontColumnPos(p) || !isBackColumnPos(p) {
+			t.Fatalf("pos %d must be back column only", p)
+		}
+	}
+}
