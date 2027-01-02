@@ -68,7 +68,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 		xianYiRoutineName,
 		"dungeon",
 		scheduler.ScheduleCron,
-		scheduler.PhasePriority(scheduler.PhaseIdle, 0),
+		scheduler.PhasePriority(scheduler.PhaseHighPriority, 0), // 临时提权集中连打冲境观察胜率（后续可一键切回 PhaseIdle）
 		0,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {

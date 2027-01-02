@@ -850,13 +850,10 @@ func TestScoreEmblemHolder_Protects5CostCarries(t *testing.T) {
 	}
 }
 
-func TestNewXianYiDaoZhengRoutine_LowestIdlePriority(t *testing.T) {
+func TestNewXianYiDaoZhengRoutine_FocusedGrindPriority(t *testing.T) {
 	r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{})
-	if r.Priority() >= scheduler.PriorityLow {
-		t.Fatalf("expected xian_yi_dao_zheng priority (%d) < PriorityLow (%d)", r.Priority(), scheduler.PriorityLow)
-	}
-	if r.Priority() != scheduler.PhasePriority(scheduler.PhaseIdle, 0) {
-		t.Fatalf("expected PhaseIdle priority (%d), got %d", scheduler.PhasePriority(scheduler.PhaseIdle, 0), r.Priority())
+	if r.Priority() != scheduler.PhasePriority(scheduler.PhaseHighPriority, 0) {
+		t.Fatalf("expected temporary PhaseHighPriority (%d), got %d", scheduler.PhasePriority(scheduler.PhaseHighPriority, 0), r.Priority())
 	}
 }
 
