@@ -91,7 +91,7 @@ export const ROUTINE_CATEGORIES: RoutineCategoryMeta[] = [
     id: 'system',
     label: '系统维护与保活',
     shortLabel: '系统维护',
-    subtitle: '跨服辅助连接保活与背包紧缺自动腾格（后台维护）',
+    subtitle: '跨服辅助连接保活（后台维护）',
     isSystem: true,
   },
 ]
@@ -194,7 +194,7 @@ export function resolveRoutineCadence(r: Pick<RoutineStatus, 'cadence' | 'schedu
   if (r.cadence && CADENCE_MAP.has(r.cadence)) {
     return r.cadence as RoutineCadenceId
   }
-  if (r.id === 'cross_keepalive' || r.id === 'dungeon' || r.id === 'bag_cleanup') return 'permanent'
+  if (r.id === 'cross_keepalive' || r.id === 'dungeon') return 'permanent'
   if (r.schedule === 'Loop') return 'loop'
   return 'daily'
 }

@@ -162,7 +162,7 @@ curl -fsS -H "Authorization: Bearer ${SXD_API_TOKEN}" http://100.x.y.z:8080/api/
 | `连续静默丢包 3 次，最长挂起 6h0m0s` | 当日次数已耗尽、活动未开启或服务端条件未满足 | 属正常熔断保护，到期或次日 `00:05` 自动恢复，无需人工干预 |
 | `请求超时后单次安全重试 ... ok=false` | 特定协议在当前会话状态被服务端静默丢弃 | 属于 `CallWithPrevActResync` 以单调 `tmpBuff` 进行的单次安全重试；若长期全失败，优先检查是否缺少 `0/6` 功能开放前置探针或开启 `--debug` 观察 `recent_rx` 复现 |
 | `例程连续静默丢包，已隔离` | 单个玩法在共享会话上连续静默丢包超过 `sessionGovernor` 阈值 | 共享会话治理已自动隔离该例程，不影响其他玩法；排查日志中的 `routine_id`/`action`/`recent_contexts` 并补齐功能探针或前置条件校验 |
-| `背包已满` (`ErrBagFull`) | 角色背包无空位 | 确认 `bag_cleanup` 与 `dungeon.sweep.sell_swept_items: true` 已启用，或手动清理背包 |
+| `背包已满` (`ErrBagFull`) | 角色背包无空位 | 确认 `dungeon_sweep`（内置扫前/扫后装备制作卷清理）与 `dungeon.sweep.sell_swept_items: true` 已启用，或手动清理背包 |
 | `Web 控制台启动失败: address already in use` | 8080 端口被占用 | 修改配置 `server.port` 或停止冲突进程 |
 | 推图/选奖/宗师修行无法识别名称或职业 | 缺少 `data/gamedata.db` | 检查启动日志是否有 `已成功挂载官方游戏数据字典 gamedata.db`，确保工作目录下存在 `data/gamedata.db` |
 

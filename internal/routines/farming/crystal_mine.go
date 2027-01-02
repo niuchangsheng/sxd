@@ -36,7 +36,7 @@ func NewCrystalMineRoutine() scheduler.ActivityRoutine {
 		"farming",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityLow,
-		30*time.Minute,
+		90*time.Minute,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -53,7 +53,7 @@ func NewCrystalMineRoutine() scheduler.ActivityRoutine {
 			} else if !open {
 				slog.Info("仙界矿山功能未开放，本轮跳过",
 					"role_id", session.RoleID(), "function_id", protocol.FunctionIDStMine)
-				return nil
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "仙界矿山功能未开放")
 			}
 
 			// 仙界矿山位于仙界跨服节点：主服会话 264/0 恒返回 FAILED(13)，

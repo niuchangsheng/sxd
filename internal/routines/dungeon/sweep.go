@@ -1318,6 +1318,32 @@ func NewDungeonSweepRoutine(dictRepo dictionary.Repository, cfgs ...SweepConfig)
 	return newDungeonRoutine("dungeon", scheduler.PhasePriority(scheduler.PhaseCoreLoop, 0), dictRepo, cfg)
 }
 
+const (
+	// eliteSweepMinBatchStamina 精英扫荡 (dungeon_sweep) 攒波最低自然体力阈值：
+	// 攒满 50 点体力一次性整波扫荡并顺带完成背包清理，避免每 30 分钟凭 5 点体力打断仙弈。
+	eliteSweepMinBatchStamina = 50
+)
+
+// eliteSweepStaminaCooldown 按自然体力恢复速率 (5点/30分钟 = 6分钟/点) 估算距满 50 体力的等待时长，
+// 限制在 [30m, 2h] 区间内：既大幅削减无效唤醒，又不错过 12:00 / 18:00 体力餐。
+func eliteSweepStaminaCooldown(curStamina int) time.Duration {
+	if curStamina >= eliteSweepMinBatchStamina {
+		return 0
+	}
+	if curStamina < 0 {
+		curStamina = 0
+	}
+	missing := eliteSweepMinBatchStamina - curStamina
+	wait := time.Duration(missing) * 6 * time.Minute
+	if wait < 30*time.Minute {
+		wait = 30 * time.Minute
+	}
+	if wait > 2*time.Hour {
+		wait = 2 * time.Hour
+	}
+	return wait
+}
+
 func newDungeonRoutine(
 	routineID string,
 	priority scheduler.RoutinePriority,
@@ -1329,7 +1355,7 @@ func newDungeonRoutine(
 		"dungeon",
 		scheduler.ScheduleLoop,
 		priority,
-		30*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -1349,6 +1375,25 @@ func newDungeonRoutine(
 				slog.Info("会话未就绪，副本 Routine 稍后重试",
 					"role_id", session.RoleID(), "state", session.State().String())
 				return client.ErrNotConnected
+			}
+
+			// 1.5 精英扫荡独立例程 (dungeon_sweep)：攒满 50 自然体力整波扫荡，未满时直接按自然恢复估算休眠，
+			// 不发进城/背包查询封包，彻底消除 30 分钟体力不足空转打断仙弈。
+			if routineID == "dungeon_sweep" {
+				curStamina := session.GetStamina()
+				if curStamina < eliteSweepMinBatchStamina {
+					wait := eliteSweepStaminaCooldown(curStamina)
+					slog.Info("精英扫荡攒波等待中（自然体力未满50）",
+						"role_id", session.RoleID(),
+						"current_stamina", curStamina,
+						"batch_threshold", eliteSweepMinBatchStamina,
+						"wait", wait.Round(time.Minute))
+					return scheduler.NewCooldown(wait, fmt.Sprintf("自然体力 %d/%d，攒满后整波扫荡", curStamina, eliteSweepMinBatchStamina))
+				}
+				// 合并原 bag_cleanup：攒满 50 体力开扫前主动清掉多余装备制作卷，扫完后再清一次产出卷。
+				if !session.IsRoutineQuarantined("dungeon_sweep") {
+					_, _ = cleanupBagEquipmentScrolls(ctx, session, dictRepo)
+				}
 			}
 
 			// 2. 检查背包容量；已满时先出售装备制作卷腾出扫荡空间。
@@ -1584,7 +1629,27 @@ func newDungeonRoutine(
 				)
 			}
 
-			// 9. 若剩余体力不足 1 轮，触发智能语义熔断告知调度器挂起冷却
+			// 9. 精英扫荡攒波收尾：扫完后若剩余自然体力 < 50，按精准恢复时长冷却（上限 2h），不再 30 分钟频繁空转。
+			if routineID == "dungeon_sweep" {
+				rem := session.GetStamina()
+				if rem < eliteSweepMinBatchStamina {
+					wait := eliteSweepStaminaCooldown(rem)
+					slog.Info("精英扫荡批次完成，按自然体力恢复估算进入攒波冷却",
+						"role_id", session.RoleID(),
+						"remaining_stamina", rem,
+						"wait", wait.Round(time.Minute))
+					return scheduler.NewCooldown(wait, fmt.Sprintf("剩余体力 %d/%d，攒满后整波扫荡", rem, eliteSweepMinBatchStamina))
+				}
+				return nil
+			}
+
+			// 主线推图若因上下文受限提前中止且仍有体力，15 分钟后尽快重连续推；
+			// 若已将当前可推任务全部清空或卡关，则沿用 2 小时基础周期减少对仙弈的打断。
+			if _, bad := questContextBad.Load(session); bad && shouldRunQuest && !shouldRunSweep && totalCostStamina > 0 && session.GetBaseStamina() >= powerPerSweep {
+				return scheduler.NewCooldown(15*time.Minute, "主线推图待重连续推，15分钟后继续")
+			}
+
+			// 10. 若剩余体力不足 1 轮，触发智能语义熔断告知调度器挂起冷却
 			if session.GetStamina() < powerPerSweep {
 				slog.Info("角色体力已完全耗尽，关卡扫荡进入智能冷却期",
 					"role_id", session.RoleID(),

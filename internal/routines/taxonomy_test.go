@@ -49,7 +49,7 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 	}
 
 	// 已移除的空壳/重复例程不应再出现
-	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra", "treasure_free_claims", "spirit_trial", "war_signup_awards", "league_daily", "daily_gifts", "weekend_event", "st_union_ritual"} {
+	for _, removed := range []string{"sacred_alliance", "homestead", "rune_refine", "era_travel", "resource_claims_extra", "treasure_free_claims", "spirit_trial", "war_signup_awards", "league_daily", "daily_gifts", "weekend_event", "st_union_ritual", "bag_cleanup"} {
 		if seen[removed] {
 			t.Errorf("removed routine %q should not exist in GetAllDefinitions()", removed)
 		}
@@ -58,7 +58,6 @@ func TestRoutineTaxonomy_CoversAllDefinitions(t *testing.T) {
 	// 关键双维度校准回归断言
 	want := map[string]struct{ cat, cad string }{
 		"anniversary_sign_in": {CategoryWelfare, CadenceWindow},
-		"bag_cleanup":         {CategorySystem, CadencePermanent},
 		"gourd_realm":         {CategoryEvents, CadenceWindow},
 		"cultivation_card":    {CategoryMinigame, CadenceDaily},
 		"ice_cave":            {CategoryEvents, CadenceWindow},

@@ -39,7 +39,7 @@ func NewWorldBossRoutine() scheduler.ActivityRoutine {
 		"pvp",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityHigh,
-		5*time.Minute,
+		30*time.Minute,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -89,8 +89,19 @@ func NewWorldBossRoutine() scheduler.ActivityRoutine {
 				}
 			}
 			if open == nil {
+				now := time.Now()
+				wakeAt, allDone := nextWorldBossWakeTime(bosses, now)
+				if allDone {
+					slog.Info("今日世界Boss已全部结束，挂起至次日重置", "role_id", session.RoleID(), "bosses", len(bosses))
+					return scheduler.NewCooldownUntil(scheduler.NextDailyReset(now), "今日世界Boss已全部结束")
+				}
+				if !wakeAt.IsZero() {
+					slog.Info("世界Boss当前未开战，按下一场开战时刻精准唤醒",
+						"role_id", session.RoleID(), "wake_at", wakeAt.Format("15:04:05"), "bosses", len(bosses))
+					return scheduler.NewCooldownUntil(wakeAt, fmt.Sprintf("等待世界Boss %s 开战", wakeAt.Format("15:04")))
+				}
 				slog.Debug("世界Boss当前未开战", "role_id", session.RoleID(), "bosses", len(bosses))
-				return nil
+				return scheduler.NewCooldown(30*time.Minute, "世界Boss当前未开战")
 			}
 
 			// 2. 发起免费战斗，直到服务端提示次数用尽。
@@ -105,7 +116,7 @@ func NewWorldBossRoutine() scheduler.ActivityRoutine {
 			if until, ok := worldBossFightBlocked.Load(session); ok {
 				if t, _ := until.(time.Time); time.Now().Before(t) {
 					slog.Debug("世界Boss战斗近期超时，退避期间跳过", "role_id", session.RoleID())
-					return nil
+					return scheduler.NewCooldownUntil(t, "世界Boss战斗超时退避中")
 				}
 			}
 			fights := 0
@@ -117,10 +128,11 @@ func NewWorldBossRoutine() scheduler.ActivityRoutine {
 				fightResp, err := session.Call(fCtx, protocol.BuildWorldBossFightPacket(open.BossID), protocol.ActionIDWorldBossFight)
 				fCancel()
 				if err != nil {
-					worldBossFightBlocked.Store(session, time.Now().Add(30*time.Minute))
+					until := time.Now().Add(30 * time.Minute)
+					worldBossFightBlocked.Store(session, until)
 					slog.Info("世界Boss战斗请求超时，暂停参战 30 分钟",
 						"role_id", session.RoleID(), "boss_id", open.BossID, "fights", fights, "err", err)
-					return nil
+					return scheduler.NewCooldownUntil(until, "世界Boss战斗超时退避")
 				}
 				result, err := protocol.ParseWorldBossFightResult(fightResp.Payload)
 				if err != nil {
@@ -187,4 +199,50 @@ func worldBossResultName(result uint8) string {
 	default:
 		return "未知结果"
 	}
+}
+
+// nextWorldBossWakeTime 根据世界 Boss 列表计算下一次精准唤醒时刻（提前 30 秒就位）。
+// 兼容 StartTime 为当天零点起秒数 (0..86400) 与 Unix 秒时间戳 (>1e9) 两种格式。
+func nextWorldBossWakeTime(bosses []protocol.WorldBossEntry, now time.Time) (wakeAt time.Time, allDone bool) {
+	if len(bosses) == 0 {
+		return time.Time{}, false
+	}
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	hasUpcoming := false
+	var earliest time.Time
+	for _, b := range bosses {
+		if b.State == protocol.WorldBossStateOpen {
+			return now.Add(time.Minute), false
+		}
+		if b.State != protocol.WorldBossStateWillOpen {
+			continue
+		}
+		hasUpcoming = true
+		if b.StartTime <= 0 {
+			continue
+		}
+		var st time.Time
+		if b.StartTime > 1_000_000_000 {
+			st = time.Unix(int64(b.StartTime), 0).In(now.Location())
+		} else if b.StartTime < 86400 {
+			st = dayStart.Add(time.Duration(b.StartTime) * time.Second)
+		}
+		if st.After(now) && (earliest.IsZero() || st.Before(earliest)) {
+			earliest = st
+		}
+	}
+	if !hasUpcoming {
+		return time.Time{}, true
+	}
+	if earliest.IsZero() {
+		return time.Time{}, false
+	}
+	wake := earliest.Add(-30 * time.Second)
+	if wake.Before(now.Add(time.Minute)) {
+		wake = now.Add(time.Minute)
+	}
+	if maxWake := now.Add(6 * time.Hour); wake.After(maxWake) {
+		wake = maxWake
+	}
+	return wake, false
 }

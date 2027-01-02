@@ -339,7 +339,7 @@ func NewFunctionEndGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRouti
 		"daily",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityNormal,
-		30*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil || session.State() != client.StateActive {
 				return client.ErrNotConnected
@@ -358,7 +358,7 @@ func NewFunctionEndGiftRoutine(cfgs ...OnlineGiftConfig) scheduler.ActivityRouti
 					return err
 				}
 				slog.Warn("功能终结礼包领取异常", "role_id", session.RoleID(), "err", err)
-				return scheduler.NewCooldown(30*time.Minute, "功能终结礼包查询异常")
+				return scheduler.NewCooldown(2*time.Hour, "功能终结礼包查询异常")
 			}
 			return nil
 		},
@@ -373,7 +373,7 @@ func NewSystemAwardsRoutine() scheduler.ActivityRoutine {
 		"daily",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityNormal,
-		30*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil || session.State() != client.StateActive {
 				return client.ErrNotConnected
@@ -389,7 +389,7 @@ func NewSystemAwardsRoutine() scheduler.ActivityRoutine {
 					return err
 				}
 				slog.Warn("系统/活动奖励领取异常", "role_id", session.RoleID(), "err", err)
-				return scheduler.NewCooldown(30*time.Minute, "系统/活动奖励列表无回包")
+				return scheduler.NewCooldown(2*time.Hour, "系统/活动奖励列表无回包")
 			}
 			return nil
 		},

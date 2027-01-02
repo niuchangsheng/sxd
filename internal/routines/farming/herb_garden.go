@@ -90,7 +90,7 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 		"farming",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityNormal,
-		15*time.Minute,
+		1*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -118,7 +118,7 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 			}
 			if !farmOpen {
 				slog.Info("药园功能未开放，跳过", "role_id", session.RoleID(), "function_id", protocol.FunctionIDFarm)
-				return nil
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "药园功能未开放")
 			}
 			farmNewOpen, _ := session.IsFunctionOpen(ctx, protocol.FunctionIDFarmNew)
 
@@ -164,7 +164,7 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 			slog.Debug("药园基础土地开垦信息同步完成", "fields_count", len(infoRes.Fields), "hex", hex.EncodeToString(respPkt.Payload))
 			if len(infoRes.Fields) == 0 {
 				slog.Info("药园功能未开放/当前无土地，跳过", "role_id", session.RoleID())
-				return nil
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "药园当前无已开垦土地")
 			}
 
 			prevAct := protocol.ActionIDFarmGetInfo
@@ -419,8 +419,14 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 			var harvestedCount int
 			var plantedCount int
 			var growingCount int
+			var minGrowCD int32
 			var totalGainExp int64
 			var totalGainCoins int64
+			recordGrowCD := func(cd int32) {
+				if cd > 0 && (minGrowCD == 0 || cd < minGrowCD) {
+					minGrowCD = cd
+				}
+			}
 
 			// 5. 遍历土地列表并执行智能处理
 			for _, field := range infoRes.Fields {
@@ -560,6 +566,8 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 								"gain_coins", hResult.GainCoins,
 							)
 						} else {
+							growingCount++
+							recordGrowCD(pResult.Cooldown)
 							slog.Info("药园播种后暂不可采摘",
 								"role_id", session.RoleID(), "land_id", field.LandID)
 						}
@@ -568,6 +576,7 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 					}
 				} else if field.State == 2 {
 					growingCount++
+					recordGrowCD(field.Cooldown)
 				}
 			}
 
@@ -582,9 +591,19 @@ func NewHerbGardenRoutine(dictRepos ...dictionary.Repository) scheduler.Activity
 				"harvested", harvestedCount,
 				"planted", plantedCount,
 				"growing", growingCount,
+				"min_grow_cd", minGrowCD,
 				"gain_exp", totalGainExp,
 				"gain_coins", totalGainCoins,
 			)
+
+			// 按最快成熟地块倒计时精准唤醒，告别 15 分钟无意义轮询打断仙弈。
+			if minGrowCD > 0 {
+				wait := clampDuration(time.Duration(minGrowCD+15)*time.Second, 5*time.Minute, 6*time.Hour)
+				return scheduler.NewCooldown(wait, fmt.Sprintf("药园作物生长中，预计 %s 后成熟采摘", wait.Round(time.Minute)))
+			}
+			if growingCount == 0 && plantedCount == 0 && harvestedCount == 0 {
+				return scheduler.NewCooldown(2*time.Hour, "药园暂无可采摘或可种植作物")
+			}
 
 			return nil
 		},
@@ -683,4 +702,14 @@ func farmPlantCandidates(seedOwned map[int32]int32) []int32 {
 		}
 	}
 	return append(out, others...)
+}
+
+func clampDuration(d, minD, maxD time.Duration) time.Duration {
+	if d < minD {
+		return minD
+	}
+	if d > maxD {
+		return maxD
+	}
+	return d
 }

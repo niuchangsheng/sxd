@@ -46,71 +46,82 @@ func isEquipmentCraftScroll(dictRepo dictionary.Repository, itItemID int32) bool
 	return strings.Contains(dItem.Name, "制作卷") && strings.Contains(dItem.Description, "装备")
 }
 
-// NewBagCleanupRoutine 构造背包清理任务（仅装备制作卷）。
+// cleanupBagEquipmentScrolls 主动巡检背包空格，空格不足 (<=12) 时出售装备制作卷腾出格位。
+// 现已直接合并入精英扫荡 (dungeon_sweep) 前置清理，不再作为独立高频轮询任务打断仙弈。
+func cleanupBagEquipmentScrolls(ctx context.Context, session *client.RoleSession, dictRepo dictionary.Repository) (int, error) {
+	if session == nil {
+		return 0, client.ErrNotConnected
+	}
+	if dictRepo == nil {
+		return 0, nil
+	}
+	pack, err := fetchPackItemList(ctx, session)
+	if err != nil || pack == nil {
+		slog.Warn("背包清理：拉取背包列表失败", "role_id", session.RoleID(), "err", err)
+		return 0, scheduler.NewCooldown(30*time.Minute, "背包清理查询无回包")
+	}
+	// 线上 2/41 的 empty_grids 字段恒为 0（容量 60、已用 47 时仍报 0），
+	// 不能作为满仓判据；用「容量 - 已用格位」计算真实空格。
+	freeSlots := int(pack.PackCapacity) - len(pack.PackItems)
+	if freeSlots > bagCleanupFreeThreshold {
+		slog.Debug("背包清理：空格充足，跳过", "role_id", session.RoleID(),
+			"free_slots", freeSlots, "threshold", bagCleanupFreeThreshold)
+		return 0, nil
+	}
+	// 只卖到「目标空格数」即可（每卖一叠腾 1 格），避免一次清空全部制作卷。
+	need := bagCleanupTargetFree - freeSlots
+	if need > bagCleanupMaxSell {
+		need = bagCleanupMaxSell
+	}
+	if need <= 0 {
+		return 0, nil
+	}
+	var candidates []protocol.ItemRecord
+	for _, it := range pack.PackItems {
+		if !isEquipmentCraftScroll(dictRepo, it.ItemID) {
+			continue
+		}
+		// 保护元宝价值道具，严禁误卖。
+		if dItem, dErr := dictRepo.GetItem(int(it.ItemID)); dErr == nil && dItem != nil && dItem.Ingot > 0 {
+			continue
+		}
+		candidates = append(candidates, it)
+	}
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	slog.Info("背包清理：空格不足，开始出售装备制作卷", "role_id", session.RoleID(),
+		"free_slots", freeSlots, "capacity", pack.PackCapacity,
+		"empty_grids", pack.PackEmptyGrids, "items", len(pack.PackItems),
+		"scrolls", len(candidates), "need", need)
+	sold := 0
+	for _, it := range candidates {
+		if sold >= need || ctx.Err() != nil {
+			break
+		}
+		if ok, _ := sellPackItem(ctx, session, it); ok {
+			sold++
+		}
+	}
+	if sold > 0 {
+		slog.Info("背包清理完成：已出售装备制作卷", "role_id", session.RoleID(), "sold", sold)
+	} else {
+		slog.Info("背包清理：没有可出售的装备制作卷", "role_id", session.RoleID())
+	}
+	return sold, nil
+}
+
+// NewBagCleanupRoutine 保留供单元测试与单次手工清理调用；常态化调度已合并入 dungeon_sweep。
 func NewBagCleanupRoutine(dictRepo dictionary.Repository) scheduler.ActivityRoutine {
 	return scheduler.NewBaseRoutine(
 		"bag_cleanup",
 		"dungeon",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityLow,
-		10*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
-			if session == nil {
-				return client.ErrNotConnected
-			}
-			if dictRepo == nil {
-				return nil
-			}
-			pack, err := fetchPackItemList(ctx, session)
-			if err != nil || pack == nil {
-				slog.Warn("背包清理：拉取背包列表失败", "role_id", session.RoleID(), "err", err)
-				return scheduler.NewCooldown(10*time.Minute, "背包清理查询无回包")
-			}
-			// 线上 2/41 的 empty_grids 字段恒为 0（容量 60、已用 47 时仍报 0），
-			// 不能作为满仓判据；用「容量 - 已用格位」计算真实空格。
-			freeSlots := int(pack.PackCapacity) - len(pack.PackItems)
-			if freeSlots > bagCleanupFreeThreshold {
-				slog.Debug("背包清理：空格充足，跳过", "role_id", session.RoleID(),
-					"free_slots", freeSlots, "threshold", bagCleanupFreeThreshold)
-				return nil
-			}
-			// 只卖到「目标空格数」即可（每卖一叠腾 1 格），避免一次清空全部制作卷。
-			need := bagCleanupTargetFree - freeSlots
-			if need > bagCleanupMaxSell {
-				need = bagCleanupMaxSell
-			}
-			if need <= 0 {
-				return nil
-			}
-			var candidates []protocol.ItemRecord
-			for _, it := range pack.PackItems {
-				if isEquipmentCraftScroll(dictRepo, it.ItemID) {
-					candidates = append(candidates, it)
-				}
-			}
-			if len(candidates) == 0 {
-				// 没有装备制作卷可卖，保持安静，避免每 10 分钟刷日志。
-				return nil
-			}
-			slog.Info("背包清理：空格不足，开始出售装备制作卷", "role_id", session.RoleID(),
-				"free_slots", freeSlots, "capacity", pack.PackCapacity,
-				"empty_grids", pack.PackEmptyGrids, "items", len(pack.PackItems),
-				"scrolls", len(candidates), "need", need)
-			sold := 0
-			for _, it := range candidates {
-				if sold >= need || ctx.Err() != nil {
-					break
-				}
-				if ok, _ := sellPackItem(ctx, session, it); ok {
-					sold++
-				}
-			}
-			if sold > 0 {
-				slog.Info("背包清理完成：已出售装备制作卷", "role_id", session.RoleID(), "sold", sold)
-			} else {
-				slog.Info("背包清理：没有可出售的装备制作卷", "role_id", session.RoleID())
-			}
-			return nil
+			_, err := cleanupBagEquipmentScrolls(ctx, session, dictRepo)
+			return err
 		},
 	)
 }

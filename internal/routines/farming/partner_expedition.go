@@ -25,7 +25,7 @@ func NewPartnerExpeditionRoutine() scheduler.ActivityRoutine {
 		"farming",
 		scheduler.ScheduleLoop,
 		scheduler.PhasePriority(scheduler.PhaseStandard, -4),
-		30*time.Minute,
+		1*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -40,12 +40,12 @@ func NewPartnerExpeditionRoutine() scheduler.ActivityRoutine {
 			pResp, err := callPartnerExp(ctx, session, protocol.BuildPartnerExpeditionPanelPacket(), protocol.ActionIDPartnerExpeditionPanel)
 			if err != nil || pResp == nil {
 				scheduler.ReportNotOpen(ctx, "伙伴出征面板无回包（暂未开放）")
-				return nil
+				return scheduler.NewCooldown(2*time.Hour, "伙伴出征面板暂不可用")
 			}
 			panel, err := protocol.ParsePartnerExpeditionPanel(pResp.Payload)
 			if err != nil || (panel.MaxGoOnCount == 0 && len(panel.Missions) == 0) {
 				scheduler.ReportNotOpen(ctx, "伙伴出征暂未开放")
-				return nil
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "伙伴出征暂未开放")
 			}
 
 			var notes []string
@@ -148,6 +148,12 @@ func NewPartnerExpeditionRoutine() scheduler.ActivityRoutine {
 			}
 			if dispatched > 0 {
 				notes = append(notes, fmt.Sprintf("新派出征×%d", dispatched))
+				// 刷新一次面板以获取新派任务的精确 EndTime 倒计时
+				if r3, e3 := callPartnerExp(ctx, session, protocol.BuildPartnerExpeditionPanelPacket(), protocol.ActionIDPartnerExpeditionPanel); e3 == nil && r3 != nil {
+					if p3, pe3 := protocol.ParsePartnerExpeditionPanel(r3.Payload); pe3 == nil {
+						panel = p3
+					}
+				}
 			}
 
 			if len(notes) > 0 {
@@ -158,6 +164,26 @@ func NewPartnerExpeditionRoutine() scheduler.ActivityRoutine {
 				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
 					Summary: fmt.Sprintf("伙伴出征挂机中（在途 %d/%d，积分 %d）", activeCount, panel.MaxGoOnCount, panel.TotalScore),
 				})
+			}
+
+			// 按最早到期在途出征任务的精确 EndTime 唤醒，避免 30 分钟频繁轮询打断仙弈。
+			nowAfter := time.Now()
+			nowAfterUnix := int32(nowAfter.Unix())
+			var earliestEnd int32
+			for _, m := range panel.Missions {
+				if m.IsGoOn == 1 && m.EndTime > nowAfterUnix {
+					if earliestEnd == 0 || m.EndTime < earliestEnd {
+						earliestEnd = m.EndTime
+					}
+				}
+			}
+			if earliestEnd > 0 {
+				wait := clampDuration(time.Duration(earliestEnd-nowAfterUnix+15)*time.Second, 5*time.Minute, 8*time.Hour)
+				wakeAt := nowAfter.Add(wait)
+				return scheduler.NewCooldownUntil(wakeAt, fmt.Sprintf("伙伴出征在途中，%s 到期领奖", wakeAt.Format("15:04")))
+			}
+			if activeCount == 0 {
+				return scheduler.NewCooldown(2*time.Hour, "伙伴出征暂无可派任务")
 			}
 			return nil
 		},

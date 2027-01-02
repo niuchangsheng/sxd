@@ -158,7 +158,7 @@ func NewWeekendPracticeRoutine(cfg config.WeekendPracticeConfig, dictRepo dictio
 		"daily",
 		scheduler.ScheduleLoop,
 		scheduler.PhasePriority(scheduler.PhaseStandard, -3),
-		30*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -173,11 +173,11 @@ func NewWeekendPracticeRoutine(cfg config.WeekendPracticeConfig, dictRepo dictio
 			stResp, err := callWeekend(ctx, session, protocol.BuildWeekendPracticeGetStatePacket(), protocol.ActionIDWeekendPracticeGetState)
 			if err != nil || stResp == nil || len(stResp.Payload) < 1 {
 				scheduler.ReportNotOpen(ctx, "周末修炼面板无回包（暂未开放）")
-				return nil
+				return scheduler.NewCooldown(2*time.Hour, "周末修炼面板暂不可用")
 			}
 			if stResp.Payload[0] != protocol.WeekendPracticeOpen {
 				scheduler.ReportNotOpen(ctx, "周末修炼当前未开放（仅周末开启）")
-				return nil
+				return scheduler.NewCooldownUntil(scheduler.NextDailyReset(time.Now()), "周末修炼当前未开放（仅周末开启）")
 			}
 
 			pResp, err := callWeekend(ctx, session, protocol.BuildWeekendPracticeOpenPanelPacket(), protocol.ActionIDWeekendPracticeOpenPanel)

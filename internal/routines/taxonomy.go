@@ -44,8 +44,8 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"daily_quest":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"mail_collect":        {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日巡检收件"},
 	"online_gift":         {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "在线时长倒计时循环领取（未开放自动冷却）"},
-	"function_end_gift":   {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 30 分钟巡检功能终结补偿礼包"},
-	"system_awards":       {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 30 分钟巡检系统/活动奖励箱 (Mod 2/6→2/29)"},
+	"function_end_gift":   {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 2 小时巡检功能终结补偿礼包"},
+	"system_awards":       {Category: CategoryWelfare, Cadence: CadenceLoop, WindowHint: "每 2 小时巡检系统/活动奖励箱 (Mod 2/6→2/29)"},
 	"vip_welfare":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置（VIP 免费每日礼包）"},
 	"camp_salary":         {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置（阵营每日铜钱俸禄）"},
 	"pc_client_gift":      {Category: CategoryWelfare, Cadence: CadenceDaily, WindowHint: "每日巡检 PC 微端礼包（非微端环境自动退避）"},
@@ -64,7 +64,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 
 	// ── 3. 主线与经典副本 (dungeon) ─────────────────────────────────────
 	"dungeon":          {Category: CategoryDungeon, Cadence: CadencePermanent, WindowHint: "体力充足即首通推图"},
-	"dungeon_sweep":    {Category: CategoryDungeon, Cadence: CadenceLoop, WindowHint: "剩余自然体力循环扫荡"},
+	"dungeon_sweep":    {Category: CategoryDungeon, Cadence: CadenceLoop, WindowHint: "自然体力满 50 攒波扫荡并顺带清理装备制作卷"},
 	"six_realms":       {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"demon_tower":      {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"tower_room":       {Category: CategoryDungeon, Cadence: CadenceWindow, WindowHint: "每日 14:00～23:59 开放"},
@@ -87,9 +87,9 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"uproar_heaven":    {Category: CategoryDungeon, Cadence: CadenceDaily, WindowHint: "大闹天宫免费推进与宫殿领奖"},
 
 	// ── 4. 家园与资源挂机 (homestead) ───────────────────────────────────
-	"herb_garden":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "成熟即收 / 自动续种"},
-	"pilgrimage":         {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "护送完成自动启程"},
-	"crystal_mine":       {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "到期自动收矿续采"},
+	"herb_garden":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "按最快成熟倒计时精准唤醒采摘与续种"},
+	"pilgrimage":         {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "每 45 分钟巡检护送/打劫，每日用尽挂起至次日"},
+	"crystal_mine":       {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "每 90 分钟巡检占矿与收矿（未开放挂起至次日）"},
 	"spirit_pool":        {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "定时一键淬炼与收菜"},
 	"refine_pot":         {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "材料满 500 自动炼制"},
 	"training_room":      {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "练功房定时续位收菜"},
@@ -102,8 +102,8 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"marry_home":         {Category: CategoryHomestead, Cadence: CadenceWindow, WindowHint: "家具效果 + 家园活动期间小蛋糕"},
 	"children_daily":     {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
 	"children_practice":  {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "每日 5 次炼体"},
-	"partner_expedition": {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "每 30 分钟巡检伙伴出征到期领奖、积分箱与自动派驻"},
-	"weekend_practice":   {Category: CategoryHomestead, Cadence: CadenceWindow, WindowHint: "周末开放 · 每 30 分钟巡检，支持自选伙伴免费挂机收经验"},
+	"partner_expedition": {Category: CategoryHomestead, Cadence: CadenceLoop, WindowHint: "按最早在途出征到期时刻精准唤醒领奖与续派"},
+	"weekend_practice":   {Category: CategoryHomestead, Cadence: CadenceWindow, WindowHint: "周末开放 · 每 2 小时巡检（工作日挂起至次日），自选伙伴免费挂机"},
 	"st_pet_all_star":    {Category: CategoryHomestead, Cadence: CadenceDaily, WindowHint: "宠物全明星 PVE 悬赏领奖与自动派遣"},
 
 	// ── 5. 角色与伙伴养成 (growth) ──────────────────────────────────────
@@ -194,7 +194,7 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 	"cross_server_ladder": {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "跨服 PK 赛季开放期每日匹配"},
 	"gods_and_demons":     {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "每日固定阵营战时段"},
 	"caravan_hijack":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "次日 00:05 重置"},
-	"world_boss":          {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "每日定时 BOSS 场次"},
+	"world_boss":          {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "按下一场开战时刻提前 30 秒精准唤醒，全部结束后挂起至次日"},
 	"abyss_clash":         {Category: CategoryPVP, Cadence: CadenceWindow, WindowHint: "活动开放日 5 次挑战"},
 	"world_faction_war": {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "天下第一帮派战免费报名与保底领奖"},
 	"st_union_war":      {Category: CategoryPVP, Cadence: CadenceDaily, WindowHint: "仙界跨服仙盟战报名期免费报名"},
@@ -233,7 +233,6 @@ var routineTaxonomyMap = map[string]RoutineTaxonomy{
 
 	// ── 11. 系统维护与保活 (system，置底) ───────────────────────────────
 	"cross_keepalive": {Category: CategorySystem, Cadence: CadencePermanent, WindowHint: "常驻跨服保活（每 20s 巡检）"},
-	"bag_cleanup":     {Category: CategorySystem, Cadence: CadencePermanent, WindowHint: "背包紧缺时自动腾格"},
 }
 
 // LookupTaxonomy 返回指定例程 ID 的双维度分类元数据；未登记时根据旧 Domain 提供安全兜底。

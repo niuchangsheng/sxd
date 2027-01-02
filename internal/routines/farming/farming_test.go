@@ -214,9 +214,14 @@ func TestHerbGardenRoutine_FullBusinessFlow(t *testing.T) {
 	routine := farming.NewHerbGardenRoutine()
 	execCtx, execCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer execCancel()
+	before := time.Now()
 	err := routine.Execute(execCtx, session, nil)
-	if err != nil {
-		t.Fatalf("药园 Routine 执行失败: %v", err)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) {
+		t.Fatalf("药园生长中应返回按最快成熟倒计时唤醒的 CooldownError, 实际: %v", err)
+	}
+	if wait := cd.Until.Sub(before); wait < 59*time.Minute || wait > 62*time.Minute {
+		t.Fatalf("期望按 Land 12 (3600s+15s) 约 60m15s 唤醒, 实际: %v", wait)
 	}
 
 	// 1. 验证发起了土地查询
@@ -469,7 +474,10 @@ func TestHerbGardenRoutine_SkipsNonCoinSeed(t *testing.T) {
 	}
 
 	if err := farming.NewHerbGardenRoutine().Execute(context.Background(), session, nil); err != nil {
-		t.Fatalf("药园 Routine 执行失败: %v", err)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("药园 Routine 执行失败: %v", err)
+		}
 	}
 	if got := buyCalls.Load(); got != 0 {
 		t.Fatalf("非铜钱计价种子不应触发购买请求, 实际 %d 次", got)
@@ -709,6 +717,9 @@ func TestCrystalMineRoutine_Execute(t *testing.T) {
 	defer session.Close()
 	time.Sleep(100 * time.Millisecond)
 	if err := farming.NewCrystalMineRoutine().Execute(context.Background(), session, nil); err != nil {
-		t.Fatalf("矿山任务执行失败: %v", err)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("矿山任务执行失败: %v", err)
+		}
 	}
 }

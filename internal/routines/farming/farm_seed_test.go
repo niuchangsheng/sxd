@@ -11,6 +11,7 @@ import (
 
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 func TestFarmPurchaseCandidates_PreferredThenOthers(t *testing.T) {
@@ -205,7 +206,10 @@ func TestHerbGardenRoutine_NeverFallsBackToLegacyPlantHerbs(t *testing.T) {
 	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Coins = 10_000_000 })
 
 	if err := NewHerbGardenRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("Execute: %v", err)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("Execute: %v", err)
+		}
 	}
 	if got := buySeedCalls.Load(); got != 0 {
 		t.Fatalf("元宝计价种子不得触发买种 13/23，实际发送 %d 次", got)
@@ -345,7 +349,10 @@ func TestHerbGardenRoutine_RetriesAnotherSeedAfterDrop(t *testing.T) {
 	defer execCancel()
 	if err := NewHerbGardenRoutine().Execute(execCtx, sess, nil); err != nil &&
 		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-		t.Fatalf("药园 Routine 执行失败: %v", err)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("药园 Routine 执行失败: %v", err)
+		}
 	}
 
 	if got := buyCalls.Load(); got != 2 {
@@ -493,7 +500,10 @@ func TestHerbGardenRoutine_SkipsSpecialLandAndBacksOffUnharvestable(t *testing.T
 		err := routine.Execute(execCtx, sess, nil)
 		execCancel()
 		if err != nil {
-			t.Fatalf("第 %d 轮执行失败: %v", round, err)
+			var cd *scheduler.CooldownError
+			if !errors.As(err, &cd) {
+				t.Fatalf("第 %d 轮执行失败: %v", round, err)
+			}
 		}
 	}
 
@@ -578,7 +588,10 @@ func TestHerbGardenRoutine_SkipsSeedBuyWhenFarmNewClosed(t *testing.T) {
 	sess.UpdatePlayerState(func(ps *client.PlayerState) { ps.Coins = 10_000_000 })
 
 	if err := NewHerbGardenRoutine().Execute(context.Background(), sess, nil); err != nil {
-		t.Fatalf("Execute: %v", err)
+		var cd *scheduler.CooldownError
+		if !errors.As(err, &cd) {
+			t.Fatalf("Execute: %v", err)
+		}
 	}
 	if got := buyCalls.Load(); got != 0 {
 		t.Fatalf("果园(171)未开放时不得发送 13/23 购种请求，实际发送 %d 次", got)

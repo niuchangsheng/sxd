@@ -127,8 +127,7 @@ func GetAllDefinitions() []RoutineDefinition {
 
 		// 4. Dungeon 领域
 		{ID: "dungeon", Name: "主支线与精英副本推图", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "主线 > 支线 > 精英任务闭环首通推图 (优先级高于通天塔与精英扫荡)", DefaultOn: true},
-		{ID: "dungeon_sweep", Name: "精英副本扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "消耗剩余自然体力扫荡精英副本并自动出售装备制作卷 (优先级低于推图与通天塔)", DefaultOn: true},
-		{ID: "bag_cleanup", Name: "背包清理（仅装备制作卷）", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "背包空格不足时出售装备制作卷腾格位（不卖其它物品、不耗元宝）", DefaultOn: true},
+		{ID: "dungeon_sweep", Name: "精英副本扫荡", Domain: "dungeon", Schedule: scheduler.ScheduleLoop, Description: "自然体力攒满 50 点后整波扫荡精英副本，扫前/扫后自动出售装备制作卷腾格位 (优先级低于推图与通天塔)", DefaultOn: true},
 		{ID: "six_realms", Name: "六道轮回挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "六道轮回塔爬塔与灵件自动熔炼分解", DefaultOn: true},
 		{ID: "demon_tower", Name: "伏魔锁妖塔挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "锁妖塔日常挑战与怪物试炼通关", DefaultOn: true},
 		{ID: "era_demon_tower", Name: "纪元锁妖塔挑战", Domain: "dungeon", Schedule: scheduler.ScheduleCron, Description: "纪元锁妖塔自动首通爬塔挑战 (只推未通关新层，不买挑战券不耗元宝)", DefaultOn: true},
@@ -685,8 +684,6 @@ func (f *RegistryFactory) createRoutine(id string) scheduler.ActivityRoutine {
 		return dungeon.NewQuestPushRoutine(f.dictRepo, f.dungeonCfg)
 	case "dungeon_sweep":
 		return dungeon.NewEliteSweepRoutine(f.dictRepo, f.dungeonCfg)
-	case "bag_cleanup":
-		return dungeon.NewBagCleanupRoutine(f.dictRepo)
 	case "six_realms":
 		return dungeon.NewSixRealmsRoutine(f.sixRealmsCfg)
 	case "demon_tower":

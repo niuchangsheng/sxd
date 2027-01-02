@@ -7,6 +7,7 @@ package farming_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"sxd-pie-ng/internal/client"
 	"sxd-pie-ng/internal/protocol"
 	"sxd-pie-ng/internal/routines/farming"
+	"sxd-pie-ng/internal/scheduler"
 )
 
 // runPilgrimageMock 以最小网关桩执行一次取经巡检，返回传统主服取经入口的调用次数。
@@ -115,7 +117,7 @@ func runPilgrimageMock(t *testing.T, cfg farming.PilgrimageConfig, functions []i
 
 	execCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := farming.NewPilgrimageRoutine(cfg).Execute(execCtx, session, nil); err != nil {
+	if err := farming.NewPilgrimageRoutine(cfg).Execute(execCtx, session, nil); err != nil && !errors.Is(err, scheduler.ErrAttemptsExhausted) {
 		t.Fatalf("取经 Routine 执行失败: %v", err)
 	}
 

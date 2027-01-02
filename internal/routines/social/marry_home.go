@@ -29,9 +29,9 @@ func NewMarryHomeRoutine() scheduler.ActivityRoutine {
 		"social",
 		scheduler.ScheduleCron,
 		scheduler.PriorityNormal,
-		// 家园活动存在开启时段；30 分钟巡检一次，活动开启后自动领取，
+		// 家园活动存在开启时段；2 小时巡检一次，活动开启后自动领取，
 		// 成功后返回 ErrAttemptsExhausted 挂起至次日 00:00。
-		30*time.Minute,
+		2*time.Hour,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected

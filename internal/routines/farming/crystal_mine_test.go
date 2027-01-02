@@ -312,8 +312,10 @@ func TestCrystalMineRoutine_FunctionClosedSkips(t *testing.T) {
 		}
 	}, 999) // 已开放功能列表不含 157 (StMine)
 
-	if err := farming.NewCrystalMineRoutine().Execute(context.Background(), session, nil); err != nil {
-		t.Fatalf("功能未开放时应正常跳过: %v", err)
+	err := farming.NewCrystalMineRoutine().Execute(context.Background(), session, nil)
+	var cd *scheduler.CooldownError
+	if !errors.As(err, &cd) || cd.Until.IsZero() {
+		t.Fatalf("功能未开放时应返回挂起至次日的 CooldownError, 实际: %v", err)
 	}
 	if infoCalls.Load() != 0 {
 		t.Fatalf("功能未开放时不应查询矿山, info calls = %d", infoCalls.Load())

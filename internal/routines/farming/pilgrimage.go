@@ -238,7 +238,7 @@ func (cfg PilgrimageConfig) saintAreaFallbackAllowed(ctx context.Context, sessio
 // 返回 true 表示本轮已处理完毕（跨服链路完成，或按圣域回退策略主动跳过）；
 // 返回 false 表示当前环境不支持仙界跨服连接（凭据缺失或登录失败），
 // 调用方应回退到主服传统取经协议。
-func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg PilgrimageConfig) (handled bool, retryAfter time.Duration) {
+func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg PilgrimageConfig) (handled bool, retryAfter time.Duration, exhausted bool) {
 	cfg = normalizePilgrimageConfig(cfg)
 	// 一次巡检最多包含护送、刷新、路况查询、目标探测与多次打劫，放宽整体超时。
 	// rob 回包需等待跨服节点完成战斗计算 (单次预算 15s)，整体预算相应放宽。
@@ -285,7 +285,7 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 	if cross == nil && !cfg.saintAreaFallbackAllowed(crossCtx, session) {
 		slog.Info("取经圣域通道不可用，按策略跳过本轮且不回退仙界",
 			"role_id", session.RoleID(), "fallback_mode", cfg.SaintAreaFallback)
-		return true, 0
+		return true, 0, false
 	}
 
 	// 3. 回退仙界跨服取经 (Mod 114)，兼容仍开放跨服取经的区服。
@@ -293,7 +293,7 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 		st, err := session.OpenCrossServerSessionWithTimeout(crossCtx, 2*time.Second)
 		if err != nil {
 			slog.Debug("仙界跨服取经不可用，回退传统取经协议", "role_id", session.RoleID(), "error", err)
-			return false, 0
+			return false, 0, false
 		}
 		cross = st
 		origin = "仙界"
@@ -316,7 +316,8 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 	if isSa {
 		normalizeMsg = normalizeSaTakeBibleMsg
 	}
-	crossPilgrimageEscort(ctx, session, crossCall, normalizeMsg)
+	escortExhausted := crossPilgrimageEscortStatus(ctx, session, crossCall, normalizeMsg)
+	robExhausted := true
 	if cfg.AutoRob {
 		// 路况队伍与战报中的玩家 ID 均为跨服 ID 空间，必须使用跨服会话的身份
 		// 判断“自己发起的队伍”与打劫胜负，不能混用主服 PlayerID。
@@ -325,14 +326,14 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 			selfID = session.PlayerID()
 		}
 		if isSa {
-			retryAfter = crossPilgrimageRob(ctx, session, selfID, crossCall, normalizeMsg, cfg, protocol.ParseSaTakeBibleRoadResult)
+			retryAfter, robExhausted = crossPilgrimageRobStatus(ctx, session, selfID, crossCall, normalizeMsg, cfg, protocol.ParseSaTakeBibleRoadResult)
 		} else {
-			retryAfter = crossPilgrimageRob(ctx, session, selfID, crossCall, normalizeMsg, cfg)
+			retryAfter, robExhausted = crossPilgrimageRobStatus(ctx, session, selfID, crossCall, normalizeMsg, cfg)
 		}
 	} else {
 		slog.Debug("取经自动打劫已关闭，仅执行护送巡检", "role_id", session.RoleID())
 	}
-	return true, retryAfter
+	return true, retryAfter, escortExhausted && robExhausted
 }
 
 // crossPilgrimageEscort 在圣域/仙界取经连接上巡检使者并启程护送。
@@ -340,17 +341,21 @@ func handleCrossPilgrimage(ctx context.Context, session *client.RoleSession, cfg
 // 线上实测圣域取经有 3 个独立队列，可一次连续发起 3 支护送队伍；
 // 循环重新拉取准备详情，按剩余总次数最多启程 3 次。
 func crossPilgrimageEscort(ctx context.Context, session *client.RoleSession, crossCall crossTakeBibleCallFunc, normalize func(uint8) uint8) {
+	_ = crossPilgrimageEscortStatus(ctx, session, crossCall, normalize)
+}
+
+func crossPilgrimageEscortStatus(ctx context.Context, session *client.RoleSession, crossCall crossTakeBibleCallFunc, normalize func(uint8) uint8) (exhausted bool) {
 	const maxStartsPerRun = 3
 	for started := 0; started < maxStartsPerRun; started++ {
 		infoResp, err := crossCall(protocol.BuildStTakeBibleCrossGetInfoPacket(), protocol.ActionIDStTakeBibleCrossGetInfo, 3*time.Second)
 		if err != nil {
 			slog.Info("跨服取经详情无应答", "role_id", session.RoleID(), "error", err)
-			return
+			return false
 		}
 		info, err := protocol.ParseStTakeBibleCrossInfoResult(infoResp.Payload)
 		if err != nil {
 			slog.Warn("解析跨服取经详情失败", "role_id", session.RoleID(), "error", err)
-			return
+			return false
 		}
 		slog.Info("跨服取经准备详情",
 			"role_id", session.RoleID(),
@@ -372,7 +377,7 @@ func crossPilgrimageEscort(ctx context.Context, session *client.RoleSession, cro
 				"take_times", info.TakeBibleTimes,
 				"total_times", info.TotalTakeBibleTimes,
 			)
-			return
+			return true
 		}
 
 		// 使者非最高品质时尝试刷新一次，仅在本次刷新免费时执行。
@@ -404,12 +409,12 @@ func crossPilgrimageEscort(ctx context.Context, session *client.RoleSession, cro
 		startResp, err := crossCall(protocol.BuildStTakeBibleCrossStartPacket(), protocol.ActionIDStTakeBibleCrossStart, 3*time.Second)
 		if err != nil {
 			slog.Info("跨服取经启程无应答", "role_id", session.RoleID(), "error", err)
-			return
+			return false
 		}
 		startMsg, itemID, err := protocol.ParseStTakeBibleCrossStartResult(startResp.Payload)
 		if err != nil {
 			slog.Warn("解析跨服取经启程回包失败", "role_id", session.RoleID(), "error", err)
-			return
+			return false
 		}
 		startMsg = normalize(startMsg)
 
@@ -421,25 +426,29 @@ func crossPilgrimageEscort(ctx context.Context, session *client.RoleSession, cro
 				"protection", protocol.StTakeBibleCrossProtectionName(protection),
 				"item_id", itemID,
 			)
+			if info.TotalTakeBibleTimes > 0 && int(info.TakeBibleTimes)+1 >= int(info.TotalTakeBibleTimes) {
+				exhausted = true
+			}
 			// 继续下一队列，重新拉取详情计算剩余次数。
 		case protocol.StTakeBibleCrossMsgTakeBibleStatus:
 			slog.Info("跨服取经队伍正在护送途中，当前无可启程队列",
 				"role_id", session.RoleID(), "started", started)
-			return
+			return false
 		case protocol.StTakeBibleCrossMsgFullTakeBibleTimes:
 			slog.Info("跨服取经今日护送次数已用满", "role_id", session.RoleID(), "total_times", info.TotalTakeBibleTimes)
-			return
+			return true
 		case protocol.StTakeBibleCrossMsgProtectTime:
 			slog.Info("跨服取经当前处于护送保护时间", "role_id", session.RoleID())
-			return
+			return false
 		case protocol.StTakeBibleCrossMsgNotEnoughIngot:
 			slog.Info("跨服取经刷新元宝不足", "role_id", session.RoleID())
-			return
+			return false
 		default:
 			slog.Info("跨服取经完成巡检", "role_id", session.RoleID(), "status_code", startMsg)
-			return
+			return false
 		}
 	}
+	return exhausted
 }
 
 // crossPilgrimageRob 在跨服取经路上执行一轮打劫。
@@ -452,6 +461,11 @@ func crossPilgrimageEscort(ctx context.Context, session *client.RoleSession, cro
 //
 // selfID 为跨服会话玩家 ID：路况队伍、战报胜负位与 stageServer 均使用跨服 ID 空间。
 func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID int32, crossCall crossTakeBibleCallFunc, normalize func(uint8) uint8, cfg PilgrimageConfig, roadParsers ...func([]byte) (*protocol.StTakeBibleCrossRoadInfo, error)) (retryAfter time.Duration) {
+	retryAfter, _ = crossPilgrimageRobStatus(ctx, session, selfID, crossCall, normalize, cfg, roadParsers...)
+	return retryAfter
+}
+
+func crossPilgrimageRobStatus(ctx context.Context, session *client.RoleSession, selfID int32, crossCall crossTakeBibleCallFunc, normalize func(uint8) uint8, cfg PilgrimageConfig, roadParsers ...func([]byte) (*protocol.StTakeBibleCrossRoadInfo, error)) (retryAfter time.Duration, exhausted bool) {
 	parseRoad := protocol.ParseStTakeBibleCrossRoadResult
 	if len(roadParsers) > 0 && roadParsers[0] != nil {
 		parseRoad = roadParsers[0]
@@ -480,7 +494,7 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 	)
 	if road.CanRobTimes <= 0 {
 		slog.Info("跨服取经今日打劫次数已用尽", "role_id", session.RoleID())
-		return
+		return 0, true
 	}
 
 	cd, ok := crossTakeBibleRobCD(session, crossCall)
@@ -739,12 +753,12 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 					slog.Info("跨服取经连续打劫失败达上限，挂起至次日重置",
 						"role_id", session.RoleID(), "loss_streak", streak,
 						"retry_after", wait.Round(time.Minute))
-					return wait
+					return wait, false
 				} else if wait > retryAfter {
 					slog.Info("跨服取经累计打劫失败，延长退避 30 分钟",
 						"role_id", session.RoleID(), "loss_streak", streak)
 					// 立即返回，避免随后查询服务端 10 分钟冷却时把退避覆盖回 10 分钟。
-					return wait
+					return wait, false
 				}
 				if losses >= pilgrimageRobMaxLosses {
 					slog.Info("跨服取经连续打劫失败，延长退避",
@@ -752,7 +766,7 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 					if retryAfter < 30*time.Minute {
 						retryAfter = 30 * time.Minute
 					}
-					return retryAfter
+					return retryAfter, false
 				}
 			}
 		default:
@@ -779,8 +793,11 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 			// 回包无法解析时保守结束本轮，避免在打劫状态未知时继续操作。
 			break
 		}
-		if result.Msg == protocol.StTakeBibleCrossMsgFullRobTimes ||
-			result.Msg == protocol.StTakeBibleCrossMsgHaveCDTime {
+		if result.Msg == protocol.StTakeBibleCrossMsgFullRobTimes {
+			exhausted = true
+			break
+		}
+		if result.Msg == protocol.StTakeBibleCrossMsgHaveCDTime {
 			break
 		}
 		// 官方客户端每次 rob 回包后都会同步 get_take_bible_updata_data。
@@ -794,6 +811,7 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 			)
 			if update.CanRobTimes <= 0 {
 				slog.Info("跨服取经今日打劫次数已用尽", "role_id", session.RoleID())
+				exhausted = true
 				break
 			}
 		}
@@ -813,7 +831,7 @@ func crossPilgrimageRob(ctx context.Context, session *client.RoleSession, selfID
 		"rob_fame", totalFame,
 		"rob_st_exp", totalStExp,
 	)
-	return retryAfter
+	return retryAfter, exhausted
 }
 
 // crossTakeBibleRobCD 查询跨服取经打劫冷却。
@@ -873,7 +891,7 @@ func NewPilgrimageRoutine(configs ...PilgrimageConfig) scheduler.ActivityRoutine
 		"farming",
 		scheduler.ScheduleLoop,
 		scheduler.PriorityNormal,
-		20*time.Minute,
+		45*time.Minute,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
 				return client.ErrNotConnected
@@ -894,7 +912,11 @@ func NewPilgrimageRoutine(configs ...PilgrimageConfig) scheduler.ActivityRoutine
 
 			// 1. 官方仙界跨服取经 (Module 114, Mod_StTakeBible_Base)
 			// 取经模块只在 Mod 94 登录的仙界跨服连接上生效，主服网关不会响应。
-			if handled, retryAfter := handleCrossPilgrimage(ctx, session, cfg); handled {
+			if handled, retryAfter, allExhausted := handleCrossPilgrimage(ctx, session, cfg); handled {
+				if allExhausted {
+					slog.Info("跨服取经今日护送与打劫次数均已用尽，挂起至次日重置", "role_id", session.RoleID())
+					return scheduler.ErrAttemptsExhausted
+				}
 				if retryAfter > 0 {
 					slog.Info("取经打劫冷却中，按冷却结束时间唤醒",
 						"role_id", session.RoleID(), "retry_after", retryAfter.Round(time.Second))
@@ -911,7 +933,7 @@ func NewPilgrimageRoutine(configs ...PilgrimageConfig) scheduler.ActivityRoutine
 					slog.Info("西天取经今日护送次数已用尽", "role_id", session.RoleID(), "remain_times", openRes.CanTakeTimes)
 					closePkt := protocol.BuildTakeBibleClosePacket(session.LastActionID())
 					_, _ = callWithTimeout(closePkt, protocol.ActionIDTakeBibleClose, 1*time.Second)
-					return nil
+					return scheduler.ErrAttemptsExhausted
 				}
 			}
 
@@ -945,7 +967,7 @@ func NewPilgrimageRoutine(configs ...PilgrimageConfig) scheduler.ActivityRoutine
 				slog.Info("西天取经今日总护送次数已达上限 (3次)", "role_id", session.RoleID(), "total_times", infoRes.TotalTakeTimes)
 				closePkt := protocol.BuildTakeBibleClosePacket(prevAct)
 				_, _ = callWithTimeout(closePkt, protocol.ActionIDTakeBibleClose, 1*time.Second)
-				return nil
+				return scheduler.ErrAttemptsExhausted
 			}
 
 			slog.Info("当前取经使者就绪",
