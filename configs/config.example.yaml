@@ -443,6 +443,7 @@ scheduler:
     max_games_per_run: 6            # 单切片连打局数（默认 6，约 5 分钟一轮，局间仅对已就绪高优任务让路，减少频繁切换）
     continue_after_week_cap: true   # 周分满 10000 后继续循环刷外围等级 Lv.100、54 秘籍节点、境界与成就
     cooldown_minutes: 5             # 轮间冷却间隔（分钟，默认 5，配合最低优先级 PhaseIdle 平稳留足其他任务执行窗口）
+    priority: idle                  # 调度优先级：idle(1,默认空闲填充) / low(10) / normal(50) / high(100,集中冲榜) / core(300) 或 1~490 数字
 
   server_overrides:
     s0:

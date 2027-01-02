@@ -850,10 +850,27 @@ func TestScoreEmblemHolder_Protects5CostCarries(t *testing.T) {
 	}
 }
 
-func TestNewXianYiDaoZhengRoutine_FocusedGrindPriority(t *testing.T) {
-	r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{})
-	if r.Priority() != scheduler.PhasePriority(scheduler.PhaseHighPriority, 0) {
-		t.Fatalf("expected temporary PhaseHighPriority (%d), got %d", scheduler.PhasePriority(scheduler.PhaseHighPriority, 0), r.Priority())
+func TestNewXianYiDaoZhengRoutine_ConfigurablePriority(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want scheduler.RoutinePriority
+	}{
+		{"", scheduler.PhasePriority(scheduler.PhaseIdle, 0)},
+		{"idle", scheduler.PhasePriority(scheduler.PhaseIdle, 0)},
+		{"low", scheduler.PriorityLow},
+		{"normal", scheduler.PriorityNormal},
+		{"high", scheduler.PhasePriority(scheduler.PhaseHighPriority, 0)},
+		{"core", scheduler.PhasePriority(scheduler.PhaseCoreLoop, 0)},
+		{"85", scheduler.RoutinePriority(85)},
+		{"999", scheduler.RoutinePriority(scheduler.PhaseSystem - 10)},
+		{"0", scheduler.RoutinePriority(1)},
+		{"invalid", scheduler.PhasePriority(scheduler.PhaseIdle, 0)},
+	}
+	for _, tc := range cases {
+		r := NewXianYiDaoZhengRoutine(config.XianYiDaoZhengConfig{Priority: tc.raw})
+		if r.Priority() != tc.want {
+			t.Fatalf("priority(%q) = %d, want %d", tc.raw, r.Priority(), tc.want)
+		}
 	}
 }
 

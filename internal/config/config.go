@@ -396,6 +396,8 @@ type XianYiDaoZhengConfig struct {
 	ContinueAfterWeekCap bool `yaml:"continue_after_week_cap,omitempty"`
 	// CooldownMinutes 续打轮次之间的冷却间隔分钟数（未满级/未满秘籍默认 5 分钟，最小 1）。
 	CooldownMinutes int `yaml:"cooldown_minutes,omitempty"`
+	// Priority 调度优先级：支持 "idle"(1,默认空闲填充) / "low"(10) / "normal"(50) / "high"(100,集中冲榜) / "core"(300) 或 1~490 数字字符串。
+	Priority string `yaml:"priority,omitempty"`
 }
 
 // ShuilingInvitationConfig 水灵邀约赠礼策略配置 (scheduler.shuiling_invitation, Mod 676)。

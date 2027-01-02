@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"time"
 
 	"sxd-pie-ng/internal/client"
@@ -57,6 +59,36 @@ func computeYieldWakeAt(now, nextReadyAt time.Time) time.Time {
 	return wakeAt
 }
 
+// resolveXianYiPriority 解析配置项 xian_yi_dao_zheng.priority：
+// 支持命名档位 idle(1)/low(10)/normal(50)/high(100)/core(300) 或 1~490 数字（严禁超过系统级 PhaseSystem=500），默认 idle(1)。
+func resolveXianYiPriority(raw string) scheduler.RoutinePriority {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "", "idle":
+		return scheduler.PhasePriority(scheduler.PhaseIdle, 0)
+	case "low":
+		return scheduler.PriorityLow
+	case "normal", "standard":
+		return scheduler.PriorityNormal
+	case "high":
+		return scheduler.PhasePriority(scheduler.PhaseHighPriority, 0)
+	case "core":
+		return scheduler.PhasePriority(scheduler.PhaseCoreLoop, 0)
+	default:
+		if n, err := strconv.Atoi(s); err == nil {
+			if n < 1 {
+				n = 1
+			}
+			if n > int(scheduler.PhaseSystem)-10 {
+				n = int(scheduler.PhaseSystem) - 10
+			}
+			return scheduler.RoutinePriority(n)
+		}
+		slog.Warn("未知的 xian_yi_dao_zheng.priority 配置，回退为默认 idle(1)", "priority", raw)
+		return scheduler.PhasePriority(scheduler.PhaseIdle, 0)
+	}
+}
+
 // NewXianYiDaoZhengRoutine 构造「仙弈道争」全闭环自动化例程 (Mod 892 + Mod 893, 0 元宝)。
 //
 // 采用「三层空闲填充（Idle-Filler）」防抢占调度策略：
@@ -68,7 +100,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 		xianYiRoutineName,
 		"dungeon",
 		scheduler.ScheduleCron,
-		scheduler.PhasePriority(scheduler.PhaseHighPriority, 0), // 临时提权集中连打冲境观察胜率（后续可一键切回 PhaseIdle）
+		resolveXianYiPriority(cfg.Priority),
 		0,
 		func(ctx context.Context, session *client.RoleSession, jitter *scheduler.Jitter) error {
 			if session == nil {
