@@ -315,7 +315,15 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 			if q.Deployed2StarHi >= 5 {
 				maxLv10Gold = 44
 			}
-			if gTo10 > 0 && gTo10 <= panel.Coin && gTo10 <= maxLv10Gold {
+			// 冲 10 级必须留足 D 牌钱（3-8/3-9 留 >=16 金吃 25% 五费商店；3-10 决战留 >=8 金或已距10级<=12金直接上第10人）！
+			rollBuf := int32(16)
+			if panel.NowRound >= 10 {
+				rollBuf = 8
+				if gTo10 <= 12 {
+					rollBuf = 0
+				}
+			}
+			if gTo10 > 0 && panel.Coin >= gTo10+rollBuf && gTo10 <= maxLv10Gold {
 				tLv = 10
 			}
 		}

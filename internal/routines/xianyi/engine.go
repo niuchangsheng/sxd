@@ -1032,8 +1032,12 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			shopFloor = gTo9
 		}
 	} else if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowStage == 3 && panel.NowRound <= 7 {
-		if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10 && gTo10 > shopFloor {
-			shopFloor = gTo10
+		rollKeep := minInt32(20, econ.InterestCapGold)
+		if panel.NowRound >= 7 {
+			rollKeep = minInt32(16, econ.InterestCapGold)
+		}
+		if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10+rollKeep && gTo10+rollKeep > shopFloor {
+			shopFloor = gTo10 + rollKeep
 		}
 	}
 	firstShop, _ := buyFromShop(shopFloor, ready.CurrentPower, !ready.CanBeat && ready.MustWinNow)
@@ -1114,19 +1118,20 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			lvReserve = 0
 			allowSurplusXP = panel.HP >= 55 || hasLv9Windfall || econ.InterestCapGold == 0 || (!justLost && panel.WinStreak >= 2)
 		} else if gameLevel == 9 && horizon.TargetLevel >= 10 {
+			// 冲 10 级绝不砸成 0 金光杆上 10！3-1~3-6 跨 10 至少留 20 金、3-7 至少留 16 金当回合立刻 D 25% 五费商店；
+			// 未凑够「跨级金+留D金」前，只用超 50 金利息上限的冗余钱稳步买经验，吃满每回合 +5 金利息！
 			allowSurplusXP = true
-			if (!justLost && ((panel.HP >= 50 && q.Deployed2StarHi >= 5 && q.Deployed1StarHi <= 2) || (panel.HP >= 62 && q.Deployed2StarHi >= 4 && q.Deployed1StarHi <= 2))) || panel.NowRound >= 6 {
-				lvReserve = minInt32(10, effCap)
-				if _, gTo10 := ExpGoldNeededForDiff(gameLevel, panel.GameExp, econ.BuyExpCost, diffID); gTo10 > 0 && coin >= gTo10 {
-					lvReserve = 0 // 一口跨上 10 级（+1 人口 + 25% 5费商店）！
-				}
-			} else {
-				lvReserve = minInt32(20, effCap)
+			lvReserve = minInt32(20, effCap)
+			if panel.NowRound >= 7 {
+				lvReserve = minInt32(16, effCap)
 			}
 		}
 	case PlanFinalBossAllIn:
-		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口！
+		// 3-8~3-10 只有当立刻升人口的边际 EV 超过 D 牌时才花钱升人口；3-8/3-9 跨 10 同样留 >=16 金 D 牌！
 		lvReserve = 0
+		if gameLevel == 9 && horizon.TargetLevel >= 10 && panel.NowRound < 10 {
+			lvReserve = minInt32(16, effCap)
+		}
 	}
 
 	// 2-10 / 3-1~3-3 冲 9 级「卖闲置备战卡凑整跨级」：
@@ -2311,7 +2316,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			continue
 		}
 		if resp.Payload[0] != protocol.XianYiSuccess {
-			slog.Debug("仙弈道争穿戴装备返回非成功", "unit_id", pickedUnitID, "equip_id", eid, "item_id", itemID, "code", resp.Payload[0], "reason", protocol.XianYiResultName(resp.Payload[0]))
+			slog.Warn("仙弈道争穿戴装备返回非成功", "unit_id", pickedUnitID, "equip_id", eid, "item_id", itemID, "code", resp.Payload[0], "reason", protocol.XianYiResultName(resp.Payload[0]))
 			failedPairs[[2]int32{pickedUnitID, eid}] = true
 			if em, ok := protocol.XianYiEquips[itemID]; ok && em.TypeID == 5 {
 				shentongFails[eid]++

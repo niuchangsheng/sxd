@@ -1117,3 +1117,19 @@ func TestShouldHoldLv9GoldForLv10_SharedAcrossBranches(t *testing.T) {
 		t.Fatalf("Branch D (CanBeat) should allow holding gold without WinStreak>=2")
 	}
 }
+
+func TestPlanHorizonForDiff_Lv10LeavesRollGoldInStage3(t *testing.T) {
+	q := BoardQuality{DeployedHi45: 8, Deployed2StarHi: 6, Deployed1StarHi: 2}
+	// 3-8 距 10 级还差 24 金（exp=324/348），若手里只有 28 金（跨完仅剩 4 金不够 D 牌），不应强跨 10 级！
+	pBroke := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 28}
+	hpBroke := PlanHorizonForDiff(pBroke, ComputeEconProfile(pBroke), q, 38)
+	if hpBroke.TargetLevel != 9 {
+		t.Fatalf("expected 3-8 with only 4g leftover after Lv.10 to stay Lv.9 and roll, got TargetLevel=%d", hpBroke.TargetLevel)
+	}
+	// 同样条件但手里有 44 金（跨完还剩 20 金立刻 D 25% 五费商店），应果断升 10 级！
+	pRich := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 8, GameLevel: 9, GameExp: 324, HP: 60, Coin: 44}
+	hpRich := PlanHorizonForDiff(pRich, ComputeEconProfile(pRich), q, 38)
+	if hpRich.TargetLevel != 10 {
+		t.Fatalf("expected 3-8 with 20g leftover after Lv.10 to target Lv.10, got TargetLevel=%d", hpRich.TargetLevel)
+	}
+}
