@@ -1098,3 +1098,22 @@ func TestClassifyEquip_ShentongRoleAndLv10ConditionalPush(t *testing.T) {
 		t.Fatalf("expected healthy 5x2*hi45 Stage 3 Lv.9 board to target Lv.10, got %d", hp.TargetLevel)
 	}
 }
+
+func TestShouldHoldLv9GoldForLv10_SharedAcrossBranches(t *testing.T) {
+	hp := HorizonPlan{Type: PlanStage3Cap, TargetLevel: 10}
+	bq := BoardQuality{DeployedHi45: 7, Deployed2StarHi: 5, Deployed1StarHi: 2}
+	p := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, GameLevel: 9, HP: 58, WinStreak: 3}
+	if !shouldHoldLv9GoldForLv10(p, hp, bq, false, true) {
+		t.Fatalf("expected healthy winstreak Lv.9 board with 2x 1*hi45 to hold gold for Lv.10 in Branch C")
+	}
+	if shouldHoldLv9GoldForLv10(p, hp, bq, true, true) {
+		t.Fatalf("must immediately resume Lv.9 rolling after losing a round")
+	}
+	p.WinStreak = 1
+	if shouldHoldLv9GoldForLv10(p, hp, bq, false, true) {
+		t.Fatalf("Branch C must require WinStreak>=2 before stopping Lv.9 rolls")
+	}
+	if !shouldHoldLv9GoldForLv10(p, hp, bq, false, false) {
+		t.Fatalf("Branch D (CanBeat) should allow holding gold without WinStreak>=2")
+	}
+}

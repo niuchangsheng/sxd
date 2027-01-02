@@ -854,8 +854,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				if gameLevel >= 9 {
 					// 阶段 3 前中期 (3-1~3-6) 已在 9 级全队基本 2★ 且实盘连胜 (>=2 连胜、未刚输、血量 >=55)：
 					// 打破「9 级无限空 D」死循环，停付费 D 牌攒利息 + 冗余买经验直冲 10 级（+1 人口 + 25% 五费商店！）
-					if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 6 && !justLost &&
-						panel.WinStreak >= 2 && panel.HP >= 55 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 1 {
+					if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, true) {
 						return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 					}
 					return e, bq, cr, hp, 0, 0, true
@@ -927,9 +926,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return e, bq, cr, hp, capGold, capGold, false
 		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
-			if gameLevel == 9 && hp.TargetLevel >= 10 && panel.NowRound <= 7 && !justLost &&
-				((panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
-					(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2)) {
+			if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, false) {
 				return e, bq, cr, hp, minInt32(20, capGold), capGold, false
 			}
 			if gameLevel >= 9 && !stabS3 {
@@ -1746,8 +1743,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 	//      2) 每回合场上重优（C+D）最多触发 1 次（且 3-1~3-7 至少保留 2 个拆卸器留给 3-8~3-10 决战），绝不把 9 个拆卸器乒乓烧光；
 	//      3) 若第一主C(2★5费)被紫金铃/三宝玉如意堵死格子，允许拆一次清槽，再由 Step 3(-260) 将光环转给工具人、输出装给主C！
 	maxDisTries := 2
+	maxBoardReopts := 1
+	if panel.NowStage == 3 && panel.NowRound >= 9 {
+		maxDisTries = 4
+		maxBoardReopts = 3
+	}
 	dismantledThisRound := make(map[int32]bool)
-	boardReoptUsed := false
+	boardReoptCount := 0
 	for disTry := 0; disTry < maxDisTries && panel.DismantleNum > 0 && len(panel.Bag) <= 7 && ctx.Err() == nil; disTry++ {
 		targetID := int32(0)
 		usedBoardReopt := false
@@ -1767,7 +1769,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		if panel.NowStage == 3 && panel.NowRound >= 8 {
 			minKeepDis = 0
 		}
-		if targetID == 0 && panel.NowStage >= 2 && !boardReoptUsed && panel.DismantleNum > minKeepDis {
+		if targetID == 0 && panel.NowStage >= 2 && boardReoptCount < maxBoardReopts && panel.DismantleNum > minKeepDis {
 			carry := PickMainCarry(panel.Units, comp)
 			tank := PickMainTank(panel.Units)
 			tankNeedsGear := tank != nil && len(tank.Equips) < 3 && protocol.XianYiChampions[tank.YiZiID].Cost >= 4
@@ -1808,6 +1810,8 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				// 统计阶段 3 是否有未满 3 装（且未戴七宝妙树）的 2★5费核弹主C，并区分「5费辅战(540万三攻+1800暴必)」与「5费主战绝伤(351万三攻)」
 				starved2Star5Carry := false
 				starved2Star5Assist := false
+				xiheNeedsShanHe := false
+				xiheID := int32(0)
 				for _, u := range panel.Units {
 					if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
 						continue
@@ -1819,10 +1823,23 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							starved2Star5Assist = true
 						}
 					}
+					if panel.NowStage >= 3 && u.Zone == protocol.XianYiZoneFront && um.YiZiType == 38 && len(u.Equips) < 3 && !hasFill3Equip(u) {
+						hasSH := false
+						for _, we := range u.Equips {
+							if we.ItemID == 11099 || we.ItemID == 11114 {
+								hasSH = true
+								break
+							}
+						}
+						if !hasSH {
+							xiheNeedsShanHe = true
+							xiheID = u.PlayerYiZiID
+						}
+					}
 				}
 				carryNeedsGear := (carry != nil && len(carry.Equips) < 3 && !hasFill3Equip(*carry) && protocol.XianYiChampions[carry.YiZiID].Cost >= 4) || (panel.NowStage >= 3 && starved2Star5Carry)
 
-				if tankNeedsGear || carryNeedsGear {
+				if tankNeedsGear || carryNeedsGear || xiheNeedsShanHe {
 					bestScore := 0
 					for _, u := range panel.Units {
 						if (u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist) || len(u.Equips) == 0 || dismantledThisRound[u.PlayerYiZiID] {
@@ -1839,24 +1856,34 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							continue
 						}
 						is2Star5Carry := um.Cost >= 5 && u.Star >= 2 && (u.Zone == protocol.XianYiZoneAssist || um.LocType == 2)
+						if xiheID != 0 && u.PlayerYiZiID == xiheID {
+							continue
+						}
 						hasTankEq := false
+						hasShanHe := false
 						hasFrontHitOnAssist := false
 						dpsCnt := 0
 						for _, we := range u.Equips {
 							r := classifyEquip(we.ItemID)
+							if we.ItemID == 11099 || we.ItemID == 11114 {
+								hasShanHe = true
+							}
 							if r == equipRoleTank || (r == equipRoleShield && um.Cost <= 3) {
 								hasTankEq = true
 							}
 							if u.Zone == protocol.XianYiZoneAssist && (r == equipRoleTank || we.ItemID == 11095 || we.ItemID == 11110) {
 								hasFrontHitOnAssist = true
 							}
-							if r == equipRoleDPS {
+							if r == equipRoleDPS && we.ItemID != 11103 && we.ItemID != 11118 {
 								dpsCnt++
 							}
 						}
 						candScore := 0
 						if hasFrontHitOnAssist {
 							candScore = 100 + len(u.Equips)*10
+						} else if xiheNeedsShanHe && hasShanHe && um.Cost <= 4 {
+							// 阶段3 羲和缺少山河社稷图时，优先拆下牡丹仙子/圣青龙/圣玄武等<=4费弈子身上的山河社稷图转交给羲和！
+							candScore = 96 + len(u.Equips)*10
 						} else if tankNeedsGear && hasTankEq && (u.Zone == protocol.XianYiZoneAssist || um.LocType != 3) {
 							// 非纯坦（如 1★姜子牙/荆轲穿八卦仙衣/山河图）占了主坦承伤装 -> 立刻拆给主坦！
 							candScore = 95 + len(u.Equips)*10
@@ -1889,7 +1916,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		}
 		dismantledThisRound[targetID] = true
 		if usedBoardReopt {
-			boardReoptUsed = true
+			boardReoptCount++
 		}
 		changed = true
 		refreshPanel()
@@ -1938,10 +1965,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				} else if crafted.ID == 11100 && teamEquipCount(11100) == 0 {
 					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
 				} else if crafted.ID == 11103 {
-					// 通天神火柱（生命+暴击）在阶段 1~3-7 严禁提前合成，留生命灵材等山河社稷图、留暴击灵材等盘古幡/九霄雷符；
-					// 仅在 3-8 决战冲刺、残血(<=25) 或背包满溢(>=5) 时作为最后兜底合成！
-					if (panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6 {
-						sc = 28
+					// 通天神火柱（生命+暴击）在阶段 1~3-8 严禁提前合成，且绝不重复合第 2 件污染主C槽（除非背包 >=7 溢出）！
+					if (teamEquipCount(11103)+teamEquipCount(11118) == 0 && ((panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6)) || len(panel.Bag) >= 7 {
+						sc = 24
 					} else {
 						sc = 0
 					}
@@ -2076,6 +2102,14 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						} else {
 							sc -= 180
 						}
+						if isShanHe {
+							for _, worn := range u.Equips {
+								if worn.ItemID == 11099 || worn.ItemID == 11114 {
+									sc -= 140 // 严禁同一弈子重复叠 2 件山河社稷图，第 2 件强制让给羲和/副坦！
+									break
+								}
+							}
+						}
 					case equipRoleShield:
 						// 玄黄宝塔：全队减伤+按携带者最大生命8%/16%每回合加盾 -> 优先主坦(2★黑无常420万/圣玄武/夸父)与副核，不抢第一主C输出槽！
 						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
@@ -2128,9 +2162,20 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 65
 						}
 					case equipRoleDPS:
-						// 通用输出核弹装（南明离火剑/猎魂枪/盘古幡/飞龙宝杖/九霄雷符/通天神火柱）：
+						// 通用输出核弹装（南明离火剑/猎魂枪/盘古幡/飞龙宝杖/九霄雷符）：
 						// 优先堆给第一主C（2星5费辅战帝俊/干将/梦瑶540万三攻+1800暴击 > 5费前排羲和/姜子牙 > 4费辅战/前排绝伤）！
-						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+						// 但低效兜底装通天神火柱(11103/11118)严禁抢占第一主C或5费辅战核心槽，交由副核/4费穿戴！
+						if em.ID == 11103 || em.ID == 11118 {
+							if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+								sc -= 140
+							} else if u.Zone == protocol.XianYiZoneAssist && um.Cost >= 5 {
+								sc -= 80
+							} else if um.LocType == 3 {
+								sc -= 30
+							} else {
+								sc += 55
+							}
+						} else if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
 							sc += 210
 						} else if u.Zone == protocol.XianYiZoneAssist && um.Cost >= 5 {
 							sc += 165
@@ -2492,3 +2537,17 @@ func formatBoardXRay(panel *protocol.XianYiMainPanel) string {
 		panel.ReforgeNum,
 	)
 }
+
+// shouldHoldLv9GoldForLv10 判断阶段 3 的 9 级稳血阵容是否应停付费 D 牌攒钱直冲 10 级。
+// Branch C (!CanBeat) 要求实盘连胜 >=2 才停 D，Branch D (CanBeat) 仅要求未刚输。
+func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, hp HorizonPlan, bq BoardQuality, justLost bool, requireWinStreak bool) bool {
+	if panel == nil || panel.GameLevel != 9 || hp.TargetLevel < 10 || panel.NowStage < 3 || panel.NowRound > 7 || justLost {
+		return false
+	}
+	if requireWinStreak && panel.WinStreak < 2 {
+		return false
+	}
+	return (panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
+		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2)
+}
+
