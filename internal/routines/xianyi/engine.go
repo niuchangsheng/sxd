@@ -1886,14 +1886,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 统计同系列基础(11093..11107)与金炼(11108..11122)法宝家族 ID（偏移量恒为 15），
-	// 既用于全队唯一光环去重（玄黄宝塔/紫金铃/三宝玉如意），也杜绝同一弈子同时穿基础+金炼同款单体唯一装（如金炼·山河图+山河图）！
-	equipFamilyID := func(itemID int32) int32 {
-		if itemID >= 11108 && itemID <= 11122 {
-			return itemID - 15
-		}
-		return itemID
-	}
+
 	teamEquipCount := func(itemID int32) int {
 		fam := equipFamilyID(itemID)
 		n := 0
@@ -1989,14 +1982,17 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			tank := PickMainTank(panel.Units)
 			tankNeedsGear := tank != nil && len(tank.Equips) < 3 && protocol.XianYiChampions[tank.YiZiID].Cost >= 4
 
-			// 检查 2★5费核弹主C 是否被光环工具装(紫金铃/三宝玉如意)堵槽
+			// 检查 2★5费核弹主C 是否被光环(紫金铃/三宝玉如意)、玄黄宝塔(尤其重复宝塔)或前排坦/受击装堵槽
 			if panel.NowStage >= 3 && carry != nil && !hasFill3Equip(*carry) && !dismantledThisRound[carry.PlayerYiZiID] {
 				cm := protocol.XianYiChampions[carry.YiZiID]
 				if cm.Cost >= 5 && carry.Star >= 2 {
 					junkOnCarry := 0
 					for _, we := range carry.Equips {
-						if classifyEquip(we.ItemID) == equipRoleAura {
-							junkOnCarry++
+						r := classifyEquip(we.ItemID)
+						if r == equipRoleAura || r == equipRoleShield || r == equipRoleTank || (carry.Zone == protocol.XianYiZoneAssist && r == equipRoleFrontOnlyDPS) {
+							if hasAltNonCarryRecipient(panel.Units, carry, we.ItemID) {
+								junkOnCarry++
+							}
 						} else if wm, wok := protocol.XianYiEquips[we.ItemID]; wok && wm.TypeID == 4 && wm.BondID != 9 {
 							// 仅当场上存在无该羁绊且未满3装的非5费主C工具人可接盘时，才拆主C身上的非御剑弈徽防乒乓！
 							for _, alt := range panel.Units {
@@ -2109,8 +2105,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						} else if panel.NowStage >= 3 && starved2Star5Carry && !is2Star5Carry && (dpsCnt >= 2 || (panel.NowRound >= 8 && starved2Star5Assist && dpsCnt >= 1 && um.Cost <= 4)) && (um.Cost <= 4 || u.Star == 1) {
 							// 3-1~3-7 需占 >=2 件输出装防乒乓；3-8~3-10 决战若 2★5费辅战核弹(帝俊/干将/梦瑶)未满 3 装，允许从 4 费身上抽调单件输出神装！
 							candScore = 65 + dpsCnt*15
-						} else if panel.NowStage >= 3 && starved2Star5Assist && u.Zone == protocol.XianYiZoneFront && dpsCnt >= 2 && panel.DismantleNum >= 3 {
-							// D29+ 决战关键：2★5费辅战(帝俊/干将/梦瑶 540万三攻+1800暴必不死)未满装时，从前排(含2★姜子牙/羲和)抽调 2+ 件通用输出装集中给5费辅战核弹！
+						} else if shouldDismantleFrontToAssistDPS(panel, u, starved2Star5Assist, dpsCnt) {
+							// D29+ 决战关键：2★5费辅战(帝俊/干将/梦瑶 540万三攻+1800暴必不死)未满装时，从前排(含2★姜子牙/羲和)抽调 2+ 件通用输出装集中给5费辅战核弹；
+							// 3-1~3-7 需余 >=3 拆卸器保底，3-8~3-10 决战放开至 >=1，杜绝 3-10 余 2 拆卸器却让姜子牙独吞 3 神装、帝俊仅 1 装！
 							candScore = 62 + dpsCnt*12
 						}
 						if candScore > bestScore {
@@ -2357,19 +2354,10 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							}
 						}
 					case equipRoleShield:
-						// 玄黄宝塔：全队减伤+按携带者最大生命8%/16%每回合加盾 -> 优先主坦(2★黑无常420万/圣玄武/夸父)与副核，不抢第一主C输出槽！
-						if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
-							sc += 215
-						} else if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
-							sc -= 50
-						} else if um.Cost >= 5 && (um.LocType == 3 || u.Zone == protocol.XianYiZoneAssist) {
-							sc += 140
-						} else if u.Zone == protocol.XianYiZoneFront {
-							sc += 80 + tankPriority(um)*30
-						} else {
-							sc += 55
-						}
-						if isRecommendedEquip(u.YiZiID, em.ID) {
+						// 玄黄宝塔：团队唯一光环装 -> 首件优先主坦/副坦/4费工具人，绝不抢 5 费核弹主C 输出槽；重复第 2 件交低优工具人等待重铸！
+						dupShield := teamEquipCount(em.ID) >= 2
+						sc += scoreShieldEquipHolder(u, um, mainTank, mainCarry, dupShield)
+						if !dupShield && isRecommendedEquip(u.YiZiID, em.ID) {
 							sc += 45
 						}
 					case equipRoleFrontOnlyDPS:
@@ -2604,7 +2592,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			return true // 无淬器造宝时不重铸裸灵材
 		}
 		switch itemID {
-		case 11093, 11094, 11096, 11099, 11102, 11106: // 南明/猎魂/盘古幡/山河/八卦/九霄雷符 (不保护慢热神火柱，允许免费重铸)
+		case 11093, 11094, 11096, 11098, 11099, 11102, 11106: // 南明/猎魂/盘古幡/玄黄宝塔(仅保护第1件)/山河/八卦/九霄雷符 (不保护慢热神火柱，允许免费重铸)
 			if isTeamUniqueEquip(itemID) && teamEquipCount(itemID) >= 2 {
 				return false
 			}
@@ -2676,7 +2664,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 						needFix = true
 						break
 					}
-					if carryAfter != nil && u.PlayerYiZiID == carryAfter.PlayerYiZiID && r == equipRoleAura {
+					if carryAfter != nil && u.PlayerYiZiID == carryAfter.PlayerYiZiID && (r == equipRoleAura || r == equipRoleTank || r == equipRoleShield) && hasAltNonCarryRecipient(panel.Units, carryAfter, eq.ItemID) {
 						needFix = true
 						break
 					}
@@ -2987,3 +2975,114 @@ func shouldLv10SlowRollAboveCap(panel *protocol.XianYiMainPanel, econ EconProfil
 	return slowFloor, true
 }
 
+
+// scoreShieldEquipHolder 为玄黄宝塔 (11098/11113，团队唯一) 计算穿戴优先级：
+//   - 首件：主坦 (+225) > 其他护卫副坦 (+160) > 战士 (+105) > 4费辅战工具人 (+95)，严禁挤占第一主C (-200) 与 5 费辅战核弹 (-120) 输出槽；
+//   - 重复第 2+ 件 (dupShield=true)：彻底避开主C (-280)/5费辅战 (-220)/主坦 (-180)，优先给 0 装工具人 (+160) 便于 Step 4 无损重铸！
+func scoreShieldEquipHolder(u protocol.XianYiUnit, um protocol.XianYiChampionMeta, mainTank, mainCarry *protocol.XianYiUnit, dupShield bool) int {
+	if dupShield {
+		if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+			return -280
+		}
+		if um.Cost >= 5 && u.Zone == protocol.XianYiZoneAssist {
+			return -220
+		}
+		if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+			return -180
+		}
+		if len(u.Equips) == 0 && um.Cost <= 4 {
+			return 160
+		}
+		if um.Cost <= 4 {
+			return 90
+		}
+		return 40
+	}
+	if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
+		return 225
+	}
+	if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
+		return -200
+	}
+	if um.Cost >= 5 && u.Zone == protocol.XianYiZoneAssist {
+		return -120
+	}
+	if u.Zone == protocol.XianYiZoneFront && um.LocType == 3 {
+		return 160
+	}
+	if u.Zone == protocol.XianYiZoneFront && um.LocType == 1 {
+		return 105
+	}
+	if u.Zone == protocol.XianYiZoneAssist && um.Cost <= 4 {
+		return 95
+	}
+	if u.Zone == protocol.XianYiZoneFront {
+		return 55 + tankPriority(um)*25
+	}
+	return 35
+}
+
+// shouldDismantleFrontToAssistDPS 判断是否应从前排单位抽调 2+ 件通用输出装给未满装的 2★ 5 费辅战核弹（帝俊/干将/梦瑶）。
+// 3-1~3-7 需保留 >=3 拆卸器，3-8~3-10 决战放开至 >=1，避免 3-10 手握 1~2 拆卸器却让 2★ 帝俊仅 1 装作战。
+func shouldDismantleFrontToAssistDPS(panel *protocol.XianYiMainPanel, u protocol.XianYiUnit, starved2Star5Assist bool, dpsCnt int) bool {
+	if panel == nil || panel.NowStage < 3 || !starved2Star5Assist || u.Zone != protocol.XianYiZoneFront || dpsCnt < 2 {
+		return false
+	}
+	if panel.NowRound >= 8 {
+		return panel.DismantleNum >= 1
+	}
+	return panel.DismantleNum >= 3
+}
+
+// hasAltNonCarryRecipient 判断场上是否存在未满 3 装、非 5 费辅战核弹且无单体唯一冲突的合理接盘弈子，
+// 确保拆卸主C身上的光环/玄黄宝塔/前排坦装后能单向转移、绝不乒乓回弹。
+func hasAltNonCarryRecipient(units []protocol.XianYiUnit, carry *protocol.XianYiUnit, itemID int32) bool {
+	if carry == nil {
+		return false
+	}
+	role := classifyEquip(itemID)
+	fam := equipFamilyID(itemID)
+	selfUnique := isSelfUniqueEquip(itemID)
+	for _, alt := range units {
+		if alt.PlayerYiZiID == carry.PlayerYiZiID || len(alt.Equips) >= 3 || (alt.Zone != protocol.XianYiZoneFront && alt.Zone != protocol.XianYiZoneAssist) {
+			continue
+		}
+		am, aok := protocol.XianYiChampions[alt.YiZiID]
+		if !aok || am.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		// 严禁把拆下来的光环/玄黄宝塔/坦装转嫁给另一名 5 费辅战核弹或戴七宝妙树单位
+		if am.Cost >= 5 && alt.Zone == protocol.XianYiZoneAssist {
+			continue
+		}
+		hasFill3 := false
+		conflict := false
+		for _, eq := range alt.Equips {
+			if eq.ItemID == 11105 || eq.ItemID == 11120 {
+				hasFill3 = true
+				break
+			}
+			if selfUnique && (eq.ItemID == itemID || equipFamilyID(eq.ItemID) == fam) {
+				conflict = true
+				break
+			}
+		}
+		if hasFill3 || conflict {
+			continue
+		}
+		if (role == equipRoleTank || role == equipRoleFrontOnlyDPS) && alt.Zone != protocol.XianYiZoneFront {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// equipFamilyID 返回同系列基础 (11093..11107) 与金炼 (11108..11122) 法宝的统一家族 ID（偏移量恒为 15），
+// 既用于全队唯一光环去重（玄黄宝塔/紫金铃/三宝玉如意），也杜绝同一弈子同时穿基础+金炼同款单体唯一装。
+func equipFamilyID(itemID int32) int32 {
+	if itemID >= 11108 && itemID <= 11122 {
+		return itemID - 15
+	}
+	return itemID
+}

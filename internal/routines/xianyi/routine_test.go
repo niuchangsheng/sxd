@@ -1595,3 +1595,60 @@ func TestTianYuanZhenWeiPos1Candidate(t *testing.T) {
 		t.Fatalf("expected 2* 黑无常 (idx=4) when pure tank is available, got idx=%d", idx)
 	}
 }
+
+func TestShieldEquipScoringAndFinalBossDismantle(t *testing.T) {
+	diJun := protocol.XianYiUnit{PlayerYiZiID: 1, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist} // 2★ 帝俊
+	heiWu := protocol.XianYiUnit{PlayerYiZiID: 2, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront}  // 2★ 黑无常
+	fuXi := protocol.XianYiUnit{PlayerYiZiID: 3, YiZiID: 11264, Star: 2, Zone: protocol.XianYiZoneAssist}  // 2★ 伏羲 (4费工具人)
+	ganJiang := protocol.XianYiUnit{PlayerYiZiID: 4, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}
+	jiang := protocol.XianYiUnit{PlayerYiZiID: 5, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront}
+
+	// 1) 首件玄黄宝塔：主坦 > 4费工具人 >> 主C(帝俊) 与 5费辅战(干将)
+	scTank := scoreShieldEquipHolder(heiWu, protocol.XianYiChampions[heiWu.YiZiID], &heiWu, &diJun, false)
+	scUtil := scoreShieldEquipHolder(fuXi, protocol.XianYiChampions[fuXi.YiZiID], &heiWu, &diJun, false)
+	scCarry := scoreShieldEquipHolder(diJun, protocol.XianYiChampions[diJun.YiZiID], &heiWu, &diJun, false)
+	scSub := scoreShieldEquipHolder(ganJiang, protocol.XianYiChampions[ganJiang.YiZiID], &heiWu, &diJun, false)
+	if !(scTank > scUtil && scUtil > scSub && scSub > scCarry && scCarry <= -180) {
+		t.Fatalf("unexpected 1st shield scores: tank=%d util=%d sub=%d carry=%d", scTank, scUtil, scSub, scCarry)
+	}
+
+	// 2) 重复第 2 件玄黄宝塔：优先落到 0 装 4 费工具人以便重铸，绝不塞给主C/主坦
+	scDupUtil := scoreShieldEquipHolder(fuXi, protocol.XianYiChampions[fuXi.YiZiID], &heiWu, &diJun, true)
+	scDupCarry := scoreShieldEquipHolder(diJun, protocol.XianYiChampions[diJun.YiZiID], &heiWu, &diJun, true)
+	scDupTank := scoreShieldEquipHolder(heiWu, protocol.XianYiChampions[heiWu.YiZiID], &heiWu, &diJun, true)
+	if !(scDupUtil > 100 && scDupCarry <= -250 && scDupTank <= -150) {
+		t.Fatalf("unexpected dup shield scores: util=%d carry=%d tank=%d", scDupUtil, scDupCarry, scDupTank)
+	}
+
+	// 3) 接盘手校验：有 0 装伏羲时允许拆帝俊身上的玄黄宝塔；若除帝俊外均满装/冲突则拒绝拆防乒乓
+	unitsWithUtil := []protocol.XianYiUnit{diJun, heiWu, fuXi}
+	if !hasAltNonCarryRecipient(unitsWithUtil, &diJun, 11098) {
+		t.Fatalf("expected valid alt recipient (伏羲/黑无常) for 玄黄宝塔")
+	}
+	heiFull := heiWu
+	heiFull.Equips = []protocol.XianYiEquippedItem{{ItemID: 11098}, {ItemID: 11099}, {ItemID: 11102}}
+	if hasAltNonCarryRecipient([]protocol.XianYiUnit{diJun, heiFull, ganJiang}, &diJun, 11098) {
+		t.Fatalf("expected NO alt recipient when tank is full and only other unit is 5-cost assist carry 干将")
+	}
+
+	// 4) 3-10 决战放开前排姜子牙 -> 5费辅战核弹抽调（dis=1~2 可拆）；3-5 仍保持 >=3 节流
+	p310 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 10, DismantleNum: 2}
+	if !shouldDismantleFrontToAssistDPS(p310, jiang, true, 3) {
+		t.Fatalf("expected 3-10 with dis=2 to allow front-to-assist DPS dismantle")
+	}
+	p35 := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, DismantleNum: 2}
+	if shouldDismantleFrontToAssistDPS(p35, jiang, true, 3) {
+		t.Fatalf("expected 3-5 with dis=2 to conserve dismantles (need >=3)")
+	}
+
+	// 5) D38+ 阵缘共鸣(77) 与 四御护主(78) Stage 3 低于免费刷新阈值(108)，低难 D25 维持 >=120
+	if sc77 := ScoreStrategyForDiff(77, 3, 38, false, nil); sc77 >= 108 {
+		t.Fatalf("expected D38+ Stage3 阵缘共鸣(77) < 108 refresh threshold, got %d", sc77)
+	}
+	if sc78 := ScoreStrategyForDiff(78, 3, 38, false, nil); sc78 >= 108 {
+		t.Fatalf("expected D38+ Stage3 四御护主(78) < 108 refresh threshold, got %d", sc78)
+	}
+	if sc77Mid := ScoreStrategyForDiff(77, 3, 25, false, nil); sc77Mid < 120 {
+		t.Fatalf("expected mid-diff D25 Stage3 阵缘共鸣(77) >= 120, got %d", sc77Mid)
+	}
+}

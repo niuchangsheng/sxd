@@ -838,8 +838,8 @@ func ScoreStrategyForDiff(strategyID int32, stage int8, diffID int32, preferColl
 			}
 		case 41: // 固本回春：高难仅小幅保血加权，避免挤掉顶级经济/战力策略（实盘仅 33.3%）
 			score += 4
-		case 77, 78: // 阵缘共鸣(D38+ 39.1%, D39+ 14L) / 四御护主(D38+ 29.4%)：高难下调，让位于开局起势/削劫/三花/渡星
-			score -= 10
+		case 77, 78: // 阵缘共鸣(累计 D38+ 6W/15L 28.6%) / 四御护主(累计 D38+ 9W/17L 34.6%)：高难降至 Stage3 免费刷新线(108)以下，主动换取削劫/冠冕/开局起势/弹药
+			score -= 18
 		default:
 			if meta.Quality == 1 && strategyID != 16 { // 高难普通彩策略叠加战场规则敌强更痛
 				score -= 8
