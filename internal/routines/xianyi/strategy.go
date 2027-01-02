@@ -1079,6 +1079,100 @@ func bondThresholdDeltaBonus(meta protocol.XianYiChampionMeta, comp *CompTemplat
 // UnitBuyScore 评估商店某弈子的购买价值：
 //   - 阶段 1：高权任意对子合 2★ 打工稳血 + 2 羁绊过渡；
 //   - 阶段 2/3：聚焦核心羁绊 4/5 费 + 羁绊跃迁 + 升星对子，坚决拒绝乱买不搭界散件塞满备战席！
+
+// FiveCostChaseInfo 描述当前对局的 5 费冲三星聚焦状态（2 候选 -> >=6 张自动单锁 1 名核弹冲刺）。
+type FiveCostChaseInfo struct {
+	LeadType           int32 // 张数最多的 5 费目标 (4..8 张)
+	LeadCopies         int   // 主目标当前累计张数 (1★=1, 2★=3)
+	SecondType         int32 // 第二 5 费候选 (仅在 LeadCopies<6 时并行收集)
+	SecondCopies       int
+	SingleLock         bool  // LeadCopies >= 6 且尚未合出 3★ 5 费 -> 进入单锁全力冲刺模式！
+	HasCompleted3Star5 bool  // 场上/备战已合出 3★ 5 费
+}
+
+func fiveCostChaseTieRank(yt int32) int {
+	switch yt {
+	case 38: // 羲和
+		return 6
+	case 39: // 帝俊
+		return 5
+	case 40: // 黑无常
+		return 4
+	case 37: // 姜子牙
+		return 3
+	case 41: // 干将
+		return 2
+	case 42: // 梦瑶
+		return 1
+	default:
+		return 0
+	}
+}
+
+// AnalyzeLv10FiveCostChase 扫描当前场上与备战席的全部 5 费弈子张数，选出最接近三星的 1~2 名 5 费目标。
+func AnalyzeLv10FiveCostChase(panel *protocol.XianYiMainPanel) FiveCostChaseInfo {
+	var info FiveCostChaseInfo
+	if panel == nil {
+		return info
+	}
+	copies := make(map[int32]int)
+	onBoard := make(map[int32]bool)
+	for _, u := range panel.Units {
+		um, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || um.Cost < 5 || um.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		if u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist {
+			onBoard[um.YiZiType] = true
+		}
+		switch u.Star {
+		case 1:
+			copies[um.YiZiType]++
+		case 2:
+			copies[um.YiZiType] += 3
+		default:
+			copies[um.YiZiType] += 9
+			info.HasCompleted3Star5 = true
+		}
+	}
+	type cand struct {
+		yt      int32
+		copies  int
+		onBoard bool
+		rank    int
+	}
+	cands := make([]cand, 0, len(copies))
+	for yt, c := range copies {
+		if c >= 4 && c < 9 {
+			cands = append(cands, cand{yt: yt, copies: c, onBoard: onBoard[yt], rank: fiveCostChaseTieRank(yt)})
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].copies != cands[j].copies {
+			return cands[i].copies > cands[j].copies
+		}
+		if cands[i].onBoard != cands[j].onBoard {
+			return cands[i].onBoard
+		}
+		if cands[i].rank != cands[j].rank {
+			return cands[i].rank > cands[j].rank
+		}
+		return cands[i].yt > cands[j].yt
+	})
+	if len(cands) >= 1 {
+		info.LeadType = cands[0].yt
+		info.LeadCopies = cands[0].copies
+	}
+	if len(cands) >= 2 {
+		info.SecondType = cands[1].yt
+		info.SecondCopies = cands[1].copies
+	}
+	if info.LeadCopies >= 6 && !info.HasCompleted3Star5 {
+		info.SingleLock = true
+	}
+	return info
+}
+
 func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPanel) int {
 	meta, ok := protocol.XianYiChampions[yiZiID]
 	if !ok {
@@ -1248,9 +1342,25 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	}
 
+	// 10 级 25% 五费商店专属单轨追三星五费控制：
+	//   - 10 级停追 4 费三星（除非已听 8 张差 1 张），把全部备战席与金币让给 1 亿血 / 9× 攻核弹三星五费；
+	//   - 任一 5 费达到 6 张 (SingleLock) 后立刻由 2 候选收敛为「单锁 1 名」，拒绝再分心买其他已 2★ 弈子！
+	lv10FiveMode := panel.NowStage >= 3 && panel.GameLevel >= 10
+	chase := AnalyzeLv10FiveCostChase(panel)
+	if lv10FiveMode && !chase.HasCompleted3Star5 {
+		if chase.SingleLock && same2 >= 1 && meta.YiZiType != chase.LeadType {
+			if !(meta.Cost == 4 && same2 >= 2 && same1 >= 2) {
+				return 0
+			}
+		}
+		if !chase.SingleLock && same2 == 1 && meta.Cost == 4 {
+			return 0
+		}
+	}
+
 	// 已有 2★ 时的追 3★ 门控：
-	//   - 场上仍有 >=2 名 1★ 高费待升 2★ 时，严禁买单 2★ 的第 4 张挤占 2★ 搜牌资金；
-	//   - 一旦 9/10 级全队基本全 2★ (deployed2StarHi>=5 && deployed1StarHi<=1)，精准解锁「定向追 1~2 名核心 4/5 费 3★」：
+	//   - 场上仍有 >=2 名 1★ 高费待升 2★ 时，严禁买单 2★ 的第 4 张挤占 2★ 搜牌资金（10 级 5 费允许 <=2 名 1★）；
+	//   - 一旦 9/10 级全队基本全 2★，精准解锁「定向追 1~2 名核心 4/5 费 3★」：
 	//     3★ 5 费 = 9999 万血 / 4860 万攻（无脑通杀），3★ 4 费辅战 = 1035 万攻（近 2 倍 2★ 帝俊）！
 	if same2 == 1 {
 		minCoin3 := int32(20)
@@ -1270,32 +1380,39 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 		focusOK := true
 		if same1 == 0 {
-			// 开启新 4/5 费 3★ 目标：需备战席留有合成空位 (<=7) 且聚焦目标不超过 2 名
 			if benchCnt >= 8 {
 				focusOK = false
+			} else if lv10FiveMode && meta.Cost >= 5 {
+				if active3Star5Cost >= 2 {
+					focusOK = false
+				}
 			} else if active3StarTargets >= 2 && !(meta.Cost >= 5 && onBoard && active3Star5Cost < 2 && benchCnt <= 6) {
 				focusOK = false
 			}
 		}
-		readyFor3Star := deployed1StarHi <= 1 && deployed2StarHi >= 5 && panel.Coin >= minCoin3 && meta.Cost >= 4 && (bondHits > 0 || onBoard) && focusOK
+		max1Star := 1
+		if lv10FiveMode && meta.Cost >= 5 {
+			max1Star = 2 // 10 级 10~11 人口允许 1~2 名新上 1★ 卡，不阻断 25% 商店五费追三！
+		}
+		readyFor3Star := deployed1StarHi <= max1Star && deployed2StarHi >= 5 && panel.Coin >= minCoin3 && meta.Cost >= 4 && (bondHits > 0 || onBoard) && focusOK
 		if !readyFor3Star {
 			return 0
 		}
 		if same1 >= 2 {
 			if meta.Cost >= 5 {
-				score += 110 // 第 6 张立合双 2★ 5 费！
+				score += 135 // 第 6 张立合双 2★ 5 费并触发单锁！
 			} else {
 				score += 85
 			}
 		} else if same1 == 1 {
 			if meta.Cost >= 5 {
-				score += 65
+				score += 75
 			} else {
 				score += 48
 			}
 		} else {
 			if meta.Cost >= 5 && onBoard {
-				score += 35 // 第 4 张定向开启 5 费追 3★
+				score += 42 // 第 4 张定向开启 5 费追 3★
 			} else if meta.Cost == 4 && onBoard && meta.PosType == 2 {
 				score += 20
 			} else {
@@ -1305,7 +1422,11 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	} else if same1 >= 2 && same2 >= 2 {
 		// 差一张合三星！
 		if meta.Cost >= 5 {
-			score += 420 // 3★ 5 费 = 直接终结比赛！
+			if chase.SingleLock && meta.YiZiType == chase.LeadType {
+				score += 550 // 单锁冲刺第 9 张：无条件直接终结比赛！
+			} else {
+				score += 420 // 3★ 5 费 = 直接终结比赛！
+			}
 		} else if meta.Cost == 4 {
 			score += 300
 		} else if meta.Cost == 3 {
@@ -1318,7 +1439,11 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 	} else if same2 >= 2 && same1 == 1 && meta.Cost >= 4 && (bondHits > 0 || onBoard) {
 		// 第 8 张（距 3★ 仅差 1 张！）
 		if meta.Cost >= 5 {
-			score += 210
+			if chase.SingleLock && meta.YiZiType == chase.LeadType {
+				score += 290
+			} else {
+				score += 210
+			}
 		} else {
 			score += 145
 		}
@@ -1347,7 +1472,11 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		}
 	} else if same2 >= 2 && meta.Cost >= 4 && (bondHits > 0 || onBoard) {
 		if meta.Cost >= 5 {
-			score += 135 // 第 7 张（双 2★ 5 费冲 3★）
+			if chase.SingleLock && meta.YiZiType == chase.LeadType {
+				score += 195 // 单锁冲刺第 7 张（距三星五费仅差 2 张）
+			} else {
+				score += 135 // 第 7 张（双 2★ 5 费冲 3★）
+			}
 		} else {
 			score += 95
 		}

@@ -654,6 +654,9 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		if len(u.Equips) > 0 {
 			val += 15
 		}
+		if chase := AnalyzeLv10FiveCostChase(panel); chase.SingleLock && meta.YiZiType == chase.LeadType {
+			val += 900 // 单锁冲三星五费核心张数严禁被误卖！
+		}
 		return val
 	}
 
@@ -676,6 +679,57 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			return true
 		}
 		return false
+	}
+
+	// sellForFiveCostChase 在「>=6 张单锁冲三星五费」时，安全变现 1 张非目标备战席卡牌换金币/腾格子：
+	//   绝对红线：绝不卖场上任何弈子、绝不卖目标 5 费、绝不卖带装备卡或玲珑、绝不卖场上 1★ 核心三神(羲和/帝俊/黑无常)的升二听牌！
+	sellForFiveCostChase := func(leadType int32) bool {
+		if leadType <= 0 {
+			return false
+		}
+		board1StarCore := make(map[int32]bool)
+		for _, u := range panel.Units {
+			if (u.Zone == protocol.XianYiZoneFront || u.Zone == protocol.XianYiZoneAssist) && u.Star == 1 {
+				if um, ok := protocol.XianYiChampions[u.YiZiID]; ok && (um.YiZiType == 38 || um.YiZiType == 39 || um.YiZiType == 40) {
+					board1StarCore[um.YiZiType] = true
+				}
+			}
+		}
+		bestIdx := -1
+		bestPrio := 1 << 30 // 越小越先卖：低费散件 < 4费 < 其他5费备战对子
+		for i, u := range panel.Units {
+			if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 {
+				continue
+			}
+			meta, ok := protocol.XianYiChampions[u.YiZiID]
+			if !ok || meta.YiZiType == protocol.XianYiTypeLingLong || meta.YiZiType == leadType {
+				continue
+			}
+			if board1StarCore[meta.YiZiType] {
+				continue // 保护场上 1★ 羲和/帝俊/黑无常的备战升二听牌
+			}
+			if comp != nil && comp.LockedGoal {
+				locked := false
+				for _, bid := range meta.Bonds {
+					if comp.PrimaryBonds[bid] >= 12 {
+						locked = true
+						break
+					}
+				}
+				if locked {
+					continue
+				}
+			}
+			prio := int(meta.Cost)*100 + int(u.Star)*25
+			if prio < bestPrio {
+				bestPrio = prio
+				bestIdx = i
+			}
+		}
+		if bestIdx < 0 {
+			return false
+		}
+		return sellBenchAt(bestIdx)
 	}
 
 	findWorstBench := func() (int, int) {
@@ -854,7 +908,7 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				if gameLevel >= 9 {
 					// 阶段 3 前中期 (3-1~3-6) 已在 9 级全队基本 2★ 且实盘连胜 (>=2 连胜、未刚输、血量 >=55)：
 					// 打破「9 级无限空 D」死循环，停付费 D 牌攒利息 + 冗余买经验直冲 10 级（+1 人口 + 25% 五费商店！）
-					if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, true) {
+					if shouldHoldLv9GoldForLv10(panel, e, hp, bq, justLost, true) {
 						return e, bq, cr, hp, capGold, capGold, false
 					}
 					return e, bq, cr, hp, 0, 0, true
@@ -926,8 +980,11 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			}
 			return e, bq, cr, hp, capGold, capGold, false
 		default: // PlanStage3Cap（阶段 3 已打得过当前波，继续向 3-10 首领拉满 2★ 高费或冲 10 级）
-			if shouldHoldLv9GoldForLv10(panel, hp, bq, justLost, false) {
+			if shouldHoldLv9GoldForLv10(panel, e, hp, bq, justLost, false) {
 				return e, bq, cr, hp, capGold, capGold, false
+			}
+			if gameLevel >= 10 && panel.NowStage >= 3 && panel.NowRound >= 6 && AnalyzeLv10FiveCostChase(panel).SingleLock {
+				return e, bq, cr, hp, 0, 0, true // 10 级单锁 (>=6 张) 全力冲刺 3★ 5 费！
 			}
 			if gameLevel >= 9 && !stabS3 {
 				return e, bq, cr, hp, minInt32(10, capGold), minInt32(10, capGold), true
@@ -992,21 +1049,40 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 		}
 
 		boughtAny := false
+		chaseNow := AnalyzeLv10FiveCostChase(panel)
 		for _, c := range cands {
-			if c.score < minBuyScore || coin < c.cost {
+			if c.score < minBuyScore {
 				continue
 			}
-			// 保护利息底线：仅当确定性即时战力提升极高 (deltaP>=220) 或 115+ 核心升星卡才破底线！
-			breakThreshold := c.score >= 115 || c.deltaP >= 220 || (mustWin && c.deltaP >= 120)
+			cMeta := protocol.XianYiChampions[c.slot.YiZiID]
+			isSingleLockTarget := chaseNow.SingleLock && panel.NowStage >= 3 && (gameLevel >= 10 || (panel.NowRound >= 8 && chaseNow.LeadCopies >= 7)) && cMeta.YiZiType == chaseNow.LeadType
+			if isSingleLockTarget && coin < c.cost {
+				for trySell := 0; trySell < 4 && coin < c.cost; trySell++ {
+					if !sellForFiveCostChase(chaseNow.LeadType) {
+						break
+					}
+				}
+			}
+			if coin < c.cost {
+				continue
+			}
+			// 保护利息底线：仅当确定性即时战力提升极高 (deltaP>=220)、115+ 核心升星卡或单锁三星五费目标才破底线！
+			breakThreshold := isSingleLockTarget || c.score >= 115 || c.deltaP >= 220 || (mustWin && c.deltaP >= 120)
 			if !breakThreshold && panel.NowRound > 3 && coin-c.cost < interestFloor && coin >= interestFloor {
 				continue
 			}
 			if benchCount() >= benchLimit {
-				worstIdx, worstVal := findWorstBench()
-				isHighCost := c.cost >= 4
-				worstIsLow := worstIdx >= 0 && protocol.XianYiChampions[panel.Units[worstIdx].YiZiID].Cost <= 3
-				if worstIdx < 0 || (!(isHighCost && worstIsLow && c.score >= 64) && c.score < 105 && c.deltaP < 180 && c.score <= worstVal+12) || !sellBenchAt(worstIdx) {
-					continue
+				if isSingleLockTarget {
+					if !sellForFiveCostChase(chaseNow.LeadType) {
+						continue
+					}
+				} else {
+					worstIdx, worstVal := findWorstBench()
+					isHighCost := c.cost >= 4
+					worstIsLow := worstIdx >= 0 && protocol.XianYiChampions[panel.Units[worstIdx].YiZiID].Cost <= 3
+					if worstIdx < 0 || (!(isHighCost && worstIsLow && c.score >= 64) && c.score < 105 && c.deltaP < 180 && c.score <= worstVal+12) || !sellBenchAt(worstIdx) {
+						continue
+					}
 				}
 			}
 			bResp, bErr := caller.Call(protocol.BuildXianYiBuyYiZiPacket(c.slot.GridID), protocol.ActionIDXianYiBuyYiZi)
@@ -1211,9 +1287,13 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	} else if panel.NowStage >= 3 {
 		maxRefreshes = 20
 	}
+	if panel.NowStage >= 3 && gameLevel >= 10 && AnalyzeLv10FiveCostChase(panel).SingleLock {
+		maxRefreshes = 32
+	}
 
 	curShop := firstShop
 	refreshesUsed := 0
+	singleLockLogged := false
 	for loop := 0; loop <= maxRefreshes && ctx.Err() == nil; loop++ {
 		eNow, _, rNow, hNow, interestFloor, rollFloor, allowPaidRoll := evalState()
 		if loop > 0 {
@@ -1226,13 +1306,35 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 			break
 		}
 
+		// 10 级单锁 (>=6 张 5 费，或 3-8+ 9 级已 7~8 张 5 费) 冲刺：手头现金不足 7 金 (2刷新+5买卡) 时，
+		// 安全清仓非目标备战席散件/四费对子换钱续 D，绝不动场上核心战力！
+		chaseRoll := AnalyzeLv10FiveCostChase(panel)
+		singleLockSprint := chaseRoll.SingleLock && panel.NowStage >= 3 &&
+			((gameLevel >= 10 && panel.NowRound >= 6) || (gameLevel >= 9 && panel.NowRound >= 8 && chaseRoll.LeadCopies >= 7))
+		if singleLockSprint && maxRefreshes < 32 {
+			maxRefreshes = 32
+		}
+		if singleLockSprint && allowPaidRoll && refreshesUsed < maxRefreshes && curShop.FreeRefresh == 0 && coin < 7 {
+			soldCnt := 0
+			for soldCnt < 3 && coin < 7 {
+				if !sellForFiveCostChase(chaseRoll.LeadType) {
+					break
+				}
+				soldCnt++
+			}
+			if soldCnt > 0 && !singleLockLogged {
+				singleLockLogged = true
+				slog.Info("仙弈道争单锁清备战冲三星五费", "stage", panel.NowStage, "round", panel.NowRound, "lv", gameLevel, "lead_type", chaseRoll.LeadType, "copies", chaseRoll.LeadCopies, "sold", soldCnt, "coin", coin)
+			}
+		}
+
 		wantRefresh := false
 		if curShop.FreeRefresh > 0 {
 			wantRefresh = true
 		} else if allowPaidRoll && refreshesUsed < maxRefreshes && coin >= rollFloor+2 {
 			outs, rollEV := CountRollOuts(panel, comp, eNow)
-			// 决战/必须赢的局直接 D；常规稳态/冗余资金局要求有足够听牌或高费概率 EV 才花钱 D！
-			if hNow.Type == PlanFinalBossAllIn || (!rNow.CanBeat && rNow.MustWinNow) {
+			// 决战/必须赢/单锁冲三星五费直接 D；常规稳态/冗余资金局要求有足够听牌或高费概率 EV 才花钱 D！
+			if singleLockSprint || hNow.Type == PlanFinalBossAllIn || (!rNow.CanBeat && rNow.MustWinNow) {
 				wantRefresh = true
 			} else if outs >= 1 || rollEV >= 24 || gameLevel >= 9 {
 				wantRefresh = true
@@ -2561,15 +2663,19 @@ func formatBoardXRay(panel *protocol.XianYiMainPanel) string {
 }
 
 // shouldHoldLv9GoldForLv10 判断阶段 3 的 9 级稳血阵容是否应停付费 D 牌攒钱直冲 10 级。
-// Branch C (!CanBeat) 要求实盘连胜 >=2 才停 D，Branch D (CanBeat) 仅要求未刚输。
-func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, hp HorizonPlan, bq BoardQuality, justLost bool, requireWinStreak bool) bool {
+// Branch C (!CanBeat) 要求实盘连胜 >=2 才停 D，Branch D (CanBeat) 仅要求未刚输；
+// 绿灯经济局(三境赐金/七转问道/积机易价/九转赐金/高利息上限/4禁地) 放宽至 HP>=46 + 4个2★高费 提前蓄水，输波或 HP<46 立刻撤回 9 级 D 牌保命！
+func shouldHoldLv9GoldForLv10(panel *protocol.XianYiMainPanel, econ EconProfile, hp HorizonPlan, bq BoardQuality, justLost bool, requireWinStreak bool) bool {
 	if panel == nil || panel.GameLevel != 9 || hp.TargetLevel < 10 || panel.NowStage < 3 || panel.NowRound > 7 || justLost {
 		return false
 	}
 	if requireWinStreak && panel.WinStreak < 2 {
 		return false
 	}
-	return (panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
-		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2)
+	if (panel.HP >= 50 && bq.Deployed2StarHi >= 5 && bq.Deployed1StarHi <= 2) ||
+		(panel.HP >= 62 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2) {
+		return true
+	}
+	return HasLv10EconGreenLight(panel, econ) && panel.HP >= 46 && bq.Deployed2StarHi >= 4 && bq.Deployed1StarHi <= 2
 }
 

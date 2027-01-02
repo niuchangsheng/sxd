@@ -298,6 +298,49 @@ type HorizonPlan struct {
 	ProjectedSpareAtS3 int32 // 按当前收入倒推到 3-1 上 9 级后的预期剩余搜牌资金
 }
 
+
+// HasLv10EconGreenLight 判断当前对局是否具备「冲 10 级追三星五费」的绿灯经济/经验引擎：
+//   - 环境加速：三境赐金(3) / 积机易价(11) / 七转问道(17)
+//   - 策略加速：高利息上限(>=80) / 探囊摄子(BuyExpCost<=3) / 散财问道(RollGivesExp) / 九转赐金(64) / 九转加冠(89)
+//   - 阵容引擎：场上已激活 4+ 禁地守卫(Bond 7) 持续滚宝箱
+func HasLv10EconGreenLight(panel *protocol.XianYiMainPanel, econ EconProfile) bool {
+	if panel == nil {
+		return false
+	}
+	if panel.EnvID == 3 || panel.EnvID == 11 || panel.EnvID == 17 {
+		return true
+	}
+	if econ.InterestCapGold >= 80 || econ.BuyExpCost <= 3 || econ.RollGivesExp {
+		return true
+	}
+	for _, sid := range panel.StrategyIDs {
+		if sid == 64 || sid == 89 {
+			return true
+		}
+	}
+	// 统计场上禁地守卫(Bond 7)激活数
+	b7Types := make(map[int32]bool)
+	b7Emblems := 0
+	for _, u := range panel.Units {
+		if u.Zone != protocol.XianYiZoneFront && u.Zone != protocol.XianYiZoneAssist {
+			continue
+		}
+		if um, ok := protocol.XianYiChampions[u.YiZiID]; ok {
+			for _, bid := range um.Bonds {
+				if bid == 7 {
+					b7Types[um.YiZiType] = true
+				}
+			}
+		}
+		for _, eq := range u.Equips {
+			if em, ok := protocol.XianYiEquips[eq.ItemID]; ok && em.TypeID == 4 && em.BondID == 7 {
+				b7Emblems++
+			}
+		}
+	}
+	return len(b7Types)+b7Emblems >= 4
+}
+
 // PlanHorizon 从当前回合向 3-1 断崖与 3-10 首领精确倒推预算，自动决定 Fast-9 还是 8 级稳血。
 func PlanHorizon(panel *protocol.XianYiMainPanel, econ EconProfile, q BoardQuality) HorizonPlan {
 	return PlanHorizonForDiff(panel, econ, q, 0)
@@ -331,8 +374,11 @@ func PlanHorizonForDiff(panel *protocol.XianYiMainPanel, econ EconProfile, q Boa
 	}
 	if panel.NowStage >= 3 {
 		tLv := int8(9)
+		greenLight := HasLv10EconGreenLight(panel, econ)
 		if panel.GameLevel >= 9 && panel.NowRound <= 7 && q.DeployedHi45 >= 5 &&
-			((q.Deployed2StarHi >= 5 && panel.HP >= 50) || (q.Deployed2StarHi >= 4 && panel.HP >= 62)) {
+			((q.Deployed2StarHi >= 5 && panel.HP >= 50) ||
+				(q.Deployed2StarHi >= 4 && panel.HP >= 62) ||
+				(greenLight && q.Deployed2StarHi >= 4 && panel.HP >= 46)) {
 			tLv = 10
 		}
 		return HorizonPlan{Type: PlanStage3Cap, TargetLevel: tLv}

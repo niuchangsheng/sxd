@@ -1103,17 +1103,18 @@ func TestShouldHoldLv9GoldForLv10_SharedAcrossBranches(t *testing.T) {
 	hp := HorizonPlan{Type: PlanStage3Cap, TargetLevel: 10}
 	bq := BoardQuality{DeployedHi45: 7, Deployed2StarHi: 5, Deployed1StarHi: 2}
 	p := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 5, GameLevel: 9, HP: 58, WinStreak: 3}
-	if !shouldHoldLv9GoldForLv10(p, hp, bq, false, true) {
+	econ := ComputeEconProfile(p)
+	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, true) {
 		t.Fatalf("expected healthy winstreak Lv.9 board with 2x 1*hi45 to hold gold for Lv.10 in Branch C")
 	}
-	if shouldHoldLv9GoldForLv10(p, hp, bq, true, true) {
+	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, true, true) {
 		t.Fatalf("must immediately resume Lv.9 rolling after losing a round")
 	}
 	p.WinStreak = 1
-	if shouldHoldLv9GoldForLv10(p, hp, bq, false, true) {
+	if shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, true) {
 		t.Fatalf("Branch C must require WinStreak>=2 before stopping Lv.9 rolls")
 	}
-	if !shouldHoldLv9GoldForLv10(p, hp, bq, false, false) {
+	if !shouldHoldLv9GoldForLv10(p, econ, hp, bq, false, false) {
 		t.Fatalf("Branch D (CanBeat) should allow holding gold without WinStreak>=2")
 	}
 }
@@ -1131,5 +1132,60 @@ func TestPlanHorizonForDiff_Lv10LeavesRollGoldInStage3(t *testing.T) {
 	hpRich := PlanHorizonForDiff(pRich, ComputeEconProfile(pRich), q, 38)
 	if hpRich.TargetLevel != 10 {
 		t.Fatalf("expected 3-8 with 20g leftover after Lv.10 to target Lv.10, got TargetLevel=%d", hpRich.TargetLevel)
+	}
+}
+
+func TestLv10GreenLightEconAndRedLightSafety(t *testing.T) {
+	hp := HorizonPlan{Type: PlanStage3Cap, TargetLevel: 10}
+	bq := BoardQuality{DeployedHi45: 6, Deployed2StarHi: 4, Deployed1StarHi: 2}
+	pNormal := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 4, GameLevel: 9, HP: 48, WinStreak: 3, EnvID: 19}
+	if HasLv10EconGreenLight(pNormal, ComputeEconProfile(pNormal)) {
+		t.Fatalf("normal env 19 without econ boosters must not trigger green light")
+	}
+	if shouldHoldLv9GoldForLv10(pNormal, ComputeEconProfile(pNormal), hp, bq, false, true) {
+		t.Fatalf("normal non-green-light game at HP=48 with 4x2* must keep rolling at Lv.9")
+	}
+	pGreen := &protocol.XianYiMainPanel{NowStage: 3, NowRound: 4, GameLevel: 9, HP: 48, WinStreak: 3, EnvID: 3}
+	if !HasLv10EconGreenLight(pGreen, ComputeEconProfile(pGreen)) {
+		t.Fatalf("EnvID=3 (三境赐金) must trigger Lv.10 green light")
+	}
+	if !shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, false, true) {
+		t.Fatalf("green-light game at HP=48 with 4x2* and WinStreak=3 should hold gold for Lv.10")
+	}
+	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, true, true) {
+		t.Fatalf("green-light game must abort Lv.10 hold immediately on justLost")
+	}
+	pGreen.HP = 44
+	if shouldHoldLv9GoldForLv10(pGreen, ComputeEconProfile(pGreen), hp, bq, false, true) {
+		t.Fatalf("green-light game must abort Lv.10 hold when HP<46")
+	}
+}
+
+func TestLv10FiveCostSingleLock_PrioritizesLeadAndBlocksDistractions(t *testing.T) {
+	comp := buildCoreComps()[0]
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 7, GameLevel: 10, HP: 60, Coin: 20,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★黑无常
+			{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★羲和
+			{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★圣青龙
+			{PlayerYiZiID: 4, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★姜子牙
+			{PlayerYiZiID: 5, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊 (3张)
+			{PlayerYiZiID: 6, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★伏羲
+			{PlayerYiZiID: 7, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneBench},  // 备战第2个 2★帝俊 (共6张!)
+		},
+	}
+	chase := AnalyzeLv10FiveCostChase(panel)
+	if !chase.SingleLock || chase.LeadType != 39 || chase.LeadCopies != 6 {
+		t.Fatalf("expected SingleLock on 帝俊(39) with 6 copies, got %+v", chase)
+	}
+	scDijun7 := UnitBuyScore(11281, comp, panel)
+	scXihe4 := UnitBuyScore(11278, comp, panel)
+	scFuxi4 := UnitBuyScore(11266, comp, panel)
+	if scDijun7 < 200 {
+		t.Fatalf("expected SingleLock 7th 帝俊 score >=200, got %d", scDijun7)
+	}
+	if scXihe4 != 0 || scFuxi4 != 0 {
+		t.Fatalf("SingleLock must block buying other 2* copies (Xihe=%d, Fuxi=%d)", scXihe4, scFuxi4)
 	}
 }
