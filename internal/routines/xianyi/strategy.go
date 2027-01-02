@@ -556,6 +556,13 @@ func PlanRunGoal(cfg config.XianYiDaoZhengConfig, snap *OutsideSnapshot, unlocke
 // 官方 ObjStrategyQuality 机制：每选一个 彩/金/银 策略分别叠加 +12/+8/+4 敌人强度。
 // 因此「定品全彩」(3×12=+36) 属于高危敌强陷阱，而「定品金章/定品银章」(敌强减半，仅 +12/+6) 属于一线冲分环境。
 func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int {
+	return ScoreEnvForDiff(envID, 0, preferCollection, collected)
+}
+
+// ScoreEnvForDiff 按副本难度分层评估环境：
+//   - 高难 (D35+/D38+/D45+)：大幅抬升「定品银/金章」(敌方策略增幅减半) 与「三境赐金/七转问道/积机易价」(冲10赌三星五费引擎)，重罚高敌强彩环境；
+//   - 低难 (D1~D20)：略微偏爱滚雪球速刷环境。
+func ScoreEnvForDiff(envID int32, diffID int32, preferCollection bool, collected map[int32]bool) int {
 	base := 65
 	switch envID {
 	case 19: // 定品金章 (3金策略 + 敌人策略增幅减半，总敌强仅 +12)
@@ -602,6 +609,32 @@ func ScoreEnv(envID int32, preferCollection bool, collected map[int32]bool) int 
 		base = 62
 	case 7: // 定品全彩 (3彩策略 +36敌强，实盘 0/4 致命陷阱，必须避开并刷新)
 		base = 25
+	}
+	if diffID >= 38 {
+		switch envID {
+		case 19, 20: // 定品金章/银章：敌人策略增幅减半，高难价值断档领先
+			base += 16
+		case 3, 17: // 三境赐金 / 七转问道：冲 10 级赌三星五费核心引擎
+			base += 14
+		case 11, 4: // 积机易价 / 积机得金：后期大搜五费引擎
+			base += 8
+		case 12, 13, 7: // 高敌强彩策略陷阱在高难更致命
+			base -= 14
+		}
+	} else if diffID >= 30 {
+		switch envID {
+		case 19, 20:
+			base += 8
+		case 3, 17:
+			base += 6
+		case 12, 13, 7:
+			base -= 6
+		}
+	} else if diffID > 0 && diffID <= 20 {
+		switch envID {
+		case 3, 9, 1, 2:
+			base += 4
+		}
 	}
 	if preferCollection && (collected == nil || !collected[envID]) {
 		// 对定品全彩等低分陷阱不给图鉴加权，防止为了开图鉴白送败局
@@ -701,6 +734,13 @@ var strategyStageScores = map[int32][3]int{
 
 // ScoreStrategy 按阶段 (1/2/3)、官方策略数值与品质敌强税 (彩-24/金-12/银0) 综合评分。
 func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collected map[int32]bool) int {
+	return ScoreStrategyForDiff(strategyID, stage, 0, preferCollection, collected)
+}
+
+// ScoreStrategyForDiff 按副本难度分层评估策略：
+//   - 高难 (D35+/D38+/D45+)：强化「削劫九/六/三重」、冲 10 经济经验引擎(探囊摄子/九转/聚金/散财)与保血回春策略，同时加重普通彩策略敌强税；
+//   - 低难 (D1~D20)：减免敌强税，偏爱速攻滚雪球。
+func ScoreStrategyForDiff(strategyID int32, stage int8, diffID int32, preferCollection bool, collected map[int32]bool) int {
 	meta, ok := protocol.XianYiStrategies[strategyID]
 	if !ok {
 		return 30
@@ -765,6 +805,37 @@ func ScoreStrategy(strategyID int32, stage int8, preferCollection bool, collecte
 				score += 38
 			}
 		}
+	}
+
+	if diffID >= 38 {
+		switch strategyID {
+		case 21, 47, 95: // 削劫九重/六重/三重：高难直接压低怪物词缀/倍率，收益指数放大
+			score += 18
+		case 2, 64, 89, 1, 4, 14: // 探囊摄子 / 九转赐金加冠 / 聚金 / 散财：高难冲 10 追三星五费核心引擎
+			if stage <= 2 {
+				score += 15
+			}
+		case 41: // 固本回春：高难 3-1~3-4 防暴毙保血
+			score += 10
+		default:
+			if meta.Quality == 1 && strategyID != 16 { // 高难普通彩策略叠加战场规则敌强更痛
+				score -= 8
+			}
+			if strings.Contains(meta.Desc, "恢复") || strings.Contains(meta.Desc, "生命上限") {
+				score += 6
+			}
+		}
+	} else if diffID >= 30 {
+		switch strategyID {
+		case 21, 47, 95:
+			score += 10
+		case 2, 64, 89:
+			if stage <= 2 {
+				score += 6
+			}
+		}
+	} else if diffID > 0 && diffID <= 20 && meta.Quality == 1 {
+		score += 8 // 低难敌人基数低，彩策略敌强税影响极小
 	}
 
 	if preferCollection && (collected == nil || !collected[strategyID]) {
@@ -1559,13 +1630,19 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 		score += 45
 	}
 
-	// 阶段 3 场上高费已满编 (>=7) 且仍有 >=2 张 1★ 高费急需升 2★ 时：
-	// 对「手上0张、未上阵、且不能立刻凑羁绊阶位」的全新 1★ 4费单卡降权，把钱留给 D 出场上核心的 2★！
-	if panel.NowStage >= 3 && deployedHi45 >= 7 && deployed1StarHi >= 2 &&
-		same1 == 0 && same2 == 0 && !onBoard && meta.Cost == 4 && threshBonus < 40 {
+	// 阶段 3 场上高费已基本满编 (>=6) 时：
+	// 对「手上0张、未上阵、且不能立刻凑羁绊阶位」的全新 1★ 4费单卡一律降权到购买线(60)以下，
+	// 彻底消除「买进备战席 -> 下回合满格再卖掉」的内耗，同时给 5 费三星腾出备战席与金币！
+	threshCap := 40
+	if deployed2StarHi >= 5 {
+		threshCap = 95 // 已成型 5+ 个 2★ 高费后，仅真正的质变大羁绊(如 3龙守/4御剑/2召唤 >=95)才买全新 0 张 1★ 4费！
+	}
+	if panel.NowStage >= 3 && deployedHi45 >= 6 &&
+		same1 == 0 && same2 == 0 && !onBoard && meta.Cost == 4 && threshBonus < threshCap &&
+		!(comp != nil && comp.LockedGoal) {
 		if !(!hasStrongTank && tankPriority(meta) >= 2) && !(meta.PosType == 2 && distinctAssist < needAssist) {
-			if score > 48 {
-				score = 48
+			if score > 42 {
+				score = 42
 			}
 		}
 	}

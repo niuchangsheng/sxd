@@ -1231,3 +1231,66 @@ func TestLv10FiveCostSingleLock_PrioritizesLeadAndBlocksDistractions(t *testing.
 		t.Fatalf("SingleLock must block buying other 2* copies (Xihe=%d, Fuxi=%d)", scXihe4, scFuxi4)
 	}
 }
+
+func TestDiffAwareEnvAndStrategyScoring(t *testing.T) {
+	// 高难 D38+ 应大幅抬升定品金章(19)/三境赐金(3)并重罚定品三彩(13)
+	if ScoreEnvForDiff(19, 38, false, nil) <= ScoreEnvForDiff(19, 10, false, nil)+10 {
+		t.Fatalf("expected D38+ to strongly boost 定品金章(19) over low-diff D10")
+	}
+	if ScoreEnvForDiff(13, 38, false, nil) >= ScoreEnvForDiff(13, 10, false, nil)-8 {
+		t.Fatalf("expected D38+ to further penalize 定品三彩(13) vs low-diff D10")
+	}
+	// 高难 D38+ 应显著抬升削劫九重(21)与探囊摄子(2)
+	if ScoreStrategyForDiff(21, 3, 38, false, nil) <= ScoreStrategyForDiff(21, 3, 10, false, nil)+8 {
+		t.Fatalf("expected D38+ to strongly boost 削劫九重(21)")
+	}
+	if ScoreStrategyForDiff(2, 1, 38, false, nil) <= ScoreStrategyForDiff(2, 1, 10, false, nil)+6 {
+		t.Fatalf("expected D38+ Stage 1 to boost 探囊摄子(2) Lv.10 engine")
+	}
+}
+
+func TestAssessCombatReadiness_DiffScalingAndStage3CanBeat(t *testing.T) {
+	comp := buildCoreComps()[0]
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 5, GameLevel: 9, PopMax: 9, HP: 75, WinStreak: 3,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 4, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},
+			{PlayerYiZiID: 5, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist},
+			{PlayerYiZiID: 6, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist},
+		},
+	}
+	r30 := AssessCombatReadiness(panel, comp, 30, false)
+	r38 := AssessCombatReadiness(panel, comp, 38, false)
+	r45 := AssessCombatReadiness(panel, comp, 45, false)
+	if !(r30.TargetPower < r38.TargetPower && r38.TargetPower < r45.TargetPower) {
+		t.Fatalf("expected strictly increasing TargetPower D30(%d) < D38(%d) < D45(%d)", r30.TargetPower, r38.TargetPower, r45.TargetPower)
+	}
+	if !r38.CanBeat {
+		t.Fatalf("expected 3-winstreak 6x2*hi45 Stage 3 non-boss board to satisfy CanBeat=true")
+	}
+}
+
+func TestUnitBuyScore_Stage3BlocksIrrelevant4CostChurn(t *testing.T) {
+	comp := buildCoreComps()[0] // 龙守御剑
+	panel := &protocol.XianYiMainPanel{
+		NowStage: 3, NowRound: 5, GameLevel: 9, PopMax: 9, HP: 68, Coin: 30,
+		Units: []protocol.XianYiUnit{
+			{PlayerYiZiID: 1, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★黑无常
+			{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★羲和
+			{PlayerYiZiID: 3, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★圣青龙
+			{PlayerYiZiID: 4, YiZiID: 11276, Star: 2, Zone: protocol.XianYiZoneFront},  // 2★姜子牙
+			{PlayerYiZiID: 5, YiZiID: 11282, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★帝俊
+			{PlayerYiZiID: 6, YiZiID: 11267, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★伏羲
+			{PlayerYiZiID: 7, YiZiID: 11270, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★嫦娥
+			{PlayerYiZiID: 8, YiZiID: 11288, Star: 2, Zone: protocol.XianYiZoneAssist}, // 2★干将
+		},
+	}
+	// 全员 2★ 成型后，商店刷出场上无关联的 1★ 4费(如 1★盘古 11251 或 1★轩辕 11257) 必须压至 <60 防止买进备战席再卖掉内耗！
+	scXuanyuan := UnitBuyScore(11260, comp, panel)
+	if scXuanyuan >= 60 {
+		t.Fatalf("expected irrelevant Stage 3 1* 4-cost (11260 轩辕) score <60 to prevent buy-sell churn, got %d", scXuanyuan)
+	}
+}

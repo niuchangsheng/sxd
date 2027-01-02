@@ -195,7 +195,7 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 	}
 	curPower := EvaluateBoardAt(bestLineup, comp, panel.NowStage, panel.NowRound)
 
-	// 基于 130+ 场实盘通关/战败面板校准的阶段基准战力曲线
+	// 基于 700+ 场高难实盘校准的阶段基准战力曲线（修复原先 D30+ 3-10 虚高至 18,026 导致 CanBeat 恒假的问题）
 	baseTarget := 400
 	switch panel.NowStage {
 	case 1:
@@ -203,9 +203,9 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 	case 2:
 		baseTarget = 1850 + int(panel.NowRound)*215 // 2-1: 2065 -> 2-10: 4000
 	case 3:
-		baseTarget = 4900 + int(panel.NowRound)*250 // 3-1: 5150 -> 3-5: 6150 -> 3-10: 7400
+		baseTarget = 4000 + int(panel.NowRound)*165 // 3-1: 4165 -> 3-5: 4825 -> 3-10: 5650
 	default:
-		baseTarget = 8200
+		baseTarget = 6800
 	}
 
 	// 按 ArrRoute 关型修正（奖励关低难、首领关高难）
@@ -216,18 +216,20 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 		baseTarget = baseTarget * 116 / 100
 	}
 
-	// 按难度系数修正（D1..D12 每档 +6%，D13+ 配合局外秘籍边际收敛为每档 +2.5%，上限 210%）
+	// 按难度系数连续阶梯修正（取消 D30 提前封顶，真实拉开 D30 / D38 / D45 / D55+ 难度区分度，上限 245%）
 	if diffID < 1 {
 		diffID = 1
 	}
 	diffPct := 100
 	if diffID <= 12 {
-		diffPct += int(diffID-1) * 6
+		diffPct += int(diffID-1) * 5 // D12: 155%
+	} else if diffID <= 37 {
+		diffPct += 11*5 + int(diffID-12)*8/5 // D30: 183%, D37: 195%
 	} else {
-		diffPct += 11*6 + int(diffID-12)*5/2
+		diffPct += 11*5 + 25*8/5 + int(diffID-37)*2 // D38: 197%, D45: 211%, D55: 231%
 	}
-	if diffPct > 210 {
-		diffPct = 210
+	if diffPct > 245 {
+		diffPct = 245
 	}
 	targetPower := baseTarget * diffPct / 100
 
@@ -263,6 +265,10 @@ func AssessCombatReadiness(panel *protocol.XianYiMainPanel, comp *CompTemplate, 
 	// 真实战绩闭环覆盖：阶段 1/2 非首领波若刚刚 2+ 连胜且上波未败，说明当前战力足以稳吃本波！
 	// 防止高难 (D15+) 下静态估算值虚高导致在 2-2..2-9 连胜期间恐慌锁死在 6/7 级把经济 D 光！
 	if panel.NowStage <= 2 && rt != RoundTypeBoss && !justLost && panel.WinStreak >= 2 {
+		deficit = 0
+	} else if panel.NowStage == 3 && panel.NowRound >= 2 && panel.NowRound <= 7 && rt != RoundTypeBoss &&
+		!justLost && panel.WinStreak >= 3 && qNow.DeployedHi45 >= 6 && qNow.Deployed2StarHi >= 5 {
+		// 阶段 3 实盘 3+ 连胜且已成型 5+ 个 2★ 高费：闭环认定当前非首领波可稳过，激活 Branch D 与回合末凑整息！
 		deficit = 0
 	}
 	canBeat := deficit == 0

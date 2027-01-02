@@ -97,7 +97,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 
 	// 3. 选开局环境 (SELECT_ENV=1)
 	if status == protocol.XianYiStatusSelectEnv {
-		if !handleSelectEnv(ctx, caller, roleID, goal, snap) {
+		if !handleSelectEnv(ctx, caller, roleID, res.DifficultyID, goal, snap) {
 			res.AbortErr = caller.AbortErr()
 			return res
 		}
@@ -162,14 +162,14 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			return res
 
 		case protocol.XianYiStatusSelectEnv:
-			if !handleSelectEnv(ctx, caller, roleID, goal, snap) {
+			if !handleSelectEnv(ctx, caller, roleID, res.DifficultyID, goal, snap) {
 				res.AbortErr = caller.AbortErr()
 				return res
 			}
 			continue
 
 		case protocol.XianYiStatusSelectStrategy:
-			if !handleSelectStrategy(ctx, caller, roleID, panel, goal, snap) {
+			if !handleSelectStrategy(ctx, caller, roleID, res.DifficultyID, panel, goal, snap) {
 				slog.Warn("仙弈道争策略选择未成功", "role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound, "choices", len(panel.StrategyChoices))
 				res.AbortErr = caller.AbortErr()
 				return res
@@ -214,7 +214,7 @@ func PlayOneGame(ctx context.Context, caller *kit.Caller, roleID string, goal Ru
 			if iter == 0 || panel.NowRound == 1 || panel.NowRound == 5 || panel.NowRound == 10 || justLost {
 				econDbg := ComputeEconProfile(panel)
 				readyDbg := AssessCombatReadiness(panel, comp, res.DifficultyID, justLost)
-				planDbg := PlanHorizon(panel, econDbg, AssessBoardQuality(panel))
+				planDbg := PlanHorizonForDiff(panel, econDbg, AssessBoardQuality(panel), res.DifficultyID)
 				slog.Info("仙弈道争备战状态",
 					"role_id", roleID, "stage", panel.NowStage, "round", panel.NowRound,
 					"hp", panel.HP, "lost_last", justLost, "rem_mon", panel.LastRemainMon,
@@ -353,7 +353,7 @@ func computeRating(cleared bool, hp int32) string {
 	}
 }
 
-func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, goal RunGoal, snap *OutsideSnapshot) bool {
+func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, diffID int32, goal RunGoal, snap *OutsideSnapshot) bool {
 	var collected map[int32]bool
 	if snap != nil {
 		collected = snap.CollectedEnvs
@@ -372,7 +372,7 @@ func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, goa
 		bestScore := -1 << 30
 		hasUncollected := false
 		for _, opt := range envPanel.Options {
-			sc := ScoreEnv(opt.EnvID, goal.PreferCollection, collected)
+			sc := ScoreEnvForDiff(opt.EnvID, diffID, goal.PreferCollection, collected)
 			if goal.HuntUncollectedEnvs && (collected == nil || !collected[opt.EnvID]) {
 				sc += 240
 				hasUncollected = true
@@ -406,7 +406,7 @@ func handleSelectEnv(ctx context.Context, caller *kit.Caller, roleID string, goa
 	return false
 }
 
-func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string, panel *protocol.XianYiMainPanel, goal RunGoal, snap *OutsideSnapshot) bool {
+func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string, diffID int32, panel *protocol.XianYiMainPanel, goal RunGoal, snap *OutsideSnapshot) bool {
 	var collected map[int32]bool
 	if snap != nil {
 		collected = snap.CollectedStrategies
@@ -417,7 +417,7 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 	}
 
 	scoreChoice := func(sid int32) int {
-		sc := ScoreStrategy(sid, panel.NowStage, goal.PreferCollection, collected)
+		sc := ScoreStrategyForDiff(sid, panel.NowStage, diffID, goal.PreferCollection, collected)
 		// 新手指南 #20 搜策略模式（D1 低难度）：除阶段3主动扣血的「舍身待宝(92)」外，
 		// 凡是尚未收录的策略一律 +260 强优先拿下（每局 D1 可稳定收录 3~6 个全新策略且不掉 S 极评！）
 		if goal.HuntUncollectedStrategies && (collected == nil || !collected[sid]) {
@@ -442,7 +442,7 @@ func handleSelectStrategy(ctx context.Context, caller *kit.Caller, roleID string
 				wantRefresh = true // 阶段3避开扣血策略保 100 血极评价
 			}
 		} else {
-			sc := ScoreStrategy(c.StrategyID, panel.NowStage, goal.PreferCollection, collected)
+			sc := ScoreStrategyForDiff(c.StrategyID, panel.NowStage, diffID, goal.PreferCollection, collected)
 			refreshThreshold := 88
 			if panel.NowStage == 2 {
 				refreshThreshold = 96
@@ -866,6 +866,48 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				break
 			}
 		}
+	} else if (panel.NowStage == 1 && panel.NowRound >= 5) || (panel.NowStage == 2 && panel.NowRound <= 3) {
+		// 阶段 1-5 ~ 2-3 前期备战席瘦身：备战席拥挤 (>=6) 或差 1~2 金上整十利息时，清掉未上阵非对子的 1★ 低费杂卡，加速吃满 50 息！
+		for prune := 0; prune < 4 && ctx.Err() == nil; prune++ {
+			needEarlySnap := econ.InterestCapGold > 0 && coin < econ.InterestCapGold && (10-(coin%10)) <= 2
+			if benchCount() < 6 && !needEarlySnap {
+				break
+			}
+			bt := boardTypes()
+			pruneIdx := -1
+			for i, u := range panel.Units {
+				if u.Zone != protocol.XianYiZoneBench || len(u.Equips) > 0 || u.Star > 1 {
+					continue
+				}
+				meta, ok := protocol.XianYiChampions[u.YiZiID]
+				if !ok || meta.YiZiType == protocol.XianYiTypeLingLong || bt[meta.YiZiType] > 0 {
+					continue
+				}
+				if comp != nil && comp.LockedGoal {
+					locked := false
+					for _, bid := range meta.Bonds {
+						if comp.PrimaryBonds[bid] >= 12 {
+							locked = true
+							break
+						}
+					}
+					if locked {
+						continue
+					}
+				}
+				c1, c2 := sameTypeCounts(meta.YiZiType)
+				if c1 >= 2 || c2 >= 1 {
+					continue // 保留听牌对子
+				}
+				if meta.Cost == 1 || (benchCount() >= 7 && meta.Cost == 2) {
+					pruneIdx = i
+					break
+				}
+			}
+			if pruneIdx < 0 || !sellBenchAt(pruneIdx) {
+				break
+			}
+		}
 	}
 
 	// 动态刷新 4 支柱状态与预算底线
@@ -1159,10 +1201,18 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 				lvReserve = minInt32(30, effCap)
 			}
 		} else if gameLevel == 8 && panel.NowRound >= 9 {
-			// 2-10 首领当回合（或 2-9 含九转红利）只要金币够直接跨 9 级，底线归 0 直接上 9！
-			// 多 1 人口打 2-10 首领省 19 血 + 3-1 自动白嫖 5 格 9 级高概率商店，远超 4 金单回合利息！
-			if hasLv9Windfall || panel.NowRound == 10 {
+			// 2-10 首领跨 9 级：
+			//   - 高难 D38+ 且血量极健康(>=78)且无九转红利时，至少留 14 金再在 2-10 跨 9，避免 0 金光杆跨 9 丢 +5 息导致 3-1 没钱搜 2★ 暴毙；
+			//     （不跨则吃满 2-10 的 50 息 + 自然经验，3-1 立刻以 lvReserve=0 带着更充裕搜牌金稳上 9 级！）
+			//   - 其余情况（低血保命 / 有九转红利 / 低难 / 手钱充裕）2-10 照常归 0 直接上 9！
+			if hasLv9Windfall {
 				lvReserve = 0
+			} else if panel.NowRound == 10 {
+				if diffID >= 38 && panel.HP >= 78 {
+					lvReserve = minInt32(14, effCap)
+				} else {
+					lvReserve = 0
+				}
 			} else {
 				lvReserve = minInt32(8, effCap)
 			}
@@ -1359,7 +1409,10 @@ func manageEconomyAndShop(ctx context.Context, caller *kit.Caller, panel *protoc
 	// 4. 回合末「模 10 凑整吃息」：当前打得过且距下一整十利息档仅差 <=4 金时，卖掉 1 张备战席闲置散件卡上利息！
 	econEnd := ComputeEconProfile(panel)
 	readyEnd := AssessCombatReadiness(panel, comp, diffID, justLost)
-	if econEnd.InterestCapGold > 0 && coin < econEnd.InterestCapGold && readyEnd.CanBeat && !isLastTwo {
+	bqEnd := AssessBoardQuality(panel)
+	hpEnd := PlanHorizonForDiff(panel, econEnd, bqEnd, diffID)
+	bankingForLv := !justLost && panel.WinStreak >= 2 && (panel.NowStage <= 2 || shouldHoldLv9GoldForLv10(panel, econEnd, hpEnd, bqEnd, diffID, justLost, true))
+	if econEnd.InterestCapGold > 0 && coin < econEnd.InterestCapGold && (readyEnd.CanBeat || bankingForLv) && !isLastTwo {
 		needSnap := 10 - (coin % 10)
 		if needSnap > 0 && needSnap <= 4 {
 			bt := boardTypes()
@@ -2047,58 +2100,74 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				if !ok {
 					continue
 				}
-				sc := 25
+				sc := 0
 				if crafted.ID == 11298 || crafted.ID == 11299 || crafted.ID == 11300 {
 					sc = 240 // 冠冕(+1人口)最高优先！
+				} else if crafted.TypeID == 4 {
+					// 严禁拿稀缺仙棋(11123)/神棋(11124)乱合非核心废弈徽（留着等第2颗合+1人口冠冕，或合龙守/御剑/禁地/目标羁绊核心弈徽）！
+					isCoreEmblem := (comp != nil && comp.PrimaryBonds[crafted.BondID] > 0) ||
+						crafted.BondID == 6 || crafted.BondID == 9 || (crafted.BondID == 7 && (panel.NowStage <= 2 || panel.NowRound <= 6))
+					if comp != nil && comp.LockedGoal && comp.PrimaryBonds[crafted.BondID] >= 12 {
+						sc = 200
+					} else if isCoreEmblem {
+						sc = 118
+					} else if panel.NowStage >= 3 && panel.NowRound >= 9 {
+						sc = 12 // 仅 3-9/3-10 终局凑不出冠冕时才兜底合非核心弈徽吃基础属性
+					} else {
+						sc = 0 // 保留仙棋/神棋！
+					}
+				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 2 {
+					sc = 166 // 前 2 件山河社稷图（主坦+羲和防首领一击秒杀，实盘胜率提升 +72.9%）无条件 T0 最高优先！
 				} else if crafted.ID == 11098 && teamEquipCount(11098)+teamEquipCount(11113) == 0 {
 					sc = 155 // 第一件玄黄宝塔（全队10%减伤+每回合全队盾）T0神装！
+				} else if crafted.ID == 11102 && totalTankEquips() < 2 {
+					sc = 148 // 前排缺承伤时八卦仙衣 T0 优先（固伤减免+每回合回20%已损生命）
 				} else if crafted.ID == 11096 || crafted.ID == 11093 || crafted.ID == 11107 || crafted.ID == 11097 {
 					sc = 138 // 核心斩杀输出装（盘古幡/南明离火剑/崆峒龙印/飞龙宝杖），全力破3-10首领！
 					if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
 						sc += 18
 					}
-				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 2 {
-					sc = 166 // 前 2 件山河社稷图（主坦+羲和防首领一击秒杀，实盘胜率提升 +72.9%）无条件 T0 最高优先！
-				} else if crafted.ID == 11102 && totalTankEquips() < 2 {
-					sc = 148 // 前排缺承伤时八卦仙衣 T0 优先（固伤减免+每回合回20%已损生命）
 				} else if crafted.ID == 11099 && teamEquipCount(11099)+teamEquipCount(11114) < 3 {
-					sc = 132 // 第 3 件山河社稷图给副坦/前排核心依然极强（实盘 3+ 山河胜率 29.6% vs 0-1 件 9.1%）
-				} else if crafted.ID == 11099 {
-					sc = 70
+					sc = 132 // 第 3 件山河社稷图给副坦/前排核心依然极强
 				} else if crafted.ID == 11104 && teamEquipCount(11104)+teamEquipCount(11119) == 0 {
 					sc = 130 // 第一件三宝玉如意（首领易损+8%受击增伤）
 				} else if crafted.ID == 11094 {
-					sc = 128 // 猎魂枪（进战直接偷敌方最高三攻三防，实盘胜率 +27.7%！）
+					sc = 128 // 猎魂枪（进战直接偷敌方最高三攻三防）
 				} else if crafted.ID == 11106 {
 					sc = 118 // 九霄雷符（绝技叠暴击必杀，不消耗宝贵生命灵材）
 				} else if crafted.ID == 11100 && teamEquipCount(11100) == 0 {
 					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
+				} else if crafted.ID == 11102 {
+					sc = 95
+				} else if crafted.ID == 11099 {
+					sc = 70
 				} else if crafted.ID == 11103 {
 					// 通天神火柱（生命+暴击）在阶段 1~3-8 严禁提前合成，且绝不重复合第 2 件污染主C槽（除非背包 >=7 溢出）！
 					if (teamEquipCount(11103)+teamEquipCount(11118) == 0 && ((panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6)) || len(panel.Bag) >= 7 {
 						sc = 24
-					} else {
-						sc = 0
+					}
+				} else if crafted.ID == 11105 {
+					// 七宝妙树（暴击+暴击）严禁提前消耗 2 件宝贵暴击灵材（可合盘古幡+九霄雷符），仅终局/背包溢满兜底！
+					if (panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6 {
+						sc = 18
+					}
+				} else if crafted.ID == 11095 || crafted.ID == 11101 {
+					// 混元金斗(三攻+生命) 与 太极符印(三防+气势) 在 3-8 前且背包不满(<5)且血量安全(>30)时暂缓合成，
+					// 留生命灵材等山河/八卦、留三防灵材等山河/玄黄宝塔！
+					if (panel.NowStage >= 3 && panel.NowRound >= 8) || len(panel.Bag) >= 5 || panel.HP <= 30 {
+						sc = 38
 					}
 				} else if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
-					sc = 112 // 主C官方推荐法宝
-				} else if crafted.ID == 11102 {
-					sc = 95
-				} else if crafted.TypeID == 4 && comp != nil && comp.PrimaryBonds[crafted.BondID] > 0 {
-					sc = 118 // 核心羁绊弈徽
+					sc = 105
+				} else if (panel.NowStage >= 3 && panel.NowRound >= 8) || len(panel.Bag) >= 5 {
+					sc = 22
 				}
-				// 严禁优先重复合成团队唯一装（三宝玉如意/紫金铃/玄黄宝塔）；
-				// 仅在 3-6+ / 残血 / 背包积压且无任何其他可合成配方时，以最低兜底权重(8)合成吃基础 60% 三防/减伤属性，避免 2 件三防灵材烂在包里！
+				// 严禁优先重复合成团队唯一装（三宝玉如意/紫金铃/玄黄宝塔）；仅 3-9/3-10 决战或背包满溢(>=6)兜底！
 				if isTeamUniqueEquip(crafted.ID) && teamEquipCount(crafted.ID) > 0 {
 					sc -= 180
-					// 仅在 3-9/3-10 决战波或背包严重满溢(>=6)时才允许重复合成唯一装，杜绝中期掉血时合出 3~4 件三宝玉如意浪费生命/气势灵材！
 					if sc <= 0 && ((panel.NowStage >= 3 && panel.NowRound >= 9) || len(panel.Bag) >= 6) {
 						sc = 6
 					}
-				}
-				// 惩罚合成占3槽的七宝妙树（若场上没有合适的空槽高费卡）
-				if crafted.ID == 11105 {
-					sc -= 30
 				}
 				if sc > bestScore {
 					bestScore = sc
@@ -2121,11 +2190,12 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		refreshPanel()
 	}
 
-	// 3. 分定位穿戴成品装备（主坦吃玄黄宝塔/山河图/八卦仙衣，主C吃南明离火剑/盘古幡/飞龙宝杖/九霄雷符/崆峒龙印，七宝妙树仅给0装备位，唯一效果不重复叠）
+	// 3. 分定位穿戴成品装备（封装为闭包以便 Step 4 重铸产生错位装后同回合立刻拆卸重穿，彻底杜绝主C错穿坦克装！）
 	failedPairs := make(map[[2]int32]bool)
 	failedEquips := make(map[int32]bool)
 	shentongFails := make(map[int32]int)
-	for eqTry := 0; eqTry < 24 && ctx.Err() == nil; eqTry++ {
+	wearBagEquips := func() {
+		for eqTry := 0; eqTry < 24 && ctx.Err() == nil; eqTry++ {
 		pickedBag := -1
 		pickedUnitID := int32(0)
 
@@ -2147,8 +2217,17 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		mainTank := PickMainTank(panel.Units)
 
 		bestScore := 0
-		// 仅在 3-9/3-10 决战或一击必死生死线(HP<=20)才穿裸灵材，避免 3-1~3-4 在 HP=35 时把灵材塞满主坦/主C的3号槽阻断合成与神装！
-		survivalMode := (panel.NowStage == 3 && panel.NowRound >= 9) || panel.HP <= 20
+		fallbackBag := -1
+		fallbackUnitID := int32(0)
+		fallbackScore := -1 << 30
+		// 仅在 3-9/3-10 决战、3-8 仅剩单件落单灵材或一击必死生死线(HP<=20)才穿裸灵材，避免中期阻断合成！
+		bagMatCnt := 0
+		for _, b := range panel.Bag {
+			if bem, bok := protocol.XianYiEquips[b.ItemID]; bok && bem.TypeID == 1 {
+				bagMatCnt++
+			}
+		}
+		survivalMode := (panel.NowStage == 3 && panel.NowRound >= 9) || (panel.NowStage == 3 && panel.NowRound == 8 && bagMatCnt == 1) || panel.HP <= 20
 		for bi, bagIt := range panel.Bag {
 			if failedEquips[bagIt.PlayerEquipID] {
 				continue
@@ -2317,13 +2396,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 							sc += 45
 						}
 					case equipRoleFill3:
-						// 七宝妙树占满全部 3 格随机装：严禁优先锁死第一主C(帝俊)、第一主坦(黑无常)与羲和，优先给 0 装备次核/副坦！
+						// 七宝妙树占满全部 3 格随机装：严禁锁死第一主C、主坦及全部 5 费核弹(羲和/帝俊/黑无常/姜子牙/干将/梦瑶)，优先给 0 装备 4 费工具人/副坦！
 						if mainCarry != nil && u.PlayerYiZiID == mainCarry.PlayerYiZiID {
 							sc -= 280
 						} else if mainTank != nil && u.PlayerYiZiID == mainTank.PlayerYiZiID {
 							sc -= 240
-						} else if um.YiZiType == 38 {
-							sc -= 160
+						} else if um.Cost >= 5 {
+							sc -= 180
 						} else {
 							sc += 120
 						}
@@ -2402,9 +2481,19 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 					pickedBag = bi
 					pickedUnitID = u.PlayerYiZiID
 				}
+				// 3-9/3-10 决战兜底：若理想穿戴对象已满 3 装导致所有候选 <=0，记录最高分空槽位，杜绝成品装烂在背包！
+				if panel.NowStage >= 3 && panel.NowRound >= 9 && em.TypeID >= 2 && em.TypeID <= 4 && sc > fallbackScore {
+					fallbackScore = sc
+					fallbackBag = bi
+					fallbackUnitID = u.PlayerYiZiID
+				}
 			}
 		}
 
+		if pickedBag < 0 && fallbackBag >= 0 {
+			pickedBag = fallbackBag
+			pickedUnitID = fallbackUnitID
+		}
 		if pickedBag < 0 || pickedUnitID <= 0 {
 			break
 		}
@@ -2432,7 +2521,9 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		}
 		changed = true
 		refreshPanel()
+		}
 	}
+	wearBagEquips()
 
 	// 4. 重铸器利用（892/11 use_reforge [Int player_yizi_id] —— 官方 SWF 实证入参为弈子 ID，对弈子身上全部装备生效！）：
 	//   安全原则：仅对「身上不含任何金炼装 / T0 核弹主坦装 / 核心羁绊弈徽」的弈子使用重铸器，
@@ -2518,6 +2609,33 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 		slog.Info("仙弈道争重铸装备成功", "unit_id", targetUnitID, "stage", panel.NowStage, "round", panel.NowRound)
 		changed = true
 		refreshPanel()
+		// 重铸闭环校验：若重铸把辅战/主C的装备变成了前排坦克装或光环装，且有拆卸器，同回合立刻拆下重穿（根绝 2★帝俊穿山河图）！
+		if panel.DismantleNum > 0 && len(panel.Bag) <= 7 {
+			carryAfter := PickMainCarry(panel.Units, comp)
+			needFix := false
+			for _, u := range panel.Units {
+				if u.PlayerYiZiID != targetUnitID || hasFill3Equip(u) {
+					continue
+				}
+				for _, eq := range u.Equips {
+					r := classifyEquip(eq.ItemID)
+					if u.Zone == protocol.XianYiZoneAssist && (r == equipRoleTank || r == equipRoleFrontOnlyDPS) {
+						needFix = true
+						break
+					}
+					if carryAfter != nil && u.PlayerYiZiID == carryAfter.PlayerYiZiID && r == equipRoleAura {
+						needFix = true
+						break
+					}
+				}
+			}
+			if needFix {
+				if dResp, dErr := caller.Call(protocol.BuildXianYiUseDismantlePacket(targetUnitID), protocol.ActionIDXianYiUseDismantle); dErr == nil && dResp != nil && len(dResp.Payload) > 0 && dResp.Payload[0] == protocol.XianYiSuccess {
+					refreshPanel()
+					wearBagEquips()
+				}
+			}
+		}
 	}
 
 	return changed
