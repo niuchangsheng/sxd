@@ -948,3 +948,18 @@ func TestOfficialUnitStatPower_XiheAndDijunOutrankXuanyuan(t *testing.T) {
 		t.Fatalf("expected Xuanyuan (%d) < Jingke (%d) after empirical 3-10 calibration", pXuanyuan, pJingke)
 	}
 }
+
+func TestOfficialUnitStatPower_HeiWuchangTankPriority(t *testing.T) {
+	pHei := officialUnitStatPower(protocol.XianYiChampions[11285], 2)   // 2★黑无常
+	pKua := officialUnitStatPower(protocol.XianYiChampions[11246], 2)   // 2★夸父
+	pXuan := officialUnitStatPower(protocol.XianYiChampions[11258], 2)  // 2★圣玄武
+	if pHei <= pKua+350 || pHei <= pXuan+350 {
+		t.Fatalf("expected 2★黑无常 (%d) to strongly outrank 2★夸父 (%d) and 2★圣玄武 (%d)", pHei, pKua, pXuan)
+	}
+	panel := &protocol.XianYiMainPanel{GameLevel: 9, PopMax: 9, NowStage: 3, NowRound: 1, Coin: 40}
+	bHei := UnitBuyScore(11284, buildCoreComps()[0], panel)
+	bXuan := UnitBuyScore(11257, buildCoreComps()[0], panel)
+	if bHei <= bXuan+30 {
+		t.Fatalf("expected 黑无常 buy score (%d) >> 圣玄武 (%d)", bHei, bXuan)
+	}
+}

@@ -903,6 +903,8 @@ func officialUnitStatPower(meta protocol.XianYiChampionMeta, star int8) int {
 		p = p * 122 / 100
 	case 39: // 帝俊（5费辅战，天将+御剑者，3-10 必带核弹）
 		p = p * 115 / 100
+	case 40: // 黑无常（5费护卫主坦，420万血+196万防，D35+ 2★实盘胜率 71.9% vs 41.5%）
+		p = p * 118 / 100
 	case 32: // 轩辕黄帝（4费主战脆皮，避免挤占圣青龙/白虎/羲和主战席位）
 		p = p * 88 / 100
 	}
@@ -1102,6 +1104,8 @@ func UnitBuyScore(yiZiID int32, comp *CompTemplate, panel *protocol.XianYiMainPa
 			score += 26
 		case 39: // 帝俊：3-10 必带辅战核弹
 			score += 22
+		case 40: // 黑无常：5费 T0 主坦（D35+ 2★实盘胜率 71.9%）
+			score += 24
 		case 30: // 圣青龙：4费龙守主力
 			score += 12
 		case 26: // 白虎：3费三羁绊(天将/龙守/御剑)，3龙守关键拼图

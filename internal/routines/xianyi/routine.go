@@ -156,6 +156,7 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				blackoutUntil time.Time
 				yieldedTo     string
 				yieldNextAt   time.Time
+				interrupted   bool
 			)
 
 			for g := 0; g < maxGames && ctx.Err() == nil; g++ {
@@ -190,6 +191,13 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 					// 功能未开放或不在赛季期
 					break
 				}
+				// 若对局中途因网络超时（如 892/14 无回包）未完成结算，标记为中断待短冷却续打，绝不误判为当日已完成！
+				if !gs.Cleared && gs.FinalHP > 0 && gs.Rating == "" {
+					interrupted = true
+					lastDetail = fmt.Sprintf("难度%d(%s) %d-%d中途超时 余血%d", gs.DifficultyID, gs.CompName, gs.Stage, gs.Round, gs.FinalHP)
+					slog.Warn("仙弈道争对局中途超时，将在短冷却后自动续打", "role_id", roleID, "detail", lastDetail)
+					break
+				}
 				gamesPlayed++
 				if gs.Cleared {
 					gamesCleared++
@@ -199,10 +207,15 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				}
 				lastDetail = fmt.Sprintf("难度%d(%s) %s评级 余血%d", gs.DifficultyID, gs.CompName, gs.Rating, gs.FinalHP)
 
-				// 局后立刻同步局外状态、领奖并自动点新解锁的秘籍天赋
+				// 局后立刻同步局外状态、领奖并自动点新解锁的秘籍天赋；若同步超时 (post.Main==nil) 严禁覆盖有效 snap！
 				post := SyncOutsideAndClaimAll(ctx, caller, roleID)
 				if abort := caller.AbortErr(); abort != nil {
 					return abort
+				}
+				if post == nil || post.Main == nil {
+					interrupted = true
+					slog.Warn("仙弈道争局后同步超时，保留旧快照并短冷却重试", "role_id", roleID)
+					break
 				}
 				post.ActivatedSkillNodes += snap.ActivatedSkillNodes
 				post.AwardsClaimed += snap.AwardsClaimed
@@ -237,6 +250,17 @@ func NewXianYiDaoZhengRoutine(cfg config.XianYiDaoZhengConfig) scheduler.Activit
 				"yielded_to", yieldedTo,
 				"summary", summary,
 			)
+
+			// 中途超时或主面板同步失败时，绝不可调用 ReportCompleted 挂起 24 小时，统一 2 分钟短冷却续打！
+			if interrupted || snap == nil || snap.Main == nil {
+				reasonTag := "（对局或同步超时，2分钟后自动续打）"
+				scheduler.ReportProgress(ctx, scheduler.RoutineProgress{
+					StatusHint: scheduler.StatusCooling,
+					Summary:    summary + reasonTag,
+					Items:      items,
+				})
+				return scheduler.NewCooldown(2*time.Minute, summary+reasonTag)
+			}
 
 			needWeek := snap.Main != nil && snap.Main.WeekScore < targetWeek
 			notMaxed := snap.Main != nil &&

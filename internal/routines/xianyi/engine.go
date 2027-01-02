@@ -1935,7 +1935,13 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 				} else if crafted.ID == 11100 && teamEquipCount(11100) == 0 {
 					sc = 115 // 第一件紫金铃（敌方虚弱-12%）
 				} else if crafted.ID == 11103 {
-					sc = 32 // 通天神火柱（慢热叠血，实盘 -36.5% 且抢占山河图生命灵材与盘古幡/雷符暴击灵材，仅作最后兜底）
+					// 通天神火柱（生命+暴击）在阶段 1~3-7 严禁提前合成，留生命灵材等山河社稷图、留暴击灵材等盘古幡/九霄雷符；
+					// 仅在 3-8 决战冲刺、残血(<=25) 或背包满溢(>=5) 时作为最后兜底合成！
+					if (panel.NowStage >= 3 && panel.NowRound >= 8) || panel.HP <= 25 || len(panel.Bag) >= 5 {
+						sc = 32
+					} else {
+						sc = 0
+					}
 				} else if carry != nil && isRecommendedEquip(carry.YiZiID, crafted.ID) {
 					sc = 112 // 主C官方推荐法宝
 				} else if crafted.ID == 11102 {
@@ -2208,7 +2214,7 @@ func manageEquips(ctx context.Context, caller *kit.Caller, panel *protocol.XianY
 			return true // 无淬器造宝时不重铸裸灵材
 		}
 		switch itemID {
-		case 11093, 11094, 11099, 11102, 11103, 11106: // 南明/猎魂/山河/八卦/神火柱/盘古幡 (除非唯一装重复)
+		case 11093, 11094, 11096, 11099, 11102, 11106: // 南明/猎魂/盘古幡/山河/八卦/九霄雷符 (不保护慢热神火柱，允许免费重铸)
 			if isTeamUniqueEquip(itemID) && teamEquipCount(itemID) >= 2 {
 				return false
 			}
