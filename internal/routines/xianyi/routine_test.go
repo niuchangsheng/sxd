@@ -1294,3 +1294,23 @@ func TestUnitBuyScore_Stage3BlocksIrrelevant4CostChurn(t *testing.T) {
 		t.Fatalf("expected irrelevant Stage 3 1* 4-cost (11260 轩辕) score <60 to prevent buy-sell churn, got %d", scXuanyuan)
 	}
 }
+
+func TestStage3RollAmmoStrategiesBeatEquipStrategies(t *testing.T) {
+	// 阶段 3 决战期：直接送海量 D 牌弹药/金币的策略（金衍大成 10、天机十一 51、三花满聚 29、天机长明 23）
+	// 必须显著高于普通随机装备/灵材策略（炼器双灵 15、灵金盈赐 61），同时仍低于 S+ 反难度削劫(21)与对弈冠冕(16)！
+	scEquipGold := ScoreStrategyForDiff(15, 3, 38, false, nil) // 炼器双灵
+	scMatGold := ScoreStrategyForDiff(61, 3, 38, false, nil)   // 灵金盈赐
+	scRoll11 := ScoreStrategyForDiff(51, 3, 38, false, nil)    // 天机十一
+	scJinYan := ScoreStrategyForDiff(10, 3, 38, false, nil)    // 金衍大成
+	scSanHua := ScoreStrategyForDiff(29, 3, 38, false, nil)    // 三花满聚
+	scCrown := ScoreStrategyForDiff(16, 3, 38, false, nil)     // 对弈冠冕
+	scAntiDiff := ScoreStrategyForDiff(21, 3, 38, false, nil)  // 削劫九重
+
+	if !(scRoll11 > scMatGold+20 && scJinYan > scEquipGold+30 && scSanHua > scMatGold+15) {
+		t.Fatalf("expected Stage 3 roll/gold ammo (51=%d, 10=%d, 29=%d) >> equip/mat (15=%d, 61=%d)",
+			scRoll11, scJinYan, scSanHua, scEquipGold, scMatGold)
+	}
+	if !(scAntiDiff > scCrown && scCrown > scRoll11) {
+		t.Fatalf("expected S+ anti-diff(21=%d) > crown(16=%d) > roll ammo(51=%d)", scAntiDiff, scCrown, scRoll11)
+	}
+}
