@@ -1546,3 +1546,52 @@ func TestFrontGridColumnMajorCoordinates_OfficialSWF(t *testing.T) {
 		}
 	}
 }
+
+
+func TestD38EnvAndStrategyCalibration_423GameData(t *testing.T) {
+	// 423 局实盘 D38+ 校准：定品银章(20)/积势叠阵(18)/六胜加冠(21) 必须断层领先实盘陷阱 积机得金(4, 8.3%) 与 开局双箓(1, 14.3%)
+	scYin := ScoreEnvForDiff(20, 38, false, nil)
+	scJiShi := ScoreEnvForDiff(18, 38, false, nil)
+	scLiuSheng := ScoreEnvForDiff(21, 38, false, nil)
+	scShuangLu := ScoreEnvForDiff(1, 38, false, nil)
+	scJiJiGold := ScoreEnvForDiff(4, 38, false, nil)
+	if !(scYin > scJiShi && scJiShi >= scShuangLu+20 && scLiuSheng >= scShuangLu+20 && scShuangLu > scJiJiGold) {
+		t.Fatalf("unexpected D38+ env scores: 银章=%d 积势=%d 六胜=%d 双箓=%d 积机得金=%d",
+			scYin, scJiShi, scLiuSheng, scShuangLu, scJiJiGold)
+	}
+	// 低难 D10 不应惩罚开局双箓(1)
+	if ScoreEnvForDiff(1, 10, false, nil) <= ScoreEnvForDiff(1, 38, false, nil)+10 {
+		t.Fatalf("expected low-diff D10 开局双箓(1) NOT penalized like D38+")
+	}
+	// 策略校准：开局起势(79) 稳压 阵缘共鸣(77) 与 四御护主(78)；渡星成双(35)/三花满聚(29) 稳压 虚室生白(36)/密席问道(39)
+	if ScoreStrategyForDiff(79, 3, 38, false, nil) <= ScoreStrategyForDiff(77, 3, 38, false, nil)+8 {
+		t.Fatalf("expected 开局起势(79) >> 阵缘共鸣(77) on Stage 3 D38+")
+	}
+	if ScoreStrategyForDiff(79, 3, 38, false, nil) <= ScoreStrategyForDiff(78, 3, 38, false, nil)+6 {
+		t.Fatalf("expected 开局起势(79) > 四御护主(78) on Stage 3 D38+")
+	}
+	if ScoreStrategyForDiff(35, 2, 38, false, nil) <= ScoreStrategyForDiff(36, 2, 38, false, nil)+25 {
+		t.Fatalf("expected 渡星成双(35) >> 虚室生白(36) on Stage 2 D38+")
+	}
+	if ScoreStrategyForDiff(29, 2, 38, false, nil) <= ScoreStrategyForDiff(39, 2, 38, false, nil)+12 {
+		t.Fatalf("expected 三花满聚(29) >> 密席问道(39) on Stage 2 D38+")
+	}
+}
+
+func TestTianYuanZhenWeiPos1Candidate(t *testing.T) {
+	// 无纯坦阵容 (仅中排战士 + 后排核 + 玲珑@51)：天元镇位 #58 必须选最高星中排战士 2★圣青龙，绝不选玲珑或脆皮羲和！
+	frontNoTank := []protocol.XianYiUnit{
+		{PlayerYiZiID: 1, YiZiID: 11293, Star: 3, Zone: protocol.XianYiZoneFront, Pos: 51}, // 3★ 玲珑
+		{PlayerYiZiID: 2, YiZiID: 11279, Star: 2, Zone: protocol.XianYiZoneFront, Pos: 7},  // 2★ 羲和 (tp=0)
+		{PlayerYiZiID: 3, YiZiID: 11251, Star: 1, Zone: protocol.XianYiZoneFront, Pos: 5},  // 1★ 盘古 (tp=1)
+		{PlayerYiZiID: 4, YiZiID: 11255, Star: 2, Zone: protocol.XianYiZoneFront, Pos: 4},  // 2★ 圣青龙 (tp=1)
+	}
+	if idx := pickBestPos1Candidate(frontNoTank); idx != 3 {
+		t.Fatalf("expected 2* 圣青龙 (idx=3) for #58 pos-1 fill without pure tank, got idx=%d", idx)
+	}
+	// 有纯坦 2★黑无常@2 时，优先选纯坦补 1 号位
+	frontWithTank := append(frontNoTank, protocol.XianYiUnit{PlayerYiZiID: 5, YiZiID: 11285, Star: 2, Zone: protocol.XianYiZoneFront, Pos: 2})
+	if idx := pickBestPos1Candidate(frontWithTank); idx != 4 {
+		t.Fatalf("expected 2* 黑无常 (idx=4) when pure tank is available, got idx=%d", idx)
+	}
+}

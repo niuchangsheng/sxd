@@ -1765,6 +1765,22 @@ func syncBoard(ctx context.Context, caller *kit.Caller, panel *protocol.XianYiMa
 		}
 	}
 
+	// 5. 策略「天元镇位」(#58: 主战1号位 +12% 伤害 +12% 生命) 专属保底：
+	//    若已选 #58 且 1 号位空置（如全员中排战士无纯坦时 423 局曾浪费 11/24=45.8%!），
+	//    将场上最耐打的一名前/中排主战无损移至 1 号位吃满双 12% 加成！
+	if ctx.Err() == nil && !usedFront[1] && hasStrategy(panel, 58) {
+		if bestIdx := pickBestPos1Candidate(front); bestIdx >= 0 {
+			u := front[bestIdx]
+			mResp, mErr := caller.Call(protocol.BuildXianYiMoveYiZiPacket(u.PlayerYiZiID, protocol.XianYiZoneFront, 1), protocol.ActionIDXianYiMoveYiZi)
+			if mErr == nil && mResp != nil && len(mResp.Payload) > 0 && mResp.Payload[0] == protocol.XianYiSuccess {
+				delete(usedFront, u.Pos)
+				usedFront[1] = true
+				front[bestIdx].Pos = 1
+				changed = true
+			}
+		}
+	}
+
 	return changed
 }
 
@@ -2860,6 +2876,40 @@ func frontSlotOrderForTankPriority(tp int) []int8 {
 }
 
 func isFrontColumnPos(pos int8) bool { return pos >= 1 && pos <= 3 }
+
+func hasStrategy(panel *protocol.XianYiMainPanel, strategyID int32) bool {
+	if panel == nil {
+		return false
+	}
+	for _, sid := range panel.StrategyIDs {
+		if sid == strategyID {
+			return true
+		}
+	}
+	return false
+}
+
+// pickBestPos1Candidate 为「天元镇位 (#58)」从主战区挑选最适合补位 1 号位的弈子：
+// 优先纯坦 (tp>=2) > 中排战士 (tp==1) > 后排核 (仅无前/中排时)，同档按星级 > 费用排序，绝不选玲珑(51)。
+func pickBestPos1Candidate(front []protocol.XianYiUnit) int {
+	bestIdx := -1
+	bestScore := -1
+	for i, u := range front {
+		if u.Zone != protocol.XianYiZoneFront || u.Pos == 1 || u.Pos == 51 {
+			continue
+		}
+		meta, ok := protocol.XianYiChampions[u.YiZiID]
+		if !ok || meta.YiZiType == protocol.XianYiTypeLingLong {
+			continue
+		}
+		sc := tankPriority(meta)*1000 + int(u.Star)*100 + int(meta.Cost)*10
+		if sc > bestScore {
+			bestScore = sc
+			bestIdx = i
+		}
+	}
+	return bestIdx
+}
 func isBackColumnPos(pos int8) bool  { return pos >= 7 && pos <= 9 }
 
 // lv9CrossReserveAt210 返回 2-10 首领前在 8 级跨 9 级时需保留的搜牌余钱缓冲（shopFloor / PlanFast9 / PlanStabilizeLv8 统一口径）：
